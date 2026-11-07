@@ -22,6 +22,7 @@
 #define BTUI_SCENEMESH_H
 
 #include "palette.h"
+#include "shapecolours.h"
 #include "vecmath.h"
 
 #include "../lib/rotationgeometry.h"
@@ -103,6 +104,7 @@ namespace btui {
     VoxelStyle style = VoxelStyle::Flat;
     ColorMode colors = ColorMode::Piece;
     Rgb piece{ 0.5f, 0.5f, 0.5f };   ///< the shape's colour
+    ShapeColours shapeColours;       ///< for a scene of many shapes: which colours they take
     std::vector<Rgb> palette;        ///< the puzzle's colours; voxel colour i uses palette[i-1]
     /* the alpha of the variable voxels in the flat and STL styles; 1 draws
      * them opaque, a solid like the fixed voxels */
