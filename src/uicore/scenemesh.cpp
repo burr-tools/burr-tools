@@ -586,17 +586,18 @@ namespace btui {
     /* The STL style's faces of one solid, `part`, in `colour`: the library's
      * STL-look mesh -- the export's meshers at the view's defaults, in the
      * shape's own units, each face tagged with its voxel
-     * (voxel_c::getSTLMesh; it falls back to the flat mesh itself when a
-     * mesher fails), appended to `out`. False when even that is not to be
+     * (voxel_c::getSTLMesh, or getSTLMeshFor when `model` is set; it falls
+     * back to the flat mesh itself when a mesher fails), appended to `out`. False when even that is not to be
      * had, and the caller draws the voxels flat instead. */
-    bool addStlFaces(const voxel_c & part, const Rgb & colour, float alpha, ShapeMesh & out) {
+    bool addStlFaces(const voxel_c & part, const std::optional<rotationGeometry::model_t> & model,
+                     const Rgb & colour, float alpha, ShapeMesh & out) {
       bool filled = false;
       for (unsigned int i = 0; i < part.getXYZ() && !filled; i++)
         filled = part.getState(i) == voxel_c::VX_FILLED;
       if (!filled)
         return true;                                  // nothing to draw
 
-      const std::unique_ptr<Polyhedron> poly(part.getSTLMesh());
+      const std::unique_ptr<Polyhedron> poly(model ? part.getSTLMeshFor(*model) : part.getSTLMesh());
       if (!poly || poly->vBegin() == poly->vEnd())
         return false;
       ShapeMesh m = buildPolyhedronMesh(*poly, false, &colour, &part);
@@ -639,7 +640,7 @@ namespace btui {
       const std::unique_ptr<voxel_c> fixed = fixedVoxels(shape);
       const std::unique_ptr<voxel_c> variable = variableVoxels(shape);
       const Rgb tint = variableTint(opt.piece, kVariableTint3D);
-      if (!addStlFaces(*fixed, opt.piece, 1.0f, out) || !addStlFaces(*variable, tint, opt.variableAlpha, out)) {
+      if (!addStlFaces(*fixed, opt.stlModel, opt.piece, 1.0f, out) || !addStlFaces(*variable, opt.stlModel, tint, opt.variableAlpha, out)) {
         out.opaque.clear();
         out.translucent.clear();
         MeshOptions flat = opt;
