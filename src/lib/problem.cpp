@@ -113,6 +113,18 @@ void problem_c::save(xmlWriter_c & xml) const
     xml.newAttrib("time", usedTime.load());
   }
 
+  /* which rotation mode the search state was found with, so that a change
+   * of the pieces (piecesChanged) keeps a search the turns cannot affect.
+   * Unknown, nothing is written and the search counts as affected */
+  if (solveState == SS_SOLVING || solveState == SS_SOLVED)
+  {
+    std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+    if (solveRotationModeMixed)
+      xml.newAttrib("rotationMode", "mixed");
+    else if (solveRotationMode)
+      xml.newAttrib("rotationMode", rotationModeName(*solveRotationMode));
+  }
+
   if (maxHoles != 0xFFFFFFFF)
     xml.newAttrib("maxHoles", maxHoles);
 
@@ -254,6 +266,13 @@ problem_c::problem_c(puzzle_c & puz, xmlParser_c & pars) : puzzle(puz), result(0
     str = pars.getAttributeValue("time");
     if (str.length())
       usedTime = atoi(str.c_str());
+
+    /* see save; a name this version does not know leaves the mode unknown */
+    str = pars.getAttributeValue("rotationMode");
+    if (str == "mixed")
+      solveRotationModeMixed = true;
+    else
+      solveRotationMode = rotationModeFromName(str);
   }
 
   unsigned int pieces = 0;
@@ -1135,6 +1154,27 @@ void problem_c::sortSolutions(int by) {
     case 2: stable_sort(solutions.begin(), solutions.end(), comp_2_moves   ); break;
     case 3: stable_sort(solutions.begin(), solutions.end(), comp_3_pieces  ); break;
   }
+}
+
+void problem_c::piecesChanged(bool tighter)
+{
+  if (tighter) {
+    auto guard = lockSolutions();
+    for (auto & s : solutions)
+      if (s->getDisassembly() && s->getDisassembly()->sumRotations() > 0)
+        s->setDisassembly(nullptr);
+  }
+  if (searchDependsOnRotationModel())
+    makeUnknown();
+}
+
+bool problem_c::searchDependsOnRotationModel(void) const
+{
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  if (solveState != SS_SOLVING && solveState != SS_SOLVED)
+    return false;
+  /* a search without turns finds the same with any pieces */
+  return solveRotationModeMixed || !solveRotationMode || *solveRotationMode != ROTATION_OFF;
 }
 
 void problem_c::editProblem(void)

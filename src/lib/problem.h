@@ -185,7 +185,8 @@ private:
   /**
    * the rotation mode the solve state was found with (noteSolveRotationMode),
    * unset when unknown; mixed: runs with different modes. In memory only,
-   * like the GUI's choice it comes from; never saved. runRotationMode: the
+   * like the GUI's choice it comes from; saved with the search state
+   * (the problem's rotationMode attribute). runRotationMode: the
    * mode of the latest run, which is what a solve state that run starts
    * over (removeAllSolutions) is found with. Guarded by solutionMutex: the
    * solver thread starts over too
@@ -404,6 +405,20 @@ public:
   void setMaxHoles(unsigned int value) { bt_assert(value < 0xFFFFFFFF); maxHoles = value; }
   /** invalidate the value */
   void setMaxHolesInvalid(void) { maxHoles = 0xFFFFFFFF; }
+
+  /** The puzzle's pieces changed (puzzle_c::setRotationModel): the
+   *  solutions become unknown (searchDependsOnRotationModel: unless the
+   *  search was made without turns), and when the pieces got tighter (less play
+   *  or a smaller bevel, which adds material) the disassemblies that turn
+   *  are dropped (their assemblies stay): their turns were only proven for
+   *  the old pieces. A disassembly kept only as information cannot tell
+   *  whether it turns and stays. */
+  void piecesChanged(bool tighter);
+  /** whether piecesChanged drops this problem's search state: it has one
+   *  (solving or solved) and it was not found with rotation moves off, or
+   *  which mode found it is unknown (a file without the problem's
+   *  rotationMode, mixed runs) */
+  bool searchDependsOnRotationModel(void) const;
   //@}
 
   /**

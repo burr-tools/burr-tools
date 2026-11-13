@@ -120,9 +120,15 @@ before review.
 pieces, not how the solver searches, and the shapes are shared between
 problems, so the puzzle stores it (`puzzle_c::setRotationModel`,
 `rotationPlay` and `rotationBevel` on `<puzzle>`). Invalid values are
-refused in the file and by the setter. Other pieces are an edit of every
+refused in the file and by the setter, and so is rotation data on a
+grid other than the cube grid. Other pieces are an edit of every
 problem (`problem_c::piecesChanged`): its solutions become unknown, so
-the user solves again, and less play or a smaller bevel, which adds
+the user solves again, unless its search was made with rotation moves
+off (`problem_c::searchDependsOnRotationModel`; the mode is saved with
+the search state as the problem's `rotationMode`, a file without it
+counts as made with turns). The FLTK GUI asks first whenever a search
+starts over or disassemblies are dropped, since undo does not bring
+them back. Less play or a smaller bevel, which adds
 material, also drops the disassemblies that turn (their assemblies stay):
 their turns were only proven for the old pieces. Storing the model that
 applies already changes nothing. A tighter model does not ask the turns
@@ -329,7 +335,8 @@ very many loosely blocked groups set flags in `rotationContext_c`; burrTxt
 prints a note for each, the GUI says "finished, turns may be missing".
 The GUI also says "finished, with other rotation moves" when the solve
 state was found (in whole or in part) with another mode than the one now
-chosen (`problem_c::solvedWithRotationMode`, in memory only).
+chosen (`problem_c::solvedWithRotationMode`; saved with the search state
+as the problem's `rotationMode`: off, fast, balanced, slow or mixed).
 
 **Cost when off**: none. Without the option no tables are requested,
 every disassembler gets an empty context, and the rotation phase is one
@@ -353,11 +360,15 @@ block.
   loaded turn is a `PATH_PLANNED` path; animation, `optimizeTurns` (the
   recorded path is certified again) and `burrTxt -p` ("path of N poses")
   only need the polyline. A disassembly that uses no turn saves exactly
-  as one without rotation moves. A puzzle saved with rotation data (a
-  rotation disassembly, the puzzle's `rotationPlay`/`rotationBevel` or a
-  solution's `playUpper`/`playLower`/`playBevel`) writes `<puzzle
-  version="3">` so older BurrTools versions reject it cleanly instead of
-  skipping `<dt>` and `<rotation>`; plain puzzles stay at `version="2"`.
+  as one without rotation moves. A puzzle saved with turns (a rotation
+  disassembly or a solution's `playUpper`/`playLower`/`playBevel`) writes
+  `<puzzle version="3">` so older BurrTools versions reject it cleanly
+  instead of skipping `<dt>` and `<rotation>`; every other puzzle stays at
+  `version="2"`, also with the puzzle's `rotationPlay`/`rotationBevel` or
+  a problem's `rotationMode`: 0.8 ignores attributes it does not know, and
+  without turns nothing depends on them. The loader also refuses a turn
+  whose pivot has mixed parity (an edge midpoint) or that names a piece
+  twice.
   Waypoints are saved with 17
   digits, so the loaded polyline is bit for bit the certified one; the
   loader rejects truncated paths, paths that do not run from the identity
@@ -407,7 +418,8 @@ other; the modes differ in which candidate turns they look at.
 * **Surface.** burrTxt `-R [fast|balanced|slow]` (alone: balanced, or what
   `BURRTOOLS_ROT_MODE` says); the FLTK solver tab's "Rotation moves: Off /
   Fast / Balanced / Slow" (off by default, as the old check button); Python
-  `solve(rotations="off"|"fast"|"balanced"|"slow")`, off by default. The choice is per solve and never saved. Changing
+  `solve(rotations="off"|"fast"|"balanced"|"slow")`, off by default. The choice is per solve and not saved; which
+  mode found a saved search state is (above). Changing
   it after a solve keeps the results; the solver tab then says "finished,
   with other rotation moves", so the user can solve again.
 * **Turns at every state**: the search looks for turns in every state, not
