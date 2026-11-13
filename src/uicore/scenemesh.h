@@ -24,8 +24,11 @@
 #include "palette.h"
 #include "vecmath.h"
 
+#include "../lib/rotationgeometry.h"
+
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 class voxel_c;
@@ -90,8 +93,9 @@ namespace btui {
    *           flat face in a thin, fainter line
    *   Legacy  legacy BurrTools': bevelled voxels in alternating light and
    *           dark shades, variable voxels opaque with a black marker
-   *   Stl     the shape as Export ▸ STL makes it (voxel_c::getSTLMesh, the
-   *           view's bevel and gap): chamfered edges, no outlines, the shape's
+   *   Stl     the shape as Export ▸ STL makes it (voxel_c::getSTLMeshFor with
+   *           MeshOptions::stlModel, else getSTLMesh and the view's bevel
+   *           and gap): chamfered edges, no outlines, the shape's
    *           colour; the fixed voxels as one solid and the variable voxels
    *           as another, see-through, with the export's gap between them */
   enum class VoxelStyle { Flat, Legacy, Stl };
@@ -103,6 +107,10 @@ namespace btui {
     /* the alpha of the variable voxels in the flat and STL styles; 1 draws
      * them opaque, a solid like the fixed voxels */
     float variableAlpha = kVariableAlpha;
+    /* the Stl style's pieces: the play and bevel rotation moves are checked
+     * for, when the puzzle stores them (puzzle_c::getRotationModel); unset,
+     * the view's own */
+    std::optional<rotationGeometry::model_t> stlModel;
   };
   /* A line for the overlay pass: drawn as a screen-space quad of widthDp,
    * dashed when dashDp > 0. */
