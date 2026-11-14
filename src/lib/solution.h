@@ -133,6 +133,9 @@ public:
    *  and with hasBevel 0 <= bevelLower <= bevelUpper < 0.5, 0 < bevelPlay < 1 */
   void setPlay(const solutionPlay_t & p);
 
+  /** about how many bytes this solution, its assembly and its disassembly take in memory */
+  size_t memoryBytes(void) const;
+
   /** remove an existing disassembly, and replace it by disassembly information */
   void removeDisassembly(void);
   /** add a new disassembly to this solution, deleting an old one, in
