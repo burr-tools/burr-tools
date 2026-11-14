@@ -37,6 +37,7 @@
 #include "nativedialogs.h"
 #include "settingscontroller.h"
 #include "shapesmodel.h"
+#include "solvercontroller.h"
 #include "statuscontroller.h"
 #include "pieceviewcontroller.h"
 #include "stlexportcontroller.h"
@@ -80,6 +81,7 @@ class App : public QObject {
   Q_PROPERTY(PieceViewController * pieceView READ pieceView CONSTANT FINAL)
   Q_PROPERTY(InspectorController * inspector READ inspector CONSTANT FINAL)
   Q_PROPERTY(PuzzleController * puzzle READ puzzle CONSTANT FINAL)
+  Q_PROPERTY(SolverController * solver READ solver CONSTANT FINAL)
   Q_PROPERTY(ToolsController * tools READ tools CONSTANT FINAL)
   Q_PROPERTY(StlExportController * stl READ stl CONSTANT FINAL)
   Q_PROPERTY(ImageExportController * images READ images CONSTANT FINAL)
@@ -120,6 +122,7 @@ public:
   PieceViewController * pieceView(void) const { return m_pieceView; }
   InspectorController * inspector(void) const { return m_inspector; }
   PuzzleController * puzzle(void) const { return m_puzzle; }
+  SolverController * solver(void) const { return m_solver; }
   ToolsController * tools(void) const { return m_tools; }
   StlExportController * stl(void) const { return m_stl; }
   ImageExportController * images(void) const { return m_images; }
@@ -178,6 +181,7 @@ private:
   PieceViewController * m_pieceView;
   InspectorController * m_inspector;
   PuzzleController * m_puzzle;
+  SolverController * m_solver;
   ToolsController * m_tools;
   StlExportController * m_stl;
   ImageExportController * m_images;
