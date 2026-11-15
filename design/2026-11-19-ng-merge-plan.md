@@ -559,7 +559,7 @@ The property that makes it work: for a periodic grid and one of its rotations R,
 
 ### 6.2 NG's model
 
-In NG's `grid.h`, `grid.cpp`, `transformation.*`, `symmetry.*`, `algebra.h`, `mpr.h`, all now in `src/lib/latticegrid/`:
+In NG's `grid.h`, `grid.cpp`, `transformation.*`, `symmetry.*`, `algebra.h`, `mpr.h`, all now in `src/lib/latticegrid/` except `algebra.h`, NG's linear algebra, which is in `src/lib/maths/` as in NG, because the rest of the core uses its types too:
 
 - **Description:** a storage id, a name, the lattice as a 3x3 integer matrix in cell coordinates and a float matrix in physical coordinates, the cell positions inside one lattice cell ("base positions"), one convex polyhedron per base position, optional movement vectors, an optional physical offset, and editor snap points.
 - **Coordinates:** every cell has one integer triple; not every triple is a cell. A cell is `base position + lattice matrix * n`.
