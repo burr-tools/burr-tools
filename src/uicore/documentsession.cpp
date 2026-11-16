@@ -24,6 +24,7 @@
 #include "../lib/problem.h"
 #include "../lib/ps3dloader.h"
 #include "../lib/puzzle.h"
+#include "../lib/puzzleloader.h"
 #include "../lib/voxel.h"
 
 #include "../tools/cliargs.h"
@@ -45,9 +46,12 @@ namespace btui {
     hist->reset(puz.get());
   }
 
-  DocumentSession::~DocumentSession(void) = default;
+  DocumentSession::~DocumentSession(void) {
+    stopLoading();
+  }
 
   void DocumentSession::adopt(std::unique_ptr<puzzle_c> p) {
+    stopLoading();                    // it reads into the puzzle that goes
     stroking = strokeDirty = false;   // the history starts afresh: the stroke goes with the old puzzle
     strokeLost.clear();
     puz = std::move(p);
@@ -76,7 +80,8 @@ namespace btui {
       return r;
     }
 
-    return read(*str, file);
+    // a large file's solutions are read after it opens, from the file again (staged)
+    return read(*str, file, [file] { return openGzFile(file); });
   }
 
   DocumentSession::LoadResult DocumentSession::loadUnnamed(std::istream & in) {
@@ -97,14 +102,22 @@ namespace btui {
     return loadUnnamed(*str);
   }
 
-  DocumentSession::LoadResult DocumentSession::read(std::istream & in, const std::filesystem::path & name) {
+  DocumentSession::LoadResult DocumentSession::read(std::istream & in, const std::filesystem::path & name,
+                                                    const puzzleLoader::opener & reopen) {
 
     LoadResult r;
     std::unique_ptr<puzzle_c> np;
+    puzzleLoader::definitions_t d;
 
     try {
-      xmlParser_c pars(in);
-      np = std::make_unique<puzzle_c>(pars);
+      // staged only from what can be opened again: a file, not standard input
+      if (stageAbove == SIZE_MAX || !reopen) {
+        xmlParser_c pars(in);
+        np = std::make_unique<puzzle_c>(pars);
+      } else {
+        d = puzzleLoader::readDefinitions(in, reopen, stageAbove);
+        np = std::move(d.puzzle);
+      }
     }
     catch (xmlParserException_c & e) {
       r.error = std::string("load error: ") + e.what();
@@ -119,8 +132,34 @@ namespace btui {
 
     adopt(std::move(np));
     fname = name;
+    if (d.staged) {
+      reader = std::make_unique<solutionReader_c>(*puz, reopen, d.bytes, loadThreads);
+      r.solutionsPending = true;
+    }
     r.ok = true;
     return r;
+  }
+
+  double DocumentSession::loadProgress(void) const {
+    return reader ? reader->progress() : 1.0;
+  }
+
+  DocumentSession::LoadEnd DocumentSession::finishLoading(void) {
+    LoadEnd e;
+    if (!reader || !reader->done())
+      return e;
+    e.done = true;
+    const std::string why = reader->error();
+    reader.reset();
+    if (!why.empty()) {
+      e.error = "load error: " + why;
+      newDocument(puz->getGridType()->getType());
+    }
+    return e;
+  }
+
+  void DocumentSession::stopLoading(void) {
+    reader.reset();          // stops it and waits
   }
 
   DocumentSession::LoadResult DocumentSession::importPuzzleSolver3D(const std::filesystem::path & file) {
@@ -149,6 +188,8 @@ namespace btui {
   }
 
   bool DocumentSession::convert(gridType_c::gridType to) {
+    if (loadingSolutions())
+      return false;
     puzzle_c * p = doConvert(puz.get(), to);
     if (!p)
       return false;
@@ -246,7 +287,8 @@ namespace btui {
   }
 
   bool DocumentSession::save(void) {
-    if (fname.empty())
+    // the file would lose the solutions not read yet
+    if (fname.empty() || loadingSolutions())
       return false;
     splitStroke();
     if (!writePuzzle(*puz, fname))
@@ -256,6 +298,8 @@ namespace btui {
   }
 
   bool DocumentSession::saveAs(const std::filesystem::path & file) {
+    if (loadingSolutions())
+      return false;
     std::filesystem::path target = withPuzzleExtension(file);
     splitStroke();
     if (!writePuzzle(*puz, target))
