@@ -32,7 +32,6 @@ import BurrTools.Ui
 //   ⑨ Puzzle's view tag: [P1] Small · Result [S5]
 //   ⑪ Solver's view tag: [P1] Small · Solution 3 of 5
 //   ⑫ Solver: "Assembler state — 3 of 6 pieces placed" (accent, top centre)
-//   ⑬ Solver: the explorer drawer docked over the bottom (C21, PR-31)
 Rectangle {
     id: root
     objectName: "entities.viewport"
@@ -392,13 +391,6 @@ Rectangle {
         font.pixelSize: Theme.fontSecondary
         font.weight: Font.DemiBold
     }
-    ExplorerDrawer { // ⑬
-        objectName: "solver.drawer"
-        visible: root.solver && App.solver.explorer.length > 0
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12 }   // PR-31's inset
-        height: 250
-        z: 5
-    }
 
     // --- view tag (top left) ---
     Row { // ②
@@ -676,9 +668,8 @@ Rectangle {
         objectName: "entities.viewport.hint"
         /* it steps aside where the drawn content reaches it -- zoomed in,
          * panned over it, or a scene that fills the view -- and comes back
-         * when the content leaves (user feedback 2026-11-28); the explorer
-         * drawer covers it: hidden with the drawer open */
-        visible: !root.focus2d && !Theme.minimal && opacity > 0 && !(root.solver && App.solver.explorer.length > 0)
+         * when the content leaves (user feedback 2026-11-28) */
+        visible: !root.focus2d && !Theme.minimal && opacity > 0
         opacity: App.viewport.hintCovered ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: Theme.reducedMotion ? 0 : 150 } }
         anchors { left: parent.left; bottom: parent.bottom; margins: 14 }
