@@ -45,7 +45,7 @@ namespace {
       rs.mode = ROTATION_BALANCED;
       const assembly_c * a = prob.getSavedSolution(0)->getAssembly();
       std::unique_ptr<separation_c> tree(
-        disassembler_0_c(prob, bttest::settings(), rotationContextFor(prob, rs)).disassemble(a));
+        disassembler_0_c(makeSolverSpec(prob), bttest::settings(), rotationContextFor(makeSolverSpec(prob), rs)).disassemble(a));
       REQUIRE(tree);
       REQUIRE(tree->sumRotations() > 0);
       r.solution = std::make_unique<solution_c>(std::make_unique<assembly_c>(a), 0, std::move(tree), 0);

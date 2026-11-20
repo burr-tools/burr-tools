@@ -31,6 +31,7 @@
 
 class assembly_c;
 class problem_c;
+struct solverSpec_t;
 class separation_c;
 
 namespace btui {
@@ -72,8 +73,7 @@ OptimizeReport optimizeReport(const turnPlay_t & measured, const rotationGeometr
  * the solution, and the problem's play and bevel, stay as they are until
  * the caller stores takeDisassembly() and report().play.
  *
- * The problem is read while it runs: the caller keeps it unchanged and
- * alive until finished() (a front end keeps its document busy). cancel()
+ * The problem is read only in the constructor (makeSolverSpec). cancel()
  * never waits; the planner returns within a run, and the caller polls
  * finished() and then joins (wait()) without waiting long. The destructor
  * cancels and waits.
@@ -104,7 +104,7 @@ public:
   std::unique_ptr<separation_c> takeDisassembly(void);
 
 private:
-  const problem_c & m_problem;
+  std::shared_ptr<const solverSpec_t> m_problem;
   std::unique_ptr<assembly_c> m_assembly;
   std::unique_ptr<separation_c> m_copy;
   rotationSettings_t m_settings;

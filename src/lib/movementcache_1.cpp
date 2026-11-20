@@ -62,7 +62,7 @@ const static int checks[NUM_DIRECTIONS][NUM_VOXELTYPES][NUM_CHECKS][3] = {
   }
 };
 
-movementCache_1_c::movementCache_1_c(const problem_c & puz) : movementCache_c(puz, NUM_DIRECTIONS) {
+movementCache_1_c::movementCache_1_c(std::shared_ptr<const solverSpec_t> puz) : movementCache_c(std::move(puz), NUM_DIRECTIONS) {
 }
 
 /* calculate the required movement possibilities */

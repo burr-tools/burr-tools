@@ -715,6 +715,32 @@ std::shared_ptr<const solverSpec_t> makeSolverSpec(const problem_c & problem)
   return spec;
 }
 
+rotationGeometry::model_t rotationModelOf(const problem_c & problem) {
+  return problem.getRotationModel().value_or(defaultRotationModel(problem.getRotations()));
+}
+
+std::optional<rotationGeometry::model_t> shapeRotationModel(const puzzle_c & puzzle, unsigned int shape) {
+  std::optional<rotationGeometry::model_t> found;
+  for (unsigned int i = 0; i < puzzle.getNumberOfProblems(); i++) {
+    const problem_c & pr = *puzzle.getProblem(i);
+    if (!pr.getRotations() || !pr.usesShape(shape))
+      continue;
+    const rotationGeometry::model_t m = rotationModelOf(pr);
+    if (found && (found->play != m.play || found->chamfer != m.chamfer))
+      return std::nullopt;
+    found = m;
+  }
+  return found ? found : std::optional<rotationGeometry::model_t>(slideModel);
+}
+
+void storeSolveRotationModel(problem_c & problem, const rotationSettings_t & settings) {
+  /* records what the solve checks with (rotationSettingsFor): no other
+   * pieces, so nothing found is reset */
+  if (!problem.getRotationModel())
+    problem.adoptRotationModel(settings.model);
+  problem.setRotations(true);
+}
+
 void problem_c::setShapeMinimum(unsigned int shape, unsigned int count)
 {
   bt_assert(shape < puzzle.getNumberOfShapes());

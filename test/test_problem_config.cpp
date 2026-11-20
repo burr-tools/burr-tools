@@ -377,7 +377,7 @@ TEST_CASE("problem: a fresh problem holds no assembler", "[problem][assembler]")
      pointer elsewhere; this one was not pinned at all. */
   assembler_c * raw = nullptr;
   {
-    auto assm = std::make_unique<assembler_1_c>(*f.problem, bttest::settings());
+    auto assm = std::make_unique<assembler_1_c>(makeSolverSpec(*f.problem), bttest::settings());
     raw = assm.get();
     f.problem->setAssembler(std::move(assm));
   }
@@ -425,7 +425,7 @@ SolvingFixture makeSolvingFixture(unsigned int maxA, unsigned int maxB) {
   f.problem->setShapeMaximum(f.shapeA, maxA);
   f.problem->setShapeMaximum(f.shapeB, maxB);
 
-  f.problem->setAssembler(std::make_unique<assembler_1_c>(*f.problem, bttest::settings()));
+  f.problem->setAssembler(std::make_unique<assembler_1_c>(makeSolverSpec(*f.problem), bttest::settings()));
 
   return f;
 }
@@ -679,7 +679,7 @@ TEST_CASE("problem: a refused restore keeps SOLVING but can no longer start",
   REQUIRE(pr->getSolveState() == SS_SOLVING);
   REQUIRE(pr->canStartSolving());
 
-  CHECK(pr->setAssembler(std::make_unique<assembler_1_c>(*pr, bttest::settings()))
+  CHECK(pr->setAssembler(std::make_unique<assembler_1_c>(makeSolverSpec(*pr), bttest::settings()))
         == assembler_c::ERR_CAN_NOT_RESTORE_VERSION);
   CHECK(pr->getSolveState() == SS_SOLVING);
   CHECK_FALSE(pr->canStartSolving());
@@ -743,12 +743,12 @@ TEST_CASE("problem: a file with the play and bevel on the puzzle gives them to e
   SolvingFixture f = makeSolvingFixture(1, 1);
   f.problem->removeAllSolutions();
   f.problem->noteSolveRotationMode(ROTATION_BALANCED);
-  f.problem->setAssembler(std::make_unique<assembler_1_c>(*f.problem, bttest::settings()));
+  f.problem->setAssembler(std::make_unique<assembler_1_c>(makeSolverSpec(*f.problem), bttest::settings()));
   f.problem->finishedSolving();
   f.puzzle->addProblem();
   const unsigned off = f.puzzle->addProblem(f.problem);
   f.puzzle->getProblem(off)->noteSolveRotationMode(ROTATION_OFF);
-  f.puzzle->getProblem(off)->setAssembler(std::make_unique<assembler_1_c>(*f.puzzle->getProblem(off), bttest::settings()));
+  f.puzzle->getProblem(off)->setAssembler(std::make_unique<assembler_1_c>(makeSolverSpec(*f.puzzle->getProblem(off)), bttest::settings()));
   f.puzzle->getProblem(off)->finishedSolving();
   auto p = reloadEdited(*f.puzzle, [](std::string & text) {
     replaceOnce(text, "<puzzle version=\"2\">", "<puzzle version=\"2\" rotationPlay=\"0.05\" rotationBevel=\"0.04\">");
@@ -896,7 +896,7 @@ TEST_CASE("problem: which rotation mode the solve state comes from, saved with i
   CHECK_FALSE(p.solvedWithRotationMode(ROTATION_OFF));
 
   /* continuing with the same mode keeps it, with another one mixes them */
-  p.setAssembler(std::make_unique<assembler_1_c>(p, bttest::settings()));
+  p.setAssembler(std::make_unique<assembler_1_c>(makeSolverSpec(p), bttest::settings()));
   REQUIRE(p.getSolveState() == SS_SOLVING);
   p.noteSolveRotationMode(ROTATION_FAST);
   CHECK(p.solvedWithRotationMode(ROTATION_FAST));
@@ -910,7 +910,7 @@ TEST_CASE("problem: which rotation mode the solve state comes from, saved with i
   CHECK(p.solvedWithRotationMode(ROTATION_SLOW));
   CHECK_FALSE(p.solvedWithRotationMode(ROTATION_FAST));
   p.noteSolveRotationMode(ROTATION_SLOW);
-  p.setAssembler(std::make_unique<assembler_1_c>(p, bttest::settings()));
+  p.setAssembler(std::make_unique<assembler_1_c>(makeSolverSpec(p), bttest::settings()));
   p.finishedSolving();
   CHECK_FALSE(p.solvedWithRotationMode(ROTATION_FAST));
 
@@ -953,7 +953,7 @@ TEST_CASE("problem: other pieces make its solutions unknown, and only its", "[pr
   for (rotationGeometry::model_t m : { rotationGeometry::model_t{ 0.07, 0.032 }, rotationGeometry::model_t{ 0.001, 0.01 } }) {
     SolvingFixture set = solved();
     const unsigned other = set.puzzle->addProblem(set.problem);
-    set.puzzle->getProblem(other)->setAssembler(std::make_unique<assembler_1_c>(*set.puzzle->getProblem(other), bttest::settings()));
+    set.puzzle->getProblem(other)->setAssembler(std::make_unique<assembler_1_c>(makeSolverSpec(*set.puzzle->getProblem(other)), bttest::settings()));
     set.puzzle->getProblem(other)->finishedSolving();
     set.problem->setRotationModel(m);
     CHECK(set.problem->getSolveState() == SS_UNKNOWN);
@@ -978,7 +978,7 @@ TEST_CASE("problem: other pieces keep a search made without turns", "[problem][r
     f.problem->removeAllSolutions();
     if (mode)
       f.problem->noteSolveRotationMode(*mode);
-    f.problem->setAssembler(std::make_unique<assembler_1_c>(*f.problem, bttest::settings()));
+    f.problem->setAssembler(std::make_unique<assembler_1_c>(makeSolverSpec(*f.problem), bttest::settings()));
     f.problem->finishedSolving();
     REQUIRE(f.problem->getSolveState() == SS_SOLVED);
     return f;

@@ -9,6 +9,7 @@
 #include "lib/disassembly.h"
 #include "lib/gridtype.h"
 #include "lib/rotationtables.h"
+#include "lib/solver/solverspec.h"
 #include "lib/voxel.h"
 
 #include <pybind11/pybind11.h>
@@ -153,7 +154,8 @@ void SolutionIterator::worker_run(std::stop_token st) {
       puzzle->getShape(i)->initHotspot();
     }
 
-    assm = gt->findAssembler(*problem, settings);
+    const std::shared_ptr<const solverSpec_t> spec = makeSolverSpec(*problem);
+    assm = gt->findAssembler(spec, settings);
     if (!assm) {
       push_item(QueueItem{QueueItem::ITEM_ERROR, {}, "Failed to create assembler for problem"}, st);
       return;
@@ -194,8 +196,8 @@ void SolutionIterator::worker_run(std::stop_token st) {
       // sharedRotationTables), so solving designs of one size in sequence
       // builds them once.
       // ROTATION_OFF gives no context
-      rotation = rotationContextFor(*problem, settings.rotation);
-      disasm = std::make_unique<disassembler_0_c>(*problem, settings, rotation);
+      rotation = rotationContextFor(spec, settings.rotation);
+      disasm = std::make_unique<disassembler_0_c>(spec, settings, rotation);
     }
     // A stopped iterator yields nothing more (push_item drops it), so the
     // planner runs of the disassembly in progress are cut short.

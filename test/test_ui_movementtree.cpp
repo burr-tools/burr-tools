@@ -70,7 +70,7 @@ namespace {
     solverSettings_t settings = bttest::settings();
     settings.rotation.mode = mode;
     if (turns && !context)
-      context = rotationContextFor(prob, settings.rotation);
+      context = rotationContextFor(makeSolverSpec(prob), settings.rotation);
     const solution_c * s = prob.getSavedSolution(0);
     return std::make_unique<MovementTree>(prob, *s->getAssembly(), s->getDisassembly(), settings, 20,
                                           turns ? std::move(context) : nullptr);
@@ -990,7 +990,7 @@ TEST_CASE("a search cut short by stopping its context is dropped; resumed, the c
 
   solverSettings_t settings = bttest::settings();
   settings.rotation.mode = ROTATION_BALANCED;
-  std::shared_ptr<rotationContext_c> context = rotationContextFor(turning(), settings.rotation);
+  std::shared_ptr<rotationContext_c> context = rotationContextFor(makeSolverSpec(turning()), settings.rotation);
   REQUIRE(context);
   auto t = turningTree(true, ROTATION_BALANCED, context);
   const int before = t->nodeForStep(g - 1);

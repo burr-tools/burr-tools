@@ -21,11 +21,12 @@
 #ifndef __MOVEMENTCACHE_H__
 #define __MOVEMENTCACHE_H__
 
+#include <memory>
 #include <span>
 #include <vector>
 
 class voxel_c;
-class problem_c;
+struct solverSpec_t;
 class gridType_c;
 
 /**
@@ -108,6 +109,9 @@ class movementCache_c {
   /// the gridtype used. We need this to make copies and transformations of the shapes
   const gridType_c * gt;
 
+  /// the problem; the untransformed shapes above point into it
+  std::shared_ptr<const solverSpec_t> spec;
+
   /// get the transformed shape from the shapes array, calculating missing ones
   const voxel_c * getTransformedShape(unsigned int s, unsigned char t);
 
@@ -118,7 +122,7 @@ public:
    * directions is the number of movement directions of the grid; it throws
    * when there are none, or more orientations than a disassembler node holds
    */
-  movementCache_c(const problem_c & puz, unsigned int directions);
+  movementCache_c(std::shared_ptr<const solverSpec_t> puz, unsigned int directions);
 
   virtual ~movementCache_c(void);
 

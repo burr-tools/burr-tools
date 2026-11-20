@@ -25,6 +25,7 @@
 
 #include "../lib/puzzle.h"
 #include "../lib/voxel.h"
+#include "../lib/problem.h"
 #include "../lib/rotationtables.h"
 
 #include "../halfedge/polyhedron.h"

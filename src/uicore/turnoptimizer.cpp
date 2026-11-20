@@ -23,6 +23,7 @@
 #include "../lib/assembly.h"
 #include "../lib/disassembly.h"
 #include "../lib/problem.h"
+#include "../lib/solver/solverspec.h"
 
 #include <exception>
 #include <new>
@@ -52,7 +53,7 @@ OptimizeReport optimizeReport(const turnPlay_t & measured, const rotationGeometr
 }
 
 TurnOptimizer::TurnOptimizer(const problem_c & problem, const solution_c & solution, const rotationSettings_t & settings) :
-  m_problem(problem), m_settings(settings)
+  m_problem(makeSolverSpec(problem)), m_settings(settings)
 {
   if (solution.getAssembly())
     m_assembly = std::make_unique<assembly_c>(solution.getAssembly());
@@ -79,7 +80,7 @@ TurnOptimizer::TurnOptimizer(const problem_c & problem, const solution_c & solut
     /* nothing may leave the thread: an exception there ends the program,
      * and the planner's boxes can run out of memory (up to about 1 GB) */
     try {
-      const turnPlay_t measured = optimizeTurns(m_copy.get(), m_assembly.get(), m_problem, m_settings, control);
+      const turnPlay_t measured = optimizeTurns(m_copy.get(), m_assembly.get(), *m_problem, m_settings, control);
       m_report = optimizeReport(measured, m_report.model);
     } catch (const std::bad_alloc &) {
       m_report.outcome = OptimizeOutcome::OutOfMemory;

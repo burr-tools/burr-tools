@@ -52,6 +52,7 @@ class solution_c;
 class xmlWriter_c;
 namespace pugi { class xml_node; }
 enum rotationMode_e : unsigned char;   // rotationtables.h
+struct rotationSettings_t;             // rotationtables.h
 
 /**
  * this state reflects how far we are with solving this problem
@@ -459,7 +460,7 @@ public:
   void setRotations(bool on) { rotations = on; }
 
   /** The pieces' play and bevel (rotationGeometry::model_t) the turns are
-   *  checked for, unset for the default (rotationSettings_t::model, see
+   *  checked for, unset for the default (defaultRotationModel, see
    *  rotationModelOf); the STL export makes them and the views' STL style
    *  draws them. */
   const std::optional<rotationGeometry::model_t> & getRotationModel(void) const { return rotationModel; }
@@ -751,5 +752,22 @@ voxel_c * getResultShape(problem_c & problem);
  */
 std::shared_ptr<const solverSpec_t> makeSolverSpec(const problem_c & problem);
 
+/** The model a problem's pieces are made with, which its rotation moves
+ *  are checked for: its own, else defaultRotationModel. The 3D views' STL
+ *  style draws it only while the pieces may turn (btui::drawnRotationModel),
+ *  so a problem that never turns keeps their own look. */
+rotationGeometry::model_t rotationModelOf(const problem_c & problem);
+
+/** What an STL export of shape `shape` alone is compared with: the model
+ *  of the problems that use it (problem_c::usesShape) and whose pieces may
+ *  turn, slideModel when none of them turns, none when they differ. */
+std::optional<rotationGeometry::model_t> shapeRotationModel(const puzzle_c & puzzle, unsigned int shape);
+
+/** A solve that turns pieces stores the model it checks them for when the
+ *  problem has none, so that a saved file says which pieces its
+ *  disassemblies are for, and marks the problem's pieces as turning
+ *  (problem_c::setRotations). The front ends call it before such a solve;
+ *  the solver only reads the model, and without one takes these settings. */
+void storeSolveRotationModel(problem_c & problem, const rotationSettings_t & settings);
 
 #endif
