@@ -21,6 +21,7 @@
 #pragma once
 
 #include <array>
+#include <compare>
 #include <functional>
 #include <numbers>
 #include <numeric>
@@ -161,6 +162,10 @@ class Vector
         [[nodiscard]] constexpr const T & operator[](int i) const { return values_[i]; }
 
         [[nodiscard]] constexpr bool isZero() const noexcept { return values_[0] == 0 && values_[1] == 0 && values_[2] == 0; }
+
+        // BurrTools: a total order (x, then y, then z), so vectors can be keys of
+        // ordered containers and members of defaulted comparisons.
+        [[nodiscard]] constexpr auto operator<=>(const Vector & r) const noexcept { return values_ <=> r.values_; }
 
         constexpr Vector & operator*=(auto op) noexcept
         {
