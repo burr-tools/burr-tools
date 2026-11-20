@@ -1213,7 +1213,23 @@ private slots:
     QCOMPARE(DocumentController::gridTypeDisplayName(2), QStringLiteral("Spheres"));
     QCOMPARE(DocumentController::gridTypeDisplayName(3), QStringLiteral("Rhombic Tetrahedra"));
     QCOMPARE(DocumentController::gridTypeDisplayName(4), QStringLiteral("Tetrahedra-Octahedra"));
+    QCOMPARE(DocumentController::gridTypeDisplayName(5), QStringLiteral("Hexagonal Prism"));
+    QCOMPARE(DocumentController::gridTypeDisplayName(6), QStringLiteral("Cairo Prism"));
+    // rhombic and tetra-octa on NG's grids have the same names
+    QCOMPARE(DocumentController::gridTypeDisplayName(7), QStringLiteral("Rhombic Tetrahedra"));
+    QCOMPARE(DocumentController::gridTypeDisplayName(8), QStringLiteral("Tetrahedra-Octahedra"));
     QCOMPARE(DocumentController::gridTypeDisplayName(99), QString());
+
+    Fixture f;
+    f.make();
+    const QVariantList offered = f.app->document()->newFileGridTypes();
+    QCOMPARE(offered.size(), 5);
+    for (const QVariant & o : offered) {
+      const int type = o.toMap().value(QStringLiteral("id")).toInt();
+      f.app->document()->newDocument(type);
+      QCOMPARE(f.app->document()->gridType(), type);
+      QCOMPARE(f.app->document()->gridTypeName(), o.toMap().value(QStringLiteral("name")).toString());
+    }
   }
 
   // --- the file flows against a real folder -------------------------------
