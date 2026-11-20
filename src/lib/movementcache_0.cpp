@@ -24,14 +24,14 @@
 
 #define NUM_DIRECTIONS 3
 
-movementCache_0_c::movementCache_0_c(const problem_c & puz) : movementCache_c(puz) {
+movementCache_0_c::movementCache_0_c(const problem_c & puz) : movementCache_c(puz, NUM_DIRECTIONS) {
 }
 
 static int min(int a, int b) { if (a < b) return a; else return b; }
 static int max(int a, int b) { if (a > b) return a; else return b; }
 
 /* calculate the required movement possibilities */
-std::vector<unsigned int> movementCache_0_c::moCalcValues(const voxel_c * sh1, const voxel_c * sh2, int dx, int dy, int dz) {
+void movementCache_0_c::moCalcValues(const voxel_c * sh1, const voxel_c * sh2, int dx, int dy, int dz, std::span<unsigned int> move) {
 
   /* because the dx, dy and dz values are calculated using the hotspot we need to reverse
    * that process
@@ -39,8 +39,6 @@ std::vector<unsigned int> movementCache_0_c::moCalcValues(const voxel_c * sh1, c
   dx += (sh1->getHx() - sh2->getHx());
   dy += (sh1->getHy() - sh2->getHy());
   dz += (sh1->getHz() - sh2->getHz());
-
-  std::vector<unsigned int> move(NUM_DIRECTIONS);
 
   /* calculate some bounding boxes for the intersecting and union boxes of the 2 pieces */
   int x1i, x2i, y1i, y2i, z1i, z2i;
@@ -151,12 +149,9 @@ std::vector<unsigned int> movementCache_0_c::moCalcValues(const voxel_c * sh1, c
   move[0] = mx;
   move[1] = my;
   move[2] = mz;
-
-  return move;
 }
 
 
-unsigned int movementCache_0_c::numDirections(void) { return NUM_DIRECTIONS; }
 void movementCache_0_c::getDirection(unsigned int dir, int * x, int * y, int * z) {
 
   switch (dir) {
