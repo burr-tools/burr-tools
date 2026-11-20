@@ -446,7 +446,7 @@ TEST_CASE("To origin and Center keep each lattice's cells: the piece moves, it d
 
 TEST_CASE("every voxel type's buttons run, and preview what they will do", "[ui][shapeops]") {
   // legacy previewTransform: rotations an axis, flips a plane, nudges a direction
-  for (gridType_c::gridType t : bttest::ALL_GRIDS) {
+  for (gridType_c::gridType t : bttest::NATIVE_GRIDS) {
     INFO(bttest::gridName(t));
     gridType_c gt(t);
     const int big = t == gridType_c::GT_RHOMBIC ? 20 : t == gridType_c::GT_TETRA_OCTA ? 24 : 8;

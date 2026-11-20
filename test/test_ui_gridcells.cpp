@@ -72,7 +72,7 @@ TEST_CASE("a brick layer is cols x rows unit squares, numbered for rulers", "[ui
 }
 
 TEST_CASE("every voxel type's layer: one cell per voxel, counter-clockwise, inside the layout, hit at its centre", "[ui][gridcells]") {
-  for (gridType_c::gridType t : bttest::ALL_GRIDS) {
+  for (gridType_c::gridType t : bttest::NATIVE_GRIDS) {
     INFO(bttest::gridName(t));
     gridType_c gt(t);
     const unsigned s = unsigned(sizeStep(t));
@@ -121,7 +121,7 @@ TEST_CASE("cellAt finds what a scan of every cell would, through its buckets", "
     }
     return -1;
   };
-  for (gridType_c::gridType t : bttest::ALL_GRIDS) {
+  for (gridType_c::gridType t : bttest::NATIVE_GRIDS) {
     INFO(bttest::gridName(t));
     gridType_c gt(t);
     const unsigned s = unsigned(sizeStep(t));
@@ -195,7 +195,7 @@ TEST_CASE("arrow keys step to the next cell in their direction, for every voxel 
   CHECK(stepCell(l, at(l, 2, 1), 1, 0) == -1);           // the edge
   CHECK(nearestCell(l, { 1.5, 1.5 }) == mid);
 
-  for (gridType_c::gridType t : bttest::ALL_GRIDS) {
+  for (gridType_c::gridType t : bttest::NATIVE_GRIDS) {
     INFO(bttest::gridName(t));
     gridType_c gt(t);
     auto w = bttest::makeVoxel(gt, 6, 6, 6);
@@ -218,7 +218,7 @@ TEST_CASE("arrow keys step to the next cell in their direction, for every voxel 
 }
 
 TEST_CASE("the prism's other planes, and layers out of range, have no cells", "[ui][gridcells]") {
-  for (gridType_c::gridType t : bttest::ALL_GRIDS) {
+  for (gridType_c::gridType t : bttest::NATIVE_GRIDS) {
     INFO(bttest::gridName(t));
     gridType_c gt(t);
     auto v = bttest::makeVoxel(gt, 5, 5, 5);

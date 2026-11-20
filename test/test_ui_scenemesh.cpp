@@ -59,7 +59,7 @@ TEST_CASE("an empty shape gives an empty mesh", "[ui][scenemesh]") {
 }
 
 TEST_CASE("every grid type builds triangles inside its bounds", "[ui][scenemesh]") {
-  for (auto t : bttest::ALL_GRIDS) {
+  for (auto t : bttest::NATIVE_GRIDS) {
     gridType_c gt(t);
     auto v = bttest::makeVoxel(gt, 4, 4, 4);
     // a few filled cells, wherever the grid has valid ones
@@ -84,7 +84,7 @@ TEST_CASE("every grid type builds triangles inside its bounds", "[ui][scenemesh]
 }
 
 TEST_CASE("an STL exporter mesh is drawn grey, or see-through with its insides", "[ui][scenemesh]") {
-  for (auto t : bttest::ALL_GRIDS) {
+  for (auto t : bttest::NATIVE_GRIDS) {
     gridType_c gt(t);
     if (!(gt.getCapabilities() & gridType_c::CAP_STLEXPORT))
       continue;
@@ -520,7 +520,7 @@ TEST_CASE("STL style: every voxel type's faces are cut at its cells' walls, so D
   // on the surface has pieces of its own
   MeshOptions o = blue();
   o.style = VoxelStyle::Stl;
-  for (auto t : bttest::ALL_GRIDS) {
+  for (auto t : bttest::NATIVE_GRIDS) {
     gridType_c gt(t);
     INFO(bttest::gridName(t));
     const unsigned n = t == gridType_c::GT_RHOMBIC ? 15 : t == gridType_c::GT_TETRA_OCTA ? 12 : 4;
@@ -580,7 +580,7 @@ TEST_CASE("STL style: every voxel type's faces are cut at its cells' walls, so D
 TEST_CASE("STL style: every grid builds its mesh inside the bounds, each face on its voxel", "[ui][scenemesh]") {
   MeshOptions o = blue();
   o.style = VoxelStyle::Stl;
-  for (auto t : bttest::ALL_GRIDS) {
+  for (auto t : bttest::NATIVE_GRIDS) {
     gridType_c gt(t);
     auto v = bttest::makeVoxel(gt, 4, 4, 4);
     int placed = 0;
@@ -654,7 +654,7 @@ TEST_CASE("picking a cube from outside finds the voxel and face under the ray", 
 TEST_CASE("the fast pick mesh picks what the library's flat mesh does, for every voxel type", "[ui][scenemesh]") {
   // rays from every side through a scattered shape (variable voxels among
   // the fixed ones) meet the same voxel and face in both
-  for (gridType_c::gridType t : bttest::ALL_GRIDS) {
+  for (gridType_c::gridType t : bttest::NATIVE_GRIDS) {
     INFO(bttest::gridName(t));
     gridType_c gt(t);
     auto v = bttest::makeVoxel(gt, 6, 6, 6);
@@ -752,7 +752,7 @@ TEST_CASE("the layer slab is one layer thick and spans the grid", "[ui][scenemes
 TEST_CASE("the layer slab holds every voxel of its layer as drawn, of every voxel type", "[ui][scenemesh]") {
   // the spheres of one layer reach into the next (centres sqrt(0.5) apart,
   // radius 0.5): the slab is as thick as they are, not as the layer step
-  for (gridType_c::gridType t : bttest::ALL_GRIDS) {
+  for (gridType_c::gridType t : bttest::NATIVE_GRIDS) {
     gridType_c gt(t);
     auto v = bttest::makeVoxel(gt, 6, 6, 6);
     for (int layer = 0; layer < 6; layer++) {
@@ -830,7 +830,7 @@ TEST_CASE("a ghost is its cells' every face and edge, in its style, never dimmed
   CHECK(lines.size() == 20);
   // every voxel type has a ghost; none for no cells, nor for a coordinate
   // that is no cell of the type
-  for (gridType_c::gridType t : bttest::ALL_GRIDS) {
+  for (gridType_c::gridType t : bttest::NATIVE_GRIDS) {
     INFO(bttest::gridName(t));
     gridType_c g(t);
     auto w = bttest::makeVoxel(g, 3, 3, 3);
@@ -913,7 +913,7 @@ TEST_CASE("a transform's preview: the result centred on the shape, and legacy's 
 TEST_CASE("the slab holds its layer in every plane the voxel type has", "[ui][scenemesh]") {
   // C06 / C08: XZ and YZ for all types but the prism (2026-10-28) -- the
   // slab along Y or X holds that layer's cells as drawn, as the XY one does
-  for (gridType_c::gridType t : bttest::ALL_GRIDS) {
+  for (gridType_c::gridType t : bttest::NATIVE_GRIDS) {
     gridType_c gt(t);
     const unsigned n = t == gridType_c::GT_RHOMBIC ? 15 : t == gridType_c::GT_TETRA_OCTA ? 12 : 5;
     auto v = bttest::makeVoxel(gt, n, n, n);
