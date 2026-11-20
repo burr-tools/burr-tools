@@ -25,6 +25,7 @@
 #include <chrono>
 #include <cmath>
 #include <iterator>
+#include <utility>
 
 namespace {
 
@@ -100,6 +101,13 @@ std::unique_ptr<assembler_c> solverSession_c::releaseAssembler(void) {
   assmPtr_.store(nullptr, std::memory_order_release);
   prepared_ = false;
   return std::move(assm_);
+}
+
+std::vector<std::unique_ptr<assembly_c>> solverSession_c::releasePending(void) {
+  std::lock_guard<std::mutex> lock(queueMutex_);
+  if (state_ == solverState_e::Running)
+    bt_te("solverSession_c::releasePending: cannot release while Running");
+  return std::exchange(pending_, {});
 }
 
 void solverSession_c::setPoolDrainedHook(std::function<void()> hook) {

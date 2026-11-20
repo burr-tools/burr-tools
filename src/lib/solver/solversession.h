@@ -269,6 +269,8 @@ public:
   /** Release ownership of the internal assembler when not Running; null if
    *  there is none or its preparation failed. */
   std::unique_ptr<assembler_c> releaseAssembler(void);
+  /** The assemblies not yet disassembled, with it; when not Running. */
+  std::vector<std::unique_ptr<assembly_c>> releasePending(void);
   /** Read-only access to the live assembler pointer for legacy pollers. */
   assembler_c * assemblerForLegacyBridge(void) const { return assmPtr_.load(std::memory_order_acquire); }
   /** Optional hook invoked right after fresh preparation succeeds (before assembling). */

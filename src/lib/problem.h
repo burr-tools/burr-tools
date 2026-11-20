@@ -140,8 +140,10 @@ private:
    * if the pointer is 0 we have never started an assembly process within this session
    * statistics can be found in the assembler, too
    *
-   * assmRaw_ mirrors assm.get() atomically for lock-free polling during the
-   * B4 transition (removed together with assm in B5).
+   * assmRaw_ mirrors assm.get() atomically for lock-free polling. The
+   * assembler is kept here only by front ends that continue a paused search
+   * in the same process (problemSolve_c with keepAssembler, the FLTK GUI);
+   * a saved file holds resumeData_ instead.
    */
   std::unique_ptr<assembler_c> assm;
   std::atomic<assembler_c *> assmRaw_{nullptr};

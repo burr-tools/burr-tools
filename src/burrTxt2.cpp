@@ -21,7 +21,7 @@
 
 #include "lib/puzzle.h"
 #include "lib/problem.h"
-#include "lib/solvethread.h"
+#include "lib/problemsolve.h"
 #include "lib/bt_assert.h"
 #include "lib/gridtype.h"
 #include "lib/voxel.h"
@@ -33,9 +33,9 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
-#include <thread>
 
 #include <stdlib.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/time.h>
@@ -77,30 +77,63 @@ void usage(std::ostream & out, bool full = false) {
 }
 
 
-/* Waits a second for the solver, and says whether the user asked to stop it by
- * giving input. A stdin the puzzle came through can not say that: it stays at
- * its end, which reads as ready for ever. */
+/* Says whether the user asked to stop the solver by giving input, without
+ * waiting. A stdin the puzzle came through can not say that: it stays at its
+ * end, which reads as ready for ever. */
 bool checkInput(bool fromStdin)
 {
-  if (fromStdin) {
-    std::this_thread::sleep_for(std::chrono::seconds(1));
+  if (fromStdin)
     return false;
-  }
 
   /* Initialize the file descriptor set. */
   fd_set set;
   FD_ZERO (&set);
   FD_SET (STDIN_FILENO, &set);
 
-  /* Initialize the timeout data structure. */
   struct timeval timeout;
-  timeout.tv_sec = 1;
+  timeout.tv_sec = 0;
   timeout.tv_usec = 0;
 
   /* select returns 0 if timeout, 1 if input available, -1 if error. */
-  return select(FD_SETSIZE, &set, NULL, NULL, &timeout);
+  return select(FD_SETSIZE, &set, NULL, NULL, &timeout) > 0;
 }
 
+static void printError(assembler_c::errState err, int param) {
+  (*messageStream) << "\rerror: ";
+  switch (err) {
+    case assembler_c::ERR_TOO_MANY_UNITS:
+      (*messageStream) << "Pieces contain " << param << " units too many\n";
+      break;
+    case assembler_c::ERR_TOO_FEW_UNITS:
+      (*messageStream) << "Pieces contain " << param << " units less than required\n";
+      break;
+    case assembler_c::ERR_CAN_NOT_PLACE:
+      (*messageStream) << "Piece " << param+1 << " can be placed nowhere within the result\n";
+      break;
+    case assembler_c::ERR_CAN_NOT_RESTORE_VERSION:
+      (*messageStream) << "Impossible to restore the saved state because the internal format changed.\n";
+      (*messageStream) << "You either have to start from the beginning or finish with the old version of BurrTools, sorry\n";
+      break;
+    case assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX:
+      (*messageStream) << "Impossible to restore the saved state because something with the data is wrong.\n";
+      (*messageStream) << "You have to start from the beginning, sorry\n";
+      break;
+    case assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED:
+      (*messageStream) << "The saved search was stopped before it had any search state to save.\n";
+      (*messageStream) << "That can not be continued, so it has been reset -- please start it again\n";
+      break;
+    case assembler_c::ERR_PUZZLE_UNHANDABLE:
+      (*messageStream) << "Something went wrong the program can not solve your puzzle definitions.\n";
+      (*messageStream) << "You should send the puzzle file to the programmer!\n";
+      break;
+    case assembler_c::ERR_CAN_NOT_START:
+      (*messageStream) << "The problem can not be started in its current state, use -R to solve it again\n";
+      break;
+    case assembler_c::ERR_NONE:
+      (*messageStream) << "unknown\n";
+      break;
+  }
+}
 
 static int solve(int argv, char* args[]) {
 
@@ -114,7 +147,10 @@ static int solve(int argv, char* args[]) {
     return 0;
   }
 
-  int par = solveThread_c::PAR_REDUCE;
+  solverOptions_t opts;
+  opts.reduce = true;
+  problemCollectorOptions_t collectorOpts;
+
   bool restart = false;
   int filenumber = 0;
   int firstProblem = 0;
@@ -130,12 +166,14 @@ static int solve(int argv, char* args[]) {
 
     if (strcmp(args[i], "-R") == 0)
       restart = true;
-    else if (strcmp(args[i], "-d") == 0)
-      par |= solveThread_c::PAR_DISASSM;
+    else if (strcmp(args[i], "-d") == 0) {
+      opts.disassemble = true;
+      collectorOpts.disassemble = true;
+    }
     else if (strcmp(args[i], "-c") == 0)
-      par |= solveThread_c::PAR_JUST_COUNT;
+      collectorOpts.countOnly = true;
     else if (strcmp(args[i], "-p") == 0)
-      par |= solveThread_c::PAR_DROP_DISASSEMBLIES;
+      collectorOpts.dropDisassemblies = true;
     else if (strcmp(args[i], "-b") == 0) {
       firstProblem = atoi(args[i+1]);
       lastProblem = firstProblem + 1;
@@ -204,6 +242,11 @@ static int solve(int argv, char* args[]) {
     cerr << e.what() << "\n";
     return 1;
   }
+  opts.settings = settings;
+  /* -c with -d still hands every disassembled assembly to the collector,
+   * which counts them and keeps single-piece assemblies as solutions, as the
+   * solve thread always did; only without -d is nothing enqueued at all */
+  opts.countOnly = collectorOpts.countOnly && !opts.disassemble;
 
   std::string stdinError;
   bool damaged = false;
@@ -243,11 +286,6 @@ static int solve(int argv, char* args[]) {
     return 2;
   }
 
-  /* not every space grid has a solver, and fewer still have a disassembler.
-   * Check before we build one: the disassembler asserts on the movement cache
-   * a grid without CAP_DISASSEMBLE does not provide, and that assert happens
-   * while constructing the solver thread, where nothing catches it.
-   */
   const unsigned int caps = p.getGridType()->getCapabilities();
 
   if (!(caps & gridType_c::CAP_ASSEMBLE)) {
@@ -255,7 +293,7 @@ static int solve(int argv, char* args[]) {
     return 2;
   }
 
-  if ((par & solveThread_c::PAR_DISASSM) && !(caps & gridType_c::CAP_DISASSEMBLE)) {
+  if (opts.disassemble && !(caps & gridType_c::CAP_DISASSEMBLE)) {
     log << "Sorry, this space grid doesn't have a disassembler (yet)\n";
     log << "drop -d to just assemble the puzzle\n";
     return 2;
@@ -290,7 +328,7 @@ static int solve(int argv, char* args[]) {
 
     /* without -R we continue where an earlier run left off. A problem that is
      * already finished, or whose information was invalidated by editing, has
-     * nothing to continue from, and setAssembler's precondition rejects one.
+     * nothing to continue from.
      */
     if (!problem->canStartSolving()) {
       log << "problem " << pr << " (" << problem->getName() << ") ";
@@ -303,108 +341,85 @@ static int solve(int argv, char* args[]) {
       continue;
     }
 
-    solveThread_c assmThread(*problem, par, settings);
+    problemSolve_c solve(*problem, opts, collectorOpts, /*keepAssembler=*/false);
 
-    if (!assmThread.start(false)) {
-      log << "Could not start Solver\n";
+    auto reportFailure = [&solve, &log]() {
+      if (solve.exception()) {
+        log << "\rException in Solver: " << solve.exceptionMessage() << "\n";
+      } else if (solve.currentAction() == solverSession_c::ACT_ASSERT) {
+        const auto & ex = solve.getAssertException();
+        log << "\rException in Solver\n";
+        log << " file      : " << ex.file << "\n";
+        log << " function  : " << ex.function << "\n";
+        log << " line      : " << ex.line << "\n";
+        log << " expression: " << ex.expr << "\n";
+      } else {
+        printError(solve.getErrorState(), solve.getErrorParam());
+      }
+    };
+
+    if (!solve.run()) {
+      log << "\rerror: no thread for the solver\n";
+      exitCode = 1;
+      log.flush();
       continue;
     }
 
-    while (!assmThread.stopped()) {
+    auto lastPrint = std::chrono::steady_clock::now() - std::chrono::seconds(1);
 
+    while (solve.isRunning()) {
       if (checkInput(fromStdin)) {
         log << "abborting \n";
-        assmThread.stop();
-
-        while (!assmThread.stopped())
-#ifdef WIN32
-          Sleep(1);
-#else
-          sleep(1);
-#endif
-
+        log.flush();
+        solve.requestPause();
         break;
       }
 
-      float finished = assmThread.getProgress();
-
-      switch (assmThread.currentAction()) {
-        case solveThread_c::ACT_PREPARATION:
-          log << "\rpreparing piece " << assmThread.currentActionParameter()+1;
-          break;
-        case solveThread_c::ACT_REDUCE:
-          log << "\rreducing piece " << assmThread.currentActionParameter()+1;
-          break;
-        case solveThread_c::ACT_ASSEMBLING:
-          log << "\rassembling " << finished*100 << "% done";
-          break;
-        case solveThread_c::ACT_DISASSEMBLING:
-          log << "\rdisassembling " << finished*100 << "% done";
-          break;
-        case solveThread_c::ACT_WAIT_TO_STOP:
-          log << "\rwaiting for solver to stop";
-          break;
-      }
-
-      log.flush();
-
-    }
-
-    /* report how the run ended. Each of these states means the worker has left
-     * run() for good, so each needs an answer here; a state handled nowhere
-     * leaves the loop above waiting on a thread that has already exited.
-     */
-    switch (assmThread.currentAction()) {
-      case solveThread_c::ACT_FINISHED:
-        log << "\rdone\n";
+      if (solve.waitFor(std::chrono::milliseconds(50)))
         break;
-      case solveThread_c::ACT_PAUSING:
-        log << "\rstopped, the puzzle is not completely solved\n";
-        break;
-      case solveThread_c::ACT_ASSERT:
-        log << "\rException in Solver\n";
-        log << " file      : " << assmThread.getAssertException().file << "\n";
-        log << " function  : " << assmThread.getAssertException().function << "\n";
-        log << " line      : " << assmThread.getAssertException().line << "\n";
-        log << " expression: " << assmThread.getAssertException().expr << "\n";
-        exitCode = 1;
-        break;
-      case solveThread_c::ACT_ERROR:
-        log << "\rerror: ";
-        switch (assmThread.getErrorState()) {
-          case assembler_c::ERR_TOO_MANY_UNITS:
-            log << "Pieces contain " << assmThread.getErrorParam() << " units too many\n";
+
+      const auto now = std::chrono::steady_clock::now();
+      if (now - lastPrint >= std::chrono::milliseconds(500)) {
+        lastPrint = now;
+        const float finished = solve.getProgress();
+        switch (solve.currentAction()) {
+          case solverSession_c::ACT_PREPARATION:
+            log << "\rpreparing piece " << solve.currentActionParameter()+1;
             break;
-          case assembler_c::ERR_TOO_FEW_UNITS:
-            log << "Pieces contain " << assmThread.getErrorParam() << " units less than required\n";
+          case solverSession_c::ACT_REDUCE:
+            log << "\rreducing piece " << solve.currentActionParameter()+1;
             break;
-          case assembler_c::ERR_CAN_NOT_PLACE:
-            log << "Piece " << assmThread.getErrorParam()+1 << " can be placed nowhere within the result\n";
+          case solverSession_c::ACT_ASSEMBLING:
+            log << "\rassembling " << finished*100 << "% done";
             break;
-          case assembler_c::ERR_CAN_NOT_RESTORE_VERSION:
-            log << "Impossible to restore the saved state because the internal format changed.\n";
-            log << "You either have to start from the beginning or finish with the old version of BurrTools, sorry\n";
+          case solverSession_c::ACT_DISASSEMBLING:
+            log << "\rdisassembling " << finished*100 << "% done";
             break;
-          case assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX:
-            log << "Impossible to restore the saved state because something with the data is wrong.\n";
-            log << "You have to start from the beginning, sorry\n";
-            break;
-          case assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED:
-            log << "The saved search was stopped before it had any search state to save.\n";
-            log << "That can not be continued, so it has been reset -- please start it again\n";
-            break;
-          case assembler_c::ERR_PUZZLE_UNHANDABLE:
-            log << "Something went wrong the program can not solve your puzzle definitions.\n";
-            log << "You should send the puzzle file to the programmer!\n";
-            break;
-          case assembler_c::ERR_CAN_NOT_START:
-            log << "The problem can not be started in its current state, use -R to solve it again\n";
-            break;
-          case assembler_c::ERR_NONE:
-            log << "unknown\n";
+          case solverSession_c::ACT_WAIT_TO_STOP:
+            log << "\rwaiting for solver to stop";
             break;
         }
+        log.flush();
+      }
+    }
+
+    solve.finish();
+
+    switch (solve.sessionState()) {
+      case solverState_e::Finished:
+        log << "\rdone\n";
+        break;
+      case solverState_e::Paused:
+        log << "\rstopped, the puzzle is not completely solved\n";
+        break;
+      case solverState_e::Error:
+        reportFailure();
         exitCode = 1;
+        break;
+      case solverState_e::Idle:
+      case solverState_e::Running:
+      case solverState_e::Stopped:
+        log << "\rstopped, the puzzle is not completely solved\n";
         break;
     }
 
@@ -454,5 +469,3 @@ int main(int argv, char* args[]) {
     return 1;
   }
 }
-
-
