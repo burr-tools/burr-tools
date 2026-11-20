@@ -176,6 +176,13 @@ protected:
    */
   void recalcBoundingBox(void);
 
+  /**
+   * empty every position that is not a cell of the grid. For the constructors
+   * that read a file: the solver refuses shapes with such positions filled.
+   * Call it in the constructor of the grid's own class, it asks validCoordinate()
+   */
+  void clearNonCells(void);
+
 public:
 
   /**

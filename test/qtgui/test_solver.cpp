@@ -558,10 +558,17 @@ namespace {
       app->settings()->setWorkerThreads(1);
       app->document()->newDocument(gridType);
       app->document()->editStructure(0, [&](puzzle_c & p) {
+        auto fillValid = [](voxel_c * v) {
+          for (unsigned z = 0; z < v->getZ(); z++)
+            for (unsigned y = 0; y < v->getY(); y++)
+              for (unsigned x = 0; x < v->getX(); x++)
+                if (v->validCoordinate(int(x), int(y), int(z)))
+                  v->setState(x, y, z, voxel_c::VX_FILLED);
+        };
         const unsigned r = p.addShape(unsigned(resultX), unsigned(resultY), 1);
-        p.getShape(r)->setAll(voxel_c::VX_FILLED);
+        fillValid(p.getShape(r));
         const unsigned s = p.addShape(unsigned(piece), 1, 1);
-        p.getShape(s)->setAll(voxel_c::VX_FILLED);
+        fillValid(p.getShape(s));
         const int i = btui::newProblem(p);
         btui::setResult(p, i, int(r));      // a new problem has none (2026-11-14)
         btui::setPieceCount(p, i, int(s), 1, 1);

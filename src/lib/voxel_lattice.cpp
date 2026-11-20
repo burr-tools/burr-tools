@@ -44,18 +44,7 @@ voxel_lattice_c::voxel_lattice_c(const pugi::xml_node & node, const gridType_c *
   : voxel_c(node, g), inf(latticeGridInfo_c::get(g->getType())) {
   // only voxels may be filled, as in the constructor above: a file with
   // more would load and then fail in transform()
-  bool cleared = false;
-  for (unsigned int k = 0; k < voxels; k++)
-    if (space[k]) {
-      unsigned int cx, cy, cz;
-      indexToXYZ(k, &cx, &cy, &cz);
-      if (!validCoordinate(cx, cy, cz)) {
-        space[k] = 0;
-        cleared = true;
-      }
-    }
-  if (cleared)
-    recalcBoundingBox();
+  clearNonCells();
   if (!validCoordinate(hx, hy, hz))
     initHotspot();
 }

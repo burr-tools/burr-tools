@@ -710,6 +710,21 @@ void voxel_c::save(xmlWriter_c & xml) const {
   xml.endTag("voxel");
 }
 
+void voxel_c::clearNonCells(void) {
+  bool cleared = false;
+  for (unsigned int i = 0; i < voxels; i++)
+    if (space[i]) {
+      unsigned int x, y, z;
+      indexToXYZ(i, &x, &y, &z);
+      if (!validCoordinate(x, y, z)) {
+        space[i] = 0;
+        cleared = true;
+      }
+    }
+  if (cleared)
+    recalcBoundingBox();
+}
+
 voxel_c::voxel_c(const pugi::xml_node & node, const gridType_c * g) : gt(g), hx(0), hy(0), hz(0), weight(1)
 {
   xmlRequireNode(node, "voxel");
