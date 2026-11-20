@@ -115,8 +115,6 @@ PYBIND11_MODULE(burrtools, m) {
     .def("solve", &PyProblem::solve,
          py::arg("disassemble") = true,
          py::arg("reduce") = false,
-         py::arg("keep_rotations") = false,
-         py::arg("keep_mirror") = false,
          py::arg("threads") = 0,
          py::arg("rotations") = "off",
          "Start solving the problem and return an iterator yielding Solution objects (threads: 0 = all cores; "
