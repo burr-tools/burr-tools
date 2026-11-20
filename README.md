@@ -45,8 +45,7 @@ replaces is still in every download, as `burrtools-legacy` (on macOS
 - `burrtools` does not start on your computer: it needs working graphics
   drivers (Direct3D 11, Metal, OpenGL or Vulkan);
 - you need something only it has: the Placements browser, Just Count,
-  Keep Mirror / Keep Rotated Solutions, Grid Scale, red/cyan 3D, or setting the
-  maximum number of holes.
+  Grid Scale, red/cyan 3D, or setting the maximum number of holes.
 
 Both open and save the same puzzle files. `burrtools` takes over your settings
 from the legacy program the first time it starts; after that each keeps its own.

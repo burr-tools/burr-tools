@@ -1579,8 +1579,6 @@ Problem ToV3::problem(const problem_c & pr, unsigned int idx, bool includeSoluti
         r.disassemble = was->disassemble;
         r.keepDisassemblies = was->keepDisassemblies;
         r.countOnly = was->countOnly;
-        r.keepMirrored = was->keepMirrored;
-        r.keepRotated = was->keepRotated;
         r.thoroughRotationCheck = was->thoroughRotationCheck;
         r.sort = searchSortNames[was->sort];
         r.limit = std::max(was->limit, 1u);
@@ -2424,8 +2422,6 @@ void FromV3::problem(const Problem & p, size_t idx, std::vector<std::unique_ptr<
       s.disassemble = r.disassemble;
       s.keepDisassemblies = r.keepDisassemblies;
       s.countOnly = r.countOnly;
-      s.keepMirrored = r.keepMirrored;
-      s.keepRotated = r.keepRotated;
       s.thoroughRotationCheck = r.thoroughRotationCheck;
       for (size_t i = 0; i < std::size(searchSortNames); i++)
         if (r.sort == searchSortNames[i])

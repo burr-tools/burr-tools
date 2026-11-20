@@ -2527,7 +2527,7 @@ Header "Search options" with chevron and, when collapsed and not at defaults, "�
 | **Sort found solutions by** | select | *Moves for complete disassembly* | "Order the solver keeps them in" (+ "— level and moves need the disassembly check" in Assemblies mode) | Sort by |
 | Keep every | stepper (min 1, step 1) | 1 | "Keep only every n-th solution found; 1 keeps them all" (was "Drop below level"; the solver has no level limit, OQ-26) | Drop |
 | Limit | stepper (min 1, step 10) | 100 | "Keep at most this many solutions" | Limit |
-*Just count*, *Keep mirror solutions* and *Keep rotated solutions* (legacy's Just Count, Keep Mirror Solutions, Keep Rotated Solutions) are not offered (product decision 2026-12-10, PR #216 review): the solver's defaults apply, which drop mirror and rotated duplicates and keep the solutions found. The command-line solver keeps them (`-c`, `-m`, `-r`).
+*Just count*, *Keep mirror solutions* and *Keep rotated solutions* (legacy's Just Count, Keep Mirror Solutions, Keep Rotated Solutions) are not offered (product decision 2026-12-10, PR #216 review): the solver's defaults apply, which drop mirror and rotated duplicates and keep the solutions found. The command-line solver keeps Just count (`-c`); the keep options are gone from every front end, duplicates are always removed.
 **Sort-by options:** *Search order (original id)* · *Number of pieces in the assembly* · *Level* · *Moves for complete disassembly*. The first two work in **both** modes; **Level** and **Moves** need the disassembly check — in Assemblies mode they are shown **disabled with the suffix "(needs disassembly)"** and the effective choice falls back to *Search order*. (This option decides how the solver ranks and which solutions it keeps when the limit is reached; it is separate from the display sort in C20.)
 
 ## 4. Run
@@ -2914,7 +2914,7 @@ New cursors (`edit-fixed|variable|erase|paint`) have no legacy equivalent.
 | L120 | Tabs Entities / Puzzle / Solver | N50 | Workspace rail (C15) | Moved |
 | L121 | "Parameters" problem list | N70 | **Problem selector** button + popover (C19) | Replaced |
 | L122 | **Disassemble**, **Drop Disassemblies** check boxes | N71 | **"What to check" radio cards** + sub-switch "Don't keep the disassemblies" | Replaced |
-| L122 | **Just Count**, **Keep Mirror Solutions**, **Expnsv Rot Check**, **Keep Rotated Solutions** | N72 | Search-options switch (collapsible) | Expnsv Rot Check kept, renamed "Thorough rotation check"; the other three not offered (2026-12-10) |
+| L122 | **Just Count**, **Keep Mirror Solutions**, **Expnsv Rot Check**, **Keep Rotated Solutions** | N72 | Search-options switch (collapsible) | Expnsv Rot Check kept, renamed "Thorough rotation check"; the other three not offered (2026-12-10); the keep switches gone everywhere, duplicates are always removed (PR #226) |
 | L123 | **Sort by** dropdown (Moves for Complete Disassembly …) | N73 | "Sort found solutions by": Search order (id), Number of pieces, Level, Moves | Extended (id, pieces); Level/Moves need disassembly `[OQ-27]` |
 | L124 | **Drop**, **Limit** inputs | N74 | Steppers "Keep every", "Limit" | Kept (OQ-26) |
 | L125 | **Prepare / Start / Continue / Stop** | N75 | Run row with state-based enabling | Kept `[OQ-29]` |

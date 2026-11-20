@@ -60,7 +60,7 @@ std::vector<std::unique_ptr<assembly_c>> collectSomeAssemblies(const problem_c &
 
   assembler_1_c assm(problem, bttest::settings());
   assm.setNumThreads(1);
-  REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+  REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
   assm.assemble(&cb);
 
   return found;
@@ -92,9 +92,7 @@ TEST_CASE("disassembler pool: equivalence with sequential disassembly", "[disasm
     REQUIRE(problem != nullptr);
     problem->removeAllSolutions();
 
-    int par = solveThread_c::PAR_DISASSM |
-              solveThread_c::PAR_KEEP_ROTATIONS |
-              solveThread_c::PAR_KEEP_MIRROR;
+    int par = solveThread_c::PAR_DISASSM;
 
     solveThread_c st(*problem, par, bttest::settings());
     REQUIRE(st.start());
@@ -390,9 +388,7 @@ TEST_CASE("disassembler pool: interactive solve thread lifecycle with pause, pro
     REQUIRE(problem != nullptr);
     problem->removeAllSolutions();
 
-    int par = solveThread_c::PAR_DISASSM |
-              solveThread_c::PAR_KEEP_ROTATIONS |
-              solveThread_c::PAR_KEEP_MIRROR;
+    int par = solveThread_c::PAR_DISASSM;
 
     unsigned long first_phase_assemblies = 0;
     unsigned int final_act1 = solveThread_c::ACT_PAUSING;
@@ -468,8 +464,7 @@ TEST_CASE("disassembler pool: interactive solve thread lifecycle with pause, pro
     REQUIRE(problem != nullptr);
     problem->removeAllSolutions();
 
-    int par = solveThread_c::PAR_KEEP_ROTATIONS |
-              solveThread_c::PAR_KEEP_MIRROR;
+    int par = 0;
 
     unsigned long first_phase_assemblies = 0;
     unsigned int final_act1 = solveThread_c::ACT_PAUSING;
@@ -580,9 +575,7 @@ TEST_CASE("solveThread_c: a stop after the search completes stays resumable unti
   REQUIRE(problem != nullptr);
   problem->removeAllSolutions();
 
-  const int par = solveThread_c::PAR_DISASSM |
-                  solveThread_c::PAR_KEEP_ROTATIONS |
-                  solveThread_c::PAR_KEEP_MIRROR;
+  const int par = solveThread_c::PAR_DISASSM;
 
   {
     stopAfterSearchSolveThread_c st1(*problem, par, bttest::settings());
@@ -626,7 +619,7 @@ TEST_CASE("solveThread_c: a paused search saved as v3 goes on with its settings"
   CHECK_FALSE(problem.getSearchSettings());
 
   searchSettings_t set;
-  set.keepMirrored = set.keepRotated = true;
+  set.thoroughRotationCheck = true;
   set.sort = SEARCH_SORT_LEVEL;
   set.limit = 5;
   set.keepEvery = 2;
@@ -648,7 +641,7 @@ TEST_CASE("solveThread_c: a paused search saved as v3 goes on with its settings"
   REQUIRE(again.getSearchSettings());
   CHECK(*again.getSearchSettings() == set);
 
-  /* a front end that does not know mirrored and rotated solutions are kept:
+  /* a front end that does not know the thorough rotation check was chosen:
    * the search still is the one that was started */
   solveThread_c st(again, solveThread_c::PAR_REDUCE, bttest::settings());
   st.setSolutionLimits(3);
@@ -657,8 +650,7 @@ TEST_CASE("solveThread_c: a paused search saved as v3 goes on with its settings"
   CHECK(again.getNumAssemblies() == 12);
   CHECK(again.getNumberOfSavedSolutions() == 3);
   REQUIRE(again.getSearchSettings());
-  CHECK(again.getSearchSettings()->keepMirrored);
-  CHECK(again.getSearchSettings()->keepRotated);
+  CHECK(again.getSearchSettings()->thoroughRotationCheck);
   CHECK(again.getSearchSettings()->limit == 3);         // this one the user may change
 
   // the settings go with the results: out with them, and back
@@ -746,9 +738,7 @@ TEST_CASE("solveThread_c: lifecycle guard invariants", "[solvethread][lifecycle]
   CHECK(problem->getSolveState() == SS_UNSOLVED);
   CHECK(problem->canStartSolving());
 
-  const int par = solveThread_c::PAR_DISASSM |
-                  solveThread_c::PAR_KEEP_ROTATIONS |
-                  solveThread_c::PAR_KEEP_MIRROR;
+  const int par = solveThread_c::PAR_DISASSM;
 
   solveThread_c st(*problem, par, bttest::settings());
   REQUIRE(st.start(false));
@@ -789,9 +779,7 @@ TEST_CASE("solveThread_c: lifecycle misuse is rejected loudly in all build modes
   REQUIRE(problem != nullptr);
   problem->removeAllSolutions();
 
-  const int par = solveThread_c::PAR_DISASSM |
-                  solveThread_c::PAR_KEEP_ROTATIONS |
-                  solveThread_c::PAR_KEEP_MIRROR;
+  const int par = solveThread_c::PAR_DISASSM;
 
   solveThread_c st(*problem, par, bttest::settings());
   REQUIRE(st.start(false));
@@ -839,7 +827,7 @@ TEST_CASE("solveThread_c: explicit thread count reaches the assembler", "[solvet
   REQUIRE(problem != nullptr);
   problem->removeAllSolutions();
 
-  int par = solveThread_c::PAR_KEEP_ROTATIONS | solveThread_c::PAR_KEEP_MIRROR;
+  int par = 0;
 
   solveThread_c st(*problem, par, bttest::withThreads(2));
   REQUIRE(st.start());

@@ -501,8 +501,6 @@ void mainWindow_c::showSearchSettings(unsigned int prob) {
     SolveDisasm->value(was->disassemble);
     DropDisassemblies->value(!was->keepDisassemblies);
     JustCount->value(was->countOnly);
-    KeepMirrors->value(was->keepMirrored);
-    KeepRotations->value(was->keepRotated);
     CompleteRotations->value(was->thoroughRotationCheck);
     /* by the pieces used is the Qt GUI's; it keeps what Unsorted keeps */
     sortMethod->value(was->sort == SEARCH_SORT_MOVES ? solveThread_c::SRT_COMPLETE_MOVES :
@@ -1223,8 +1221,6 @@ void mainWindow_c::cb_BtnCont(bool prep_only) {
   bt_assert(assmThread == 0);
 
   int par = solveThread_c::PAR_REDUCE;
-  if (KeepMirrors->value() != 0) par |= solveThread_c::PAR_KEEP_MIRROR;
-  if (KeepRotations->value() != 0) par |= solveThread_c::PAR_KEEP_ROTATIONS;
   if (DropDisassemblies->value() != 0) par |= solveThread_c::PAR_DROP_DISASSEMBLIES;
   if (SolveDisasm->value() != 0) par |= solveThread_c::PAR_DISASSM;
   if (JustCount->value() != 0) par |= solveThread_c::PAR_JUST_COUNT;
@@ -4460,7 +4456,7 @@ void mainWindow_c::CreateSolveTab(void) {
     JustCount->tooltip(" Don\'t save the solutions, just count the number of them ");
     JustCount->clear_visible_focus();
 
-    CompleteRotations = new LFl_Check_Button("Expnsv Rot Check", 0, 2, 1, 1);
+    CompleteRotations = new LFl_Check_Button("Expnsv Rot Check", 1, 1, 1, 1);
     CompleteRotations->tooltip(" Do expensive and thorough rotation check, eliminating translations and rotations not in symmetry of the result shape ");
     CompleteRotations->clear_visible_focus();
 
@@ -4468,16 +4464,8 @@ void mainWindow_c::CreateSolveTab(void) {
     DropDisassemblies->tooltip(" Don\'t save the Disassemblies, just the information about them ");
     DropDisassemblies->clear_visible_focus();
 
-    KeepMirrors = new LFl_Check_Button("Keep Mirror Solutions", 1, 1, 1, 1);
-    KeepMirrors->tooltip(" Don't remove solutions that are mirrors of another solution ");
-    KeepMirrors->clear_visible_focus();
-
-    KeepRotations = new LFl_Check_Button("Keep Rotated Solutions", 1, 2, 1, 1);
-    KeepRotations->tooltip(" Don't remove solutions that are rotations of other solutions ");
-    KeepRotations->clear_visible_focus();
-
     {
-      layouter_c * r = new layouter_c(0, 3, 2, 1);
+      layouter_c * r = new layouter_c(0, 2, 2, 1);
       new LFl_Box("Rotation moves: ", 0, 0, 1, 1);
       RotationMoves = new LFl_Choice(1, 0, 1, 1);
       static_cast<LFl_Choice*>(RotationMoves)->weight(1, 0);

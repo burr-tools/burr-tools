@@ -40,8 +40,6 @@ public:
                    unsigned int problem_idx,
                    bool disassemble = true,
                    bool reduce = false,
-                   bool keep_rotations = false,
-                   bool keep_mirror = false,
                    unsigned int threads = 0,
                    rotationMode_e rotation_mode = ROTATION_OFF);
   ~SolutionIterator();
@@ -64,8 +62,6 @@ private:
   unsigned int problem_idx;
   bool disassemble;
   bool reduce;
-  bool keep_rotations;
-  bool keep_mirror;
   solverSettings_t settings;
 
   std::unique_ptr<assembler_c> assm;
