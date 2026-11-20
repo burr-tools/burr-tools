@@ -22,11 +22,13 @@
 #include "guarded.h"
 #include "localpath.h"
 
+#include "../uicore/puzzletools.h"
 #include "../lib/puzzle.h"
 #include "../uicore/problemlist.h"
 
 #include <QDir>
 #include <QFileInfo>
+#include <QVariantMap>
 
 #include <utility>
 
@@ -97,20 +99,24 @@ QString DocumentController::gridTypeName(void) const {
 }
 
 QString DocumentController::gridTypeDisplayName(int type) {
-  switch (type) {
-    case gridType_c::GT_BRICKS:           return QStringLiteral("Brick");
-    case gridType_c::GT_TRIANGULAR_PRISM: return QStringLiteral("Triangular Prism");
-    case gridType_c::GT_SPHERES:          return QStringLiteral("Spheres");
-    case gridType_c::GT_RHOMBIC:          return QStringLiteral("Rhombic Tetrahedra");
-    case gridType_c::GT_TETRA_OCTA:       return QStringLiteral("Tetrahedra-Octahedra");
-    case gridType_c::GT_HEXAGONAL_PRISM:  return QStringLiteral("Hexagonal Prism");
-    case gridType_c::GT_CAIRO_PRISM:      return QStringLiteral("Cairo Prism");
-    case gridType_c::GT_RHOMBIC_TETRAHEDRA:    return QStringLiteral("Rhombic Tetrahedra (NG)");
-    case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA: return QStringLiteral("Octahedral Tetrahedra");
-    case gridType_c::GT_DESCRIBED_BRICKS:      return QStringLiteral("Brick (described)");
-    case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM: return QStringLiteral("Triangular Prism (described)");
-    default:                              return QString();
+  if (type < 0 || type >= gridType_c::GT_NUM_GRIDS)
+    return QString();
+  const char * name = btui::gridTypeDisplayName(gridType_c::gridType(type));
+  return name && *name ? QString::fromUtf8(name) : QString();
+}
+
+QVariantList DocumentController::newFileGridTypes(void) const {
+  QVariantList out;
+  // the native grids: the editor does not know NG's yet
+  for (const auto & entry : btui::newPuzzleGridTypes(cutCubeGrids_e::native)) {
+    QVariantMap item;
+    item.insert(QStringLiteral("id"), int(entry.type));
+    item.insert(QStringLiteral("key"), QString::fromLatin1(entry.key));
+    item.insert(QStringLiteral("name"), QString::fromUtf8(entry.name));
+    item.insert(QStringLiteral("desc"), tr(entry.description));
+    out.append(item);
   }
+  return out;
 }
 
 QString DocumentController::comment(void) const {
