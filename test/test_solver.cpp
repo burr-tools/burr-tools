@@ -3777,5 +3777,7 @@ void checkCompleteRotations(gridType_c::gridType type) {
 } // namespace
 
 TEST_CASE("The complete rotation check finds every turned copy", "[solver][assembler][symmetries]") {
-  checkCompleteRotations(GENERATE(gridType_c::GT_BRICKS, gridType_c::GT_TRIANGULAR_PRISM));
+  checkCompleteRotations(GENERATE(gridType_c::GT_BRICKS, gridType_c::GT_TRIANGULAR_PRISM,
+                                  gridType_c::GT_HEXAGONAL_PRISM, gridType_c::GT_CAIRO_PRISM,
+                                  gridType_c::GT_DESCRIBED_BRICKS, gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM));
 }

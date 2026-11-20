@@ -562,6 +562,13 @@ namespace btui {
           splitAtCellWalls(m.opaque, part);
           break;
         case gridType_c::GT_SPHERES:                    // a ball's faces are its own already
+        // the described grids: the documents refuse them (DocumentSession::read)
+        case gridType_c::GT_HEXAGONAL_PRISM:
+        case gridType_c::GT_CAIRO_PRISM:
+        case gridType_c::GT_RHOMBIC_TETRAHEDRA:
+        case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
+        case gridType_c::GT_DESCRIBED_BRICKS:
+        case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM:
         case gridType_c::GT_NUM_GRIDS:
           break;
       }
@@ -579,10 +586,10 @@ namespace btui {
 
   ShapeMesh buildShapeMesh(const voxel_c & shape, const MeshOptions & opt) {
     ShapeMesh out;
-    float cx, cy, cz;
-    shape.calculateSize(&cx, &cy, &cz);
-    out.boundsMin = { 0, 0, 0 };
-    out.boundsMax = { cx, cy, cz };
+    float lo[3], hi[3];
+    shape.drawingBounds(lo, hi);
+    out.boundsMin = { lo[0], lo[1], lo[2] };
+    out.boundsMax = { hi[0], hi[1], hi[2] };
 
     if (opt.style == VoxelStyle::Stl) {
       /* two solids, the fixed and the variable voxels, so the boundary
@@ -784,9 +791,9 @@ namespace btui {
   }
 
   Box gridBounds(const voxel_c & shape) {
-    float cx, cy, cz;
-    shape.calculateSize(&cx, &cy, &cz);
-    return { { 0, 0, 0 }, { cx, cy, cz } };
+    float lo[3], hi[3];
+    shape.drawingBounds(lo, hi);
+    return { { lo[0], lo[1], lo[2] }, { hi[0], hi[1], hi[2] } };
   }
 
   Box layerSlab(const voxel_c & shape, Plane p, int layer) {

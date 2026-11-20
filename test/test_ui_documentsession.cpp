@@ -6,6 +6,7 @@
 
 #include "../src/uicore/documentsession.h"
 
+#include "../src/lib/gridtype.h"
 #include "../src/lib/problem.h"
 #include "../src/lib/puzzle.h"
 #include "../src/lib/voxel.h"
@@ -115,6 +116,27 @@ TEST_CASE("a file from a newer release opens with a notice", "[ui][document]") {
   r = d.loadUnnamed(older);
   REQUIRE(r.ok);
   CHECK(r.newerVersionNotice.empty());
+}
+
+TEST_CASE("a puzzle on a described grid is refused and leaves the document untouched", "[ui][document]") {
+  // nothing here edits NG's grids yet; the shape tools would move cells off the lattice
+  DocumentSession d;
+  REQUIRE(d.load("examples/PelikanBurr.xmpuzzle").ok);
+  const unsigned int shapes = d.puzzle().getNumberOfShapes();
+
+  for (int type : { int(gridType_c::GT_HEXAGONAL_PRISM), int(gridType_c::GT_CAIRO_PRISM),
+                    int(gridType_c::GT_RHOMBIC_TETRAHEDRA), int(gridType_c::GT_OCTAHEDRAL_TETRAHEDRA),
+                    int(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM) }) {
+    INFO("grid type " << type);
+    std::istringstream in("<?xml version=\"1.0\"?><puzzle version=\"2\"><gridType type=\"" + std::to_string(type) +
+                          "\"/><colors/><shapes/><problems/></puzzle>");
+    auto r = d.loadUnnamed(in);
+    CHECK_FALSE(r.ok);
+    CHECK_FALSE(r.error.empty());
+    CHECK(d.puzzle().getNumberOfShapes() == shapes);
+    CHECK(d.puzzle().getGridType()->getType() == gridType_c::GT_BRICKS);
+    CHECK_FALSE(d.isModified());
+  }
 }
 
 TEST_CASE("loading an example adopts it and its name", "[ui][document]") {
