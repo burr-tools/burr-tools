@@ -125,6 +125,7 @@ libburr_src = [
   'src/lib/ps3dloader.cpp',
   'src/lib/problem.cpp',
   'src/lib/problemcollector.cpp',
+  'src/lib/problemsolve.cpp',
   'src/lib/puzzle.cpp',
   'src/lib/rotationgeometry.cpp',
   'src/lib/rotationposespace.cpp',
