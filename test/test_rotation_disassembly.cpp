@@ -787,7 +787,7 @@ TEST_CASE("a conversion to another grid drops the problems' turns, which only cu
   problem_c * prob = p.getProblem(p.addProblem());
   prob->setRotations(true);
   prob->setRotationModel({ 0.05, 0.03 });
-  for (gridType_c::gridType to : { gridType_c::GT_RHOMBIC, gridType_c::GT_TETRA_OCTA }) {
+  for (gridType_c::gridType to : { gridType_c::GT_RHOMBIC_TETRAHEDRA, gridType_c::GT_OCTAHEDRAL_TETRAHEDRA }) {
     std::unique_ptr<puzzle_c> c(doConvert(&p, to));
     REQUIRE(c != nullptr);
     CHECK_FALSE(c->getProblem(0)->getRotations());

@@ -55,7 +55,7 @@ TEST_CASE("converting bricks converts the limit on holes with the cells", "[conv
     auto bricks = oneOrTwoCubes();
     problem_c * pr = bricks->getProblem(0);
 
-    std::unique_ptr<puzzle_c> c(doConvert(bricks.get(), type));
+    std::unique_ptr<puzzle_c> c(doConvert(bricks.get(), type, cutCubeGrids_e::native));
     REQUIRE(c);
     CHECK(c->getShape(1)->countState(voxel_c::VX_FILLED) == cells);
     CHECK_FALSE(c->getProblem(0)->maxHolesDefined());
@@ -63,7 +63,7 @@ TEST_CASE("converting bricks converts the limit on holes with the cells", "[conv
     for (unsigned int holes : {0u, 1u}) {
       INFO("holes " << holes);
       pr->setMaxHoles(holes);
-      c.reset(doConvert(bricks.get(), type));
+      c.reset(doConvert(bricks.get(), type, cutCubeGrids_e::native));
       REQUIRE(c->getProblem(0)->maxHolesDefined());
       CHECK(c->getProblem(0)->getMaxHoles() == holes * cells);
       CHECK(assemblies(*bricks) == holes + 1);
@@ -72,7 +72,7 @@ TEST_CASE("converting bricks converts the limit on holes with the cells", "[conv
 
     // a limit too large for the number is none
     pr->setMaxHoles(0xFFFFFFFE);
-    c.reset(doConvert(bricks.get(), type));
+    c.reset(doConvert(bricks.get(), type, cutCubeGrids_e::native));
     CHECK_FALSE(c->getProblem(0)->maxHolesDefined());
   }
 }
