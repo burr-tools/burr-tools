@@ -446,7 +446,7 @@ Comment, New.
 | **Placements** browser | Steps through each piece's possible placements | legacy |
 | **Step** | Advances the assembler one step, for debugging | gone from legacy too (PR #226): the one assembler has no single step |
 | **Just Count** | §5.1 | legacy, `burrTxt2 -c` |
-| **Keep Mirror / Keep Rotated Solutions** | §5.1 | legacy, `burrTxt2 -m`, `-r` |
+| **Keep Mirror / Keep Rotated Solutions** | §5.1 | gone everywhere (PR #226): duplicates are always removed |
 | **Add Movement**, and Shift/Ctrl+click to push or pull a piece, in Movements | Tries a move the program did not list, even an impossible one | legacy |
 | **Setting** the maximum number of holes | Limits a search. Qt honours, shows and can clear a file's limit, but not set one | legacy |
 | **Grid Scale** | Scales a shape up (5 times on cubes) and keeps only a frame of its edges and corners, hollow inside | legacy |

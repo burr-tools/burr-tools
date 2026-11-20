@@ -130,7 +130,7 @@ Document featureDocument(void)
   r.pending.push_back({Assembly{{{"p1", "p1", "id", std::nullopt, {0, 0, 0}},
                                        {"p3", "p3", "z90", std::nullopt, {1, 0, 0}}}}});
   p.resume = r;
-  p.solverSettings = SolverSettings{"fast", SolverSettings::Search{true, false, false, true, false, true, "pieces", 1000, 3}};
+  p.solverSettings = SolverSettings{"fast", SolverSettings::Search{true, false, false, true, "pieces", 1000, 3}};
 
   /* slides and turns, a group that leaves and comes apart itself, and what
    * the others do after that */
@@ -993,8 +993,8 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     CHECK(failsWith(edit(solving, "rotations=\"false\"/>", "rotations=\"false\"/><solverSettings/>"), "must not be empty"));
 
     /* the other settings: all or none, of a finished search too */
-    const std::string all = "disassemble=\"true\" keepDisassemblies=\"false\" countOnly=\"false\" keepMirrored=\"true\" "
-                            "keepRotated=\"false\" thoroughRotationCheck=\"true\" sort=\"level\" limit=\"1000\" keepEvery=\"3\"";
+    const std::string all = "disassemble=\"true\" keepDisassemblies=\"false\" countOnly=\"false\" "
+                            "thoroughRotationCheck=\"true\" sort=\"level\" limit=\"1000\" keepEvery=\"3\"";
     auto with = [&](const std::string & settings) {
       return edit(base, "rotations=\"false\"/>", "rotations=\"false\"/><solverSettings " + settings + "/>");
     };
@@ -1003,7 +1003,7 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     REQUIRE(doc.problems[0].solverSettings->search);
     const auto & set = *doc.problems[0].solverSettings->search;
     CHECK_FALSE(doc.problems[0].solverSettings->rotationMode);
-    CHECK((set.disassemble && !set.keepDisassemblies && !set.countOnly && set.keepMirrored && !set.keepRotated));
+    CHECK((set.disassemble && !set.keepDisassemblies && !set.countOnly));
     CHECK((set.thoroughRotationCheck && set.sort == "level" && set.limit == 1000 && set.keepEvery == 3));
     CHECK(write(read(write(doc, Envelope::Standalone)), Envelope::Standalone) == write(doc, Envelope::Standalone));
     CHECK_NOTHROW(read(with("rotationMode=\"off\" " + all)));
@@ -1012,6 +1012,8 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     CHECK(failsWith(with(edit(all, "keepEvery=\"3\"", "keepEvery=\"0\"")), "keepEvery"));
     CHECK(failsWith(with(edit(all, "\"level\"", "\"best\"")), "unknown sort"));
     CHECK(failsWith(with(all + " threads=\"4\""), "threads"));
+    // duplicates are always removed: no setting for it
+    CHECK(failsWith(with(all + " keepMirrored=\"false\""), "keepMirrored"));
 
     /* the paused search's discovery numbers are tabled (section 3.10) */
     const size_t a = base.find("<assembly>"), b = base.find("</assembly>") + 11;

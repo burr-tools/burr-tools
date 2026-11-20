@@ -81,7 +81,7 @@ void solveThread_c::run(void){
      * already; the record then stays right too. */
     if (puzzle.getSolveState() == SS_SOLVING)
       if (const auto was = puzzle.getSearchSettings()) {
-        const int fixed = PAR_KEEP_MIRROR | PAR_KEEP_ROTATIONS | PAR_COMPLETE_ROTATIONS;
+        const int fixed = PAR_COMPLETE_ROTATIONS;
         parameters = (parameters & ~fixed) | (searchParameters(*was) & fixed);
       }
 
@@ -102,7 +102,7 @@ void solveThread_c::run(void){
       a = new_assm.get();
       assm.store(a, std::memory_order_release);
 
-      errState = a->createMatrix(parameters & PAR_KEEP_MIRROR, parameters & PAR_KEEP_ROTATIONS, parameters & PAR_COMPLETE_ROTATIONS);
+      errState = a->createMatrix(parameters & PAR_COMPLETE_ROTATIONS);
       if (errState != assembler_c::ERR_NONE) {
 
         errParam = a->getErrorsParam();
@@ -322,8 +322,6 @@ int solveThread_c::searchParameters(const searchSettings_t & s) {
   if (s.disassemble) par |= PAR_DISASSM;
   if (s.disassemble && !s.keepDisassemblies) par |= PAR_DROP_DISASSEMBLIES;
   if (s.countOnly) par |= PAR_JUST_COUNT;
-  if (s.keepMirrored) par |= PAR_KEEP_MIRROR;
-  if (s.keepRotated) par |= PAR_KEEP_ROTATIONS;
   if (s.thoroughRotationCheck) par |= PAR_COMPLETE_ROTATIONS;
   return par;
 }
@@ -339,8 +337,6 @@ searchSettings_t solveThread_c::searchSettings(void) const {
   s.disassemble = parameters & PAR_DISASSM;
   s.keepDisassemblies = !(parameters & PAR_DROP_DISASSEMBLIES);
   s.countOnly = parameters & PAR_JUST_COUNT;
-  s.keepMirrored = parameters & PAR_KEEP_MIRROR;
-  s.keepRotated = parameters & PAR_KEEP_ROTATIONS;
   s.thoroughRotationCheck = parameters & PAR_COMPLETE_ROTATIONS;
   s.sort = sortMethod == SRT_COMPLETE_MOVES ? SEARCH_SORT_MOVES
          : sortMethod == SRT_LEVEL          ? SEARCH_SORT_LEVEL

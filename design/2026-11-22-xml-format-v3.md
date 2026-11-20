@@ -391,8 +391,7 @@ The bounds are on lattice coordinates, so the area looks like a box only on `bri
       <solveStatus state="solving" assemblies="1420" solutions="18" elapsedSeconds="4.73" rotations="true"/>
 
       <solverSettings rotationMode="balanced" disassemble="true" keepDisassemblies="true" countOnly="false"
-                      keepMirrored="false" keepRotated="false" thoroughRotationCheck="false"
-                      sort="moves" limit="1000" keepEvery="3"/>
+                      thoroughRotationCheck="false" sort="moves" limit="1000" keepEvery="3"/>
 
       <resume engine="assembler1:2.2:a1b2c3d4e5f60718">
         <state>1 3 16 ...</state>
@@ -445,7 +444,6 @@ Child elements MUST appear in the streaming order shown above (`<physicalModel>`
   - `disassemble` (boolean): whether assemblies were disassembled and only those that come apart kept.
   - `keepDisassemblies` (boolean): `"false"` keeps a `<disassemblySummary>` of each instead.
   - `countOnly` (boolean): `"true"` counts solutions without keeping them.
-  - `keepMirrored`, `keepRotated` (booleans): whether mirror images and rotated copies of a solution are solutions of their own.
   - `thoroughRotationCheck` (boolean): whether the slower, complete check for rotated copies was made.
   - `sort`: `"found" | "moves" | "level" | "pieces"`, the order solutions are kept in, and so which are dropped at the limit: as found, by the moves of the whole disassembly, by the level, by the pieces used.
   - `limit`, `keepEvery` (integers `>= 1`): at most `limit` solutions are kept, of every `keepEvery`-th found.
@@ -846,7 +844,7 @@ Every v3 reader MUST enforce:
 | **Turn encoding** | Symbolic `rot` tokens (`id`, `z90`, `xy180`, `f0`, …) for finite-turn grids, and primitive integer quaternions `rot="w x y z"` (or cubic `O` tokens) for `spheres`. |
 | **v2 envelope `<comment popup="">`** | Canned upgrade notice (free of `@` and `%`), plus — when `<meta><comment>` is non-empty — a `--- Puzzle description ---` divider and sanitized copy of `<meta><comment>` with `@` and `%` stripped. |
 | **`<meta>` fields on `puzzle_c`** | `puzzle_c` stores `comment`, `commentPopup`, and the generator's name and version (`writerName`, `writerVersion`); on save the bridge writes `<generator name="BurrTools" version="…"/>` and `<comment>`. |
-| **Solver settings** | `solveThread_c` records them in the problem when it runs (`problem_c::noteSearchSettings`); both GUIs show those of a paused search and `burrTxt2` continues with them. `keepMirrored`, `keepRotated` and `thoroughRotationCheck` stay as the search was started, whatever is chosen later. `limit` and `keepEvery` above 100000000 read as that. `burrTxt` and v2 files record none, and settings alone do not make a file v3. |
+| **Solver settings** | `solveThread_c` records them in the problem when it runs (`problem_c::noteSearchSettings`); both GUIs show those of a paused search and `burrTxt2` continues with them. `thoroughRotationCheck` stays as the search was started, whatever is chosen later. `limit` and `keepEvery` above 100000000 read as that. `burrTxt` and v2 files record none, and settings alone do not make a file v3. |
 | **Paused search** | `<resume>` state and `<pending>` stash items are preserved across v3 saves and loads; `elapsedSeconds` is kept in whole seconds. |
 
 ### 6.2 Implemented Files & Wiring

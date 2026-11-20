@@ -940,8 +940,8 @@ Assembly Reader::assembly(pugi::xml_node n)
 
 SolverSettings Reader::solverSettings(pugi::xml_node n)
 {
-  attrs(n, {"rotationMode", "disassemble", "keepDisassemblies", "countOnly", "keepMirrored", "keepRotated",
-            "thoroughRotationCheck", "sort", "limit", "keepEvery"});
+  attrs(n, {"rotationMode", "disassemble", "keepDisassemblies", "countOnly", "thoroughRotationCheck",
+            "sort", "limit", "keepEvery"});
   SolverSettings s;
   if (auto m = opt(n, "rotationMode")) {
     if (!validRotationMode(*m))
@@ -958,8 +958,6 @@ SolverSettings Reader::solverSettings(pugi::xml_node n)
     r.disassemble = flag("disassemble");
     r.keepDisassemblies = flag("keepDisassemblies");
     r.countOnly = flag("countOnly");
-    r.keepMirrored = flag("keepMirrored");
-    r.keepRotated = flag("keepRotated");
     r.thoroughRotationCheck = flag("thoroughRotationCheck");
     r.sort = std::string(req(n, "sort"));
     if (!validSearchSort(r.sort))
@@ -2223,8 +2221,6 @@ void Writer::problemResultsPreSolutions(pugi::xml_node res, const Problem & p)
       flag("disassemble", r->disassemble);
       flag("keepDisassemblies", r->keepDisassemblies);
       flag("countOnly", r->countOnly);
-      flag("keepMirrored", r->keepMirrored);
-      flag("keepRotated", r->keepRotated);
       flag("thoroughRotationCheck", r->thoroughRotationCheck);
       attr(s, "sort", r->sort);
       attr(s, "limit", std::to_string(r->limit));

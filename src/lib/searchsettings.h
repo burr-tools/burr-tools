@@ -45,10 +45,8 @@ struct searchSettings_t {
   bool disassemble = false;         ///< keep only what comes apart
   bool keepDisassemblies = true;    ///< else only the summary of each
   bool countOnly = false;           ///< keep no solutions
-  /* these three decide which placements are searched: fixed for a search
-   * once it has started (solveThread_c::run) */
-  bool keepMirrored = false;        ///< keep mirror images of solutions
-  bool keepRotated = false;         ///< keep rotated copies of solutions
+  /* decides which placements are searched: fixed for a search once it has
+   * started (solveThread_c::run) */
   bool thoroughRotationCheck = false;
   searchSort_e sort = SEARCH_SORT_FOUND;
   unsigned int limit = 100;         ///< keep at most this many solutions

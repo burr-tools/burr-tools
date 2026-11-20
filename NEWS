@@ -18,13 +18,18 @@ A new program:
   solution list's delete buttons are in its Manage menu; the piece or constraint
   colours are in the 3D view's Display menu.
 - A puzzle file dropped anywhere on the window opens there, or in a new window.
-- Only burrtools-legacy has: the Placements browser, Just Count, Keep
-  Mirror / Keep Rotated Solutions, Add Movement, setting the maximum number of
-  holes, the layer below in the 2D grid, Grid Scale, linked grid sizes, the
-  red/cyan 3D modes, and editing by dragging in the 3D view. burrTxt2 has the
-  counting and the mirror and rotated solutions too (-c, -m, -r).
+- Only burrtools-legacy has: the Placements browser, Just Count, Add Movement,
+  setting the maximum number of holes, the layer below in the 2D grid, Grid
+  Scale, linked grid sizes, the red/cyan 3D modes, and editing by dragging in
+  the 3D view. burrTxt2 has the counting too (-c).
 
 Compatibility Notes:
+- Mirror images and rotated copies of a solution are always removed. The options
+  to keep them are gone: Keep Mirror / Keep Rotated Solutions in
+  burrtools-legacy, which also loses its Step button, -m and -r of burrTxt2, and
+  keep_mirror= and keep_rotations= of Problem.solve() in Python. burrTxt2 now
+  refuses an option it does not know. In Python, threads= and the arguments
+  after it can only be given by name.
 - The solver's environment variables are switches without a NO_ prefix
   now. The names 0.8 shipped are refused with an error that names the
   replacement: BURRTOOLS_NO_SIMD is BURRTOOLS_BITPARALLEL=0,

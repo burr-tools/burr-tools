@@ -462,9 +462,6 @@ SearchSettings =
   attribute keepDisassemblies { Bool },
   # "true": solutions are counted, not kept.
   attribute countOnly { Bool },
-  # Whether mirror images and rotated copies of a solution count as solutions.
-  attribute keepMirrored { Bool },
-  attribute keepRotated { Bool },
   # Whether the slower, complete check for rotated copies was made.
   attribute thoroughRotationCheck { Bool },
   # The order the solutions are kept in, and so which stay at the limit.

@@ -198,8 +198,6 @@ struct SolverSettings {
     bool disassemble = false;
     bool keepDisassemblies = true;
     bool countOnly = false;
-    bool keepMirrored = false;
-    bool keepRotated = false;
     bool thoroughRotationCheck = false;
     std::string sort = "found";     ///< found, moves, level or pieces
     std::uint32_t limit = 1;
