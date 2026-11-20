@@ -42,6 +42,7 @@
 #include "../thread_budget.h"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -208,6 +209,11 @@ public:
    *  std::nullopt once empty and not Running, or at once after abort(). */
   std::optional<solverResult_t> pop(void);
 
+  /** Timed pull: returns a queued item immediately if one is ready, waits up
+   *  to timeout while Running, or returns std::nullopt on timeout or once
+   *  empty and not Running. */
+  std::optional<solverResult_t> popFor(std::chrono::milliseconds timeout);
+
   /** Non-blocking batch pull: appends up to maxItems queued results to out
    *  and returns how many were moved. */
   size_t drain(std::vector<solverResult_t> & out, size_t maxItems = SIZE_MAX);
@@ -225,6 +231,8 @@ public:
 
   bool rotationMoves(void) const { return rotationContext_ != nullptr; }
 
+  /** The rotation context of the disassemblies; null without rotation moves */
+  const rotationContext_c * rotationContext(void) const { return rotationContext_.get(); }
   unsigned int rotationsSkipped(void) const;
   /** How far from a pivot the rotation tables reach, in cells: the radius
    *  SKIP_RADIUS names; 0 without rotation moves. */
