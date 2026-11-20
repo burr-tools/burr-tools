@@ -791,7 +791,7 @@ Scene rule: object anchors are laid out in screen space; the camera rotation app
 | Variable | Type | Notes |
 |---|---|---|
 | `solver_problem_index` | int | which problem is solved / browsed |
-| `solver_options` | `{ disassemble, drop_disassemblies, just_count, keep_mirror, keep_rotated, thorough_rotation_check, sort_key (id\|pieces\|level\|moves), drop_below_level, limit }` | defaults: false…, `moves`, 1, 100; `drop_disassemblies ⇒ disassemble` |
+| `solver_options` | `{ disassemble, drop_disassemblies, just_count, thorough_rotation_check, sort_key (id\|pieces\|level\|moves), drop_below_level, limit }` | defaults: false…, `moves`, 1, 100; `drop_disassemblies ⇒ disassemble` |
 | `solver_state` | idle \| preparing \| ready \| running \| paused \| finished | drives button enabling (C19 table) |
 | `solver_progress`, `solver_activity`, `time_used`, `time_left`, `assemblies_found` | number / text | status grid |
 | `solutions[]` | per found assembly `{ id, pieces, has_disassembly, level_only, cannot_disassemble, level[], moves }` | persisted with the file |
@@ -2476,7 +2476,7 @@ Header "Search options" with chevron and, when collapsed and not at defaults, "�
 | **Sort found solutions by** | select | *Moves for complete disassembly* | "Order the solver keeps them in" (+ "— level and moves need the disassembly check" in Assemblies mode) | Sort by |
 | Drop below level | stepper (min 0, step 1) | 1 | "Solutions with a lower level are dropped" `[OQ-26]` | Drop |
 | Limit | stepper (min 1, step 10) | 100 | "Keep at most this many solutions" | Limit |
-*Just count*, *Keep mirror solutions* and *Keep rotated solutions* (legacy's Just Count, Keep Mirror Solutions, Keep Rotated Solutions) are not offered (product decision 2026-12-10, PR #216 review): the solver's defaults apply, which drop mirror and rotated duplicates and keep the solutions found. The command-line solver keeps them (`-c`, `-m`, `-r`).
+*Just count*, *Keep mirror solutions* and *Keep rotated solutions* (legacy's Just Count, Keep Mirror Solutions, Keep Rotated Solutions) are not offered (product decision 2026-12-10, PR #216 review): the solver's defaults apply, which drop mirror and rotated duplicates and keep the solutions found. The command-line solver keeps Just count (`-c`); the keep options are gone from every front end, duplicates are always removed.
 **Sort-by options:** *Search order (original id)* · *Number of pieces in the assembly* · *Level* · *Moves for complete disassembly*. The first two work in **both** modes; **Level** and **Moves** need the disassembly check — in Assemblies mode they are shown **disabled with the suffix "(needs disassembly)"** and the effective choice falls back to *Search order*. (This option decides how the solver ranks and which solutions it keeps when the limit is reached; it is separate from the display sort in C20.)
 
 ## 4. Run
@@ -2854,7 +2854,7 @@ New cursors (`edit-fixed|variable|erase|paint`) have no legacy equivalent.
 | L120 | Tabs Entities / Puzzle / Solver | N50 | Workspace rail (C15) | Moved |
 | L121 | "Parameters" problem list | N70 | **Problem selector** button + popover (C19) | Replaced |
 | L122 | **Disassemble**, **Drop Disassemblies** check boxes | N71 | **"What to check" radio cards** + sub-switch "Don't keep the disassemblies" | Replaced |
-| L122 | **Just Count**, **Keep Mirror Solutions**, **Expnsv Rot Check**, **Keep Rotated Solutions** | N72 | Search-options switches (collapsible) | Kept, renamed ("Thorough rotation check") |
+| L122 | **Just Count**, **Keep Mirror Solutions**, **Expnsv Rot Check**, **Keep Rotated Solutions** | N72 | Search-options switches (collapsible) | Expnsv Rot Check kept, renamed ("Thorough rotation check"); Just Count and the keep switches dropped (duplicates are always removed) |
 | L123 | **Sort by** dropdown (Moves for Complete Disassembly …) | N73 | "Sort found solutions by": Search order (id), Number of pieces, Level, Moves | Extended (id, pieces); Level/Moves need disassembly `[OQ-27]` |
 | L124 | **Drop**, **Limit** inputs | N74 | Steppers "Drop below level", "Limit" | Kept `[OQ-26]` |
 | L125 | **Prepare / Start / Continue / Stop** | N75 | Run row with state-based enabling | Kept `[OQ-29]` |

@@ -31,8 +31,6 @@ public:
 
   std::unique_ptr<SolutionIterator> solve(bool disassemble = true,
                                           bool reduce = false,
-                                          bool keep_rotations = false,
-                                          bool keep_mirror = false,
                                           unsigned int threads = 0,
                                           const std::string & rotations = "off");
 

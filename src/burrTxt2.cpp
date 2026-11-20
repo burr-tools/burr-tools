@@ -69,8 +69,6 @@ void usage(std::ostream & out, bool full = false) {
   out << "  -R    restart and throw away all found solutions, otherwise continue\n";
   out << "  -d    try to disassemble and only keep solutions that do disassemble\n";
   out << "  -c    just count solutions\n";
-  out << "  -m    keep mirror solutions\n";
-  out << "  -r    keep rotated solutions\n";
   out << "  -p    drop disassemblies and replace by information about disassembly\n";
   out << "  -b    selecte problem, else 0\n";
   out << "  -t n  set number of worker threads for solver (without -t or with 0: BURRTOOLS_THREADS, else all cores)\n";
@@ -126,6 +124,7 @@ static int solve(int argv, char* args[]) {
 
   /* only told once the file is known, and with it where messages go */
   const char * argError = nullptr;
+  const char * unknownOption = nullptr;
 
   for(int i = 1; i < argv; i++) {
 
@@ -135,10 +134,6 @@ static int solve(int argv, char* args[]) {
       par |= solveThread_c::PAR_DISASSM;
     else if (strcmp(args[i], "-c") == 0)
       par |= solveThread_c::PAR_JUST_COUNT;
-    else if (strcmp(args[i], "-m") == 0)
-      par |= solveThread_c::PAR_KEEP_MIRROR;
-    else if (strcmp(args[i], "-r") == 0)
-      par |= solveThread_c::PAR_KEEP_ROTATIONS;
     else if (strcmp(args[i], "-p") == 0)
       par |= solveThread_c::PAR_DROP_DISASSEMBLIES;
     else if (strcmp(args[i], "-b") == 0) {
@@ -168,6 +163,13 @@ static int solve(int argv, char* args[]) {
         config.threads = (unsigned int)t;
       i++;
     }
+    /* "-" names standard input; any other dash is an option we do not
+     * have (such as -m and -r, removed: duplicates are always removed),
+     * not a file name */
+    else if (args[i][0] == '-' && args[i][1] != '\0') {
+      if (!unknownOption)
+        unknownOption = args[i];
+    }
     else
       filenumber = i;
   }
@@ -182,6 +184,11 @@ static int solve(int argv, char* args[]) {
 
   if (argError) {
     log << argError;
+    return 1;
+  }
+
+  if (unknownOption) {
+    log << "unknown option " << unknownOption << ", see -h\n";
     return 1;
   }
 

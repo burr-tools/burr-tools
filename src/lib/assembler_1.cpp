@@ -738,7 +738,7 @@ int assembler_1_c::prepare(bool hasRange, unsigned int rangeMin, unsigned int ra
   return 1;
 }
 
-assembler_1_c::errState assembler_1_c::createMatrix(bool keepMirror, bool keepRotations, bool comp) {
+assembler_1_c::errState assembler_1_c::createMatrix(bool comp) {
 
   bt_assert(problem.resultValid());
 
@@ -822,13 +822,6 @@ assembler_1_c::errState assembler_1_c::createMatrix(bool keepMirror, bool keepRo
     errorsParam = -error;
     return errorsState;
   }
-
-  if (keepMirror) {
-    avoidTransformedMirror.reset();
-  }
-
-  if (keepRotations)
-    avoidTransformedAssemblies = false;
 
   /* back to the state the constructor left, so getFinished() does not read a
    * previous run's leftovers */
