@@ -36,8 +36,12 @@ problemSolve_c::problemSolve_c(problem_c & p, solverOptions_t sopts, problemColl
 {}
 
 problemSolve_c::~problemSolve_c(void) {
-  if (session_)
+  /* torn down while it runs (a front end closing), the solve's results go
+   * nowhere, so the planner runs in progress are cut short too */
+  if (session_) {
+    session_->stopPlanner();
     session_->abort();
+  }
 }
 
 bool problemSolve_c::start(bool prepOnly) {
