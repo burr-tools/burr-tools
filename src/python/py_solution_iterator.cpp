@@ -21,16 +21,12 @@ SolutionIterator::SolutionIterator(std::shared_ptr<puzzle_c> puz,
                                    unsigned int problem_idx,
                                    bool disassemble,
                                    bool reduce,
-                                   bool keep_rotations,
-                                   bool keep_mirror,
                                    unsigned int threads,
                                    rotationMode_e rotation_mode)
   : puzzle(std::move(puz)),
     problem_idx(problem_idx),
     disassemble(disassemble),
-    reduce(reduce),
-    keep_rotations(keep_rotations),
-    keep_mirror(keep_mirror)
+    reduce(reduce)
 {
   if (!puzzle) {
     throw std::invalid_argument("Puzzle pointer is null");
@@ -170,7 +166,7 @@ void SolutionIterator::worker_run(std::stop_token st) {
       return;
     }
 
-    assembler_c::errState err = assm->createMatrix(keep_mirror, keep_rotations, false);
+    assembler_c::errState err = assm->createMatrix(false);
     if (err != assembler_c::ERR_NONE) {
       active_assm.store(nullptr, std::memory_order_release);
       std::string msg = std::string("Matrix creation error in assembler: ") + assembler_c::getErrorMessage(err);
