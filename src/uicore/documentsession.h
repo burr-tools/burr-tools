@@ -77,7 +77,9 @@ namespace btui {
         std::string newerVersionNotice; ///< the file comes from a newer BurrTools: what to tell the user, else empty
       };
 
-      /* Load a BurrTools file. On failure the current document is untouched. */
+      /* Load a BurrTools file. On failure the current document is untouched.
+       * Files on a described grid (gridType_c::isDescribed) are refused:
+       * nothing here edits them yet. */
       LoadResult load(const std::filesystem::path & file);
 
       /* Load a BurrTools puzzle from a stream; on failure the current document

@@ -350,6 +350,8 @@ TEST_CASE("puzzle: a roundtrip through a gzipped file preserves the puzzle", "[r
 
 TEST_CASE("puzzle: the roundtrip holds on every grid", "[roundtrip]") {
   for (gridType_c::gridType t : bttest::ALL_GRIDS) {
+    // cubes as a described grid are for cross-checks only: no file holds them
+    if (t == gridType_c::GT_DESCRIBED_BRICKS) continue;
     INFO("grid " << bttest::gridName(t));
 
     gridType_c gt(t);
