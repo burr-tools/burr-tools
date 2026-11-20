@@ -29,7 +29,10 @@
  * the irrational 45: no overhang beyond it).
  *
  * All of it is computed exactly, in whole units (the prism grid in its
- * triangular-lattice coordinates): see minkmesh.cpp. */
+ * triangular-lattice coordinates): see minkmesh.cpp. The described grids
+ * (NG's grids as data) go the same way, the tetrahedron grids and cubes
+ * with the cube bits, triangular and hexagonal prisms with the prism's;
+ * only Cairo's corners are on no such lattice, see latticePolyhedron. */
 #ifndef MINKMESH_H
 #define MINKMESH_H
 
@@ -40,7 +43,8 @@ class Polyhedron;
 
 namespace minkMesh {
 
-  /* is the grid handled here (prism, rhombic, tetra-octa) */
+  /* is the grid handled here (prism, rhombic, tetra-octa, and the described
+   * grids) */
   bool handles(const voxel_c & v);
 
   /* the chamfered surface of the shape v as a halfedge Polyhedron in cell
@@ -53,6 +57,14 @@ namespace minkMesh {
    * message when the construction fails or nothing is left of the
    * shape. */
   Polyhedron * polyhedron(const voxel_c & v, double g, double r, bool fills, bool split, std::string & err);
+
+  /* polyhedron() for the described prism grids whose corners lie on neither
+   * the cubic nor the triangular lattice (Cairo), in floating point
+   * (minkmesh_lattice.cpp): the prism's steps, with the prism and the
+   * bipyramid over the polygon with an edge on every in-plane facet
+   * direction of the grid (twelve sides for the Cairo pentagons). Its faces
+   * are never cut along the cells' (split). Called by polyhedron(). */
+  Polyhedron * latticePolyhedron(const voxel_c & v, double g, double r, bool fills, std::string & err);
 }
 
 #endif

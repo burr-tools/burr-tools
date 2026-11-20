@@ -28,6 +28,54 @@ namespace {
 using manifold::Manifold;
 using manifold::vec3;
 
+/* the distance of two rows of the triangular lattice */
+const double PRISM_ROW = std::sqrt(3.0) / 2;
+
+/* Where a grid's cell corners lie, which decides the frame the shape is
+ * computed in: on whole and half numbers (cubic), or on the triangular
+ * lattice in layers (x a multiple of 1/2, y of sqrt3/2, z whole). The
+ * described prism grids have their layers at the halves, and the hexagons'
+ * corners are the triangular lattice turned by a quarter, rows along y.
+ * The native grids' faces give the same float for a corner on every cell,
+ * the described grids add each cell's lattice offset to its polyhedron's
+ * corners, and two such sums can differ in the last bits: snap puts them
+ * onto the one place they mean. */
+struct frame_s {
+  bool triangular = false;   /* else cubic */
+  bool turned = false;       /* rows along y */
+  bool described = false;
+  double layer = 0;          /* the height of the lattice's layers, modulo 1 */
+
+  vec3 in(const vec3 & p) const { return turned ? vec3(p.y, -p.x, p.z - layer) : vec3(p.x, p.y, p.z - layer); }
+  vec3 turnBack(const vec3 & q) const { return turned ? vec3(-q.y, q.x, q.z) : q; }
+  vec3 out(const vec3 & q) const { return turnBack(q) + vec3(0, 0, layer); }
+  vec3 snap(const vec3 & p) const {
+    if (triangular) {
+      const vec3 q = in(p);
+      return out(vec3(std::round(2 * q.x) / 2, std::round(q.y / PRISM_ROW) * PRISM_ROW, std::round(q.z)));
+    }
+    if (described) return vec3(std::round(2 * p.x) / 2, std::round(2 * p.y) / 2, std::round(2 * p.z) / 2);
+    return p;
+  }
+};
+
+/* the frame of a grid, false when it has neither (Cairo) */
+bool frameOf(gridType_c::gridType t, frame_s & f) {
+  f = frame_s();
+  f.described = gridType_c::isDescribed(t);
+  switch (t) {
+    case gridType_c::GT_TRIANGULAR_PRISM: f.triangular = true; return true;
+    case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM: f.triangular = true; f.layer = 0.5; return true;
+    case gridType_c::GT_HEXAGONAL_PRISM: f.triangular = true; f.turned = true; f.layer = 0.5; return true;
+    case gridType_c::GT_RHOMBIC:
+    case gridType_c::GT_TETRA_OCTA:
+    case gridType_c::GT_RHOMBIC_TETRAHEDRA:
+    case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
+    case gridType_c::GT_DESCRIBED_BRICKS: return true;
+    default: return false;
+  }
+}
+
 const double SQRT2 = 1.4142135623730951;
 
 /* A solid without its cavities: only the shells enclosing positive
@@ -248,14 +296,17 @@ bool sheetSolid(const std::vector<vec3> & points, const std::vector<std::array<u
  * arithmetic would have to rediscover them and now and then leaves a
  * seam. Where two cells touch only along an edge, the vertices come from
  * sheetSolid. */
-Manifold exactBody(const voxel_c & v, std::string & err) {
-  std::map<std::tuple<float, float, float>, uint64_t> pointId;
+Manifold exactBody(const voxel_c & v, const frame_s & frame, std::string & err) {
+  std::map<std::tuple<double, double, double>, uint64_t> pointId;
   std::vector<vec3> points;
   auto point = [&](float x, float y, float z) {
-    auto it = pointId.find(std::make_tuple(x, y, z));
+    /* the native grids' corners as they come, the described grids' snapped */
+    const vec3 p = frame.described ? frame.snap(vec3(x, y, z)) : vec3(x, y, z);
+    const auto key = std::make_tuple(p.x, p.y, p.z);
+    auto it = pointId.find(key);
     if (it != pointId.end()) return it->second;
-    points.push_back(vec3(x, y, z));
-    return pointId[std::make_tuple(x, y, z)] = points.size() - 1;
+    points.push_back(p);
+    return pointId[key] = points.size() - 1;
   };
   auto filled = [&](int x, int y, int z) {
     return x >= 0 && y >= 0 && z >= 0 && x < (int)v.getX() && y < (int)v.getY() && z < (int)v.getZ()
@@ -1251,15 +1302,14 @@ const double PRISM_FRAME = PRISM_SCALE * PRISM_HEIGHT;
  * with the bits below, is every true vertex of every step. Planes and
  * convexity survive the change of basis, so the booleans and the exact
  * rebuild work there unchanged; only the way back multiplies by sqrt3. */
-const double PRISM_ROW = std::sqrt(3.0) / 2;
-
-bool prismToLattice(const Manifold & body, Manifold & out, std::string & err) {
+bool prismToLattice(const Manifold & body, const frame_s & frame, Manifold & out, std::string & err) {
   manifold::MeshGL64 g = body.GetMeshGL64();
   const size_t np = g.numProp;
   for (size_t i = 0; i * np < g.vertProperties.size(); i++) {
     double * p = &g.vertProperties[i * np];
-    /* x is a multiple of 1/2, y of sqrt3/2, z whole */
-    const double i2 = 2 * p[0], j = p[1] / PRISM_ROW, k = p[2];
+    /* in the frame, x is a multiple of 1/2, y of sqrt3/2, z whole */
+    const vec3 q = frame.in(vec3(p[0], p[1], p[2]));
+    const double i2 = 2 * q.x, j = q.y / PRISM_ROW, k = q.z;
     const int64_t I = std::llround(i2), J = std::llround(j), K = std::llround(k);
     if (std::fabs(i2 - I) > 1e-4 || std::fabs(j - J) > 1e-4 || std::fabs(k - K) > 1e-4 || ((I - J) & 1)) {
       err = "prism grid: a cell corner is not on the triangular lattice"; return false;
@@ -1271,10 +1321,11 @@ bool prismToLattice(const Manifold & body, Manifold & out, std::string & err) {
   return true;
 }
 
-Manifold prismFromLattice(const Manifold & m) {
-  /* (u, v, w) -> (u + v / 2, v sqrt3 / 2, w), all over PRISM_FRAME */
+Manifold prismFromLattice(const Manifold & m, const frame_s & frame) {
+  /* (u, v, w) -> (u + v / 2, v sqrt3 / 2, w), all over PRISM_FRAME, then
+   * out of the frame */
   const double f = PRISM_FRAME;
-  const manifold::mat3x4 t({ 1 / f, 0, 0 }, { 0.5 / f, PRISM_ROW / f, 0 }, { 0, 0, 1 / f }, { 0, 0, 0 });
+  const manifold::mat3x4 t(frame.turnBack(vec3(1 / f, 0, 0)), frame.turnBack(vec3(0.5 / f, PRISM_ROW / f, 0)), frame.turnBack(vec3(0, 0, 1 / f)), frame.out(vec3(0, 0, 0)));
   return m.Transform(t);
 }
 
@@ -1358,13 +1409,16 @@ bool constructExact(const Manifold & body, const bits_s & b, int64_t g, int64_t 
 
 bool handles(const voxel_c & v) {
   gridType_c::gridType t = v.getGridType()->getType();
-  return t == gridType_c::GT_TRIANGULAR_PRISM || t == gridType_c::GT_RHOMBIC || t == gridType_c::GT_TETRA_OCTA;
+  return t == gridType_c::GT_TRIANGULAR_PRISM || t == gridType_c::GT_RHOMBIC || t == gridType_c::GT_TETRA_OCTA ||
+         gridType_c::isDescribed(t);
 }
 
 Polyhedron * polyhedron(const voxel_c & v, double g, double r, bool fills, bool split, std::string & err)
 {
   if (!handles(v)) { err = "grid not handled by the Minkowski mesher"; return 0; }
-  const bool prism = v.getGridType()->getType() == gridType_c::GT_TRIANGULAR_PRISM;
+  frame_s frame;
+  if (!frameOf(v.getGridType()->getType(), frame)) return latticePolyhedron(v, g, r, fills, err);
+  const bool prism = frame.triangular;
   /* the cells, the facet directions, the bits */
   std::vector<vec3> facets;
   std::vector<cellFaces_s> cellFaces;
@@ -1385,11 +1439,9 @@ Polyhedron * polyhedron(const voxel_c & v, double g, double r, bool fills, bool 
           v.getConnectionFace(x, y, z, (int)n, 0, 0, corners);
           std::vector<vec3> pts;
           for (unsigned k = 0; k + 2 < corners.size(); k += 3) {
-            /* the corners come in single precision: on the prism grid, back
-             * onto the lattice the mesh was built on (x a multiple of 1/2,
-             * y of sqrt3/2, z whole), elsewhere they are exact */
-            vec3 q(corners[k], corners[k + 1], corners[k + 2]);
-            if (prism) q = vec3(std::round(2 * q.x) / 2, std::round(q.y / PRISM_ROW) * PRISM_ROW, std::round(q.z));
+            /* the corners come in single precision: back onto the lattice the
+             * mesh was built on */
+            const vec3 q = frame.snap(vec3(corners[k], corners[k + 1], corners[k + 2]));
             pts.push_back(q); centre = centre + q; np++;
           }
           polys.push_back(std::make_pair((int)n, pts));
@@ -1421,7 +1473,7 @@ Polyhedron * polyhedron(const voxel_c & v, double g, double r, bool fills, bool 
     for (const vec3 & o : facets) if (manifold::la::dot(o, m) > 1 - 1e-6) seen = true;
     if (!seen) facets.push_back(m);
   }
-  Manifold body = exactBody(v, err);
+  Manifold body = exactBody(v, frame, err);
   if (body.IsEmpty()) return 0;
   Manifold outer;
   /* how far inside its cell a facet face lands: the gap, except that on
@@ -1437,12 +1489,12 @@ Polyhedron * polyhedron(const voxel_c & v, double g, double r, bool fills, bool 
     /* the lattice frame; gap and bevel as multiples of the unit bits,
      * whose reach is 1 / PRISM_SCALE of a cell */
     Manifold lattice;
-    if (!prismToLattice(body, lattice, err)) return 0;
+    if (!prismToLattice(body, frame, lattice, err)) return 0;
     bits_s b;
     prismLatticeBits(b);
     const int64_t gs = units(g * PRISM_SCALE), rs = units(r * PRISM_SCALE);
     if (!constructPrismExact(lattice, b, gs, rs, fills, outer, err)) return 0;
-    outer = prismFromLattice(outer);
+    outer = prismFromLattice(outer, frame);
     gapAxial = (double)(gs * PRISM_HEIGHT) / PRISM_FRAME;
     gapSide = (double)(gs * PRISM_HEX) * PRISM_ROW / PRISM_FRAME;
   }
