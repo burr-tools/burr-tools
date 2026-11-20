@@ -24,7 +24,7 @@
 
 #define NUM_DIRECTIONS 3
 
-movementCache_0_c::movementCache_0_c(const problem_c & puz) : movementCache_c(puz, NUM_DIRECTIONS) {
+movementCache_0_c::movementCache_0_c(std::shared_ptr<const solverSpec_t> puz) : movementCache_c(std::move(puz), NUM_DIRECTIONS) {
 }
 
 static int min(int a, int b) { if (a < b) return a; else return b; }

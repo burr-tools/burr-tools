@@ -186,7 +186,7 @@ namespace btui {
     /* The tree of `assembly`, one of `problem`'s, at its root; `solution` its
      * stored disassembly (copied; null for none); a removal shown `reach`
      * grid units out; with `rotation` (rotationContextFor the problem), turns
-     * too. `problem` must outlive the tree. */
+     * too. `problem` is only read here (makeSolverSpec). */
     MovementTree(const problem_c & problem, const assembly_c & assembly, const separation_c * solution,
                  const solverSettings_t & settings, unsigned reach,
                  std::shared_ptr<rotationContext_c> rotation = nullptr);

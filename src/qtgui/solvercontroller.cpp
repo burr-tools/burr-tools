@@ -39,6 +39,7 @@
 #include "../lib/problem.h"
 #include "../lib/puzzle.h"
 #include "../lib/solution.h"
+#include "../lib/solver/solverspec.h"
 #include "../lib/solvethread.h"
 #include "../lib/voxel.h"
 
@@ -1295,13 +1296,14 @@ bool SolverController::openMovements(void) {
       m_movementsRotation = turns.mode;
       // the tree it replaces goes now, not once the tables are built
       m_movements->close();
-      if (!m_movements->prepareTables(rotationTablesJob(*pr, turns), number)) {
+      const std::shared_ptr<const solverSpec_t> spec = makeSolverSpec(*pr);
+      if (!m_movements->prepareTables(rotationTablesJob(*spec, turns), number)) {
         m_movementsKey = m_selected;
         m_movementsProblem = pr;
         m_movementsHasPath = movementsPathStored();
         return true;
       }
-      std::shared_ptr<rotationContext_c> rotation = rotationContextFor(*pr, turns);
+      std::shared_ptr<rotationContext_c> rotation = rotationContextFor(spec, turns);
       /* the stored disassembly is the tree's path; a tree that only slides
        * follows one that turns pieces up to its first turn */
       const separation_c * path = s->getDisassembly();
@@ -1866,8 +1868,8 @@ void SolverController::analyse(const QString & which) {
     a->problem = m_problem;
     a->total = int(work.size());
     Analysis * raw = a.get();
-    const problem_c * prob = pr;
-    a->worker = std::jthread([raw, prob, settings = *settings, work = std::move(work)](std::stop_token stop) mutable {
+    auto spec = makeSolverSpec(*pr);
+    a->worker = std::jthread([raw, spec = std::move(spec), settings = *settings, work = std::move(work)](std::stop_token stop) mutable {
       // on every way out, the last thing it does: the poll may join it then
       struct Finished {
         std::atomic<bool> & f;
@@ -1877,13 +1879,13 @@ void SolverController::analyse(const QString & which) {
         // the tables take a while the first time: here, not on the GUI thread
         std::shared_ptr<rotationContext_c> context;
         if (settings.rotation.mode != ROTATION_OFF) {
-          context = rotationContextFor(*prob, settings.rotation);
+          context = rotationContextFor(spec, settings.rotation);
           std::lock_guard<std::mutex> g(raw->mutex);
           raw->context = context;
           if (raw->stop)
             return;
         }
-        disassembler_0_c dis(*prob, settings, context);
+        disassembler_0_c dis(spec, settings, context);
         dis.setStop(&raw->stop);
         for (Work & w : work) {
           if (stop.stop_requested())

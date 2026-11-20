@@ -52,6 +52,7 @@ class solution_c;
 class xmlWriter_c;
 namespace pugi { class xml_node; }
 enum rotationMode_e : unsigned char;   // rotationtables.h
+struct rotationSettings_t;             // rotationtables.h
 
 /**
  * this state reflects how far we are with solving this problem
@@ -744,5 +745,17 @@ voxel_c * getResultShape(problem_c & problem);
  */
 std::shared_ptr<const solverSpec_t> makeSolverSpec(const problem_c & problem);
 
+/** The model a problem's rotation moves are checked for: its own, else
+ *  the default (rotationSettings_t::model). The 3D views' STL style draws
+ *  only a stored one (problem_c::getRotationModel), so a problem without
+ *  keeps their own look. */
+rotationGeometry::model_t rotationModelOf(const problem_c & problem);
+
+/** A solve that turns pieces stores the model it checks them for when the
+ *  problem has none, so that a saved file says which pieces its
+ *  disassemblies are for, and marks the problem's pieces as turning
+ *  (problem_c::setRotations). The front ends call it before such a solve;
+ *  the solver only reads the model, and without one takes these settings. */
+void storeSolveRotationModel(problem_c & problem, const rotationSettings_t & settings);
 
 #endif

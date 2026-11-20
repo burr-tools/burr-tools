@@ -708,6 +708,18 @@ std::shared_ptr<const solverSpec_t> makeSolverSpec(const problem_c & problem)
   return spec;
 }
 
+rotationGeometry::model_t rotationModelOf(const problem_c & problem) {
+  return problem.getRotationModel().value_or(rotationSettings_t{}.model);
+}
+
+void storeSolveRotationModel(problem_c & problem, const rotationSettings_t & settings) {
+  /* records what the solve checks with (rotationSettingsFor): no other
+   * pieces, so nothing found is reset */
+  if (!problem.getRotationModel())
+    problem.adoptRotationModel(settings.model);
+  problem.setRotations(true);
+}
+
 void problem_c::setShapeMinimum(unsigned int shape, unsigned int count)
 {
   bt_assert(shape < puzzle.getNumberOfShapes());
