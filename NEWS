@@ -10,6 +10,11 @@ Compatibility Notes:
   BURRTOOLS_DISASM_POOL=0 and BURRTOOLS_NO_BUDGET is
   BURRTOOLS_THREAD_BUDGET=0. A number with a sign or blanks is refused, and
   so is a BURRTOOLS_VECTOR naming an instruction set the CPU doesn't have.
+- burrTxt, burrTxt2 and the Python module read rhombic and tetra-octa
+  puzzles onto the grids of BurrTools NG, and can disassemble them there. A
+  rhombic piece has more positions on that grid, so solving a puzzle again
+  can find more assemblies than 0.8 did. Puzzles saved on these grids do not
+  open in 0.8 and older. burrTxt --native-grids solves on the old grids.
 
 ------------- Version 0.8.0 Oct 2026
 
