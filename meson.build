@@ -112,6 +112,7 @@ libburr_src = [
   'src/lib/cubemesh.cpp',
   'src/lib/cubepoly.cpp',
   'src/lib/minkmesh.cpp',
+  'src/lib/minkmesh_lattice.cpp',
   'src/lib/disasmtomoves.cpp',
   'src/lib/gridtype.cpp',
   'src/lib/grouping.cpp',
