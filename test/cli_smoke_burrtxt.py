@@ -42,6 +42,22 @@ def check(label, condition, detail):
         failures.append(f"{label}: {detail}")
 
 
+# A puzzle on a grid without a disassembler: one sphere (grid type 2).
+# The rhombic and tetra-octa examples served for this until they were read
+# onto BurrTools NG's grids, which disassemble (cutCubeGrids_e in src/lib).
+NO_DISASSEMBLER_PUZZLE = (
+    '<?xml version="1.0"?>\n<puzzle version="2"><gridType type="2"/><colors/><shapes>'
+    '<voxel x="1" y="1" z="1" type="0">#</voxel><voxel x="1" y="1" z="1" type="0">#</voxel>'
+    '</shapes><problems><problem><shapes><shape id="1" count="1"/></shapes><result id="0"/>'
+    '<bitmap/></problem></problems><comment/></puzzle>\n')
+
+
+def write_no_disassembler_puzzle(folder):
+    path = Path(folder) / "OneSphere.xmpuzzle"
+    path.write_text(NO_DISASSEMBLER_PUZZLE)
+    return str(path)
+
+
 def main():
     if len(sys.argv) != 3:
         print("usage: cli_smoke_burrtxt.py <path to burrTxt> <source root>", file=sys.stderr)
@@ -51,7 +67,8 @@ def main():
     # meson passes the program relative to the build's parent (build/burrTxt.exe);
     # Windows' CreateProcess cannot start a relative path with forward slashes
     binary = str(Path(binary).resolve())
-    sticks = f"{source_root}/examples/BrokenSticks.xmpuzzle"
+    scratch = tempfile.TemporaryDirectory()
+    sticks = write_no_disassembler_puzzle(scratch.name)
 
     # A grid without a disassembler must be refused up front: the
     # disassembler fails on the movement cache such a grid does not provide,
@@ -70,6 +87,20 @@ def main():
     if rc is not None:
         check(label, rc == 0, f"exited {rc}\n{out}")
         check(label, "assemblies" in out, f"did not finish\n{out}")
+
+    scratch.cleanup()   # the puzzle without a disassembler is done with
+
+    # Rhombic puzzles are read onto NG's grid, which has a disassembler;
+    # --native-grids keeps the native grid, which has none.
+    broken = f"{source_root}/examples/BrokenSticks.xmpuzzle"
+    label = "burrTxt -d on a rhombic puzzle"
+    rc, out = run(binary, ["-d", "-q"], broken, label)
+    if rc is not None:
+        check(label, rc == 0 and "1 solutions" in out, f"exited {rc}\n{out}")
+    label = "burrTxt --native-grids -d on a rhombic puzzle"
+    rc, out = run(binary, ["--native-grids", "-d", "-q"], broken, label)
+    if rc is not None:
+        check(label, rc == 2 and "doesn't have a disassembler" in out, f"exited {rc}\n{out}")
 
     # -m sets the physical model of rotation moves; nonsense is refused.
     aaa = f"{source_root}/examples/AAA_most_rotations.xmpuzzle"
