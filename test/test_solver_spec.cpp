@@ -110,18 +110,21 @@ TEST_CASE("solverSpec_t answers as the problem_c it was built from, for every ex
 
   unsigned int problems = 0;
   for (const auto & path : files) {
-    INFO(path.string());
-    std::unique_ptr<puzzle_c> puzzle = puzzle_c::load(path);
-    REQUIRE(puzzle != nullptr);
-    for (unsigned int p = 0; p < puzzle->getNumberOfProblems(); p++) {
-      INFO("problem " << p);
-      std::shared_ptr<const solverSpec_t> spec = makeSolverSpec(*puzzle->getProblem(p));
-      REQUIRE(spec != nullptr);
-      checkSpecMatchesProblem(*spec, *puzzle->getProblem(p));
-      problems++;
+    /* both readings of rhombic and tetra-octa files: NG's grids and the native ones */
+    for (cutCubeGrids_e cut : { cutCubeGrids_e::ng, cutCubeGrids_e::native }) {
+      INFO(path.string() << (cut == cutCubeGrids_e::ng ? " (ng)" : " (native)"));
+      std::unique_ptr<puzzle_c> puzzle = puzzle_c::load(path, cut);
+      REQUIRE(puzzle != nullptr);
+      for (unsigned int p = 0; p < puzzle->getNumberOfProblems(); p++) {
+        INFO("problem " << p);
+        std::shared_ptr<const solverSpec_t> spec = makeSolverSpec(*puzzle->getProblem(p));
+        REQUIRE(spec != nullptr);
+        checkSpecMatchesProblem(*spec, *puzzle->getProblem(p));
+        problems++;
+      }
     }
   }
-  CHECK(problems >= files.size());
+  CHECK(problems >= 2 * files.size());
 }
 
 TEST_CASE("solverSpec_t is a snapshot: edits of the document do not reach it", "[solverspec]") {

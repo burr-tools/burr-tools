@@ -37,6 +37,7 @@
 #include <utility>
 
 #include "rotationgeometry.h"
+#include "cutcubegrids.h"
 #include "../tools/xml.h"
 
 class voxel_c;
@@ -131,19 +132,24 @@ public:
    * (`<puzzle>`), of a v2 envelope (a `<puzzle>` holding `<burrtools>`, which
    * is read and the rest ignored), or a standalone `<burrtools>`. A `<burrtools>`
    * of a version other than 3 is refused naming the program that wrote it
-   * (design/xmpuzzle.rnc)
+   * (design/xmpuzzle.rnc). Reads on the grid the file names, native rhombic
+   * and tetra-octa included; front ends use load(), which converts those to
+   * NG's grids unless asked not to.
    */
   puzzle_c(const pugi::xml_node & node);
 
-  /** load the puzzle from an XML stream (already decompressed) */
-  static std::unique_ptr<puzzle_c> load(std::istream & in);
+  /** load the puzzle from an XML stream (already decompressed). Rhombic and
+   *  tetra-octa puzzles are converted to NG's grids with their saved
+   *  assemblies (convertToDescribed()) unless `cut` is cutCubeGrids_e::native. */
+  static std::unique_ptr<puzzle_c> load(std::istream & in, cutCubeGrids_e cut = cutCubeGrids_e::ng);
 
   /** load the puzzle from an XML stream, streaming `<solutions>` in chunks when
    *  the uncompressed stream exceeds chunkThreshold bytes (0 disables chunking) */
-  static std::unique_ptr<puzzle_c> load(std::istream & in, size_t chunkThreshold);
+  static std::unique_ptr<puzzle_c> load(std::istream & in, size_t chunkThreshold,
+                                        cutCubeGrids_e cut = cutCubeGrids_e::ng);
 
   /** load the puzzle from a file (handles gzip and uncompressed) */
-  static std::unique_ptr<puzzle_c> load(const std::filesystem::path & filename);
+  static std::unique_ptr<puzzle_c> load(const std::filesystem::path & filename, cutCubeGrids_e cut = cutCubeGrids_e::ng);
 
   /**
    * save the puzzle using the given XML-writer: as v2, or, when it holds

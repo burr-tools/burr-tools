@@ -103,7 +103,8 @@ namespace btui {
     std::unique_ptr<puzzle_c> np;
 
     try {
-      np = puzzle_c::load(in);
+      // rhombic and tetra-octa stay on the native grids, which the editor knows
+      np = puzzle_c::load(in, cutCubeGrids_e::native);
     }
     catch (newerFormatException_c & e) {
       r.error = e.what();   // a message for users already
@@ -163,7 +164,7 @@ namespace btui {
   }
 
   bool DocumentSession::convert(gridType_c::gridType to) {
-    puzzle_c * p = doConvert(puz.get(), to);
+    puzzle_c * p = doConvert(puz.get(), to, cutCubeGrids_e::native);
     if (!p)
       return false;
     adopt(std::unique_ptr<puzzle_c>(p));

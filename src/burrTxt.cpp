@@ -404,7 +404,7 @@ int main(int argv, char* args[]) {
   std::unique_ptr<puzzle_c> loaded;
 
   try {
-    loaded = puzzle_c::load(*str);
+    loaded = puzzle_c::load(*str, cutCubeGrids_e::native);
     const std::string newer = newerVersionNotice(*loaded);
     if (!newer.empty())
       cerr << "note: " << newer << "\n";

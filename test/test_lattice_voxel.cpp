@@ -233,7 +233,7 @@ TEST_CASE("described grids: converted puzzles have the assemblies of the native 
 
   for (const auto & pz : puzzles) {
     INFO(pz.file);
-    auto p = puzzle_c::load(pz.file);
+    auto p = puzzle_c::load(pz.file, cutCubeGrids_e::native);
     REQUIRE(p);
     std::unique_ptr<puzzle_c> c(convertToDescribed(p.get()));
     REQUIRE(c);
@@ -260,7 +260,7 @@ TEST_CASE("described grids: cubes as a described grid are not read from files", 
 }
 
 TEST_CASE("described grids: a puzzle saves and loads with its grid", "[lattice][xml]") {
-  auto p = puzzle_c::load("examples/HexSticks.xmpuzzle");
+  auto p = puzzle_c::load("examples/HexSticks.xmpuzzle", cutCubeGrids_e::native);
   REQUIRE(p);
   std::unique_ptr<puzzle_c> c(convertToDescribed(p.get()));
   REQUIRE(c);
@@ -326,7 +326,7 @@ TEST_CASE("described grids: converted puzzles have the native solutions, and NG'
 
   for (const auto & pz : puzzles) {
     INFO(pz.file);
-    auto p = puzzle_c::load(pz.file);
+    auto p = puzzle_c::load(pz.file, cutCubeGrids_e::native);
     REQUIRE(p);
     std::unique_ptr<puzzle_c> c(convertToDescribed(p.get()));
     REQUIRE(c);

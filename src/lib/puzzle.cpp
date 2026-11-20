@@ -25,6 +25,8 @@
 #include "rotationtables.h"
 #include "solution.h"
 #include "voxel.h"
+#include "converter.h"
+#include "gridtype.h"
 
 #include "../tools/xml.h"
 #include "../tools/gzstream.h"
@@ -367,6 +369,24 @@ void puzzle_c::save(xmlWriter_c & xml) const
 
 namespace {
 
+std::unique_ptr<puzzle_c> convertCutCubeIfRequested(std::unique_ptr<puzzle_c> p, cutCubeGrids_e cut)
+{
+  const gridType_c::gridType type = p->getGridType()->getType();
+  if (cut == cutCubeGrids_e::ng && (type == gridType_c::GT_RHOMBIC || type == gridType_c::GT_TETRA_OCTA))
+  {
+    try
+    {
+      p.reset(convertToDescribed(p.get()));
+    }
+    catch (const std::exception & e)
+    {
+      throw xmlParserException_c(std::string("converting the puzzle to its grid: ") + e.what());
+    }
+    bt_assert(p);
+  }
+  return p;
+}
+
 /* Find the index just past the XML markup construct starting at buf[lt] == '<'
  * (comment, CDATA, PI, declaration, or tag with quote-aware '>' scanning).
  * Returns std::string::npos if more bytes are needed from the stream. */
@@ -533,13 +553,13 @@ void parseSolutionsChunk(std::string & chunk,
 
 } // namespace
 
-std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in)
+std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, cutCubeGrids_e cut)
 {
   constexpr size_t kDefaultChunkThreshold = 2 * 1024 * 1024; // 2 MiB
-  return load(in, kDefaultChunkThreshold);
+  return load(in, kDefaultChunkThreshold, cut);
 }
 
-std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshold)
+std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshold, cutCubeGrids_e cut)
 {
   // Fast path: read up to chunkThreshold; if the whole stream fits, parse
   // directly in-place with zero scanning overhead.
@@ -564,7 +584,7 @@ std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshol
   {
     pugi::xml_document doc;
     xmlLoadBufferInplace(initial.data(), initial.size(), doc, false);
-    return std::make_unique<puzzle_c>(doc.document_element());
+    return convertCutCubeIfRequested(std::make_unique<puzzle_c>(doc.document_element()), cut);
   }
 
   // Streaming-chunked path for large files: keep non-<solutions> XML in
@@ -861,17 +881,19 @@ std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshol
 
   pugi::xml_document doc;
   xmlLoadBufferInplace(skeleton.data(), skeleton.size(), doc, false);
-  return std::unique_ptr<puzzle_c>(
-      new puzzle_c(doc.document_element(), std::move(preloadedGt), &preloadedSolutions));
+  return convertCutCubeIfRequested(
+      std::unique_ptr<puzzle_c>(
+          new puzzle_c(doc.document_element(), std::move(preloadedGt), &preloadedSolutions)),
+      cut);
 }
 
-std::unique_ptr<puzzle_c> puzzle_c::load(const std::filesystem::path & filename)
+std::unique_ptr<puzzle_c> puzzle_c::load(const std::filesystem::path & filename, cutCubeGrids_e cut)
 {
   auto str = openGzFile(filename);
   if (!str || !str->good()) {
     throw std::runtime_error("Could not open puzzle file: " + filename.string());
   }
-  return load(*str);
+  return load(*str, cut);
 }
 
 void puzzle_c::save(const std::filesystem::path & filename) const

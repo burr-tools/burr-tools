@@ -256,7 +256,8 @@ void DocumentController::newDocument(int type) {
       setPending(Pending::None);
       return;
     }
-    if (type < 0 || type >= gridType_c::GT_NUM_GRIDS || !gridType_c::offeredForNewPuzzles(gridType_c::gridType(type)))
+    if (type < 0 || type >= gridType_c::GT_NUM_GRIDS ||
+        !gridType_c::offeredForNewPuzzles(gridType_c::gridType(type), cutCubeGrids_e::native))
       type = gridType_c::GT_BRICKS;
     m_session.newDocument(gridType_c::gridType(type));
     if (m_pending == Pending::New)
