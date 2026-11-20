@@ -35,7 +35,7 @@ struct resumeData_t {
   std::vector<std::unique_ptr<assembly_c>> pending;
   /** seq number (solverResult_t::seq) the resumed session hands out next, so
    *  numbering continues across a save and a new session */
-  // A host that keeps the assembler itself (solveThread_c) and not this
+  // A host that keeps the assembler itself (problemSolve_c for the GUIs) and not this
   // structure starts from 0 again: nothing there reads the numbers.
   uint64_t nextSeq = 0;
 
