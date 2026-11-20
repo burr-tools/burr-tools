@@ -357,18 +357,18 @@ TEST_CASE("puzzle: the roundtrip holds on every grid", "[roundtrip]") {
     gridType_c gt(t);
     puzzle_c original(new gridType_c(t));
 
-    /* filled cells at (0,0,0),(2,0,0),(1,1,0),(0,2,0),(2,2,0): all have an
-       even x+y+z. Note this places filled cells at coordinates invalid for
-       GT_RHOMBIC (voxel_3_c::validCoordinate wants one of x,y,z == 1 mod
-       5, voxel_3.cpp:515-529); that is harmless for this byte roundtrip
-       because nothing in the save/load path consults validCoordinate --
-       setState does not filter, voxel_c::save writes all getXYZ() cells,
-       and the loader reads all of them back unfiltered. */
-    std::unique_ptr<voxel_c> shape = bttest::fromLayers(gt, {
-      { "#.#",
-        ".#.",
-        "#.#" },
-    });
+    // every third cell of the grid, without a margin: positions that are no
+    // cells do not survive the loading (voxel_c::clearNonCells()), nor does
+    // empty space around the cells in every format
+    std::unique_ptr<voxel_c> shape(gt.getVoxel(5, 5, 5, voxel_c::VX_EMPTY));
+    unsigned int cells = 0;
+    for (unsigned int z = 0; z < 5; z++)
+      for (unsigned int y = 0; y < 5; y++)
+        for (unsigned int x = 0; x < 5; x++)
+          if (shape->validCoordinate(x, y, z) && cells++ % 3 == 0)
+            shape->setState(x, y, z, voxel_c::VX_FILLED);
+    shape->minimizePiece();
+    REQUIRE(shape->countState(voxel_c::VX_FILLED) > 1);
     original.addShape(original.getGridType()->getVoxel(*shape));
 
     std::ostringstream saved;
