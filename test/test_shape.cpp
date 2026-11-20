@@ -11,6 +11,7 @@
 #include <cmath>
 #include <filesystem>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -248,5 +249,26 @@ TEST_CASE("shape_c matches voxel_c across bundled example puzzles", "[shape]") {
         }
       }
     }
+  }
+}
+
+TEST_CASE("shape: positions that are no cells are emptied when a file is read", "[shape][xml]") {
+  /* a row of filled positions, which on these grids are not all cells: the
+   * solver's shapes have no place for the others */
+  for (const char * type : {"2", "3", "4"}) {
+    INFO("grid type " << type);
+    std::istringstream in(std::string("<?xml version=\"1.0\"?><puzzle version=\"2\"><gridType type=\"") + type +
+      "\"/><colors/><shapes><voxel x=\"7\" y=\"1\" z=\"1\" type=\"0\">#######</voxel></shapes><problems/></puzzle>");
+    auto p = puzzle_c::load(in);
+    REQUIRE(p);
+    REQUIRE(p->getNumberOfShapes() == 1);
+    const voxel_c & v = *p->getShape(0);
+    for (unsigned int z = 0; z < v.getZ(); z++)
+      for (unsigned int y = 0; y < v.getY(); y++)
+        for (unsigned int x = 0; x < v.getX(); x++)
+          if (!v.isEmpty(x, y, z)) CHECK(v.validCoordinate(x, y, z));
+    CHECK_NOTHROW(shape_c::fromVoxel(v));
+    if (p->getGridType()->getType() == gridType_c::GT_SPHERES)
+      CHECK(v.countState(voxel_c::VX_FILLED) == 4);
   }
 }
