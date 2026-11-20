@@ -21,7 +21,7 @@
 #ifndef __MOVEMENTCACHE_H__
 #define __MOVEMENTCACHE_H__
 
-#include <array>
+#include <span>
 #include <vector>
 
 class voxel_c;
@@ -48,9 +48,13 @@ class movementCache_c {
 
   private:
 
+  /** the grid's movement directions, fixed at construction */
+  const unsigned int directions;
+
   /**
    * Cache key: the two involved shapes, their orientations and the
-   * relative offset of the 2nd piece.
+   * relative offset of the 2nd piece. Orientations are unsigned char,
+   * as a disassembler node stores them.
    */
   struct moKey {
     unsigned int s1 = 0; ///< id of the first involved shape
@@ -58,25 +62,23 @@ class movementCache_c {
     int dx = 0;          ///< relative x position of the 2nd piece
     int dy = 0;          ///< relative y position of the 2nd piece
     int dz = 0;          ///< relative z position of the 2nd piece
-    unsigned short t1 = 0; ///< orientation of the first shape
-    unsigned short t2 = 0; ///< orientation of the second shape
+    unsigned char t1 = 0; ///< orientation of the first shape
+    unsigned char t2 = 0; ///< orientation of the second shape
 
     bool operator==(const moKey & o) const = default;
   };
 
-  /**
-   * 64-byte cache-line aligned entry: key + values fit in a single L1 cache line,
-   * eliminating pointer chasing and heap node allocations.
-   */
-  struct alignas(64) moEntry {
+  struct moEntry {
     moKey key;
-    std::array<unsigned int, 8> values{};
     bool occupied = false;
   };
 
   std::vector<moEntry> moTable;
   size_t moCount = 0;
   size_t moMask = 0;
+
+  /** the values of the entry in slot s, at s * directions */
+  std::vector<unsigned int> moValues;
 
   void rehashMoTable(size_t new_cap);
 
@@ -96,8 +98,12 @@ class movementCache_c {
   /** number of possible transformations for each shape */
   unsigned int num_transformations;
 
-  /** when the entry is not inside the table, this function calculates the values for the movement info */
-  virtual std::vector<unsigned int> moCalcValues(const voxel_c * sh1, const voxel_c * sh2, int dx, int dy, int dz) = 0;
+  /**
+   * when the entry is not inside the table, this function calculates the
+   * values for the movement info: one per direction, move.size() ==
+   * numDirections()
+   */
+  virtual void moCalcValues(const voxel_c * sh1, const voxel_c * sh2, int dx, int dy, int dz, std::span<unsigned int> move) = 0;
 
   /// the gridtype used. We need this to make copies and transformations of the shapes
   const gridType_c * gt;
@@ -108,9 +114,11 @@ class movementCache_c {
 public:
 
   /** create the cache. The cache is then fixed to the puzzle and the problem, it can
-   * and should be reused to analyse all assemblies found but can not be used for another puzzle
+   * and should be reused to analyse all assemblies found but can not be used for another puzzle.
+   * directions is the number of movement directions of the grid; it throws
+   * when there are none, or more orientations than a disassembler node holds
    */
-  movementCache_c(const problem_c & puz);
+  movementCache_c(const problem_c & puz, unsigned int directions);
 
   virtual ~movementCache_c(void);
 
@@ -127,7 +135,7 @@ public:
    * return the number of different directions of movement that are possible within
    * the space grid that that movement cache is for
    */
-  virtual unsigned int numDirections(void) = 0;
+  unsigned int numDirections(void) const { return directions; }
 
   /** return the movement vector of the given direction */
   virtual void getDirection(unsigned int dir, int * x, int * y, int * z) = 0;

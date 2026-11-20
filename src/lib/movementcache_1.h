@@ -32,9 +32,8 @@ class movementCache_1_c : public movementCache_c {
 
   private:
 
-    virtual std::vector<unsigned int> moCalcValues(const voxel_c * sh1, const voxel_c * sh2, int dx, int dy, int dz) override;
+    virtual void moCalcValues(const voxel_c * sh1, const voxel_c * sh2, int dx, int dy, int dz, std::span<unsigned int> move) override;
 
-    virtual unsigned int numDirections(void) override;
     virtual void getDirection(unsigned int dir, int * x, int * y, int * z) override;
 
     // no copying and assigning

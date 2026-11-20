@@ -20,11 +20,13 @@
  */
 #include "movementcache.h"
 
+#include "bt_assert.h"
 #include "voxel.h"
 #include "problem.h"
 #include "puzzle.h"
 
-#include <string.h>
+#include <algorithm>
+#include <utility>
 
 /* the hash function. I don't know how well it performs, but it seems to be okay */
 static unsigned int moHashValue(unsigned int s1, unsigned int s2, int dx, int dy, int dz, unsigned char t1, unsigned char t2) {
@@ -43,14 +45,22 @@ static unsigned int moHashValue(unsigned int s1, unsigned int s2, int dx, int dy
   return val;
 }
 
-movementCache_c::movementCache_c(const problem_c & puzzle)
-  : moTable(1024),
+movementCache_c::movementCache_c(const problem_c & puzzle, unsigned int dirs)
+  : directions(dirs),
+    moTable(1024),
     moMask(1023),
+    moValues(moTable.size() * directions),
     shapes(puzzle.getNumberOfParts(), std::vector<const voxel_c*>(puzzle.getPuzzle().getGridType()->getSymmetries()->getNumTransformations(), nullptr)),
     pieces(puzzle.getNumberOfPieces()),
     num_shapes(puzzle.getNumberOfParts()),
     num_transformations(puzzle.getPuzzle().getGridType()->getSymmetries()->getNumTransformations()),
     gt(puzzle.getPuzzle().getGridType()) {
+
+  if (directions == 0)
+    bt_te("movementCache_c: a grid without movement directions");
+  /* disassembler nodes, and so getMoValue, carry orientations as unsigned char */
+  if (num_transformations > 256)
+    bt_te("movementCache_c: more orientations than a disassembler node can hold");
 
   /* Initialise the shape array with the shapes from the
    * puzzle problem. The shape with transformation 0 is just
@@ -99,20 +109,21 @@ const voxel_c * movementCache_c::getTransformedShape(unsigned int s, unsigned ch
 }
 
 void movementCache_c::rehashMoTable(size_t new_cap) {
-  std::vector<moEntry> new_table(new_cap);
-  size_t new_mask = new_cap - 1;
-  for (const auto &entry : moTable) {
-    if (entry.occupied) {
-      unsigned int h = moHashValue(entry.key.s1, entry.key.s2, entry.key.dx, entry.key.dy, entry.key.dz, entry.key.t1, entry.key.t2);
-      size_t idx = h & new_mask;
-      while (new_table[idx].occupied) {
-        idx = (idx + 1) & new_mask;
-      }
-      new_table[idx] = entry;
-    }
+  std::vector<moEntry> old_table = std::exchange(moTable, std::vector<moEntry>(new_cap));
+  std::vector<unsigned int> old_values = std::exchange(moValues, std::vector<unsigned int>(new_cap * directions));
+  moMask = new_cap - 1;
+
+  for (size_t slot = 0; slot < old_table.size(); slot++) {
+    const moEntry & entry = old_table[slot];
+    if (!entry.occupied)
+      continue;
+    const moKey & k = entry.key;
+    size_t idx = moHashValue(k.s1, k.s2, k.dx, k.dy, k.dz, k.t1, k.t2) & moMask;
+    while (moTable[idx].occupied)
+      idx = (idx + 1) & moMask;
+    moTable[idx] = entry;
+    std::copy_n(old_values.begin() + slot * directions, directions, moValues.begin() + idx * directions);
   }
-  moTable = std::move(new_table);
-  moMask = new_mask;
 }
 
 void movementCache_c::getMoValue(int dx, int dy, int dz, unsigned char t1, unsigned char t2, unsigned int p1, unsigned int p2, unsigned int * movements)
@@ -122,26 +133,22 @@ void movementCache_c::getMoValue(int dx, int dy, int dz, unsigned char t1, unsig
   unsigned int s2 = pieces[p2];
 
   moKey key{s1, s2, dx, dy, dz, t1, t2};
-  unsigned int h = moHashValue(s1, s2, dx, dy, dz, t1, t2);
+  size_t idx = moHashValue(s1, s2, dx, dy, dz, t1, t2) & moMask;
 
-  size_t idx = h & moMask;
   while (moTable[idx].occupied) {
     if (moTable[idx].key == key) {
-      memcpy(movements, moTable[idx].values.data(), numDirections() * sizeof(unsigned int));
+      std::copy_n(moValues.begin() + idx * directions, directions, movements);
       return;
     }
     idx = (idx + 1) & moMask;
   }
 
   /* key not found, calculate and enter a new entry into the table */
-  std::vector<unsigned int> vals = moCalcValues(getTransformedShape(s1, t1), getTransformedShape(s2, t2), dx, dy, dz);
+  moCalcValues(getTransformedShape(s1, t1), getTransformedShape(s2, t2), dx, dy, dz,
+               std::span<unsigned int>(movements, directions));
   moTable[idx].occupied = true;
   moTable[idx].key = key;
-  for (size_t i = 0; i < vals.size() && i < 8; ++i) {
-    moTable[idx].values[i] = vals[i];
-  }
-
-  memcpy(movements, moTable[idx].values.data(), numDirections() * sizeof(unsigned int));
+  std::copy_n(movements, directions, moValues.begin() + idx * directions);
   moCount++;
 
   if (moCount * 10 >= moTable.size() * 7) {
