@@ -357,8 +357,9 @@ void latticeGridInfo_c::faceCorners(int x, int y, int z, unsigned int n, double 
   /* Start at the corner with the smallest position, so that the face and
    * its copy on the neighbouring voxel (the same polygon, wound the other
    * way) start at the same corner: the mesh builder's connection prisms
-   * pair corner i with the neighbour's corner -i. The bevel is not drawn
-   * yet (step G6 of the grid plan); the offset is.
+   * pair corner i with the neighbour's corner -i. The bevel is not applied
+   * here (the bevelled view and STL come from the Minkowski mesher,
+   * minkmesh.h); the offset is.
    */
   size_t start = 0;
   for (size_t i = 1; i < k; i++) {

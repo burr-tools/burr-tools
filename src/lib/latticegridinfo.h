@@ -101,6 +101,9 @@ class latticeGridInfo_c {
     /// physical position of the voxel coordinates (x, y, z), linear part only
     void toPhysical(float & x, float & y, float & z) const;
 
+    /// the number of kinds of voxel (NG's base positions), base() is below it
+    unsigned int kinds(void) const { return (unsigned int)edgeNb.size(); }
+
     /// how far a voxel's polyhedron reaches past toPhysical() of its position, per axis
     void voxelReach(float lo[3], float hi[3]) const { for (int k = 0; k < 3; k++) { lo[k] = reachLo[k]; hi[k] = reachHi[k]; } }
 
