@@ -62,11 +62,11 @@ const static int checks[NUM_DIRECTIONS][NUM_VOXELTYPES][NUM_CHECKS][3] = {
   }
 };
 
-movementCache_1_c::movementCache_1_c(const problem_c & puz) : movementCache_c(puz) {
+movementCache_1_c::movementCache_1_c(const problem_c & puz) : movementCache_c(puz, NUM_DIRECTIONS) {
 }
 
 /* calculate the required movement possibilities */
-std::vector<unsigned int> movementCache_1_c::moCalcValues(const voxel_c * sh1, const voxel_c * sh2, int dx, int dy, int dz) {
+void movementCache_1_c::moCalcValues(const voxel_c * sh1, const voxel_c * sh2, int dx, int dy, int dz, std::span<unsigned int> move) {
 
   /* because the dx, dy and dz values are calculated using the hotspot we need to reverse
    * that process
@@ -74,8 +74,6 @@ std::vector<unsigned int> movementCache_1_c::moCalcValues(const voxel_c * sh1, c
   dx += (sh1->getHx() - sh2->getHx());
   dy += (sh1->getHy() - sh2->getHy());
   dz += (sh1->getHz() - sh2->getHz());
-
-  std::vector<unsigned int> move(NUM_DIRECTIONS);
 
   for (unsigned int dir = 0; dir < NUM_DIRECTIONS; dir++) {
 
@@ -134,11 +132,8 @@ std::vector<unsigned int> movementCache_1_c::moCalcValues(const voxel_c * sh1, c
 
     move[dir] = m;
   }
-
-  return move;
 }
 
-unsigned int movementCache_1_c::numDirections(void) { return NUM_DIRECTIONS; }
 void movementCache_1_c::getDirection(unsigned int dir, int * x, int * y, int * z)
 {
   bt_assert(dir < NUM_DIRECTIONS);
