@@ -38,6 +38,7 @@
 #include "../lib/problem.h"
 #include "../lib/puzzle.h"
 #include "../lib/solution.h"
+#include "../lib/solver/solverspec.h"
 #include "../lib/solvethread.h"
 #include "../lib/voxel.h"
 
@@ -1559,15 +1560,15 @@ void SolverController::analyse(const QString & which) {
     a->problem = m_problem;
     a->total = int(work.size());
     Analysis * raw = a.get();
-    const problem_c * prob = pr;
-    a->worker = std::jthread([raw, prob, settings = *settings, work = std::move(work)](std::stop_token stop) mutable {
+    auto spec = makeSolverSpec(*pr);
+    a->worker = std::jthread([raw, spec = std::move(spec), settings = *settings, work = std::move(work)](std::stop_token stop) mutable {
       // on every way out, the last thing it does: the poll may join it then
       struct Finished {
         std::atomic<bool> & f;
         ~Finished() { f.store(true, std::memory_order_release); }
       } finished{ raw->finished };
       try {
-        disassembler_0_c dis(*prob, settings);
+        disassembler_0_c dis(spec, settings);
         dis.setStop(&raw->stop);
         for (Work & w : work) {
           if (stop.stop_requested())

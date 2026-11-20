@@ -9,6 +9,7 @@
 
 #include "../src/lib/assembly.h"
 #include "../src/lib/disassembler_0.h"
+#include "../src/lib/solver/solverspec.h"
 #include "../src/lib/disassembly.h"
 #include "../src/lib/disasmtomoves.h"
 #include "../src/lib/problem.h"
@@ -375,7 +376,7 @@ TEST_CASE("an analysis's results go to their solutions by assembly number", "[ui
   // what the worker hands over: each assembly's disassembly, or none
   auto analyse = [&](std::vector<unsigned> indices) {
     std::vector<AnalysisResult> out;
-    disassembler_0_c dis(prob, bttest::settings());
+    disassembler_0_c dis(makeSolverSpec(prob), bttest::settings());
     for (unsigned i : indices) {
       assembly_c a(prob.getSavedSolution(i)->getAssembly());
       out.push_back({ i, prob.getSavedSolution(i)->getAssemblyNumber(), dis.disassemble(&a) });
@@ -427,7 +428,7 @@ TEST_CASE("an analysis that finds nothing keeps a stored disassembly", "[ui][sol
 
   std::vector<AnalysisResult> results;
   {
-    disassembler_0_c dis(prob, bttest::settings());
+    disassembler_0_c dis(makeSolverSpec(prob), bttest::settings());
     assembly_c a(prob.getSavedSolution(0)->getAssembly());
     results.push_back({ 0, prob.getSavedSolution(0)->getAssemblyNumber(), dis.disassemble(&a) });
   }
@@ -446,7 +447,7 @@ TEST_CASE("an analysis that finds nothing keeps a stored disassembly", "[ui][sol
   SECTION("a level kept without its moves is kept too") {
     prob.getSavedSolution(0)->removeDisassembly();      // keeps the level
     REQUIRE(prob.getSavedSolution(0)->getDisassemblyInfo() != nullptr);
-    disassembler_0_c dis(prob, bttest::settings());
+    disassembler_0_c dis(makeSolverSpec(prob), bttest::settings());
     assembly_c a(prob.getSavedSolution(0)->getAssembly());
     results.clear();
     results.push_back({ 0, prob.getSavedSolution(0)->getAssemblyNumber(), dis.disassemble(&a) });
@@ -508,7 +509,7 @@ TEST_CASE("solutions sharing an assembly number are told apart by their twin", "
   // an analysis's result goes to the solution it was copied from, not the first
   std::vector<AnalysisResult> results;
   {
-    disassembler_0_c dis(prob, bttest::settings());
+    disassembler_0_c dis(makeSolverSpec(prob), bttest::settings());
     for (unsigned i : { 5u, 7u }) {
       assembly_c a(prob.getSavedSolution(i)->getAssembly());
       results.push_back({ i, 0, dis.disassemble(&a), i });   // the twin it carries
@@ -1035,7 +1036,7 @@ TEST_CASE("a heavier shape stays put while the lighter pieces move (AC-C21-06, T
   };
   // whether the piece leaves its assembled place at some step of the disassembly
   auto moves = [&](unsigned piece) {
-    disassembler_0_c dis(*pr, bttest::settings());
+    disassembler_0_c dis(makeSolverSpec(*pr), bttest::settings());
     std::unique_ptr<separation_c> tree = dis.disassemble(assembled);
     REQUIRE(tree);
     disasmToMoves_c player(tree.get(), 20, pr->getNumberOfPieces());
