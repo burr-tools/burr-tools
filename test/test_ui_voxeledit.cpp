@@ -268,7 +268,7 @@ TEST_CASE("the active layer's slab acts as the 2D grid where the pointer is on n
 }
 
 TEST_CASE("an empty shape with the slab hidden places at the origin", "[ui][voxeledit]") {
-  for (gridType_c::gridType type : bttest::ALL_GRIDS) {
+  for (gridType_c::gridType type : bttest::NATIVE_GRIDS) {
     INFO(bttest::gridName(type));
     gridType_c gt(type);
     auto v = bttest::makeVoxel(gt, 4, 4, 4);
@@ -310,7 +310,7 @@ TEST_CASE("planes map columns, rows and layers to X Y Z; a 4x3x5 shape has 5, 3 
 }
 
 TEST_CASE("every voxel type but the prism has the XZ and YZ planes", "[ui][voxeledit]") {
-  for (gridType_c::gridType t : bttest::ALL_GRIDS) {
+  for (gridType_c::gridType t : bttest::NATIVE_GRIDS) {
     INFO(bttest::gridName(t));
     CHECK(planeAvailable(t, Plane::XY));
     CHECK(planeAvailable(t, Plane::XZ) == (t != gridType_c::GT_TRIANGULAR_PRISM));
@@ -323,7 +323,7 @@ TEST_CASE("the grids with every plane look the same along every axis", "[ui][vox
   // cells, and every corner of their faces, map onto each other when the
   // axes are swapped -- all six orders of X, Y, Z
   const int perms[6][3] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
-  for (gridType_c::gridType t : bttest::ALL_GRIDS) {
+  for (gridType_c::gridType t : bttest::NATIVE_GRIDS) {
     if (!planeAvailable(t, Plane::YZ))
       continue;
     INFO(bttest::gridName(t));
@@ -387,7 +387,7 @@ TEST_CASE("the cell size fits the area, clamped to 16 ... 120", "[ui][voxeledit]
 }
 
 TEST_CASE("sizes count steps: 5 voxels rhombic, 3 tetra-octa, else 1", "[ui][voxeledit]") {
-  for (gridType_c::gridType t : bttest::ALL_GRIDS) {
+  for (gridType_c::gridType t : bttest::NATIVE_GRIDS) {
     INFO(bttest::gridName(t));
     gridType_c gt(t);
     const int step = sizeStep(t);

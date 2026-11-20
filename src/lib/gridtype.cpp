@@ -28,6 +28,9 @@
 #include "voxel_2.h"
 #include "voxel_3.h"
 #include "voxel_4.h"
+#include "voxel_lattice.h"
+#include "latticegridinfo.h"
+#include "symmetries_lattice.h"
 #include "symmetries_0.h"
 #include "symmetries_1.h"
 #include "symmetries_2.h"
@@ -53,7 +56,10 @@ gridType_c::gridType_c(const pugi::xml_node & node)
    * enumeration is undefined behaviour already when stored (UBSan:
    * "load of value 42, which is not a valid value for type 'gridType'") */
   const int number = atoi(typeStr);
-  if (number < GT_BRICKS || number >= GT_NUM_GRIDS)
+  if (number < GT_BRICKS || number >= GT_NUM_GRIDS
+      /* cubes as a described grid exist to cross-check the described grids
+       * against the native ones (burrTxt -D); no file holds them */
+      || number == GT_DESCRIBED_BRICKS)
     xmlError(node, "puzzle with unknown grid type");
   type = gridType(number);
 }
@@ -64,6 +70,10 @@ gridType_c::gridType_c(const gridType_c & orig) : type(orig.type), sym(nullptr)
 
 void gridType_c::save(xmlWriter_c & xml) const
 {
+  // the cross-check grid: the reader refuses type 9
+  if (type == GT_DESCRIBED_BRICKS)
+    bt_te("gridType_c::save: the described cubes are for cross-checks only, no file holds them");
+
   xml.newTag("gridType");
 
   xml.newAttrib("type", (unsigned long)type);
@@ -96,7 +106,7 @@ gridType_c::gridType_c(gridType gt) {
       break;
 
     default:
-      bt_assert(0);
+      bt_assert(isDescribed(type));
       break;
   }
 }
@@ -120,7 +130,9 @@ voxel_c * gridType_c::getVoxel(unsigned int x, unsigned int y, unsigned int z, v
     case GT_SPHERES:          return new voxel_2_c(x, y, z, this, init);
     case GT_RHOMBIC:          return new voxel_3_c(x, y, z, this, init);
     case GT_TETRA_OCTA:       return new voxel_4_c(x, y, z, this, init);
-    default: return 0;
+    default:
+      if (isDescribed(type)) return new voxel_lattice_c(x, y, z, this, init);
+      return 0;
   }
 }
 
@@ -132,7 +144,9 @@ voxel_c * gridType_c::getVoxel(const pugi::xml_node & node) const
     case GT_SPHERES:          return new voxel_2_c(node, this);
     case GT_RHOMBIC:          return new voxel_3_c(node, this);
     case GT_TETRA_OCTA:       return new voxel_4_c(node, this);
-    default: return 0;
+    default:
+      if (isDescribed(type)) return new voxel_lattice_c(node, this);
+      return 0;
   }
 }
 
@@ -144,7 +158,9 @@ voxel_c * gridType_c::getVoxel(const voxel_c & orig) const
     case GT_SPHERES:          return new voxel_2_c(orig);
     case GT_RHOMBIC:          return new voxel_3_c(orig);
     case GT_TETRA_OCTA:       return new voxel_4_c(orig);
-    default: return 0;
+    default:
+      if (isDescribed(type)) return new voxel_lattice_c(orig);
+      return 0;
   }
 }
 
@@ -156,13 +172,15 @@ voxel_c * gridType_c::getVoxel(const voxel_c * orig) const
     case GT_SPHERES:          return new voxel_2_c(orig);
     case GT_RHOMBIC:          return new voxel_3_c(orig);
     case GT_TETRA_OCTA:       return new voxel_4_c(orig);
-    default: return 0;
+    default:
+      if (isDescribed(type)) return new voxel_lattice_c(orig);
+      return 0;
   }
 }
 
 const symmetries_c * gridType_c::getSymmetries(void) const
 {
-  if (!sym) {
+  std::call_once(symOnce, [this] {
     switch(type) {
       case GT_BRICKS:
       case GT_RHOMBIC:
@@ -176,9 +194,11 @@ const symmetries_c * gridType_c::getSymmetries(void) const
         sym = std::make_unique<symmetries_2_c>();
         break;
       default:
+        if (isDescribed(type))
+          sym = std::make_unique<symmetries_lattice_c>(latticeGridInfo_c::get(type));
         break;
     }
-  }
+  });
 
   return sym.get();
 }
@@ -208,7 +228,9 @@ unsigned int gridType_c::getCapabilities(void) const
     case GT_TETRA_OCTA:       return CAP_ASSEMBLE
                                    | CAP_STLEXPORT
                                    ;
-    default: return 0;
+    /* described grids: assembly now; disassembly where the grid has
+     * movement directions comes with step G4, STL export with G6 */
+    default: return isDescribed(type) ? CAP_ASSEMBLE : 0;
   }
 }
 
