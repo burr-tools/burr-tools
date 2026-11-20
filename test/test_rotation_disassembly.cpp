@@ -15,11 +15,11 @@
 #include "lib/symmetries.h"
 #include "lib/gridtype.h"
 #include "lib/problem.h"
+#include "lib/problemsolve.h"
 #include "lib/puzzle.h"
 #include "lib/rotationgeometry.h"
 #include "lib/rotationtables.h"
 #include "lib/solution.h"
-#include "lib/solvethread.h"
 #include "lib/voxel.h"
 #include "tools/xml.h"
 
@@ -1774,40 +1774,34 @@ TEST_CASE("a slow solve of a puzzle that needs turns stops within a bound", "[ro
   problem.removeAllSolutions();
   solverSettings_t s = bttest::withThreads(GENERATE(1u, 2u));
   s.rotation.mode = ROTATION_SLOW;
-  const int flags = solveThread_c::PAR_REDUCE | solveThread_c::PAR_DISASSM | solveThread_c::PAR_ROTATION_MOVES;
-  /* the tables first, held for the test: a stop does not cut their build
-   * short (a disassembler waits for them, rotationContext_c::tables), and
-   * under coverage the build outlasts the wait below. What is bounded here
-   * is the planner. */
-  const std::shared_ptr<rotationContext_c> tables = rotationContextFor(makeSolverSpec(problem), s.rotation);
-  REQUIRE(tables);
-  tables->tables();
+  solverOptions_t sopts;
+  sopts.reduce = true;
+  sopts.disassemble = true;
+  sopts.rotationMoves = true;
+  sopts.settings = s;
+  problemCollectorOptions_t copts;
+  copts.disassemble = true;
   {
-    solveThread_c t(problem, flags, s);
-    REQUIRE(t.start());
+    problemSolve_c t(problem, sopts, copts, /*keepAssembler=*/true);
+    REQUIRE(t.run());
     // the one assembly is found at once; its disassembly takes the rest
     std::this_thread::sleep_for(std::chrono::milliseconds(1500));
-    REQUIRE(t.currentAction() != solveThread_c::ACT_FINISHED);
+    REQUIRE(t.currentAction() != solverSession_c::ACT_FINISHED);
     const auto t0 = std::chrono::steady_clock::now();
-    t.stop();
-    while (t.currentAction() != solveThread_c::ACT_PAUSING && t.currentAction() != solveThread_c::ACT_FINISHED
-           && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(60))
-      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    t.requestPause();
+    t.finish();
     CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2));
-    CHECK(t.currentAction() == solveThread_c::ACT_PAUSING);
+    CHECK(t.currentAction() == solverSession_c::ACT_PAUSING);
   }
   // nothing given up was kept as a result: no solution, the assembly stashed
   CHECK(problem.getNumberOfSavedSolutions() == 0);
   CHECK(problem.getSolveState() == SS_SOLVING);
 
   // the next run disassembles it, as one that was never stopped
-  solveThread_c again(problem, flags, s);
-  REQUIRE(again.start());
-  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-  while (again.currentAction() != solveThread_c::ACT_FINISHED && again.currentAction() != solveThread_c::ACT_PAUSING
-         && std::chrono::steady_clock::now() < until)
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  REQUIRE(again.currentAction() == solveThread_c::ACT_FINISHED);
+  problemSolve_c again(problem, sopts, copts, /*keepAssembler=*/true);
+  REQUIRE(again.run());
+  again.finish();
+  REQUIRE(again.currentAction() == solverSession_c::ACT_FINISHED);
   REQUIRE(problem.getNumberOfSavedSolutions() == 1);
   REQUIRE(problem.getSavedSolution(0)->getDisassembly() != nullptr);
   CHECK(problem.getSavedSolution(0)->getDisassembly()->sumRotations() > 0);

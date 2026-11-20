@@ -12,7 +12,8 @@ so the next race has a chart to point at instead of a comment to find.
 **Since `solverSession_c`** (`src/lib/solver/solversession.{h,cpp}`, step B4 of
 `design/2026-11-19-ng-merge-plan.md`) the session runs the search: it owns the
 assembler while it runs and the pool, and it makes the worker's transitions
-below; `solveThread_c` only carries the results to the problem. The states and
+below; `problemSolve_c` (`src/lib/problemsolve.{h,cpp}`), which replaced
+`solveThread_c`, carries the results to the problem. The states and
 the invariants are the same, `setAssembler()` is now `beginSolving()` and
 `installAssembler()`, and the names of files below are those of PR #156. The
 session's own states are in `design/2026-11-20-core-api.md`, section 4.1.
