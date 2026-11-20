@@ -354,7 +354,7 @@ TEST_CASE("Minkowski mesher: rhombic and tetra-octa pieces export alike natively
   };
   bool seen[2] = { false, false };
   for (const char * file : files) {
-    auto nat = puzzle_c::load(file);
+    auto nat = puzzle_c::load(file, cutCubeGrids_e::native);
     REQUIRE(nat);
     const gridType_c::gridType native = nat->getGridType()->getType();
     REQUIRE((native == gridType_c::GT_RHOMBIC || native == gridType_c::GT_TETRA_OCTA));
