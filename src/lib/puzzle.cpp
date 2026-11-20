@@ -1245,3 +1245,16 @@ std::string newerVersionNotice(const puzzle_c & puzzle)
          ", which is newer than this version (" + burrToolsVersion() + ").\n\n"
          "The latest version is available from:\n" + puzzle.getWriterUrl();
 }
+
+rotationGeometry::model_t rotationModelOf(const problem_c & problem) {
+  return rotationModelOf(problem.getPuzzle());
+}
+
+rotationGeometry::model_t rotationModelOf(const puzzle_c & puzzle) {
+  return puzzle.getRotationModel().value_or(rotationSettings_t{}.model);
+}
+
+void storeSolveRotationModel(puzzle_c & puzzle, const rotationSettings_t & settings) {
+  if (!puzzle.getRotationModel())
+    puzzle.setRotationModel(settings.model);
+}
