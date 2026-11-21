@@ -22,6 +22,7 @@
 #include "cells_cover.h"
 #include "assembler_pool.h"
 #include "simd_huang_cover.h"
+#include "thread_budget.h"
 
 #include "bt_assert.h"
 #include "solver/solverspec.h"
@@ -29,13 +30,12 @@
 #include "assembly.h"
 #include "gridtype.h"
 
-#include "../tools/xml.h"
-
 #include <cerrno>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <sstream>
 #include <unordered_map>
 #include <vector>
 
@@ -1233,14 +1233,33 @@ void assembler_1_c::search(unsigned int workers) {
         }
 
         {
-          std::lock_guard<std::mutex> lock(callbackMutex);
-          if (runTok.stop_requested())
-            return false;
-          consumed = true;
-          if (!getCallback()->assembly(std::move(assembly))) {
-            stop();
-            return false;
+          /* Deliver token-free (thread_budget.h: every wait happens without
+           * a token; SPEC-PIPE-6 in spec/Pipeline.tla). The thread inside
+           * the callback can wait for room in the disassembly queue, which
+           * only disassemblers make, and they need tokens: workers parked
+           * on callbackMutex while holding theirs left one disassembler
+           * running on 8 cores. */
+          ThreadBudget * budget = getCallback()->threadBudget();
+          const bool hadToken = budget != nullptr && ThreadBudget::holdsHere(budget);
+          if (hadToken)
+            budget->release();
+          bool goOn;
+          {
+            std::lock_guard<std::mutex> lock(callbackMutex);
+            goOn = !runTok.stop_requested();
+            if (goOn) {
+              consumed = true;
+              if (!getCallback()->assembly(std::move(assembly))) {
+                stop();
+                goOn = false;
+              }
+            }
           }
+          // without a token again (a stop) the task ends at the next check
+          if (hadToken && !budget->acquire([&runTok]() { return runTok.stop_requested(); }, runTok))
+            return false;
+          if (!goOn)
+            return false;
         }
       }
       return !runTok.stop_requested();
@@ -1742,12 +1761,9 @@ static void vectorToStream(const std::vector<unsigned int> & v, std::ostream & s
     str << v[i] << " ";
 }
 
-void assembler_1_c::save(xmlWriter_c & xml) const
+std::pair<std::string, std::string> assembler_1_c::saveState(void) const
 {
-  xml.newTag("assembler");
-  xml.newAttrib("version", stateVersion());
-
-  std::ostream & str = xml.addContent();
+  std::ostringstream str;
 
   /* the state: 0 not started, 1 stopped part way, 2 complete. A stopped
    * search is followed by its remainder: the engine (2 the bit-parallel
@@ -1767,14 +1783,14 @@ void assembler_1_c::save(xmlWriter_c & xml) const
       // setPosition() requires one step kind per step: a seed without them
       // is a bug here, not something to pad.
       if (seed.pivotShape.size() != seed.prefix.size())
-        bt_te("assembler_1_c::save: seed without one step kind per prefix step");
+        bt_te("assembler_1_c::saveState: seed without one step kind per prefix step");
       std::vector<unsigned int> pivots(seed.pivotShape.begin(), seed.pivotShape.end());
       vectorToStream(pivots, str);
       str << seed.restSkip << " ";
     }
   }
 
-  xml.endTag("assembler");
+  return { stateVersion(), str.str() };
 }
 
 /* A hash of everything the saved seeds depend on: the matrix as built and
@@ -1785,8 +1801,8 @@ void assembler_1_c::save(xmlWriter_c & xml) const
  * saved for one matrix must not resume on another: a different problem, other options
  * (reduce, complete check), or the range symmetry breaker switched. The
  * matrix is built deterministically, so the same problem and options give
- * the same hash in every process. The engine choice is not in it: it does
- * not change the matrix.
+ * the same hash in every process. Column merging and the engine choice are
+ * not in it: they do not change the matrix (see engineColumns()).
  */
 uint64_t assembler_1_c::matrixFingerprint(void) const {
   uint64_t h = 14695981039346656037ull;
@@ -1885,11 +1901,10 @@ unsigned int assembler_1_c::getPiecePlacementCount(unsigned int piece) const {
   return colCount[shape+1];
 }
 
-bool assembler_1_c::canHandle(const solverSpec_t &) {
+bool assembler_1_c::canHandle(const solverSpec_t & spec) {
 
-  // right now there are no limits
-
-  return true;
+  // without a result shape there is nothing to fill (createMatrix asserts it)
+  return spec.resultValid();
 }
 
 

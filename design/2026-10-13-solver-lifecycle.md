@@ -9,6 +9,14 @@ poll loop). Written against PR #156
 (`FINISHED` now requires an empty salvage); this doc records the whole machine
 so the next race has a chart to point at instead of a comment to find.
 
+**Since `solverSession_c`** (`src/lib/solver/solversession.{h,cpp}`, step B4 of
+`design/2026-11-19-ng-merge-plan.md`) the session runs the search: it owns the
+assembler while it runs and the pool, and it makes the worker's transitions
+below; `solveThread_c` only carries the results to the problem. The states and
+the invariants are the same, `setAssembler()` is now `beginSolving()` and
+`installAssembler()`, and the names of files below are those of PR #156. The
+session's own states are in `design/2026-11-20-core-api.md`, section 4.1.
+
 ## 1. Four actors, not one
 
 There is no single "solver state". Three state machines plus a poll loop interact:
@@ -82,8 +90,8 @@ assembler survived. The run re-submits the stash **first** (`solvethread.cpp`),
 then resumes the drained search, whose remainder holds only territory the
 stopped run had not searched (`design/2026-10-16-divide-at-stop.md`), so
 nothing is re-reported. Result order is unspecified (2026-11-20: the pool's
-ordered merger went); submitting the stash first keeps the pool's salvage a
-suffix of its numbering, so the discovery indices stay gap-free (`SPEC-DIS-1`).
+ordered merger went). A stop leaves gaps in the pool's own numbers, the jobs it
+gave up, so the session numbers the results as they are delivered.
 
 ## 3. Transition table (worker)
 

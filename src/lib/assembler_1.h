@@ -305,8 +305,8 @@ public:
   bool stopped(void) const override { return !running.load(std::memory_order_relaxed); }
   unsigned int getRunThreads(void) const override;
   errState setPosition(const char * string, const char * version) override;
-  void save(xmlWriter_c & xml) const override;
-  /** the version save() writes and setPosition() requires: the format
+  std::pair<std::string, std::string> saveState(void) const override;
+  /** the version saveState() writes and setPosition() requires: the format
    *  version and a fingerprint of the matrix (see matrixFingerprint()) */
   std::string stateVersion(void) const;
   void reduce(void) override;
