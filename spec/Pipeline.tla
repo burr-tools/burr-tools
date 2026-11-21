@@ -21,10 +21,14 @@
 (* NOT MODELED (deliberate gaps): task generation (atomic seed of K       *)
 (* tasks; the stopped-generation class is SPEC-POOL-4), dynamic splits,  *)
 (* abort() (covered in DisasmPool.tla), disassembly payloads, the result  *)
-(* callback body, GUI. Submit runs token-free: the C++ hadToken           *)
-(* release/reacquire around the queue-space wait is abstracted to a       *)
-(* release-then-reacquire with the same observable pairing, which is      *)
-(* sound for bound, deadlock and ordering properties.                     *)
+(* callback body, GUI. The result callback IS modeled as far as it       *)
+(* waits: callbackMutex, which serialises deliveries, and submit()'s      *)
+(* queue-space wait inside it. Both are waited for without a token (the   *)
+(* assembler returns it before the lock and takes one again after), and   *)
+(* SPEC-PIPE-6 checks that no wait anywhere holds one. Until 2026-12-10   *)
+(* the model released the token at submit and so had no lock wait at     *)
+(* all: the C++ waited for the lock holding its token, which starved the  *)
+(* disassemblers, and no model could see it.                              *)
 (*                                                                         *)
 (* INVARIANT IDs:                                                         *)
 (*   SPEC-PIPE-1 ..... global bound: tokens held by both tiers <= total   *)
@@ -33,6 +37,8 @@
 (*                     is gone, result order is unspecified)              *)
 (*   SPEC-PIPE-4 ..... the disassembly work queue stays bounded           *)
 (*   SPEC-PIPE-5 ..... clean shutdown on every stop/drain interleaving    *)
+(*   SPEC-PIPE-6 ..... every wait is token-free (thread_budget.h's        *)
+(*                     deadlock rule): lock, queue space, budget, work    *)
 (***************************************************************************)
 EXTENDS Naturals, Integers, Sequences, FiniteSets, TLC
 
@@ -74,14 +80,17 @@ NoJob == -1
     finished = FALSE,
     stopReq = FALSE,
     ddone = [w \in DWorkers |-> FALSE],
-    holdsD = [w \in DWorkers |-> FALSE];
+    holdsD = [w \in DWorkers |-> FALSE],
+    \* callbackMutex owner (0: free)
+    cbOwner = 0;
 
-  \* Tier 1 worker: pop holding a token, search, submit yielding the token
-  \* across queue-space waits (the submit() hadToken pattern), finish.
+  \* Tier 1 worker: pop holding a token, search, deliver token-free under
+  \* callbackMutex (submit() waits for queue space there), take a token
+  \* again, finish.
   \* Budget-park machinery mirrors AssemblyPool.tla (PoolWait/Park/
   \* RecheckRel/Pop/Fin/ShedTok); the task body additionally submits.
   fair process (aworker \in 1..NA)
-  variables atask = 0;
+  variables atask = 0, delivering = FALSE;
   {
   ALoop:
     while (~adone[self]) {
@@ -126,65 +135,62 @@ NoJob == -1
           hasTaskA[self] := TRUE;
         };
       ASubmit:
-        \* Abstract search is instantaneous; the submit then paces on the
-        \* bounded disassembly queue WITHOUT holding the token
-        \* (disassemblerpool.cpp submit: hadToken yields across the space
-        \* wait, because the drain waited for runs on tokens; it reacquires
-        \* before enqueueing). Terminal submit requeues the task
-        \* (C++ retry/salvage path: back to the queue, unit discharged).
-        \* Counter pairing per step, so the inventory below is exact in
-        \* every state: pop moves queue->active; requeue moves
-        \* active->queue; submit moves active->completed (+disasm side).
-        \* (C++ bumps its progress counter separately from active--; merging
-        \* the two updates is sound for counting: their order is only
-        \* observable via getFinished(), which is out of scope.)
-        \* The space check is a LOOP (C++ while(!hasSpace())): the check
-        \* and the enqueue are split by the lock-free budget wait, across
-        \* which a sibling may fill the queue, so the slot must be
-        \* re-verified after every reacquire. Exiting the loop without a
-        \* submit would strand the owned task (the pool wait below assumes
-        \* task-free workers), so every iteration ends in requeue, submit,
-        \* or a token-free retry.
+        \* Abstract search is instantaneous. The found assembly goes to the
+        \* result callback, serialised by callbackMutex (assembler_1.cpp),
+        \* and is delivered TOKEN-FREE: the token is returned before the
+        \* lock wait and taken again after the delivery. The thread inside
+        \* the callback can wait in submit() for queue space, which only
+        \* disassemblers make, and they need tokens; siblings parked on the
+        \* lock with their tokens starved them (one disassembler running
+        \* on 8 cores, 2026-12-10) and with fewer tokens than assemblers
+        \* deadlock (TokenFreeWaits, PipelineCallback.cfg).
+        \* Terminal delivery requeues the task (C++ retry/salvage path: back
+        \* to the queue, unit discharged). Counter pairing per step, so the
+        \* inventory below is exact in every state: pop moves queue->active;
+        \* requeue moves active->queue; submit moves active->completed
+        \* (+disasm side).
         if (hasTaskA[self] /\ holdsA[self]) {
           available := available + 1;
           holdsA[self] := FALSE;
         };
-      SubmitLoop:
-        while (hasTaskA[self]) {
+      ACb:
+        \* lock_guard(callbackMutex): a plain mutex wait, no terminal exit
+        if (hasTaskA[self]) {
+          await cbOwner = 0;
+          cbOwner := self;
+          delivering := TRUE;
+        };
+      ASpace:
+        \* submit() of a thread without a token (hadToken false): waits for
+        \* space under queue_mutex and enqueues in the same critical
+        \* section, so no slot can be lost in between.
+        if (hasTaskA[self]) {
+          await Len(dq) < MaxQ \/ stopReq;
           if (stopReq) {
-          ARequeue:
             aq := Append(aq, atask);
             activeA := activeA - 1;
             atask := 0;
             hasTaskA[self] := FALSE;
           } else {
-        ASpace:
-          await Len(dq) < MaxQ \/ stopReq;
-            if (stopReq) {
-              aq := Append(aq, atask);
-              activeA := activeA - 1;
-              atask := 0;
-              hasTaskA[self] := FALSE;
-            } else {
-          AReacquire:
-              await available > 0;
-              available := available - 1;
-              holdsA[self] := TRUE;
-              if (Len(dq) < MaxQ) {
-                dq := Append(dq, nextSubmit);
-                nextSubmit := nextSubmit + 1;
-                completedA := completedA + 1;
-                activeA := activeA - 1;
-                atask := 0;
-                hasTaskA[self] := FALSE;
-              } else {
-            ARetryRel:
-                \* Slot lost to a sibling across the budget wait: release
-                \* and retry token-free (C++ loops back to hasSpace()).
-                available := available + 1;
-                holdsA[self] := FALSE;
-              };
-            };
+            dq := Append(dq, nextSubmit);
+            nextSubmit := nextSubmit + 1;
+            completedA := completedA + 1;
+            activeA := activeA - 1;
+            atask := 0;
+            hasTaskA[self] := FALSE;
+          };
+          cbOwner := 0;
+        };
+      AResume:
+        \* the token again before searching on (ThreadBudget::acquire with
+        \* the run's stop as terminal); the task body ends here, so AFin
+        \* returns it at once
+        if (delivering) {
+          delivering := FALSE;
+          await available > 0 \/ stopReq;
+          if (~stopReq) {
+            available := available - 1;
+            holdsA[self] := TRUE;
           };
         };
       AFin:
@@ -278,11 +284,11 @@ NoJob == -1
 \* BEGIN TRANSLATION
 VARIABLES aq, activeA, completedA, adone, holdsA, hasTaskA, available, dq, 
           nextSubmit, delivered, salvagedSeq, busy, finished, stopReq, ddone, 
-          holdsD, pc, atask, seq
+          holdsD, cbOwner, pc, atask, delivering, seq
 
 vars == << aq, activeA, completedA, adone, holdsA, hasTaskA, available, dq, 
            nextSubmit, delivered, salvagedSeq, busy, finished, stopReq, ddone, 
-           holdsD, pc, atask, seq >>
+           holdsD, cbOwner, pc, atask, delivering, seq >>
 
 ProcSet == (1..NA) \cup ((NA + 1)..(NA + ND)) \cup {-1} \cup {-2}
 
@@ -303,8 +309,10 @@ Init == (* Global variables *)
         /\ stopReq = FALSE
         /\ ddone = [w \in DWorkers |-> FALSE]
         /\ holdsD = [w \in DWorkers |-> FALSE]
+        /\ cbOwner = 0
         (* Process aworker *)
         /\ atask = [self \in 1..NA |-> 0]
+        /\ delivering = [self \in 1..NA |-> FALSE]
         (* Process dworker *)
         /\ seq = [self \in (NA + 1)..(NA + ND) |-> NoJob]
         /\ pc = [self \in ProcSet |-> CASE self \in 1..NA -> "ALoop"
@@ -319,7 +327,7 @@ ALoop(self) == /\ pc[self] = "ALoop"
                /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, 
                                hasTaskA, available, dq, nextSubmit, delivered, 
                                salvagedSeq, busy, finished, stopReq, ddone, 
-                               holdsD, atask, seq >>
+                               holdsD, cbOwner, atask, delivering, seq >>
 
 AWait(self) == /\ pc[self] = "AWait"
                /\ Len(aq) > 0 \/ activeA = 0 \/ stopReq
@@ -329,7 +337,7 @@ AWait(self) == /\ pc[self] = "AWait"
                           /\ UNCHANGED << holdsA, available >>
                      ELSE /\ IF Len(aq) = 0
                                 THEN /\ Assert(activeA = 0, 
-                                               "Failure of assertion at line 93, column 9.")
+                                               "Failure of assertion at line 102, column 9.")
                                      /\ adone' = [adone EXCEPT ![self] = TRUE]
                                      /\ pc' = [pc EXCEPT ![self] = "ALoop"]
                                      /\ UNCHANGED << holdsA, available >>
@@ -347,7 +355,8 @@ AWait(self) == /\ pc[self] = "AWait"
                                      /\ adone' = adone
                /\ UNCHANGED << aq, activeA, completedA, hasTaskA, dq, 
                                nextSubmit, delivered, salvagedSeq, busy, 
-                               finished, stopReq, ddone, holdsD, atask, seq >>
+                               finished, stopReq, ddone, holdsD, cbOwner, 
+                               atask, delivering, seq >>
 
 APop(self) == /\ pc[self] = "APop"
               /\ IF ~adone[self] /\ holdsA[self] /\ Len(aq) > 0
@@ -360,7 +369,8 @@ APop(self) == /\ pc[self] = "APop"
               /\ pc' = [pc EXCEPT ![self] = "ASubmit"]
               /\ UNCHANGED << completedA, adone, holdsA, available, dq, 
                               nextSubmit, delivered, salvagedSeq, busy, 
-                              finished, stopReq, ddone, holdsD, seq >>
+                              finished, stopReq, ddone, holdsD, cbOwner, 
+                              delivering, seq >>
 
 ASubmit(self) == /\ pc[self] = "ASubmit"
                  /\ IF hasTaskA[self] /\ holdsA[self]
@@ -368,72 +378,67 @@ ASubmit(self) == /\ pc[self] = "ASubmit"
                             /\ holdsA' = [holdsA EXCEPT ![self] = FALSE]
                        ELSE /\ TRUE
                             /\ UNCHANGED << holdsA, available >>
-                 /\ pc' = [pc EXCEPT ![self] = "SubmitLoop"]
+                 /\ pc' = [pc EXCEPT ![self] = "ACb"]
                  /\ UNCHANGED << aq, activeA, completedA, adone, hasTaskA, dq, 
                                  nextSubmit, delivered, salvagedSeq, busy, 
-                                 finished, stopReq, ddone, holdsD, atask, seq >>
+                                 finished, stopReq, ddone, holdsD, cbOwner, 
+                                 atask, delivering, seq >>
 
-SubmitLoop(self) == /\ pc[self] = "SubmitLoop"
-                    /\ IF hasTaskA[self]
-                          THEN /\ IF stopReq
-                                     THEN /\ pc' = [pc EXCEPT ![self] = "ARequeue"]
-                                     ELSE /\ pc' = [pc EXCEPT ![self] = "ASpace"]
-                          ELSE /\ pc' = [pc EXCEPT ![self] = "AFin"]
-                    /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, 
-                                    hasTaskA, available, dq, nextSubmit, 
-                                    delivered, salvagedSeq, busy, finished, 
-                                    stopReq, ddone, holdsD, atask, seq >>
-
-ARequeue(self) == /\ pc[self] = "ARequeue"
-                  /\ aq' = Append(aq, atask[self])
-                  /\ activeA' = activeA - 1
-                  /\ atask' = [atask EXCEPT ![self] = 0]
-                  /\ hasTaskA' = [hasTaskA EXCEPT ![self] = FALSE]
-                  /\ pc' = [pc EXCEPT ![self] = "SubmitLoop"]
-                  /\ UNCHANGED << completedA, adone, holdsA, available, dq, 
-                                  nextSubmit, delivered, salvagedSeq, busy, 
-                                  finished, stopReq, ddone, holdsD, seq >>
+ACb(self) == /\ pc[self] = "ACb"
+             /\ IF hasTaskA[self]
+                   THEN /\ cbOwner = 0
+                        /\ cbOwner' = self
+                        /\ delivering' = [delivering EXCEPT ![self] = TRUE]
+                   ELSE /\ TRUE
+                        /\ UNCHANGED << cbOwner, delivering >>
+             /\ pc' = [pc EXCEPT ![self] = "ASpace"]
+             /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, hasTaskA, 
+                             available, dq, nextSubmit, delivered, salvagedSeq, 
+                             busy, finished, stopReq, ddone, holdsD, atask, 
+                             seq >>
 
 ASpace(self) == /\ pc[self] = "ASpace"
-                /\ Len(dq) < MaxQ \/ stopReq
-                /\ IF stopReq
-                      THEN /\ aq' = Append(aq, atask[self])
-                           /\ activeA' = activeA - 1
-                           /\ atask' = [atask EXCEPT ![self] = 0]
-                           /\ hasTaskA' = [hasTaskA EXCEPT ![self] = FALSE]
-                           /\ pc' = [pc EXCEPT ![self] = "SubmitLoop"]
-                      ELSE /\ pc' = [pc EXCEPT ![self] = "AReacquire"]
-                           /\ UNCHANGED << aq, activeA, hasTaskA, atask >>
-                /\ UNCHANGED << completedA, adone, holdsA, available, dq, 
-                                nextSubmit, delivered, salvagedSeq, busy, 
-                                finished, stopReq, ddone, holdsD, seq >>
+                /\ IF hasTaskA[self]
+                      THEN /\ Len(dq) < MaxQ \/ stopReq
+                           /\ IF stopReq
+                                 THEN /\ aq' = Append(aq, atask[self])
+                                      /\ activeA' = activeA - 1
+                                      /\ atask' = [atask EXCEPT ![self] = 0]
+                                      /\ hasTaskA' = [hasTaskA EXCEPT ![self] = FALSE]
+                                      /\ UNCHANGED << completedA, dq, 
+                                                      nextSubmit >>
+                                 ELSE /\ dq' = Append(dq, nextSubmit)
+                                      /\ nextSubmit' = nextSubmit + 1
+                                      /\ completedA' = completedA + 1
+                                      /\ activeA' = activeA - 1
+                                      /\ atask' = [atask EXCEPT ![self] = 0]
+                                      /\ hasTaskA' = [hasTaskA EXCEPT ![self] = FALSE]
+                                      /\ aq' = aq
+                           /\ cbOwner' = 0
+                      ELSE /\ TRUE
+                           /\ UNCHANGED << aq, activeA, completedA, hasTaskA, 
+                                           dq, nextSubmit, cbOwner, atask >>
+                /\ pc' = [pc EXCEPT ![self] = "AResume"]
+                /\ UNCHANGED << adone, holdsA, available, delivered, 
+                                salvagedSeq, busy, finished, stopReq, ddone, 
+                                holdsD, delivering, seq >>
 
-AReacquire(self) == /\ pc[self] = "AReacquire"
-                    /\ available > 0
-                    /\ available' = available - 1
-                    /\ holdsA' = [holdsA EXCEPT ![self] = TRUE]
-                    /\ IF Len(dq) < MaxQ
-                          THEN /\ dq' = Append(dq, nextSubmit)
-                               /\ nextSubmit' = nextSubmit + 1
-                               /\ completedA' = completedA + 1
-                               /\ activeA' = activeA - 1
-                               /\ atask' = [atask EXCEPT ![self] = 0]
-                               /\ hasTaskA' = [hasTaskA EXCEPT ![self] = FALSE]
-                               /\ pc' = [pc EXCEPT ![self] = "SubmitLoop"]
-                          ELSE /\ pc' = [pc EXCEPT ![self] = "ARetryRel"]
-                               /\ UNCHANGED << activeA, completedA, hasTaskA, 
-                                               dq, nextSubmit, atask >>
-                    /\ UNCHANGED << aq, adone, delivered, salvagedSeq, busy, 
-                                    finished, stopReq, ddone, holdsD, seq >>
-
-ARetryRel(self) == /\ pc[self] = "ARetryRel"
-                   /\ available' = available + 1
-                   /\ holdsA' = [holdsA EXCEPT ![self] = FALSE]
-                   /\ pc' = [pc EXCEPT ![self] = "SubmitLoop"]
-                   /\ UNCHANGED << aq, activeA, completedA, adone, hasTaskA, 
-                                   dq, nextSubmit, delivered, salvagedSeq, 
-                                   busy, finished, stopReq, ddone, holdsD, 
-                                   atask, seq >>
+AResume(self) == /\ pc[self] = "AResume"
+                 /\ IF delivering[self]
+                       THEN /\ delivering' = [delivering EXCEPT ![self] = FALSE]
+                            /\ available > 0 \/ stopReq
+                            /\ IF ~stopReq
+                                  THEN /\ available' = available - 1
+                                       /\ holdsA' = [holdsA EXCEPT ![self] = TRUE]
+                                  ELSE /\ TRUE
+                                       /\ UNCHANGED << holdsA, available >>
+                       ELSE /\ TRUE
+                            /\ UNCHANGED << holdsA, available, delivering >>
+                 /\ pc' = [pc EXCEPT ![self] = "AFin"]
+                 /\ UNCHANGED << aq, activeA, completedA, adone, hasTaskA, dq, 
+                                 nextSubmit, delivered, salvagedSeq, busy, 
+                                 finished, stopReq, ddone, holdsD, cbOwner, 
+                                 atask, seq >>
 
 AFin(self) == /\ pc[self] = "AFin"
               /\ IF holdsA[self]
@@ -444,7 +449,8 @@ AFin(self) == /\ pc[self] = "AFin"
               /\ pc' = [pc EXCEPT ![self] = "ALoop"]
               /\ UNCHANGED << aq, activeA, completedA, adone, hasTaskA, dq, 
                               nextSubmit, delivered, salvagedSeq, busy, 
-                              finished, stopReq, ddone, holdsD, atask, seq >>
+                              finished, stopReq, ddone, holdsD, cbOwner, atask, 
+                              delivering, seq >>
 
 APark(self) == /\ pc[self] = "APark"
                /\ available > 0 \/ stopReq
@@ -460,7 +466,8 @@ APark(self) == /\ pc[self] = "APark"
                           /\ adone' = adone
                /\ UNCHANGED << aq, activeA, completedA, hasTaskA, dq, 
                                nextSubmit, delivered, salvagedSeq, busy, 
-                               finished, stopReq, ddone, holdsD, atask, seq >>
+                               finished, stopReq, ddone, holdsD, cbOwner, 
+                               atask, delivering, seq >>
 
 ARecheckRel(self) == /\ pc[self] = "ARecheckRel"
                      /\ available' = available + 1
@@ -474,13 +481,12 @@ ARecheckRel(self) == /\ pc[self] = "ARecheckRel"
                      /\ pc' = [pc EXCEPT ![self] = "APop"]
                      /\ UNCHANGED << aq, activeA, completedA, hasTaskA, dq, 
                                      nextSubmit, delivered, salvagedSeq, busy, 
-                                     finished, stopReq, ddone, holdsD, atask, 
-                                     seq >>
+                                     finished, stopReq, ddone, holdsD, cbOwner, 
+                                     atask, delivering, seq >>
 
 aworker(self) == ALoop(self) \/ AWait(self) \/ APop(self) \/ ASubmit(self)
-                    \/ SubmitLoop(self) \/ ARequeue(self) \/ ASpace(self)
-                    \/ AReacquire(self) \/ ARetryRel(self) \/ AFin(self)
-                    \/ APark(self) \/ ARecheckRel(self)
+                    \/ ACb(self) \/ ASpace(self) \/ AResume(self)
+                    \/ AFin(self) \/ APark(self) \/ ARecheckRel(self)
 
 DLoop(self) == /\ pc[self] = "DLoop"
                /\ IF ~ddone[self]
@@ -489,7 +495,7 @@ DLoop(self) == /\ pc[self] = "DLoop"
                /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, 
                                hasTaskA, available, dq, nextSubmit, delivered, 
                                salvagedSeq, busy, finished, stopReq, ddone, 
-                               holdsD, atask, seq >>
+                               holdsD, cbOwner, atask, delivering, seq >>
 
 DWait(self) == /\ pc[self] = "DWait"
                /\ Len(dq) > 0 \/ finished
@@ -516,7 +522,7 @@ DWait(self) == /\ pc[self] = "DWait"
                           /\ ddone' = ddone
                /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, 
                                hasTaskA, nextSubmit, delivered, salvagedSeq, 
-                               finished, stopReq, atask >>
+                               finished, stopReq, cbOwner, atask, delivering >>
 
 DRel(self) == /\ pc[self] = "DRel"
               /\ available' = available + 1
@@ -524,7 +530,8 @@ DRel(self) == /\ pc[self] = "DRel"
               /\ pc' = [pc EXCEPT ![self] = "DDeliver"]
               /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, hasTaskA, 
                               dq, nextSubmit, delivered, salvagedSeq, busy, 
-                              finished, stopReq, ddone, atask, seq >>
+                              finished, stopReq, ddone, cbOwner, atask, 
+                              delivering, seq >>
 
 DDeliver(self) == /\ pc[self] = "DDeliver"
                   /\ delivered' = Append(delivered, seq[self])
@@ -534,7 +541,7 @@ DDeliver(self) == /\ pc[self] = "DDeliver"
                   /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, 
                                   hasTaskA, available, dq, nextSubmit, 
                                   salvagedSeq, finished, stopReq, ddone, 
-                                  holdsD, atask >>
+                                  holdsD, cbOwner, atask, delivering >>
 
 DPark(self) == /\ pc[self] = "DPark"
                /\ available > 0
@@ -544,7 +551,7 @@ DPark(self) == /\ pc[self] = "DPark"
                /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, 
                                hasTaskA, dq, nextSubmit, delivered, 
                                salvagedSeq, busy, finished, stopReq, ddone, 
-                               atask, seq >>
+                               cbOwner, atask, delivering, seq >>
 
 dworker(self) == DLoop(self) \/ DWait(self) \/ DRel(self) \/ DDeliver(self)
                     \/ DPark(self)
@@ -557,7 +564,8 @@ StopDo == /\ pc[-1] = "StopDo"
                 /\ UNCHANGED stopReq
           /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, hasTaskA, 
                           available, dq, nextSubmit, delivered, salvagedSeq, 
-                          busy, finished, ddone, holdsD, atask, seq >>
+                          busy, finished, ddone, holdsD, cbOwner, atask, 
+                          delivering, seq >>
 
 DSalv == /\ pc[-1] = "DSalv"
          /\ salvagedSeq' = salvagedSeq \o dq
@@ -565,7 +573,8 @@ DSalv == /\ pc[-1] = "DSalv"
          /\ pc' = [pc EXCEPT ![-1] = "Done"]
          /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, hasTaskA, 
                          available, nextSubmit, delivered, busy, finished, 
-                         stopReq, ddone, holdsD, atask, seq >>
+                         stopReq, ddone, holdsD, cbOwner, atask, delivering, 
+                         seq >>
 
 stopper == StopDo \/ DSalv
 
@@ -575,7 +584,8 @@ FinWait == /\ pc[-2] = "FinWait"
            /\ pc' = [pc EXCEPT ![-2] = "Done"]
            /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, hasTaskA, 
                            available, dq, nextSubmit, delivered, salvagedSeq, 
-                           busy, stopReq, ddone, holdsD, atask, seq >>
+                           busy, stopReq, ddone, holdsD, cbOwner, atask, 
+                           delivering, seq >>
 
 finisher == FinWait
 
@@ -657,6 +667,25 @@ NoDuplicateDelivery ==
   \A i \in 1..Len(delivered) :
     \A j \in 1..Len(delivered) :
       i /= j => delivered[i] /= delivered[j]
+
+(* SPEC-PIPE-6: thread_budget.h's load-bearing deadlock rule, checked
+   rather than assumed: no thread waits holding a token -- not for the
+   callback lock, queue space, a token or work. A waiter holding one takes
+   it from the threads its wait depends on (with fewer tokens than
+   assemblers: deadlock; with as many: one disassembler left running). *)
+(* A label counts where its step waits: ACb and ASpace only for a worker
+   delivering a task, AResume only after a delivery (a worker that popped
+   nothing passes them, still holding its reservation, to AFin). *)
+WaitingA(w) ==
+  \/ pc[w] \in {"AWait", "APark"}
+  \/ pc[w] \in {"ACb", "ASpace"} /\ hasTaskA[w]
+  \/ pc[w] = "AResume" /\ delivering[w]
+TokenFreeWaits ==
+  /\ \A w \in AWorkers : WaitingA(w) => ~holdsA[w]
+  /\ \A w \in DWorkers : pc[w] \in {"DWait", "DPark"} => ~holdsD[w]
+
+(* the callback lock is held only by a worker delivering in ASpace *)
+CallbackLockHeld == cbOwner /= 0 => pc[cbOwner] = "ASpace"
 
 (* SPEC-PIPE-4: the disassembly work queue stays bounded. *)
 QueueBounded == Len(dq) <= MaxQ

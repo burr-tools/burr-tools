@@ -128,7 +128,7 @@ spec-lint:
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p tmp-tla
-    for m in spec/AssemblyPool spec/DisasmPool spec/Pipeline; do
+    for m in spec/AssemblyPool spec/DisasmPool spec/Pipeline spec/SolverSession; do
       awk '/BEGIN TRANSLATION/{f=1} f{print} /END TRANSLATION/{f=0}' "$m.tla" > tmp-tla/trans.chk
       grep -oE 'process \([A-Za-z_][A-Za-z0-9_]*' "$m.tla" | sed -E 's/.*\(//' | sort -u |
         while read -r p; do
@@ -139,22 +139,26 @@ spec-lint:
 
 # Translate the PlusCal protocol models and model-check them with TLC.
 # AssemblyPool (uncapped + forced-parking), DisasmPool (normal + tight),
-# Pipeline (minimal + wide + wide with two disassemblers) contention.
-# All three translate first, then one lint pass covers them all, then the
-# seven TLC configs run. The ND=2 Pipeline model takes ~2 min; everything
-# else is seconds to ~2 min.
+# SolverSession (normal + tight), Pipeline (minimal + wide + wide with two
+# disassemblers + more assemblers than tokens) contention. All four
+# translate first, then one lint pass covers them all, then the ten TLC
+# configs run. Each is seconds to ~2 min.
 spec-check: spec-tools
     java -cp "{{tla_jar}}" pcal.trans spec/AssemblyPool.tla && rm -f spec/AssemblyPool.old
     java -cp "{{tla_jar}}" pcal.trans spec/DisasmPool.tla && rm -f spec/DisasmPool.old
     java -cp "{{tla_jar}}" pcal.trans spec/Pipeline.tla && rm -f spec/Pipeline.old
+    java -cp "{{tla_jar}}" pcal.trans spec/SolverSession.tla && rm -f spec/SolverSession.old
     just spec-lint
     java -cp "{{tla_jar}}" tlc2.TLC -workers 4 -config spec/AssemblyPool.cfg spec/AssemblyPool
     java -cp "{{tla_jar}}" tlc2.TLC -workers 4 -config spec/AssemblyPoolLowBudget.cfg spec/AssemblyPool
     java -cp "{{tla_jar}}" tlc2.TLC -workers 4 -config spec/DisasmPool.cfg spec/DisasmPool
     java -cp "{{tla_jar}}" tlc2.TLC -workers 4 -config spec/DisasmPoolTight.cfg spec/DisasmPool
+    java -cp "{{tla_jar}}" tlc2.TLC -workers 4 -config spec/SolverSession.cfg spec/SolverSession
+    java -cp "{{tla_jar}}" tlc2.TLC -workers 4 -config spec/SolverSessionTight.cfg spec/SolverSession
     java -cp "{{tla_jar}}" tlc2.TLC -workers 4 -config spec/Pipeline.cfg spec/Pipeline
     java -cp "{{tla_jar}}" tlc2.TLC -workers 4 -config spec/PipelineWide.cfg spec/Pipeline
     java -cp "{{tla_jar}}" tlc2.TLC -workers 4 -config spec/PipelineWideND2.cfg spec/Pipeline
+    java -cp "{{tla_jar}}" tlc2.TLC -workers 4 -config spec/PipelineCallback.cfg spec/Pipeline
 
 # Configure the coverage build directory if not already set up
 setup-cov:
