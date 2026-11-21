@@ -22,6 +22,7 @@
 #include "cells_cover.h"
 #include "assembler_pool.h"
 #include "simd_huang_cover.h"
+#include "thread_budget.h"
 
 #include "bt_assert.h"
 #include "solver/solverspec.h"
@@ -29,12 +30,11 @@
 #include "assembly.h"
 #include "gridtype.h"
 
-#include "../tools/xml.h"
-
 #include <cerrno>
 #include <climits>
 #include <cstdlib>
 #include <cstring>
+#include <sstream>
 #include <unordered_map>
 #include <vector>
 
@@ -1222,14 +1222,33 @@ void assembler_1_c::search(unsigned int workers) {
         }
 
         {
-          std::lock_guard<std::mutex> lock(callbackMutex);
-          if (runTok.stop_requested())
-            return false;
-          consumed = true;
-          if (!getCallback()->assembly(std::move(assembly))) {
-            stop();
-            return false;
+          /* Deliver token-free (thread_budget.h: every wait happens without
+           * a token; SPEC-PIPE-6 in spec/Pipeline.tla). The thread inside
+           * the callback can wait for room in the disassembly queue, which
+           * only disassemblers make, and they need tokens: workers parked
+           * on callbackMutex while holding theirs left one disassembler
+           * running on 8 cores. */
+          ThreadBudget * budget = getCallback()->threadBudget();
+          const bool hadToken = budget != nullptr && ThreadBudget::holdsHere(budget);
+          if (hadToken)
+            budget->release();
+          bool goOn;
+          {
+            std::lock_guard<std::mutex> lock(callbackMutex);
+            goOn = !runTok.stop_requested();
+            if (goOn) {
+              consumed = true;
+              if (!getCallback()->assembly(std::move(assembly))) {
+                stop();
+                goOn = false;
+              }
+            }
           }
+          // without a token again (a stop) the task ends at the next check
+          if (hadToken && !budget->acquire([&runTok]() { return runTok.stop_requested(); }, runTok))
+            return false;
+          if (!goOn)
+            return false;
         }
       }
       return !runTok.stop_requested();
@@ -1633,7 +1652,11 @@ assembler_c::errState assembler_1_c::setPosition(const char * string, const char
    * starts over -- see the README, "Pausing a search and continuing
    * later"). That keeps a single reader and no legacy resume paths.
    */
-  if (version == nullptr || strcmp(version, ASSEMBLER_VERSION) != 0)
+  /* And only on the matrix it was saved for (the version carries its
+   * fingerprint, see matrixFingerprint()): a state of another problem, or of
+   * this one with other options, is refused like one of another version. */
+  if (version == nullptr || strncmp(version, ASSEMBLER_VERSION ":", strlen(ASSEMBLER_VERSION ":")) != 0 ||
+      stateVersion() != version)
     return ERR_CAN_NOT_RESTORE_VERSION;
 
   /* the state written by save(): 0 not started, 1 stopped part way (the
@@ -1722,12 +1745,9 @@ static void vectorToStream(const std::vector<unsigned int> & v, std::ostream & s
     str << v[i] << " ";
 }
 
-void assembler_1_c::save(xmlWriter_c & xml) const
+std::pair<std::string, std::string> assembler_1_c::saveState(void) const
 {
-  xml.newTag("assembler");
-  xml.newAttrib("version", ASSEMBLER_VERSION);
-
-  std::ostream & str = xml.addContent();
+  std::ostringstream str;
 
   /* the state: 0 not started, 1 stopped part way, 2 complete. A stopped
    * search is followed by its remainder: the engine (2 the bit-parallel
@@ -1747,14 +1767,78 @@ void assembler_1_c::save(xmlWriter_c & xml) const
       // setPosition() requires one step kind per step: a seed without them
       // is a bug here, not something to pad.
       if (seed.pivotShape.size() != seed.prefix.size())
-        bt_te("assembler_1_c::save: seed without one step kind per prefix step");
+        bt_te("assembler_1_c::saveState: seed without one step kind per prefix step");
       std::vector<unsigned int> pivots(seed.pivotShape.begin(), seed.pivotShape.end());
       vectorToStream(pivots, str);
       str << seed.restSkip << " ";
     }
   }
 
-  xml.endTag("assembler");
+  return { stateVersion(), str.str() };
+}
+
+/* A hash of everything the saved seeds depend on: the matrix as built and
+ * reduced (columns with their bounds, rows with their columns, weights and
+ * the placement each stands for), and the settings that filter its results
+ * (rotations kept, complete check, the symmetry breaker's piece, mirror
+ * check, holes). Seeds name matrix nodes by number, so a state saved for one
+ * matrix must not resume on another: a different problem, other options
+ * (reduce, keep rotations), or the range symmetry breaker switched. The
+ * matrix is built deterministically, so the same problem and options give
+ * the same hash in every process. Column merging and the engine choice are
+ * not in it: they do not change the matrix (see engineColumns()).
+ */
+uint64_t assembler_1_c::matrixFingerprint(void) const {
+  uint64_t h = 14695981039346656037ull;
+  // no matrix yet (createMatrix() not run): nothing a state could be for
+  if (headerNodes == 0 || right.empty())
+    return 0;
+  auto mix = [&h](uint64_t v) {
+    for (int i = 0; i < 8; i++) {
+      h ^= (v >> (8 * i)) & 0xFF;
+      h *= 1099511628211ull;
+    }
+  };
+  mix(headerNodes);
+  for (unsigned int c = right[0]; c != 0; c = right[c]) {
+    mix(c);
+    mix(min[c]);
+    mix(max[c]);
+  }
+  const unsigned int numShapes = problem.getNumberOfParts();
+  for (unsigned int s = 1; s <= numShapes && s < headerNodes; s++)
+    for (unsigned int r = down[s]; r != s; r = down[r]) {
+      mix(r);
+      unsigned int piece = 0;
+      unsigned char tran = 0;
+      int x = 0, y = 0, z = 0;
+      getPieceInformation(r, &piece, &tran, &x, &y, &z);
+      mix(piece);
+      mix(tran);
+      mix((uint32_t)x);
+      mix((uint32_t)y);
+      mix((uint32_t)z);
+      unsigned int n = r;
+      do {
+        mix(colCount[n]);
+        mix(weight[n]);
+        n = right[n];
+      } while (n != r);
+    }
+  mix(avoidTransformedAssemblies);
+  mix(complete);
+  mix(avoidTransformedPivot);
+  mix(avoidTransformedMirror != nullptr);
+  mix(holes);
+  return h;
+}
+
+/* the version of the saved state, with the matrix it is for:
+ * ASSEMBLER_VERSION ":" fingerprint in hex */
+std::string assembler_1_c::stateVersion(void) const {
+  char fp[17];
+  snprintf(fp, sizeof(fp), "%016llx", (unsigned long long)matrixFingerprint());
+  return std::string(ASSEMBLER_VERSION) + ":" + fp;
 }
 
 unsigned int assembler_1_c::getPiecePlacement(unsigned int node, int delta, unsigned int piece, unsigned char *tran, int *x, int *y, int *z) const {
@@ -1801,11 +1885,10 @@ unsigned int assembler_1_c::getPiecePlacementCount(unsigned int piece) const {
   return colCount[shape+1];
 }
 
-bool assembler_1_c::canHandle(const solverSpec_t &) {
+bool assembler_1_c::canHandle(const solverSpec_t & spec) {
 
-  // right now there are no limits
-
-  return true;
+  // without a result shape there is nothing to fill (createMatrix asserts it)
+  return spec.resultValid();
 }
 
 

@@ -249,6 +249,7 @@ protected:
    * the exact piece and placement the line this node belongs to stands for
    * this function is used in the solution function to restore the placement of the piece
    */
+  uint64_t matrixFingerprint(void) const;
   void getPieceInformation(unsigned int node, unsigned int * piece, unsigned char *tran, int *x, int *y, int *z) const;
 
   /* this adds a normal node that represents a used voxel within the solution
@@ -300,7 +301,10 @@ public:
   bool stopped(void) const override { return !running.load(std::memory_order_relaxed); }
   unsigned int getRunThreads(void) const override;
   errState setPosition(const char * string, const char * version) override;
-  void save(xmlWriter_c & xml) const override;
+  std::pair<std::string, std::string> saveState(void) const override;
+  /** the version saveState() writes and setPosition() requires: the format
+   *  version and a fingerprint of the matrix (see matrixFingerprint()) */
+  std::string stateVersion(void) const;
   void reduce(void) override;
   unsigned int getReducePiece(void) const override { return reducePiece; }
   size_t memoryBytes(void) const override;

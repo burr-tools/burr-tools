@@ -251,10 +251,13 @@ problemDefinition =
   }
 
 ## A paused search (state 1): the state of the assembler of the given
-## version, opaque. Only the same assembler version resumes it.
+## version, opaque. The version ends in a fingerprint of the problem and of
+## the options that matter: only the same of all of them resumes it.
 assembler =
   element assembler {
     attribute version { text },
+    ## The number the next found assembly gets; 0 when missing.
+    attribute nextSeq { xsd:unsignedLong }?,
     text
   }
 

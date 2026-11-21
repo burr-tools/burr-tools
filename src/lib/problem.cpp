@@ -204,13 +204,24 @@ void problem_c::save(xmlWriter_c & xml, const rotationGeometry::model_t * model)
   {
     if (assm)
     {
-      assm->save(xml);
+      auto [ver, st] = assm->saveState();
+      xml.newTag("assembler");
+      if (!ver.empty())
+        xml.newAttrib("version", ver);
+      // the next result seq number (resumeData_t::nextSeq), next to the state
+      if (resumeData_.nextSeq)
+        xml.newAttrib("nextSeq", (unsigned long)resumeData_.nextSeq);
+      if (!st.empty())
+        xml.addContent(st);
+      xml.endTag("assembler");
     }
-    else if (assemblerState != "" && assemblerVersion != "")
+    else if (!resumeData_.state.empty() && !resumeData_.engine.empty())
     {
       xml.newTag("assembler");
-      xml.newAttrib("version", assemblerVersion);
-      xml.addContent(assemblerState);
+      xml.newAttrib("version", resumeData_.engine);
+      if (resumeData_.nextSeq)
+        xml.newAttrib("nextSeq", (unsigned long)resumeData_.nextSeq);
+      xml.addContent(resumeData_.state);
       xml.endTag("assembler");
     }
   }
@@ -222,13 +233,13 @@ void problem_c::save(xmlWriter_c & xml, const rotationGeometry::model_t * model)
     xml.endTag("solutions");
   }
 
-  // Assemblies salvaged by a stop (see stashedAssemblies): found but never
+  // Assemblies salvaged by a stop (see resumeData_.pending): found but never
   // disassembled, so not reflected in the counters above. Without this they
   // would be lost by stop-save-load-continue. Optional: old files lack it.
-  if (stashedAssemblies.size()) {
+  if (resumeData_.pending.size()) {
     xml.newTag("stashedAssemblies");
-    for (unsigned int i = 0; i < stashedAssemblies.size(); i++)
-      stashedAssemblies[i]->save(xml);
+    for (unsigned int i = 0; i < resumeData_.pending.size(); i++)
+      resumeData_.pending[i]->save(xml);
     xml.endTag("stashedAssemblies");
   }
 
@@ -317,7 +328,7 @@ problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node,
     {
       /* The stored solutions are read against the pieces listed so far, and
        * every later use of them trusts that count. */
-      if (partsRead || solutions.size() > 0 || stashedAssemblies.size() > 0)
+      if (partsRead || solutions.size() > 0 || resumeData_.pending.size() > 0)
         xmlError(child, "a problem can have only one shapes node, in front of its solutions");
       partsRead = true;
 
@@ -443,7 +454,7 @@ problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node,
         if (as.type() != pugi::node_element) continue;
 
         if (std::strcmp(as.name(), "assembly") == 0)
-          stashedAssemblies.push_back(std::make_unique<assembly_c>(as, pieces, puzzle.getGridType()));
+          resumeData_.pending.push_back(std::make_unique<assembly_c>(as, pieces, puzzle.getGridType()));
       }
     }
     else if (std::strcmp(nm, "bitmap") == 0)
@@ -470,11 +481,13 @@ problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node,
     }
     else if (std::strcmp(nm, "assembler") == 0)
     {
+      const char * seqStr = child.attribute("nextSeq").value();
+      resumeData_.nextSeq = seqStr[0] ? std::strtoull(seqStr, nullptr, 10) : 0;
       str = child.attribute("version").value();
       if (str[0])
       {
-        assemblerVersion = str;
-        assemblerState = child.child_value();
+        resumeData_.engine = str;
+        resumeData_.state = child.child_value();
       }
     }
   }
@@ -612,7 +625,7 @@ void problem_c::exchangeParts(unsigned int partId1, unsigned int partId2) {
 
       for (unsigned int s = 0; s < solutions.size(); s++)
         solutions[s]->exchangeShape(p1Start+i, p1Start+j);
-      for (auto & a : stashedAssemblies)
+      for (auto & a : resumeData_.pending)
         a->exchangeShape(p1Start+i, p1Start+j);
 
       pos[j] = pos[i];
@@ -954,10 +967,10 @@ void problem_c::removeAllSolutions(void) {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   solutions.clear();
   solutionsRev++;
-  // the stash belongs to the resume state reset below (see stashedAssemblies)
-  stashedAssemblies.clear();
+  // the resume state and pending assemblies belong to the search reset below
+  resumeData_.clear();
+  assmRaw_.store(nullptr, std::memory_order_release);
   assm.reset();
-  assemblerState = "";
   solveState = SS_UNSOLVED;
   numAssemblies = 0;
   numSolutions = 0;
@@ -989,19 +1002,18 @@ problem_c::solveRecord_t::solveRecord_t(solveRecord_t &&) noexcept = default;
 problem_c::solveRecord_t & problem_c::solveRecord_t::operator=(solveRecord_t &&) noexcept = default;
 
 bool problem_c::solveRecord_t::empty(void) const {
-  return solutions.empty() && stashedAssemblies.empty() && !assm && assemblerState.empty() &&
+  return solutions.empty() && !assm && resume.empty() &&
          solveState == SS_UNSOLVED && numAssemblies == 0 && numSolutions == 0 && usedTime == 0;
 }
 
 namespace {
   size_t solveBytes(const std::vector<std::unique_ptr<solution_c>> & solutions,
-                    const std::vector<std::unique_ptr<assembly_c>> & stash,
-                    const assembler_c * assm, const std::string & state, const std::string & version) {
-    size_t bytes = state.capacity() + version.capacity() +
-                   (solutions.capacity() + stash.capacity()) * sizeof(void *);
+                    const resumeData_t & resume, const assembler_c * assm) {
+    size_t bytes = resume.state.capacity() + resume.engine.capacity() +
+                   (solutions.capacity() + resume.pending.capacity()) * sizeof(void *);
     for (const auto & s : solutions)
       bytes += s->memoryBytes();
-    for (const auto & a : stash)
+    for (const auto & a : resume.pending)
       bytes += a->memoryBytes();
     if (assm)
       bytes += assm->memoryBytes();
@@ -1010,22 +1022,21 @@ namespace {
 }
 
 size_t problem_c::solveRecord_t::memoryBytes(void) const {
-  return sizeof(*this) + solveBytes(solutions, stashedAssemblies, assm.get(), assemblerState, assemblerVersion);
+  return sizeof(*this) + solveBytes(solutions, resume, assm.get());
 }
 
 size_t problem_c::solveRecordBytes(void) const {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
-  return sizeof(solveRecord_t) + solveBytes(solutions, stashedAssemblies, assm.get(), assemblerState, assemblerVersion);
+  return sizeof(solveRecord_t) + solveBytes(solutions, resumeData_, assm.get());
 }
 
 void problem_c::swapSolveRecord(solveRecord_t & r) {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   solutions.swap(r.solutions);
   solutionsRev++;
-  stashedAssemblies.swap(r.stashedAssemblies);
   assm.swap(r.assm);
-  assemblerState.swap(r.assemblerState);
-  assemblerVersion.swap(r.assemblerVersion);
+  assmRaw_.store(assm.get(), std::memory_order_release);
+  std::swap(resumeData_, r.resume);
   r.solveState = solveState.exchange(r.solveState);
   r.numAssemblies = numAssemblies.exchange(r.numAssemblies);
   r.numSolutions = numSolutions.exchange(r.numSolutions);
@@ -1067,13 +1078,13 @@ void problem_c::stashAssemblies(std::vector<std::unique_ptr<assembly_c>> v) {
     return;
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   for (auto &a : v)
-    stashedAssemblies.push_back(std::move(a));
+    resumeData_.pending.push_back(std::move(a));
 }
 
 std::vector<std::unique_ptr<assembly_c>> problem_c::takeStashedAssemblies(void) {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   std::vector<std::unique_ptr<assembly_c>> out;
-  out.swap(stashedAssemblies);
+  out.swap(resumeData_.pending);
 
   /* An assembly needs exactly one placement per piece: everything that reads
    * it indexes its placements by piece number without a bounds check. One
@@ -1089,8 +1100,58 @@ std::vector<std::unique_ptr<assembly_c>> problem_c::takeStashedAssemblies(void) 
   return out;
 }
 
+std::unique_ptr<assembler_c> problem_c::takeAssembler(void) {
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  assmRaw_.store(nullptr, std::memory_order_release);
+  return std::move(assm);
+}
+
+void problem_c::installAssembler(std::unique_ptr<assembler_c> a) {
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  assm = std::move(a);
+  assmRaw_.store(assm.get(), std::memory_order_release);
+}
+
+void problem_c::beginSolving(void) {
+  if (solveState == SS_SOLVING)
+    return;
+  if (solveState != SS_UNSOLVED)
+    bt_te("problem_c::beginSolving: requires SS_UNSOLVED or SS_SOLVING");
+  if (numAssemblies.load() != 0 || numSolutions.load() != 0)
+    bt_te("problem_c::beginSolving: fresh solve requires zero counters");
+  solveState = SS_SOLVING;
+}
+
+resumeData_t problem_c::cloneResumeData(void) const {
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  return resumeData_.clone();
+}
+
+void problem_c::setResumeData(resumeData_t data) {
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  resumeData_ = std::move(data);
+}
+
+resumeData_t problem_c::takeResumeData(void) {
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  resumeData_t out = std::move(resumeData_);
+  resumeData_.clear();
+  return out;
+}
+
+void problem_c::clearResumeData(void) {
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  resumeData_.clear();
+}
+
+void problem_c::discardResumeEngineState(void) {
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  resumeData_.engine.clear();
+  resumeData_.state.clear();
+}
+
 assembler_c::errState problem_c::setAssembler(std::unique_ptr<assembler_c> a) {
-  if (assemblerState.length()) {
+  if (resumeData_.hasEngineState()) {
     /* Resume path (LIFECYCLE-4): the problem must already be solving.
      * Undecodable state below stays a recoverable error return instead.
      */
@@ -1098,7 +1159,7 @@ assembler_c::errState problem_c::setAssembler(std::unique_ptr<assembler_c> a) {
       bt_te("problem_c::setAssembler: saved assembler state requires SS_SOLVING");
 
     // if we have some assembler position data, try to load that
-    assembler_c::errState err = a->setPosition(assemblerState.c_str(), assemblerVersion.c_str());
+    assembler_c::errState err = a->setPosition(resumeData_.state.c_str(), resumeData_.engine.c_str());
 
     // when we could not load, return with error; see the branches below
     // for what happens to the saved state in each case
@@ -1113,7 +1174,6 @@ assembler_c::errState problem_c::setAssembler(std::unique_ptr<assembler_c> a) {
        */
       if (err == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED) {
         removeAllSolutions();
-        assemblerVersion = "";
         return err;
       }
 
@@ -1128,13 +1188,12 @@ assembler_c::errState problem_c::setAssembler(std::unique_ptr<assembler_c> a) {
        * setAssembler() path below must reject. The next Start resets via
        * removeAllSolutions() and solves from scratch.
        */
-      assemblerState = "";
-      assemblerVersion = "";
+      discardResumeEngineState();
       return err;
     }
 
     // and remove that data
-    assemblerState = "";
+    discardResumeEngineState();
 
   } else {
 
@@ -1151,7 +1210,7 @@ assembler_c::errState problem_c::setAssembler(std::unique_ptr<assembler_c> a) {
     solveState = SS_SOLVING;
   }
 
-  this->assm = std::move(a);
+  installAssembler(std::move(a));
   return assembler_c::ERR_NONE;
 }
 
@@ -1288,14 +1347,11 @@ void problem_c::makeUnknown(void)
 {
   solveState = SS_UNKNOWN;
 
-  assm.reset();
-  assemblerState = "";
-  assemblerVersion = "";
-
   {
-    // the stash belongs to the resume state dropped above (see stashedAssemblies)
     std::lock_guard<std::recursive_mutex> guard(solutionMutex);
-    stashedAssemblies.clear();
+    assmRaw_.store(nullptr, std::memory_order_release);
+    assm.reset();
+    resumeData_.clear();
   }
 
   numAssemblies = 0;

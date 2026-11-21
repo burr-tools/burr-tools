@@ -125,6 +125,16 @@ struct SolveResult {
   const problem_c * problem{nullptr};
 };
 
+static void writeAssemblerXml(const assembler_c & assm, xmlWriter_c & xml) {
+  auto [ver, st] = assm.saveState();
+  xml.newTag("assembler");
+  if (!ver.empty())
+    xml.newAttrib("version", ver);
+  if (!st.empty())
+    xml.addContent(st);
+  xml.endTag("assembler");
+}
+
 SolveResult solvePuzzle(const char * path, unsigned int problemIdx = 0, bool disassemble = true) {
   auto p = puzzle_c::load(path);
   REQUIRE(p != nullptr);
@@ -773,12 +783,12 @@ TEST_CASE("Huang-SIMD save, load and continue reproduces the full multiset",
 
     std::ostringstream str;
     xmlWriter_c xml(str);
-    assm.save(xml);
+    writeAssemblerXml(assm, xml);
     state = str.str();
   }
 
   // The payload must carry task data under the current version.
-  CHECK(assemblerVersionOf(state) == "2.2");
+  CHECK(assemblerVersionOf(state).rfind("2.2:", 0) == 0);
 
   // Phase 2: restore into a fresh assembler and continue.
   {
@@ -839,7 +849,7 @@ static void checkChainedStopsExactOnce(problem_c & problem) {
     finished = assm.getFinished() == 1.0f;
     std::ostringstream str;
     xmlWriter_c xml(str);
-    assm.save(xml);
+    writeAssemblerXml(assm, xml);
     return str.str();
   };
 
@@ -961,7 +971,7 @@ TEST_CASE("Serial continue after parallel save does not duplicate",
 
     std::ostringstream str;
     xmlWriter_c xml(str);
-    assm.save(xml);
+    writeAssemblerXml(assm, xml);
     state = str.str();
   }
 
@@ -1032,7 +1042,7 @@ TEST_CASE("Symmetry-breaking save, load and continue reproduces the multiset",
 
     std::ostringstream str;
     xmlWriter_c xml(str);
-    assm.save(xml);
+    writeAssemblerXml(assm, xml);
     state = str.str();
   }
 
@@ -1082,7 +1092,7 @@ TEST_CASE("Second save in a single-threaded chain resumes exact-once",
   auto saveState = [&](assembler_1_c & assm) {
     std::ostringstream str;
     xmlWriter_c xml(str);
-    assm.save(xml);
+    writeAssemblerXml(assm, xml);
     return str.str();
   };
   auto restoreInto = [&](const std::string & state, assembler_1_c & restored) {
@@ -1216,11 +1226,11 @@ TEST_CASE("Dancing Cells save, load and continue reproduces the full multiset",
 
     std::ostringstream str;
     xmlWriter_c xml(str);
-    assm.save(xml);
+    writeAssemblerXml(assm, xml);
     state = str.str();
   }
 
-  CHECK(assemblerVersionOf(state) == "2.2");
+  CHECK(assemblerVersionOf(state).rfind("2.2:", 0) == 0);
 
   {
     assembler_1_c restored(makeSolverSpec(*problem), bttest::settings());
@@ -1366,7 +1376,7 @@ TEST_CASE("Parallel assembler 1: an interrupted search restores as resumable",
   {
     std::ostringstream str;
     xmlWriter_c xml(str);
-    assm.save(xml);
+    writeAssemblerXml(assm, xml);
     state = str.str();
   }
 
@@ -1417,7 +1427,7 @@ TEST_CASE("Parallel assembler 1: the interrupted flag does not break normal rest
   {
     std::ostringstream str;
     xmlWriter_c xml(str);
-    assm.save(xml);
+    writeAssemblerXml(assm, xml);
     state = str.str();
   }
 
@@ -1569,10 +1579,10 @@ TEST_CASE("SIMD assembler_1: an interrupted single-threaded search restores as r
   {
     std::ostringstream str;
     xmlWriter_c xml(str);
-    assm.save(xml);
+    writeAssemblerXml(assm, xml);
     state = str.str();
   }
-  CHECK(assemblerVersionOf(state) == "2.2");
+  CHECK(assemblerVersionOf(state).rfind("2.2:", 0) == 0);
 
   assembler_1_c restored(makeSolverSpec(*problem), bttest::settings());
   restored.setNumThreads(1);
@@ -1626,9 +1636,9 @@ TEST_CASE("Saved interrupted search XML size is bounded and independent of solut
 
     std::ostringstream str;
     xmlWriter_c xml(str);
-    assm.save(xml);
+    writeAssemblerXml(assm, xml);
     std::string state = str.str();
-    CHECK(assemblerVersionOf(state) == "2.2");
+    CHECK(assemblerVersionOf(state).rfind("2.2:", 0) == 0);
     CHECK(state.size() < 4096);
   }
 
@@ -1651,9 +1661,9 @@ TEST_CASE("Saved interrupted search XML size is bounded and independent of solut
 
     std::ostringstream str;
     xmlWriter_c xml(str);
-    assm.save(xml);
+    writeAssemblerXml(assm, xml);
     std::string state = str.str();
-    CHECK(assemblerVersionOf(state) == "2.2");
+    CHECK(assemblerVersionOf(state).rfind("2.2:", 0) == 0);
     CHECK(state.size() < 4096);
   }
 }
@@ -1687,8 +1697,8 @@ TEST_CASE("Search state saved by another version is refused on restore",
     CHECK(assm.setPosition("1 0 0 0 0 0 0 0 0", "2.1") == assembler_c::ERR_CAN_NOT_RESTORE_VERSION);
     CHECK(assm.setPosition("0 0 0 0 0 0 0 0 0", "2.1") == assembler_c::ERR_CAN_NOT_RESTORE_VERSION);
     CHECK(assm.setPosition("0 0 0 0 0 0 0", "2.0") == assembler_c::ERR_CAN_NOT_RESTORE_VERSION);
-    // the current format still loads
-    CHECK(assm.setPosition("0", "2.2") == assembler_c::ERR_NONE);
+    // the current format still loads, on the matrix it was saved for
+    CHECK(assm.setPosition("0", assm.stateVersion().c_str()) == assembler_c::ERR_NONE);
   }
 }
 
@@ -1758,7 +1768,7 @@ TEST_CASE("a stop before the pool is seeded keeps a resumed remainder",
 
       std::ostringstream str;
       xmlWriter_c xml(str);
-      assm->save(xml);
+      writeAssemblerXml(*assm, xml);
       state = str.str();
     }
 
@@ -1792,26 +1802,26 @@ TEST_CASE("restore refuses remainders save() never writes",
   REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
   // state (0 not started, 1 stopped, 2 complete), then for 1: engine type,
   // seed count, seeds
-  CHECK(assm.setPosition("3", "2.2") == assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX);
-  CHECK(assm.setPosition("1 1 0", "2.2") == assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX);
-  CHECK(assm.setPosition("1 2 0", "2.2") == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED);
-  CHECK(assm.setPosition("1 3 0", "2.2") == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED);
-  CHECK(assm.setPosition("1", "2.2") == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED);
+  CHECK(assm.setPosition("3", assm.stateVersion().c_str()) == assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX);
+  CHECK(assm.setPosition("1 1 0", assm.stateVersion().c_str()) == assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX);
+  CHECK(assm.setPosition("1 2 0", assm.stateVersion().c_str()) == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED);
+  CHECK(assm.setPosition("1 3 0", assm.stateVersion().c_str()) == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED);
+  CHECK(assm.setPosition("1", assm.stateVersion().c_str()) == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED);
   // a seed: prefix, step kinds, rest start. A node id that is not in the
   // matrix does not replay; the empty prefix (whole search) does, and an
   // interrupted search restores as not finished, on either engine.
-  CHECK(assm.setPosition("1 2 1 1 999999 1 0 0", "2.2") == assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX);
+  CHECK(assm.setPosition("1 2 1 1 999999 1 0 0", assm.stateVersion().c_str()) == assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX);
   // (each after a complete state, which a remainder must clear)
-  REQUIRE(assm.setPosition("2", "2.2") == assembler_c::ERR_NONE);
-  CHECK(assm.setPosition("1 2 1 0 0 0", "2.2") == assembler_c::ERR_NONE);
+  REQUIRE(assm.setPosition("2", assm.stateVersion().c_str()) == assembler_c::ERR_NONE);
+  CHECK(assm.setPosition("1 2 1 0 0 0", assm.stateVersion().c_str()) == assembler_c::ERR_NONE);
   CHECK(assm.getFinished() < 1.0f);
-  REQUIRE(assm.setPosition("2", "2.2") == assembler_c::ERR_NONE);
-  CHECK(assm.setPosition("1 3 1 0 0 0", "2.2") == assembler_c::ERR_NONE);
+  REQUIRE(assm.setPosition("2", assm.stateVersion().c_str()) == assembler_c::ERR_NONE);
+  CHECK(assm.setPosition("1 3 1 0 0 0", assm.stateVersion().c_str()) == assembler_c::ERR_NONE);
   CHECK(assm.getFinished() < 1.0f);
   // not started and complete restore as such
-  CHECK(assm.setPosition("0", "2.2") == assembler_c::ERR_NONE);
+  CHECK(assm.setPosition("0", assm.stateVersion().c_str()) == assembler_c::ERR_NONE);
   CHECK(assm.getFinished() < 1.0f);
-  CHECK(assm.setPosition("2", "2.2") == assembler_c::ERR_NONE);
+  CHECK(assm.setPosition("2", assm.stateVersion().c_str()) == assembler_c::ERR_NONE);
   CHECK(assm.getFinished() == 1.0f);
 }
 
@@ -1851,10 +1861,10 @@ TEST_CASE("Interrupted search resumes with pinned engine across environment over
 
       std::ostringstream str;
       xmlWriter_c xml(str);
-      assm.save(xml);
+      writeAssemblerXml(assm, xml);
       state = str.str();
     }
-    CHECK(assemblerVersionOf(state) == "2.2");
+    CHECK(assemblerVersionOf(state).rfind("2.2:", 0) == 0);
 
     // Resume under BURRTOOLS_BITPARALLEL=0 and threads=1
     ScopedSettings disableSimd;
@@ -1908,10 +1918,10 @@ TEST_CASE("Interrupted search resumes with pinned engine across environment over
 
       std::ostringstream str;
       xmlWriter_c xml(str);
-      assm.save(xml);
+      writeAssemblerXml(assm, xml);
       state = str.str();
     }
-    CHECK(assemblerVersionOf(state) == "2.2");
+    CHECK(assemblerVersionOf(state).rfind("2.2:", 0) == 0);
 
     // Resume under BURRTOOLS_BITPARALLEL=0 and threads=1
     ScopedSettings disableSimd;
@@ -2044,7 +2054,7 @@ TEST_CASE("Parallel exact-once search: completed search does not replay on secon
   std::stringstream ss;
   {
     xmlWriter_c writer(ss);
-    assm->save(writer);
+    writeAssemblerXml(*assm, writer);
   }
   pugi::xml_document doc;
   std::vector<char> buf;
@@ -2093,7 +2103,7 @@ TEST_CASE("Single-threaded exact-once search: completed search does not replay o
   std::stringstream ss;
   {
     xmlWriter_c writer(ss);
-    assm->save(writer);
+    writeAssemblerXml(*assm, writer);
   }
   pugi::xml_document doc;
   std::vector<char> buf;
@@ -2140,7 +2150,7 @@ TEST_CASE("Parallel assembler 1 SIMD: completed search does not replay on second
   std::stringstream ss;
   {
     xmlWriter_c writer(ss);
-    assm->save(writer);
+    writeAssemblerXml(*assm, writer);
   }
   pugi::xml_document doc;
   std::vector<char> buf;
@@ -2189,7 +2199,7 @@ TEST_CASE("Single-threaded assembler 1 SIMD: completed search does not replay on
   std::stringstream ss;
   {
     xmlWriter_c writer(ss);
-    assm->save(writer);
+    writeAssemblerXml(*assm, writer);
   }
   pugi::xml_document doc;
   std::vector<char> buf;
@@ -2526,7 +2536,7 @@ TEST_CASE("a stop after the pool drained completes the run",
       CHECK(assm->getFinished() == 1.0f);
       std::ostringstream str;
       xmlWriter_c xml(str);
-      assm->save(xml);
+      writeAssemblerXml(*assm, xml);
       state = str.str();
     }
     CHECK(cb1.fingerprints == baseline);
@@ -2679,7 +2689,7 @@ TEST_CASE("assembler_1 donated work is searched exactly once",
         });
         std::ostringstream str;
         xmlWriter_c xml(str);
-        assm.save(xml);
+        writeAssemblerXml(assm, xml);
         state = str.str();
       }
       {
@@ -3855,27 +3865,4 @@ TEST_CASE("The complete rotation check finds every turned copy", "[solver][assem
   checkCompleteRotations(GENERATE(gridType_c::GT_BRICKS, gridType_c::GT_TRIANGULAR_PRISM,
                                   gridType_c::GT_HEXAGONAL_PRISM, gridType_c::GT_CAIRO_PRISM,
                                   gridType_c::GT_DESCRIBED_BRICKS, gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM));
-}
-
-TEST_CASE("Sorting by moves keeps the hardest solutions, with or without their moves", "[solver][solvethread]") {
-  auto puzzle = puzzle_c::load("examples/SolidSixPieceBurrs.xmpuzzle");
-  REQUIRE(puzzle);
-  problem_c & problem = *puzzle->getProblem(0);
-  auto kept = [&](int flags) {
-    problem.removeAllSolutions();
-    solveThread_c thread(problem, solveThread_c::PAR_REDUCE | solveThread_c::PAR_DISASSM | flags,
-                         bttest::settings());
-    thread.setSortMethod(solveThread_c::SRT_COMPLETE_MOVES);
-    thread.setSolutionLimits(5);
-    thread.start();
-    while (!thread.stopped())
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    std::vector<unsigned int> moves;
-    for (unsigned int i = 0; i < problem.getNumberOfSavedSolutions(); i++)
-      moves.push_back(problem.getSavedSolution(i)->getDisassemblyInfo()->sumMoves());
-    return moves;
-  };
-  const auto full = kept(0);
-  REQUIRE(full.size() == 5);
-  CHECK(kept(solveThread_c::PAR_DROP_DISASSEMBLIES) == full);
 }

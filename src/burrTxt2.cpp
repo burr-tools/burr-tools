@@ -326,9 +326,7 @@ static int solve(int argv, char* args[]) {
         break;
       }
 
-      float finished = (problem->getAssembler())
-        ? problem->getAssembler()->getFinished()
-        : 0;
+      float finished = assmThread.getProgress();
 
       switch (assmThread.currentAction()) {
         case solveThread_c::ACT_PREPARATION:
