@@ -187,8 +187,8 @@ TestCase {
         return [
             { tag: "bricks", type: 0, pads: false, scale: true,
               ids: ["transform.flip.x", "transform.rotate.y.neg", "transform.nudge.z.pos"] },
-            { tag: "prism", type: 1, pads: true, scale: true,
-              ids: ["transform.rotate.x", "transform.rotate.z.pos", "transform.nudge.upLeft", "transform.nudge.z.neg"] },
+            { tag: "prism", type: 10, pads: false, scale: true,
+              ids: ["transform.flip.x", "transform.rotate.z.pos", "transform.nudge.x.pos", "transform.nudge.z.neg"] },
             { tag: "hexprism", type: 5, pads: false, scale: false,
               ids: ["transform.flip.x", "transform.rotate.z.pos", "transform.nudge.x.pos", "transform.nudge.z.neg"] },
             { tag: "cairoprism", type: 6, pads: false, scale: false,

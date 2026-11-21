@@ -997,7 +997,8 @@ puzzle_c & prisgonPuzzle() {
   static const std::unique_ptr<puzzle_c> puzzle = [] {
     std::unique_ptr<std::istream> str(openGzFile("examples/Prisgon.xmpuzzle"));
     REQUIRE(str != nullptr);
-    return puzzle_c::load(*str);
+    // on the native prism grid while it exists: the cases below are its cache's
+    return puzzle_c::load(*str, cutCubeGrids_e::nativeAll);
   }();
   return *puzzle;
 }
