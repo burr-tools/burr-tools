@@ -52,9 +52,9 @@ size_t ngIdOf(gridType_c::gridType type) {
     case gridType_c::GT_RHOMBIC_TETRAHEDRA:         return NG_GRID_RHOMBIC_TETRAHEDRA;
     case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:      return NG_GRID_OCTAHEDRAL_TETRAHEDRA;
     case gridType_c::GT_DESCRIBED_BRICKS:           return NG_GRID_CUBES;
-    case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM: return NG_GRID_TRIANGULAR_PRISMS;
+    case gridType_c::GT_TRIANGULAR_PRISM: return NG_GRID_TRIANGULAR_PRISMS;
     case gridType_c::GT_BRICKS:
-    case gridType_c::GT_TRIANGULAR_PRISM:
+    case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
     case gridType_c::GT_SPHERES:
     case gridType_c::GT_RHOMBIC:
     case gridType_c::GT_TETRA_OCTA:

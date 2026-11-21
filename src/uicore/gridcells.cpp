@@ -192,13 +192,14 @@ namespace btui {
         out.width = (cols + 2) / 3;
         out.height = (rows + 2) / 3;
         break;
-      // the described grids: the documents refuse them (DocumentSession::read)
+      /* the described grids, which the documents refuse (DocumentSession::read),
+       * and the legacy prism grid, which no loaded puzzle has */
       case gridType_c::GT_HEXAGONAL_PRISM:
       case gridType_c::GT_CAIRO_PRISM:
       case gridType_c::GT_RHOMBIC_TETRAHEDRA:
       case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
       case gridType_c::GT_DESCRIBED_BRICKS:
-      case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM:
+      case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
       case gridType_c::GT_NUM_GRIDS:
         return GridLayout{};
     }
@@ -237,13 +238,14 @@ namespace btui {
           case gridType_c::GT_TETRA_OCTA:
             cell.outline = tetraOctaPolygon(c, r, layer);
             break;
-          // the described grids: the documents refuse them (DocumentSession::read)
+          /* the described grids, which the documents refuse (DocumentSession::read),
+           * and the legacy prism grid, which no loaded puzzle has */
           case gridType_c::GT_HEXAGONAL_PRISM:
           case gridType_c::GT_CAIRO_PRISM:
           case gridType_c::GT_RHOMBIC_TETRAHEDRA:
           case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
           case gridType_c::GT_DESCRIBED_BRICKS:
-          case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM:
+          case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
           case gridType_c::GT_NUM_GRIDS:
             break;
         }

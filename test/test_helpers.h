@@ -21,10 +21,10 @@
 
 namespace bttest {
 
-/** every grid type BurrTools supports, for parametrized cases */
+/** every grid type BurrTools supports, for parametrized cases (type 1, the
+ *  native triangular prisms, is only read and converted: C3) */
 inline const gridType_c::gridType ALL_GRIDS[] = {
   gridType_c::GT_BRICKS,
-  gridType_c::GT_TRIANGULAR_PRISM,
   gridType_c::GT_SPHERES,
   gridType_c::GT_RHOMBIC,
   gridType_c::GT_TETRA_OCTA,
@@ -33,7 +33,7 @@ inline const gridType_c::gridType ALL_GRIDS[] = {
   gridType_c::GT_RHOMBIC_TETRAHEDRA,
   gridType_c::GT_OCTAHEDRAL_TETRAHEDRA,
   gridType_c::GT_DESCRIBED_BRICKS,
-  gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM,
+  gridType_c::GT_TRIANGULAR_PRISM,
 };
 
 /** the native grids only: for cases that address cells by coordinate,
@@ -41,7 +41,6 @@ inline const gridType_c::gridType ALL_GRIDS[] = {
  *  general; their voxel spaces are tested in test_lattice_voxel.cpp */
 inline const gridType_c::gridType NATIVE_GRIDS[] = {
   gridType_c::GT_BRICKS,
-  gridType_c::GT_TRIANGULAR_PRISM,
   gridType_c::GT_SPHERES,
   gridType_c::GT_RHOMBIC,
   gridType_c::GT_TETRA_OCTA,
@@ -51,7 +50,7 @@ inline const gridType_c::gridType NATIVE_GRIDS[] = {
 inline const char * gridName(gridType_c::gridType t) {
   switch (t) {
     case gridType_c::GT_BRICKS:           return "GT_BRICKS";
-    case gridType_c::GT_TRIANGULAR_PRISM: return "GT_TRIANGULAR_PRISM";
+    case gridType_c::GT_LEGACY_TRIANGULAR_PRISM: return "GT_LEGACY_TRIANGULAR_PRISM";
     case gridType_c::GT_SPHERES:          return "GT_SPHERES";
     case gridType_c::GT_RHOMBIC:          return "GT_RHOMBIC";
     case gridType_c::GT_TETRA_OCTA:       return "GT_TETRA_OCTA";
@@ -60,7 +59,7 @@ inline const char * gridName(gridType_c::gridType t) {
     case gridType_c::GT_RHOMBIC_TETRAHEDRA:    return "GT_RHOMBIC_TETRAHEDRA";
     case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA: return "GT_OCTAHEDRAL_TETRAHEDRA";
     case gridType_c::GT_DESCRIBED_BRICKS:      return "GT_DESCRIBED_BRICKS";
-    case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM: return "GT_DESCRIBED_TRIANGULAR_PRISM";
+    case gridType_c::GT_TRIANGULAR_PRISM: return "GT_TRIANGULAR_PRISM";
     default:                              return "unknown";
   }
 }

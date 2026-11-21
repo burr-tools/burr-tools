@@ -221,8 +221,17 @@ TEST_CASE("flat style: the outline follows each face's sides, not the fan's diag
 
   // a lone triangular prism: its triangular end faces are outlined all round
   gridType_c tri(gridType_c::GT_TRIANGULAR_PRISM);
-  auto p = bttest::makeVoxel(tri, 1, 1, 1);
-  p->setState(0, 0, 0, voxel_c::VX_FILLED);
+  // (NG's grid: not every coordinate of the box is a prism; the first is)
+  auto p = bttest::makeVoxel(tri, 4, 4, 4);
+  bool placed = false;
+  for (unsigned x = 0; x < 4 && !placed; x++)
+    for (unsigned y = 0; y < 4 && !placed; y++)
+      for (unsigned z = 0; z < 4 && !placed; z++)
+        if (p->validCoordinate(x, y, z)) {
+          p->setState(x, y, z, voxel_c::VX_FILLED);
+          placed = true;
+        }
+  REQUIRE(placed);
   const ShapeMesh pm = buildShapeMesh(*p, blue());
   REQUIRE_FALSE(pm.opaque.empty());
   int full = 0;

@@ -126,7 +126,7 @@ TEST_CASE("a puzzle on a described grid is refused and leaves the document untou
 
   for (int type : { int(gridType_c::GT_HEXAGONAL_PRISM), int(gridType_c::GT_CAIRO_PRISM),
                     int(gridType_c::GT_RHOMBIC_TETRAHEDRA), int(gridType_c::GT_OCTAHEDRAL_TETRAHEDRA),
-                    int(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM) }) {
+                    int(gridType_c::GT_TRIANGULAR_PRISM) }) {
     INFO("grid type " << type);
     std::istringstream in("<?xml version=\"1.0\"?><puzzle version=\"2\"><gridType type=\"" + std::to_string(type) +
                           "\"/><colors/><shapes/><problems/></puzzle>");

@@ -39,7 +39,7 @@ namespace {
 
 const gridType_c::gridType DESCRIBED[] = {
   gridType_c::GT_HEXAGONAL_PRISM, gridType_c::GT_CAIRO_PRISM, gridType_c::GT_RHOMBIC_TETRAHEDRA,
-  gridType_c::GT_OCTAHEDRAL_TETRAHEDRA, gridType_c::GT_DESCRIBED_BRICKS, gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM,
+  gridType_c::GT_OCTAHEDRAL_TETRAHEDRA, gridType_c::GT_DESCRIBED_BRICKS, gridType_c::GT_TRIANGULAR_PRISM,
 };
 
 /* a random shape: up to `count` voxels of the grid in a box of `size`,
@@ -80,7 +80,7 @@ const char * name(gridType_c::gridType t) {
     case gridType_c::GT_RHOMBIC_TETRAHEDRA: return "rhombic tetrahedra";
     case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA: return "octahedral tetrahedra";
     case gridType_c::GT_DESCRIBED_BRICKS: return "described bricks";
-    case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM: return "described triangular prisms";
+    case gridType_c::GT_TRIANGULAR_PRISM: return "described triangular prisms";
     default: return "?";
   }
 }
@@ -91,7 +91,7 @@ TEST_CASE("described grids: the transformation counts are those of the grids", "
   struct E { gridType_c::gridType t; unsigned int rot; };
   for (auto e : { E{gridType_c::GT_HEXAGONAL_PRISM, 12}, E{gridType_c::GT_CAIRO_PRISM, 8},
                   E{gridType_c::GT_RHOMBIC_TETRAHEDRA, 24}, E{gridType_c::GT_OCTAHEDRAL_TETRAHEDRA, 24},
-                  E{gridType_c::GT_DESCRIBED_BRICKS, 24}, E{gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM, 12} }) {
+                  E{gridType_c::GT_DESCRIBED_BRICKS, 24}, E{gridType_c::GT_TRIANGULAR_PRISM, 12} }) {
     INFO(name(e.t));
     gridType_c gt(e.t);
     CHECK(gt.isDescribed());
@@ -218,7 +218,6 @@ TEST_CASE("described grids: converted puzzles have the assemblies of the native 
     {"examples/DemoMirrorParadox.xmpuzzle", gridType_c::GT_DESCRIBED_BRICKS},
     {"examples/HexSticks.xmpuzzle", gridType_c::GT_RHOMBIC_TETRAHEDRA},
     {"examples/AugmentedSecondStellation.xmpuzzle", gridType_c::GT_RHOMBIC_TETRAHEDRA},
-    {"examples/Prisgon.xmpuzzle", gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM},
     {"examples/FourPieceTetrahedron.xmpuzzle", gridType_c::GT_OCTAHEDRAL_TETRAHEDRA},
   };
 
@@ -233,7 +232,7 @@ TEST_CASE("described grids: converted puzzles have the assemblies of the native 
 
   for (const auto & pz : puzzles) {
     INFO(pz.file);
-    auto p = puzzle_c::load(pz.file, cutCubeGrids_e::nativeAll);
+    auto p = puzzle_c::load(pz.file, cutCubeGrids_e::native);
     REQUIRE(p);
     std::unique_ptr<puzzle_c> c(convertToDescribed(p.get()));
     REQUIRE(c);
@@ -308,14 +307,15 @@ TEST_CASE("described grids: every described grid disassembles", "[lattice][disas
 TEST_CASE("described grids: converted puzzles have the native solutions, and NG's on the tetrahedron grids",
           "[lattice][disasm][solver]") {
   struct P { const char * file; long assemblies, solutions; };
-  /* bricks and prisms: compared with the native grid in the test; rhombic
+  /* bricks: compared with the native grid in the test (prisms have no
+   * native grid any more, C3: test_prism_import.cpp and the regression
+   * test cover them); rhombic
    * and tetra-octa have no disassembler natively, the counts there are
    * BurrTools NG's (bench/ng-crosscheck, fdae7951) */
   const P puzzles[] = {
     {"examples/CubeInCage.xmpuzzle", -1, -1},
     {"examples/PelikanBurr.xmpuzzle", -1, -1},
     {"examples/DemoMirrorParadox.xmpuzzle", -1, -1},
-    {"examples/Prisgon.xmpuzzle", -1, -1},
     {"examples/FourPieceTetrahedron.xmpuzzle", 1, 1},
     {"examples/HexSticks.xmpuzzle", 33, 2},
     {"examples/AugmentedSecondStellation.xmpuzzle", 2, 1},
@@ -323,7 +323,7 @@ TEST_CASE("described grids: converted puzzles have the native solutions, and NG'
 
   for (const auto & pz : puzzles) {
     INFO(pz.file);
-    auto p = puzzle_c::load(pz.file, cutCubeGrids_e::nativeAll);
+    auto p = puzzle_c::load(pz.file, cutCubeGrids_e::native);
     REQUIRE(p);
     std::unique_ptr<puzzle_c> c(convertToDescribed(p.get()));
     REQUIRE(c);
@@ -504,7 +504,7 @@ dominoes_s dominoPuzzle(gridType_c::gridType type, size_t size, int layers) {
 
 TEST_CASE("described grids: dominoes on one layer give the region's perfect matchings", "[lattice][solver]") {
   for (gridType_c::gridType type : { gridType_c::GT_HEXAGONAL_PRISM, gridType_c::GT_CAIRO_PRISM,
-                                     gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM }) {
+                                     gridType_c::GT_TRIANGULAR_PRISM }) {
     INFO(name(type));
     dominoes_s d = dominoPuzzle(type, 10, 1);
     INFO(d.kinds << " kinds of pairs, " << d.matchings << " matchings");

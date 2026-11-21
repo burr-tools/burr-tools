@@ -79,13 +79,14 @@ namespace btui {
         case gridType_c::GT_RHOMBIC: return rhombic;
         case gridType_c::GT_TETRA_OCTA: return tetra;
         case gridType_c::GT_BRICKS:
-        // the described grids: the documents refuse them (DocumentSession::read)
+        /* the described grids, which the documents refuse (DocumentSession::read),
+         * and the legacy prism grid, which no loaded puzzle has */
         case gridType_c::GT_HEXAGONAL_PRISM:
         case gridType_c::GT_CAIRO_PRISM:
         case gridType_c::GT_RHOMBIC_TETRAHEDRA:
         case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
         case gridType_c::GT_DESCRIBED_BRICKS:
-        case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM:
+        case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
         case gridType_c::GT_NUM_GRIDS: return bricks;
       }
       return bricks;
@@ -134,13 +135,14 @@ namespace btui {
           dx = -(int(s.boundX1()) / 6) * 6; dy = -(int(s.boundY1()) / 6) * 6; dz = -(int(s.boundZ1()) / 6) * 6;
           break;
         case gridType_c::GT_BRICKS:
-        // the described grids: the documents refuse them (DocumentSession::read)
+        /* the described grids, which the documents refuse (DocumentSession::read),
+         * and the legacy prism grid, which no loaded puzzle has */
         case gridType_c::GT_HEXAGONAL_PRISM:
         case gridType_c::GT_CAIRO_PRISM:
         case gridType_c::GT_RHOMBIC_TETRAHEDRA:
         case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
         case gridType_c::GT_DESCRIBED_BRICKS:
-        case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM:
+        case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
         case gridType_c::GT_NUM_GRIDS:
           break;
       }
@@ -282,13 +284,14 @@ namespace btui {
       case gridType_c::GT_RHOMBIC: return rhombic;
       case gridType_c::GT_TETRA_OCTA: return tetra;
       case gridType_c::GT_BRICKS:
-      // the described grids: the documents refuse them (DocumentSession::read)
+      /* the described grids, which the documents refuse (DocumentSession::read),
+       * and the legacy prism grid, which no loaded puzzle has */
       case gridType_c::GT_HEXAGONAL_PRISM:
       case gridType_c::GT_CAIRO_PRISM:
       case gridType_c::GT_RHOMBIC_TETRAHEDRA:
       case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
       case gridType_c::GT_DESCRIBED_BRICKS:
-      case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM:
+      case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
       case gridType_c::GT_NUM_GRIDS: return bricks;
     }
     return bricks;

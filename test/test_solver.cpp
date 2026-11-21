@@ -219,7 +219,7 @@ TEST_CASE("Cube in Cage solver regression (GT_BRICKS / Assembler 1)", "[solver][
   REQUIRE(res.firstSolutionAssembly != nullptr);
 }
 
-TEST_CASE("Bermuda solver regression (GT_TRIANGULAR_PRISM)", "[solver][bermuda]") {
+TEST_CASE("Bermuda solver regression (triangular prisms)", "[solver][bermuda]") {
   SolveResult res = solvePuzzle("examples/Bermuda.xmpuzzle", 0, true);
 
   CHECK(res.assemblies == 1);
