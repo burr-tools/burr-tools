@@ -71,6 +71,30 @@ class voxel_lattice_c : public voxel_c {
 
     const latticeGridInfo_c & info(void) const { return inf; }
 
+    /* whether scale(amount) is exact on this grid: every cell grown by
+     * amount about the origin is a union of cells of the grid. False for
+     * hexagons and Cairo pentagons, whose grown cells cut cells; true for
+     * the other grids. The answer is computed once per grid and amount. */
+    bool canScale(unsigned int amount) const;
+
+    /* grows the shape by amount (canScale(amount) must hold, else nothing
+     * happens): each cell becomes the cells that fill it grown. With grid,
+     * only the cells along its edges and those on its faces towards an empty
+     * neighbour, so the shape's cells show as a frame (the editor's "Grid
+     * Scale"). */
+    void scale(unsigned int amount, bool grid = false) override;
+
+    /* moves the contents by a lattice vector, keeping the box: to the
+     * smallest coordinates they can have in it, or as near its middle as a
+     * lattice vector gets them (the editor's "origin" and "centre") */
+    void moveToOrigin(void);
+    void centreInBox(void);
+
+    /* transform(nr) for the editor: the box never gets smaller (transform()
+     * cuts it to the contents), and the contents stay as near to where they
+     * were as a lattice vector gets them */
+    void transformInBox(unsigned int nr);
+
   private:
 
     const latticeGridInfo_c & inf;
@@ -79,6 +103,13 @@ class voxel_lattice_c : public voxel_c {
      * shifted by the lattice vector -v, in a space just big enough */
     struct cell_s { int x, y, z; voxel_type v; };
     void rebuild(const std::vector<cell_s> & cells, int vx, int vy, int vz);
+
+    /* moves the contents by the lattice vector v with the smallest cost(v)
+     * of those that keep them in the box; moveCentreTo: the one that brings
+     * the middle of their bounding box nearest to the point, measured in
+     * physical space. Not for an empty space. */
+    template <class Cost> void moveInBox(Cost cost);
+    void moveCentreTo(const double centre[3]);
 
     voxel_lattice_c & operator=(const voxel_lattice_c &) = delete;
 };
