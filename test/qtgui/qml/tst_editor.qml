@@ -247,8 +247,8 @@ TestCase {
         compare(App.editor.tool, EditorController.Paint)
         keyClick(Qt.Key_Left)
         compare(App.editor.tool, EditorController.Erase)
-        // the planes: a disabled one is skipped (prisms: XY only)
-        App.document.newDocument(1)
+        // the planes: a disabled one is skipped (described grids: XY only)
+        App.document.newDocument(10)                         // GT_TRIANGULAR_PRISM
         App.shapes.addShape()
         App.shapes.select(0)
         const planes = item("entities.editor.plane.group")
@@ -330,8 +330,8 @@ TestCase {
 
     function test_prismsEditXyOnly() {
         // product decision 2026-10-28: every plane on native symmetric grids,
-        // XY-only on triangular prisms and NG's grids
-        for (const type of [1, 5, 6, 7, 8]) {
+        // XY-only on described grids (prisms and cut-cube described grids)
+        for (const type of [5, 6, 7, 8, 10]) {
             App.document.newDocument(type)
             compare(App.document.gridType, type)
             App.shapes.addShape()

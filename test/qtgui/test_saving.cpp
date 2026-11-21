@@ -148,7 +148,7 @@ namespace {
   void addTypes(void) {
     QTest::addColumn<int>("type");
     QTest::newRow("bricks") << int(gridType_c::GT_BRICKS);
-    QTest::newRow("prism") << int(gridType_c::GT_TRIANGULAR_PRISM);
+    QTest::newRow("prism") << int(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM);
     QTest::newRow("spheres") << int(gridType_c::GT_SPHERES);
     QTest::newRow("hexagonal prism") << int(gridType_c::GT_HEXAGONAL_PRISM);
     QTest::newRow("cairo prism") << int(gridType_c::GT_CAIRO_PRISM);

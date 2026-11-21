@@ -378,7 +378,8 @@ TEST_CASE("puzzle: the roundtrip holds on every grid", "[roundtrip]") {
     }
 
     std::istringstream in(saved.str());
-    auto restored_ptr = puzzle_c::load(in, cutCubeGrids_e::native);
+    // every grid as it was written, native prisms included
+    auto restored_ptr = puzzle_c::load(in, cutCubeGrids_e::nativeAll);
     puzzle_c & restored = *restored_ptr;
 
     REQUIRE(bttest::puzzlesRoundtripEqual(original, restored));

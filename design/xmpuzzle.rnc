@@ -121,7 +121,7 @@ body3 = gridType, colors, shapes, element problems { problem3* }, comment
 ##   5 hexagonal prisms, 6 Cairo prisms, 7 rhombic tetrahedra (each cell of
 ##   grid 3 is two of these), 8 tetrahedra and octahedra (the cells of grid 4),
 ##   10 triangular prisms.
-## Files of grids 3 and 4 are still read, and saved on grids 7 and 8.
+## Files of grids 1, 3 and 4 are still read, and saved on grids 10, 7 and 8.
 ## Each grid is embedded in a box of cubic positions (x, y, z); all but 0
 ## use only some positions of the box, or interpret them differently.
 gridType =

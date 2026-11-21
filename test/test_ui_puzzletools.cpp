@@ -28,6 +28,7 @@ TEST_CASE("newPuzzleGridTypes follows offeredForNewPuzzles for both NG and nativ
   auto ngList = newPuzzleGridTypes(cutCubeGrids_e::ng);
   REQUIRE(ngList.size() == 7);
   CHECK(ngList[0].type == gridType_c::GT_BRICKS);
+  CHECK(ngList[1].type == gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM);
   CHECK(ngList[3].type == gridType_c::GT_RHOMBIC_TETRAHEDRA);
   CHECK(ngList[4].type == gridType_c::GT_OCTAHEDRAL_TETRAHEDRA);
   CHECK(ngList[5].type == gridType_c::GT_HEXAGONAL_PRISM);
@@ -37,11 +38,11 @@ TEST_CASE("newPuzzleGridTypes follows offeredForNewPuzzles for both NG and nativ
     CHECK(std::string(gridTypeDisplayName(c.type)) == c.name);
   }
 
-  // the native cut grids (the FLTK GUI's): the native rhombic and
+  // the native cut grids: the native rhombic and
   // tetra-octa grids in place of NG's, the prisms as with NG's
   auto natList = newPuzzleGridTypes(cutCubeGrids_e::native);
   REQUIRE(natList.size() == 7);
-  CHECK(natList[1].type == gridType_c::GT_TRIANGULAR_PRISM);
+  CHECK(natList[1].type == gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM);
   for (const auto & c : natList)
     CHECK(gridType_c::offeredForNewPuzzles(c.type, cutCubeGrids_e::native));
 }

@@ -33,8 +33,10 @@
  * cross-checks only (burrTxt --native-grids, tests), which write no files.
  */
 enum class cutCubeGrids_e {
-  ng,       ///< NG's grids, the default
-  native    ///< GT_RHOMBIC and GT_TETRA_OCTA as they are (cross-checks)
+  ng,        ///< NG's grids, the default
+  native,    ///< GT_RHOMBIC and GT_TETRA_OCTA as they are (cross-checks)
+  nativeAll  ///< triangular prisms too (burrTxt --native-grids, to compare;
+             ///< goes with the native prism grid)
 };
 
 #endif
