@@ -28,7 +28,7 @@ class puzzle_c;
 /**
  * implements the grid editor functions for the triangle grid
  */
-class gridEditor_1_c : public gridEditor_c {
+class gridEditor_1_c : public tileGridEditor_c {
 
 private:
 
@@ -45,7 +45,7 @@ private:
 
 public:
 
-  gridEditor_1_c(int x, int y, int w, int h, puzzle_c * p) : gridEditor_c(x, y, w, h, p) {}
+  gridEditor_1_c(int x, int y, int w, int h, puzzle_c * p) : tileGridEditor_c(x, y, w, h, p) {}
 };
 
 #endif
