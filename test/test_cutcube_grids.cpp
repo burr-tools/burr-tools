@@ -268,8 +268,8 @@ TEST_CASE("cut cube grids: new puzzles and conversions from bricks use the grids
   CHECK_FALSE(gt::offeredForNewPuzzles(gt::GT_RHOMBIC_TETRAHEDRA, cutCubeGrids_e::native));
   CHECK(gt::offeredForNewPuzzles(gt::GT_HEXAGONAL_PRISM));
   CHECK(gt::offeredForNewPuzzles(gt::GT_CAIRO_PRISM));
-  CHECK_FALSE(gt::offeredForNewPuzzles(gt::GT_HEXAGONAL_PRISM, cutCubeGrids_e::native));
-  CHECK_FALSE(gt::offeredForNewPuzzles(gt::GT_CAIRO_PRISM, cutCubeGrids_e::native));
+  CHECK(gt::offeredForNewPuzzles(gt::GT_HEXAGONAL_PRISM, cutCubeGrids_e::native));
+  CHECK(gt::offeredForNewPuzzles(gt::GT_CAIRO_PRISM, cutCubeGrids_e::native));
   for (cutCubeGrids_e cut : {cutCubeGrids_e::ng, cutCubeGrids_e::native}) {
     CHECK(gt::offeredForNewPuzzles(gt::GT_BRICKS, cut));
     CHECK(gt::offeredForNewPuzzles(gt::GT_TRIANGULAR_PRISM, cut));

@@ -109,6 +109,8 @@ QVariantList DocumentController::newFileGridTypes(void) const {
   QVariantList out;
   // the native grids: the editor does not know NG's yet
   for (const auto & entry : btui::newPuzzleGridTypes(cutCubeGrids_e::native)) {
+    if (gridType_c::isDescribed(entry.type))
+      continue;
     QVariantMap item;
     item.insert(QStringLiteral("id"), int(entry.type));
     item.insert(QStringLiteral("key"), QString::fromLatin1(entry.key));
@@ -262,7 +264,7 @@ void DocumentController::newDocument(int type) {
       setPending(Pending::None);
       return;
     }
-    if (type < 0 || type >= gridType_c::GT_NUM_GRIDS ||
+    if (type < 0 || type >= gridType_c::GT_NUM_GRIDS || gridType_c::isDescribed(gridType_c::gridType(type)) ||
         !gridType_c::offeredForNewPuzzles(gridType_c::gridType(type), cutCubeGrids_e::native))
       type = gridType_c::GT_BRICKS;
     m_session.newDocument(gridType_c::gridType(type));
