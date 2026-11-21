@@ -64,7 +64,7 @@ namespace {
   void addTypes(void) {
     QTest::addColumn<int>("type");
     QTest::newRow("bricks") << int(gridType_c::GT_BRICKS);
-    QTest::newRow("prism") << int(gridType_c::GT_TRIANGULAR_PRISM);
+    QTest::newRow("prism") << int(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM);
     QTest::newRow("spheres") << int(gridType_c::GT_SPHERES);
     QTest::newRow("hexagonal prism") << int(gridType_c::GT_HEXAGONAL_PRISM);
     QTest::newRow("cairo prism") << int(gridType_c::GT_CAIRO_PRISM);
@@ -95,7 +95,7 @@ void TestVoxelTypes::paintsEveryPlaneByPointerAndKeys() {
   int planes = 0;
   for (const EditorController::Plane plane : { EditorController::XY, EditorController::XZ, EditorController::YZ }) {
     if (!e->planeAvailable(int(plane))) {
-      QVERIFY((gridType_c::isDescribed(t) || t == gridType_c::GT_TRIANGULAR_PRISM) && plane != EditorController::XY);
+      QVERIFY(gridType_c::isDescribed(t) && plane != EditorController::XY);
       continue;
     }
     planes++;
@@ -153,7 +153,7 @@ void TestVoxelTypes::paintsEveryPlaneByPointerAndKeys() {
       f.app->document()->undo();
     QCOMPARE(f.filled(), before);
   }
-  QCOMPARE(planes, gridType_c::isDescribed(t) || t == gridType_c::GT_TRIANGULAR_PRISM ? 1 : 3);
+  QCOMPARE(planes, gridType_c::isDescribed(t) ? 1 : 3);
 }
 
 void TestVoxelTypes::anAreaCoversItsCellsInEveryType_data() {
