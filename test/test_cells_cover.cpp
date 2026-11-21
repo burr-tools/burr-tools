@@ -80,9 +80,15 @@ std::string contentOf(const std::string & xml) {
 }
 
 std::string saveState(const assembler_1_c & assm) {
+  auto [ver, st] = assm.saveState();
   std::ostringstream str;
   xmlWriter_c xml(str);
-  assm.save(xml);
+  xml.newTag("assembler");
+  if (!ver.empty())
+    xml.newAttrib("version", ver);
+  if (!st.empty())
+    xml.addContent(st);
+  xml.endTag("assembler");
   return str.str();
 }
 
@@ -222,7 +228,7 @@ TEST_CASE("the cells setting selects the Dancing Cells engine",
         Recorder cb;
         const std::string state = stopAfter(problem, threads, 1, cb);
         CHECK(remainderType(state) == (cells ? 3u : 2u));
-        CHECK(versionOf(state) == "2.2");
+        CHECK(versionOf(state).rfind("2.2:", 0) == 0);
       }
     }
   }
@@ -1056,7 +1062,7 @@ TEST_CASE("restore refuses a bit-parallel remainder the bit-parallel engine cann
   auto restore = [](problem_c & problem, const char * payload) {
     assembler_1_c assm(makeSolverSpec(problem), bttest::settings());
     REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
-    return assm.setPosition(payload, "2.2");
+    return assm.setPosition(payload, assm.stateVersion().c_str());
   };
 
   {
