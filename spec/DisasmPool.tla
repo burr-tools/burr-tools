@@ -5,15 +5,15 @@
 (*   - disassemblerPool_c ... src/lib/disassemblerpool.{h,cpp}            *)
 (*                                                                         *)
 (* SCOPE. The pool protocol only: bounded work queue, worker pickup,      *)
-(* bounded reorder buffer, merger's seqNo-ordered re-emit, and the        *)
-(* finish / abort / requestStop lifecycle with salvage + dropped-skip.    *)
-(* Assemblies and separations are opaque; disassembly itself is one       *)
-(* atomic step. The merger callback (on_result into solveThread_c) is     *)
-(* abstracted as appending to `delivered`.                                *)
+(* direct delivery by the worker that finished a job (in any order), and  *)
+(* the finish / abort / requestStop lifecycle with salvage. Assemblies    *)
+(* and separations are opaque; disassembly itself is one atomic step.     *)
+(* The callback (on_result into solverSession_c) is abstracted as         *)
+(* appending to `delivered`.                                              *)
 (*                                                                         *)
 (* NOT MODELED (deliberate gaps, see README.md):                          *)
 (*   - Inline mode (num_threads == 1 / BURRTOOLS_DISASM_POOL=0):           *)
-(*     sequential under inline_mutex, ordered by construction.             *)
+(*     sequential under inline_mutex, gap-free by construction.            *)
 (*   - Shared ThreadBudget contention: workers process one job at a time  *)
 (*     (capacity M by construction). Tying the budget to the assembly     *)
 (*     side is the Pipeline composition spec's job.                       *)
@@ -21,6 +21,8 @@
 (*     arbitrary-time abort() (same observable protocol).                 *)
 (*   - C++ locks/mutexes and the C++ memory model (as in AssemblyPool).   *)
 (*   - Payload content: placementCount()==1 shortcuts, movement analysis. *)
+(*   - Backpressure from the callback (the session's bounded queue): a    *)
+(*     delivering worker is one step here; SolverSession.tla covers it.   *)
 (*   - abort() clearing salvaged_: the model keeps salvagedSeq across     *)
 (*     abort (SPEC-DIS-5 "never lost" is stronger than the code there),   *)
 (*     fine by design since abort runs only on the assert path and in the *)
@@ -28,34 +30,34 @@
 (*   - A job given up at a stop (disassembler_a_c::setStop, and the       *)
 (*     rotation context's stop() ending planner runs) is the worker's    *)
 (*     WRun branch on stopReq; the job's partial work is not modeled.     *)
-(*   - A worker giving up after abort() inserts into dropped_ in C++; the  *)
-(*     model skips that insert (WDrop), as abort already counted the job  *)
-(*     discarded and nothing reads dropped_ after abort.                  *)
 (*                                                                         *)
 (* INVARIANT IDs (shared with code comments, stable across refactors):    *)
-(*   SPEC-DIS-1 ...... merger delivers strictly in submit order           *)
+(*   SPEC-DIS-1 ...... delivered seqNos are unique, and a pool drained    *)
+(*                     without a stop delivered exactly 0 .. n-1 (in any  *)
+(*                     order; delivery order is unspecified). A stop      *)
+(*                     gives up the jobs in flight, so the numbers it     *)
+(*                     leaves delivered may have gaps: those salvaged     *)
 (*   SPEC-DIS-2 ...... work queue stays bounded                           *)
-(*   SPEC-DIS-3 ...... reorder buffer stays bounded                       *)
-(*   SPEC-DIS-4 ...... submit window bounds outstanding work (this is what*)
-(*                     guarantees a filing worker always finds a slot)    *)
+(*   SPEC-DIS-3 ...... retired 2026-11-20 (reorder buffer bound: the      *)
+(*                     ordered merger and its buffer are gone)            *)
+(*   SPEC-DIS-4 ...... retired 2026-11-20 (submit window, ditto)          *)
 (*   SPEC-DIS-5 ...... every offered assembly is delivered, queued, in   *)
-(*                     flight, buffered, salvaged, or discarded -- never  *)
-(*                     lost, never duplicated                             *)
-(*   SPEC-DIS-6 ...... salvaged assemblies keep submit order              *)
-(*   SPEC-DIS-7 ...... clean shutdown: no stranded jobs or results        *)
+(*                     flight, salvaged, or discarded -- never lost,      *)
+(*                     never duplicated                                   *)
+(*   SPEC-DIS-6 ...... salvaged assemblies keep submit order: the jobs    *)
+(*                     given up in flight, then the drained queue         *)
+(*   SPEC-DIS-7 ...... clean shutdown: no stranded jobs                   *)
 (***************************************************************************)
 EXTENDS Naturals, Integers, Sequences, FiniteSets, TLC
 
 CONSTANTS
   M,          (* disassembler worker count (C++: num_threads)              *)
   NSubmits,   (* assemblies the submitter offers (C++: unbounded stream)  *)
-  MaxQ,       (* work queue bound (C++: max_queue_size, 64)                *)
-  MaxR        (* reorder window bound (C++: max_reorder_size, 64)          *)
+  MaxQ        (* work queue bound (C++: max_queue_size, 64)                *)
 
 ASSUME M \in Nat /\ M > 0
 ASSUME NSubmits \in Nat /\ NSubmits > 0
 ASSUME MaxQ \in Nat /\ MaxQ > 0
-ASSUME MaxR \in Nat /\ MaxR > 0
 
 Workers == 1..M
 NoJob == -1  (* busy[w] = -1 means worker w holds no job; seqNos start at 0 *)
@@ -65,30 +67,20 @@ NoJob == -1  (* busy[w] = -1 means worker w holds no job; seqNos start at 0 *)
   variables
     queue = <<>>,                        (* work_queue (seqNos, FIFO)       *)
     nextSubmit = 0,                      (* next_submit_seq                 *)
-    nextMerge = 0,                       (* next_merge_seq                  *)
-    filed = {},                          (* reorder_buffer keys (seqNos)    *)
-    dropped = {},                        (* salvaged seqNos to skip         *)
-    pendingDrop = {},                    (* salvaged, not yet in dropped:   *)
-                                         (* the queue_mutex/result_mutex    *)
-                                         (* window of requestStop()         *)
     delivered = <<>>,                    (* on_result calls, in order       *)
     salvagedSeq = <<>>,                  (* numbered salvage, submit order  *)
     salvagedInFlight = {},               (* jobs given up at a stop         *)
                                          (* (salvagedInFlight_), handed out *)
                                          (* first by takeSalvaged()         *)
     refused = 0,                         (* terminal-time refuses (no seq)  *)
-    skipped = 0,                         (* merger skips over dropped_      *)
     discarded = 0,                       (* jobs destroyed by abort()       *)
     offered = 0,                         (* assemblies offered so far       *)
-    lastDelivered = -1,                  (* SPEC-DIS-1 witness              *)
-    lastSalvaged = -1,                   (* SPEC-DIS-6 witness              *)
     busy = [w \in Workers |-> NoJob],    (* checked-out job per worker      *)
     finished = FALSE,
     aborted = FALSE,
     stopReq = FALSE,                     (* stop_requested                  *)
     sdone = FALSE,
-    wdone = [w \in Workers |-> FALSE],
-    mdone = FALSE;
+    wdone = [w \in Workers |-> FALSE];
 
   \* Assembler side: offers NSubmits assemblies, each either enqueued with
   \* the next seqNo or refused into salvage once terminal. In C++ submits
@@ -100,15 +92,13 @@ NoJob == -1  (* busy[w] = -1 means worker w holds no job; seqNos start at 0 *)
     while (offered < NSubmits) {
       if (finished \/ aborted \/ stopReq) {
         \* Terminal refuse (disassemblerpool.cpp submit: salvageAssembly,
-        \* no seqNo assigned, merger never expects it).
+        \* no seqNo assigned).
         refused := refused + 1;
         offered := offered + 1;
       } else {
       SSpace:
-        \* Queue room AND reorder-window room (hasSpace); the window
-        \* conjunct is load-bearing (SPEC-DIS-4).
-        await (Len(queue) < MaxQ /\ nextSubmit - nextMerge < MaxR)
-           \/ finished \/ aborted \/ stopReq;
+        \* Queue room (hasSpace): the only backpressure (SPEC-DIS-2).
+        await Len(queue) < MaxQ \/ finished \/ aborted \/ stopReq;
         if (finished \/ aborted \/ stopReq) {
           refused := refused + 1;
           offered := offered + 1;
@@ -150,30 +140,20 @@ NoJob == -1  (* busy[w] = -1 means worker w holds no job; seqNos start at 0 *)
       WRun:
         if (stopReq /\ ~aborted) {
           \* The stop reached the job (worker_loop): given up, or perhaps
-          \* wrong, so salvaged under queue_mutex and its seqNo dropped
-          \* under result_mutex -- two steps, the same window the stopper's
-          \* DropMove has (the merger just waits).
+          \* wrong, so salvaged under queue_mutex.
           salvagedInFlight := salvagedInFlight \cup {seq};
-          pendingDrop := pendingDrop \cup {seq};
           busy[self] := NoJob;
-        WDrop:
-          if (seq \in pendingDrop) {
-            dropped := dropped \cup {seq};
-            pendingDrop := pendingDrop \ {seq};
-          };
           seq := NoJob;
         } else {
-          \* Reorder backpressure (C++ cv_reorder wait): TLC proves WFile
-          \* never actually blocks -- SPEC-DIS-4 guarantees a free slot
-          \* whenever a job is in flight.
-        WFile:
-          await Cardinality(filed) < MaxR \/ aborted;
+        WDeliver:
+          \* The worker hands its result to on_result itself, in whatever
+          \* order the jobs finish, also when a stop came since WRun. A job
+          \* in flight at abort() is dropped (the aborter owns clearing
+          \* busy[self]).
           if (aborted) {
-            \* C++ returns here WITHOUT filing (token already returned);
-            \* the aborter owns clearing busy[self].
             wdone[self] := TRUE;
           } else {
-            filed := filed \cup {seq};
+            delivered := Append(delivered, seq);
             busy[self] := NoJob;
             seq := NoJob;
           };
@@ -182,91 +162,38 @@ NoJob == -1  (* busy[w] = -1 means worker w holds no job; seqNos start at 0 *)
     };
   }
 
-  fair process (merger = 0)
-  {
-  MLoop:
-    while (~mdone) {
-    MWait:
-      \* Next result filed, salvaged (skip), abort, or drained.
-      await (nextMerge \in filed) \/ (nextMerge \in dropped) \/ aborted
-         \/ (finished /\ nextMerge = nextSubmit);
-      if (aborted) {
-        mdone := TRUE;
-      } else if (nextMerge \in dropped) {
-        \* Salvaged for the next run: skip without a callback
-        \* (disassemblerpool.cpp merger_loop).
-        dropped := dropped \ {nextMerge};
-        skipped := skipped + 1;
-        nextMerge := nextMerge + 1;
-      } else if (nextMerge \in filed) {
-        assert nextMerge > lastDelivered;  (* SPEC-DIS-1 *)
-        filed := filed \ {nextMerge};
-        delivered := Append(delivered, nextMerge);
-        lastDelivered := nextMerge;
-        nextMerge := nextMerge + 1;
-      } else {
-        \* Nothing filed, nothing dropped, nothing outstanding.
-        assert finished /\ nextMerge = nextSubmit;
-        mdone := TRUE;
-      };
-    };
-  }
-
-  \* GUI/orchestrator: requestStop() at an arbitrary point. Sets the flag,
-  \* then salvages the queued (never-started) assemblies in one atomic step
-  \* (SalvAll) -- in C++ the drain holds queue_mutex throughout. A worker
-  \* may pop between the two, as in C++. The drain must be atomic: a pop
-  \* between two salvaged entries would give up a job later than one
-  \* already salvaged, and takeSalvaged() hands out the jobs given up
-  \* first (SPEC-DIS-6). The move into `dropped` is a SECOND step (DropMove):
-  \* C++ inserts into dropped_ under result_mutex only after releasing
-  \* queue_mutex, so between the two a salvaged seqNo sits in neither the
-  \* queue nor `dropped` -- exactly the window the merger must ride out
-  \* (it just waits). Fair, not unfair: the skip branch still covers
-  \* never-stopping, while fairness guarantees the move completes once a
-  \* stop started (otherwise the merger could wait on pendingDrop forever
-  \* and liveness would fail on a stalled stopper).
+  \* GUI/orchestrator: requestStop() at an arbitrary point. C++ sets
+  \* stop_requested first, then salvages the queued (never-started)
+  \* assemblies holding queue_mutex across the whole drain: one atomic
+  \* step here (Salv). That atomicity is load-bearing for SPEC-DIS-6: an
+  \* item-by-item salvage interleaved with worker pops would let a worker
+  \* give up a job later than one already salvaged, and takeSalvaged()
+  \* hands out the jobs given up first (mutation-checked). Fair with a skip branch: skipping covers
+  \* never-stopping, fairness guarantees a started stop salvages.
   fair process (stopper = -1)
   {
   StopDo:
     either {
       stopReq := TRUE;
-    SalvAll:
-      assert \A i \in 1..Len(queue) : queue[i] > lastSalvaged;  (* SPEC-DIS-6 *)
-      if (Len(queue) > 0) {
-        lastSalvaged := queue[Len(queue)];
-      };
+    Salv:
       salvagedSeq := salvagedSeq \o queue;
-      pendingDrop := pendingDrop \cup {queue[i] : i \in 1..Len(queue)};
       queue := <<>>;
-    DropMove:
-      while (pendingDrop /= {}) {
-        with (s \in pendingDrop) {
-          dropped := dropped \cup {s};
-          pendingDrop := pendingDrop \ {s};
-        };
-      };
     } or {
       skip;
     };
   }
 
   \* Emergency teardown (C++ abort(): destructor, worker_exception path).
-  \* Discards everything in one atomic step, including salvage in transit;
-  \* workers/merger exit on the flag. Unfair: arbitrary-time abort, or never.
+  \* Discards everything in one atomic step; workers exit on the flag.
+  \* Unfair: arbitrary-time abort, or never.
   process (aborter = -2)
   {
   AbortDo:
     either {
       aborted := TRUE;
       discarded := discarded + Len(queue)
-                 + Cardinality(filed) + Cardinality(dropped)
-                 + Cardinality(pendingDrop)
                  + Cardinality({w \in Workers : busy[w] /= NoJob});
       queue := <<>>;
-      filed := {};
-      dropped := {};
-      pendingDrop := {};
       busy := [w \in Workers |-> NoJob];
     } or {
       skip;
@@ -275,7 +202,7 @@ NoJob == -1  (* busy[w] = -1 means worker w holds no job; seqNos start at 0 *)
 
   \* Normal teardown (C++ finish()): once every offer resolved. Fair, so a
   \* never-stop-never-abort run still ends. Harmless after abort (workers
-  \* and merger already exit on the flag).
+  \* already exit on the flag).
   fair process (finisher = -3)
   {
   FinWait:
@@ -286,47 +213,36 @@ NoJob == -1  (* busy[w] = -1 means worker w holds no job; seqNos start at 0 *)
   }
 
 } *)
-\* BEGIN TRANSLATION (chksum(pcal) = "a14922a0" /\ chksum(tla) = "c85c736f")
-VARIABLES queue, nextSubmit, nextMerge, filed, dropped, pendingDrop, 
-          delivered, salvagedSeq, salvagedInFlight, refused, skipped, 
-          discarded, offered, lastDelivered, lastSalvaged, busy, finished, 
-          aborted, stopReq, sdone, wdone, mdone, pc, seq
+\* BEGIN TRANSLATION
+VARIABLES queue, nextSubmit, delivered, salvagedSeq, salvagedInFlight, 
+          refused, discarded, offered, busy, finished, aborted, stopReq, 
+          sdone, wdone, pc, seq
 
-vars == << queue, nextSubmit, nextMerge, filed, dropped, pendingDrop, 
-           delivered, salvagedSeq, salvagedInFlight, refused, skipped, 
-           discarded, offered, lastDelivered, lastSalvaged, busy, finished, 
-           aborted, stopReq, sdone, wdone, mdone, pc, seq >>
+vars == << queue, nextSubmit, delivered, salvagedSeq, salvagedInFlight, 
+           refused, discarded, offered, busy, finished, aborted, stopReq, 
+           sdone, wdone, pc, seq >>
 
-ProcSet == {M + 1} \cup (1..M) \cup {0} \cup {-1} \cup {-2} \cup {-3}
+ProcSet == {M + 1} \cup (1..M) \cup {-1} \cup {-2} \cup {-3}
 
 Init == (* Global variables *)
         /\ queue = <<>>
         /\ nextSubmit = 0
-        /\ nextMerge = 0
-        /\ filed = {}
-        /\ dropped = {}
-        /\ pendingDrop = {}
         /\ delivered = <<>>
         /\ salvagedSeq = <<>>
         /\ salvagedInFlight = {}
         /\ refused = 0
-        /\ skipped = 0
         /\ discarded = 0
         /\ offered = 0
-        /\ lastDelivered = -1
-        /\ lastSalvaged = -1
         /\ busy = [w \in Workers |-> NoJob]
         /\ finished = FALSE
         /\ aborted = FALSE
         /\ stopReq = FALSE
         /\ sdone = FALSE
         /\ wdone = [w \in Workers |-> FALSE]
-        /\ mdone = FALSE
         (* Process worker *)
         /\ seq = [self \in 1..M |-> NoJob]
         /\ pc = [self \in ProcSet |-> CASE self = M + 1 -> "SLoop"
                                         [] self \in 1..M -> "WLoop"
-                                        [] self = 0 -> "MLoop"
                                         [] self = -1 -> "StopDo"
                                         [] self = -2 -> "AbortDo"
                                         [] self = -3 -> "FinWait"]
@@ -341,14 +257,12 @@ SLoop == /\ pc[M + 1] = "SLoop"
                                /\ UNCHANGED << refused, offered >>
                ELSE /\ pc' = [pc EXCEPT ![M + 1] = "SDone"]
                     /\ UNCHANGED << refused, offered >>
-         /\ UNCHANGED << queue, nextSubmit, nextMerge, filed, dropped, 
-                         pendingDrop, delivered, salvagedSeq, salvagedInFlight, 
-                         skipped, discarded, lastDelivered, lastSalvaged, busy, 
-                         finished, aborted, stopReq, sdone, wdone, mdone, seq >>
+         /\ UNCHANGED << queue, nextSubmit, delivered, salvagedSeq, 
+                         salvagedInFlight, discarded, busy, finished, aborted, 
+                         stopReq, sdone, wdone, seq >>
 
 SSpace == /\ pc[M + 1] = "SSpace"
-          /\    (Len(queue) < MaxQ /\ nextSubmit - nextMerge < MaxR)
-             \/ finished \/ aborted \/ stopReq
+          /\ Len(queue) < MaxQ \/ finished \/ aborted \/ stopReq
           /\ IF finished \/ aborted \/ stopReq
                 THEN /\ refused' = refused + 1
                      /\ offered' = offered + 1
@@ -358,19 +272,15 @@ SSpace == /\ pc[M + 1] = "SSpace"
                      /\ offered' = offered + 1
                      /\ UNCHANGED refused
           /\ pc' = [pc EXCEPT ![M + 1] = "SLoop"]
-          /\ UNCHANGED << nextMerge, filed, dropped, pendingDrop, delivered, 
-                          salvagedSeq, salvagedInFlight, skipped, discarded, 
-                          lastDelivered, lastSalvaged, busy, finished, aborted, 
-                          stopReq, sdone, wdone, mdone, seq >>
+          /\ UNCHANGED << delivered, salvagedSeq, salvagedInFlight, discarded, 
+                          busy, finished, aborted, stopReq, sdone, wdone, seq >>
 
 SDone == /\ pc[M + 1] = "SDone"
          /\ sdone' = TRUE
          /\ pc' = [pc EXCEPT ![M + 1] = "Done"]
-         /\ UNCHANGED << queue, nextSubmit, nextMerge, filed, dropped, 
-                         pendingDrop, delivered, salvagedSeq, salvagedInFlight, 
-                         refused, skipped, discarded, offered, lastDelivered, 
-                         lastSalvaged, busy, finished, aborted, stopReq, wdone, 
-                         mdone, seq >>
+         /\ UNCHANGED << queue, nextSubmit, delivered, salvagedSeq, 
+                         salvagedInFlight, refused, discarded, offered, busy, 
+                         finished, aborted, stopReq, wdone, seq >>
 
 submitter == SLoop \/ SSpace \/ SDone
 
@@ -378,11 +288,9 @@ WLoop(self) == /\ pc[self] = "WLoop"
                /\ IF ~wdone[self]
                      THEN /\ pc' = [pc EXCEPT ![self] = "WWait"]
                      ELSE /\ pc' = [pc EXCEPT ![self] = "Done"]
-               /\ UNCHANGED << queue, nextSubmit, nextMerge, filed, dropped, 
-                               pendingDrop, delivered, salvagedSeq, 
-                               salvagedInFlight, refused, skipped, discarded, 
-                               offered, lastDelivered, lastSalvaged, busy, 
-                               finished, aborted, stopReq, sdone, wdone, mdone, 
+               /\ UNCHANGED << queue, nextSubmit, delivered, salvagedSeq, 
+                               salvagedInFlight, refused, discarded, offered, 
+                               busy, finished, aborted, stopReq, sdone, wdone, 
                                seq >>
 
 WWait(self) == /\ pc[self] = "WWait"
@@ -403,167 +311,69 @@ WWait(self) == /\ pc[self] = "WWait"
                                      /\ busy' = [busy EXCEPT ![self] = seq'[self]]
                                      /\ pc' = [pc EXCEPT ![self] = "WRun"]
                                      /\ wdone' = wdone
-               /\ UNCHANGED << nextSubmit, nextMerge, filed, dropped, 
-                               pendingDrop, delivered, salvagedSeq, 
-                               salvagedInFlight, refused, skipped, discarded, 
-                               offered, lastDelivered, lastSalvaged, finished, 
-                               aborted, stopReq, sdone, mdone >>
+               /\ UNCHANGED << nextSubmit, delivered, salvagedSeq, 
+                               salvagedInFlight, refused, discarded, offered, 
+                               finished, aborted, stopReq, sdone >>
 
 WRun(self) == /\ pc[self] = "WRun"
               /\ IF stopReq /\ ~aborted
                     THEN /\ salvagedInFlight' = (salvagedInFlight \cup {seq[self]})
-                         /\ pendingDrop' = (pendingDrop \cup {seq[self]})
                          /\ busy' = [busy EXCEPT ![self] = NoJob]
-                         /\ pc' = [pc EXCEPT ![self] = "WDrop"]
-                    ELSE /\ pc' = [pc EXCEPT ![self] = "WFile"]
-                         /\ UNCHANGED << pendingDrop, salvagedInFlight, busy >>
-              /\ UNCHANGED << queue, nextSubmit, nextMerge, filed, dropped, 
-                              delivered, salvagedSeq, refused, skipped, 
-                              discarded, offered, lastDelivered, lastSalvaged, 
-                              finished, aborted, stopReq, sdone, wdone, mdone, 
-                              seq >>
+                         /\ seq' = [seq EXCEPT ![self] = NoJob]
+                         /\ pc' = [pc EXCEPT ![self] = "WLoop"]
+                    ELSE /\ pc' = [pc EXCEPT ![self] = "WDeliver"]
+                         /\ UNCHANGED << salvagedInFlight, busy, seq >>
+              /\ UNCHANGED << queue, nextSubmit, delivered, salvagedSeq, 
+                              refused, discarded, offered, finished, aborted, 
+                              stopReq, sdone, wdone >>
 
-WDrop(self) == /\ pc[self] = "WDrop"
-               /\ IF seq[self] \in pendingDrop
-                     THEN /\ dropped' = (dropped \cup {seq[self]})
-                          /\ pendingDrop' = pendingDrop \ {seq[self]}
-                     ELSE /\ TRUE
-                          /\ UNCHANGED << dropped, pendingDrop >>
-               /\ seq' = [seq EXCEPT ![self] = NoJob]
-               /\ pc' = [pc EXCEPT ![self] = "WLoop"]
-               /\ UNCHANGED << queue, nextSubmit, nextMerge, filed, delivered, 
-                               salvagedSeq, salvagedInFlight, refused, skipped, 
-                               discarded, offered, lastDelivered, lastSalvaged, 
-                               busy, finished, aborted, stopReq, sdone, wdone, 
-                               mdone >>
+WDeliver(self) == /\ pc[self] = "WDeliver"
+                  /\ IF aborted
+                        THEN /\ wdone' = [wdone EXCEPT ![self] = TRUE]
+                             /\ UNCHANGED << delivered, busy, seq >>
+                        ELSE /\ delivered' = Append(delivered, seq[self])
+                             /\ busy' = [busy EXCEPT ![self] = NoJob]
+                             /\ seq' = [seq EXCEPT ![self] = NoJob]
+                             /\ wdone' = wdone
+                  /\ pc' = [pc EXCEPT ![self] = "WLoop"]
+                  /\ UNCHANGED << queue, nextSubmit, salvagedSeq, 
+                                  salvagedInFlight, refused, discarded, 
+                                  offered, finished, aborted, stopReq, sdone >>
 
-WFile(self) == /\ pc[self] = "WFile"
-               /\ Cardinality(filed) < MaxR \/ aborted
-               /\ IF aborted
-                     THEN /\ wdone' = [wdone EXCEPT ![self] = TRUE]
-                          /\ UNCHANGED << filed, busy, seq >>
-                     ELSE /\ filed' = (filed \cup {seq[self]})
-                          /\ busy' = [busy EXCEPT ![self] = NoJob]
-                          /\ seq' = [seq EXCEPT ![self] = NoJob]
-                          /\ wdone' = wdone
-               /\ pc' = [pc EXCEPT ![self] = "WLoop"]
-               /\ UNCHANGED << queue, nextSubmit, nextMerge, dropped, 
-                               pendingDrop, delivered, salvagedSeq, 
-                               salvagedInFlight, refused, skipped, discarded, 
-                               offered, lastDelivered, lastSalvaged, finished, 
-                               aborted, stopReq, sdone, mdone >>
-
-worker(self) == WLoop(self) \/ WWait(self) \/ WRun(self) \/ WDrop(self)
-                   \/ WFile(self)
-
-MLoop == /\ pc[0] = "MLoop"
-         /\ IF ~mdone
-               THEN /\ pc' = [pc EXCEPT ![0] = "MWait"]
-               ELSE /\ pc' = [pc EXCEPT ![0] = "Done"]
-         /\ UNCHANGED << queue, nextSubmit, nextMerge, filed, dropped, 
-                         pendingDrop, delivered, salvagedSeq, salvagedInFlight, 
-                         refused, skipped, discarded, offered, lastDelivered, 
-                         lastSalvaged, busy, finished, aborted, stopReq, sdone, 
-                         wdone, mdone, seq >>
-
-MWait == /\ pc[0] = "MWait"
-         /\    (nextMerge \in filed) \/ (nextMerge \in dropped) \/ aborted
-            \/ (finished /\ nextMerge = nextSubmit)
-         /\ IF aborted
-               THEN /\ mdone' = TRUE
-                    /\ UNCHANGED << nextMerge, filed, dropped, delivered, 
-                                    skipped, lastDelivered >>
-               ELSE /\ IF nextMerge \in dropped
-                          THEN /\ dropped' = dropped \ {nextMerge}
-                               /\ skipped' = skipped + 1
-                               /\ nextMerge' = nextMerge + 1
-                               /\ UNCHANGED << filed, delivered, lastDelivered, 
-                                               mdone >>
-                          ELSE /\ IF nextMerge \in filed
-                                     THEN /\ Assert(nextMerge > lastDelivered, 
-                                                    "Failure of assertion at line 202, column 9.")
-                                          /\ filed' = filed \ {nextMerge}
-                                          /\ delivered' = Append(delivered, nextMerge)
-                                          /\ lastDelivered' = nextMerge
-                                          /\ nextMerge' = nextMerge + 1
-                                          /\ mdone' = mdone
-                                     ELSE /\ Assert(finished /\ nextMerge = nextSubmit, 
-                                                    "Failure of assertion at line 209, column 9.")
-                                          /\ mdone' = TRUE
-                                          /\ UNCHANGED << nextMerge, filed, 
-                                                          delivered, 
-                                                          lastDelivered >>
-                               /\ UNCHANGED << dropped, skipped >>
-         /\ pc' = [pc EXCEPT ![0] = "MLoop"]
-         /\ UNCHANGED << queue, nextSubmit, pendingDrop, salvagedSeq, 
-                         salvagedInFlight, refused, discarded, offered, 
-                         lastSalvaged, busy, finished, aborted, stopReq, sdone, 
-                         wdone, seq >>
-
-merger == MLoop \/ MWait
+worker(self) == WLoop(self) \/ WWait(self) \/ WRun(self) \/ WDeliver(self)
 
 StopDo == /\ pc[-1] = "StopDo"
           /\ \/ /\ stopReq' = TRUE
-                /\ pc' = [pc EXCEPT ![-1] = "SalvAll"]
+                /\ pc' = [pc EXCEPT ![-1] = "Salv"]
              \/ /\ TRUE
                 /\ pc' = [pc EXCEPT ![-1] = "Done"]
                 /\ UNCHANGED stopReq
-          /\ UNCHANGED << queue, nextSubmit, nextMerge, filed, dropped, 
-                          pendingDrop, delivered, salvagedSeq, 
-                          salvagedInFlight, refused, skipped, discarded, 
-                          offered, lastDelivered, lastSalvaged, busy, finished, 
-                          aborted, sdone, wdone, mdone, seq >>
+          /\ UNCHANGED << queue, nextSubmit, delivered, salvagedSeq, 
+                          salvagedInFlight, refused, discarded, offered, busy, 
+                          finished, aborted, sdone, wdone, seq >>
 
-SalvAll == /\ pc[-1] = "SalvAll"
-           /\ Assert(\A i \in 1..Len(queue) : queue[i] > lastSalvaged, 
-                     "Failure of assertion at line 235, column 7.")
-           /\ IF Len(queue) > 0
-                 THEN /\ lastSalvaged' = queue[Len(queue)]
-                 ELSE /\ TRUE
-                      /\ UNCHANGED lastSalvaged
-           /\ salvagedSeq' = salvagedSeq \o queue
-           /\ pendingDrop' = (pendingDrop \cup {queue[i] : i \in 1..Len(queue)})
-           /\ queue' = <<>>
-           /\ pc' = [pc EXCEPT ![-1] = "DropMove"]
-           /\ UNCHANGED << nextSubmit, nextMerge, filed, dropped, delivered, 
-                           salvagedInFlight, refused, skipped, discarded, 
-                           offered, lastDelivered, busy, finished, aborted, 
-                           stopReq, sdone, wdone, mdone, seq >>
+Salv == /\ pc[-1] = "Salv"
+        /\ salvagedSeq' = salvagedSeq \o queue
+        /\ queue' = <<>>
+        /\ pc' = [pc EXCEPT ![-1] = "Done"]
+        /\ UNCHANGED << nextSubmit, delivered, salvagedInFlight, refused, 
+                        discarded, offered, busy, finished, aborted, stopReq, 
+                        sdone, wdone, seq >>
 
-DropMove == /\ pc[-1] = "DropMove"
-            /\ IF pendingDrop /= {}
-                  THEN /\ \E s \in pendingDrop:
-                            /\ dropped' = (dropped \cup {s})
-                            /\ pendingDrop' = pendingDrop \ {s}
-                       /\ pc' = [pc EXCEPT ![-1] = "DropMove"]
-                  ELSE /\ pc' = [pc EXCEPT ![-1] = "Done"]
-                       /\ UNCHANGED << dropped, pendingDrop >>
-            /\ UNCHANGED << queue, nextSubmit, nextMerge, filed, delivered, 
-                            salvagedSeq, salvagedInFlight, refused, skipped, 
-                            discarded, offered, lastDelivered, lastSalvaged, 
-                            busy, finished, aborted, stopReq, sdone, wdone, 
-                            mdone, seq >>
-
-stopper == StopDo \/ SalvAll \/ DropMove
+stopper == StopDo \/ Salv
 
 AbortDo == /\ pc[-2] = "AbortDo"
            /\ \/ /\ aborted' = TRUE
                  /\ discarded' =   discarded + Len(queue)
-                                 + Cardinality(filed) + Cardinality(dropped)
-                                 + Cardinality(pendingDrop)
                                  + Cardinality({w \in Workers : busy[w] /= NoJob})
                  /\ queue' = <<>>
-                 /\ filed' = {}
-                 /\ dropped' = {}
-                 /\ pendingDrop' = {}
                  /\ busy' = [w \in Workers |-> NoJob]
               \/ /\ TRUE
-                 /\ UNCHANGED <<queue, filed, dropped, pendingDrop, discarded, busy, aborted>>
+                 /\ UNCHANGED <<queue, discarded, busy, aborted>>
            /\ pc' = [pc EXCEPT ![-2] = "Done"]
-           /\ UNCHANGED << nextSubmit, nextMerge, delivered, salvagedSeq, 
-                           salvagedInFlight, refused, skipped, offered, 
-                           lastDelivered, lastSalvaged, finished, stopReq, 
-                           sdone, wdone, mdone, seq >>
+           /\ UNCHANGED << nextSubmit, delivered, salvagedSeq, 
+                           salvagedInFlight, refused, offered, finished, 
+                           stopReq, sdone, wdone, seq >>
 
 aborter == AbortDo
 
@@ -574,11 +384,9 @@ FinWait == /\ pc[-3] = "FinWait"
                  ELSE /\ TRUE
                       /\ UNCHANGED finished
            /\ pc' = [pc EXCEPT ![-3] = "Done"]
-           /\ UNCHANGED << queue, nextSubmit, nextMerge, filed, dropped, 
-                           pendingDrop, delivered, salvagedSeq, 
-                           salvagedInFlight, refused, skipped, discarded, 
-                           offered, lastDelivered, lastSalvaged, busy, aborted, 
-                           stopReq, sdone, wdone, mdone, seq >>
+           /\ UNCHANGED << queue, nextSubmit, delivered, salvagedSeq, 
+                           salvagedInFlight, refused, discarded, offered, busy, 
+                           aborted, stopReq, sdone, wdone, seq >>
 
 finisher == FinWait
 
@@ -586,14 +394,13 @@ finisher == FinWait
 Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
                /\ UNCHANGED vars
 
-Next == submitter \/ merger \/ stopper \/ aborter \/ finisher
+Next == submitter \/ stopper \/ aborter \/ finisher
            \/ (\E self \in 1..M: worker(self))
            \/ Terminating
 
 Spec == /\ Init /\ [][Next]_vars
         /\ WF_vars(submitter)
         /\ \A self \in 1..M : WF_vars(worker(self))
-        /\ WF_vars(merger)
         /\ WF_vars(stopper)
         /\ WF_vars(finisher)
 
@@ -605,49 +412,60 @@ Termination == <>(\A self \in ProcSet: pc[self] = "Done")
 (* Checkable properties. Names double as the SPEC IDs quoted in code.     *)
 (***************************************************************************)
 InflightCount == Cardinality({w \in Workers : busy[w] /= NoJob})
+Range(f) == {f[i] : i \in DOMAIN f}
 
 TypeOK ==
-  /\ nextSubmit \in Nat /\ nextMerge \in Nat
-  /\ offered \in Nat /\ refused \in Nat /\ skipped \in Nat /\ discarded \in Nat
-  /\ lastDelivered \in Int /\ lastSalvaged \in Int
+  /\ nextSubmit \in Nat
+  /\ offered \in Nat /\ refused \in Nat /\ discarded \in Nat
   /\ \A i \in 1..Len(queue) : queue[i] \in Nat
-  /\ filed \subseteq Nat /\ dropped \subseteq Nat
   /\ \A i \in 1..Len(delivered) : delivered[i] \in Nat
   /\ \A i \in 1..Len(salvagedSeq) : salvagedSeq[i] \in Nat
   /\ salvagedInFlight \subseteq Nat
   /\ \A w \in Workers : busy[w] = NoJob \/ busy[w] \in Nat
   /\ finished \in BOOLEAN /\ aborted \in BOOLEAN /\ stopReq \in BOOLEAN
 
-(* SPEC-DIS-1: ordered delivery. The per-delivery assert
-   (nextMerge > lastDelivered) carries the proof; this states the shape. *)
-OrderedDelivery ==
+(* SPEC-DIS-1: delivered seqNos are unique; delivery order is unspecified.
+   SalvageSuffix: the drained queue lies above everything delivered, in
+   flight or given up. GapFree: once the workers are done (finish() joined
+   them) without a stop or an abort, the delivered numbers are exactly
+   0 .. n-1. AllAccounted: with a stop, a number that is not delivered was
+   salvaged. *)
+NoDuplicateDelivery ==
   \A i \in 1..Len(delivered) :
     \A j \in 1..Len(delivered) :
-      i < j => delivered[i] < delivered[j]
+      i /= j => delivered[i] /= delivered[j]
 
-(* SPEC-DIS-2/3: both buffers stay bounded. *)
+SalvageSuffix ==
+  \A s \in Range(salvagedSeq) :
+    /\ \A d \in Range(delivered) : d < s
+    /\ \A f \in salvagedInFlight : f < s
+    /\ \A w \in Workers : busy[w] /= NoJob => busy[w] < s
+
+GapFree ==
+  (~aborted /\ ~stopReq /\ \A w \in Workers : wdone[w]) =>
+    Range(delivered) = 0..(nextSubmit - 1)
+
+AllAccounted ==
+  (~aborted /\ \A w \in Workers : wdone[w]) =>
+    /\ Range(delivered) \cup salvagedInFlight \cup Range(salvagedSeq)
+         = 0..(nextSubmit - 1)
+    /\ Range(delivered) \cap salvagedInFlight = {}
+
+(* SPEC-DIS-2: the work queue stays bounded. *)
 QueueBounded == Len(queue) <= MaxQ
-ReorderBounded == Cardinality(filed) <= MaxR
-
-(* SPEC-DIS-4: the submit window bounds outstanding work. Load-bearing:
-   with at most MaxR seqNos outstanding, a filing worker always finds a
-   slot, so reorder backpressure can never stall the pipeline. *)
-WindowBounded == nextSubmit - nextMerge <= MaxR
 
 (* SPEC-DIS-5: no-loss / no-duplication accounting. Every offered assembly
-   is either numbered (then delivered, queued, in flight, buffered, queued
-   for skip, skipped, or destroyed by abort) or refused into salvage. *)
+   is either numbered (then delivered, queued, in flight, salvaged, or
+   destroyed by abort) or refused into salvage. *)
 OfferConservation == offered = nextSubmit + refused
 SeqConservation ==
   nextSubmit = Len(delivered) + Len(queue) + InflightCount
-             + Cardinality(filed) + Cardinality(dropped)
-             + Cardinality(pendingDrop) + skipped + discarded
+             + Len(salvagedSeq) + Cardinality(salvagedInFlight) + discarded
 
-(* SPEC-DIS-6: salvage keeps submit order (needed for deterministic
-   re-submission on the next run). The per-salvage assert carries it.
-   takeSalvaged() hands out the jobs given up in flight first, in seqNo
-   order, then the drained queue: every job given up comes before every
-   drained one. *)
+(* SPEC-DIS-6: salvage keeps submit order (re-submitted first on the next
+   run, so it takes the lowest numbers of that run). takeSalvaged() hands
+   out the jobs given up in flight first, in seqNo order, then the drained
+   queue: every job given up comes before every drained one. *)
 SalvageOrdered ==
   /\ \A i \in 1..Len(salvagedSeq) :
        \A j \in 1..Len(salvagedSeq) :
@@ -656,14 +474,15 @@ SalvageOrdered ==
        \A i \in 1..Len(salvagedSeq) : s < salvagedSeq[i]
 
 (* SPEC-DIS-7: clean shutdown -- exiting workers hold nothing, and a
-   finished merger leaves no stranded results or skips. *)
+   finished run leaves nothing queued. *)
 CleanShutdown ==
   /\ \A w \in Workers : wdone[w] => busy[w] = NoJob
-  /\ mdone => filed = {} /\ dropped = {}
+  /\ (\A w \in Workers : wdone[w]) => queue = <<>>
 
-(* Liveness: every run ends with submitter, workers and merger done --
-   via drain, via stop-then-drain, or via abort. Fairness comes from the
-   fair worker/merger/submitter/finisher processes; stopper and aborter
-   are unfair so TLC covers all four combinations. *)
-AllTerminate == <>(sdone /\ (\A w \in Workers : wdone[w]) /\ mdone) 
+(* Liveness: every run ends with submitter and workers done -- via drain,
+   via stop-then-drain, or via abort. Fairness comes from the fair
+   worker/submitter/finisher processes; the stopper (fair, with a skip
+   branch) and the unfair aborter let TLC cover all four stop/abort
+   combinations. *)
+AllTerminate == <>(sdone /\ (\A w \in Workers : wdone[w]))
 =============================================================================
