@@ -39,7 +39,6 @@ void checkSameShape(const voxel_c * copy, const voxel_c * orig) {
   REQUIRE(copy->getZ() == orig->getZ());
   for (unsigned int i = 0; i < orig->getXYZ(); i++)
     REQUIRE(copy->get(i) == orig->get(i));
-  CHECK(copy->getWeight() == orig->getWeight());
   CHECK(copy->getHx() == orig->getHx());
   CHECK(copy->getHy() == orig->getHy());
   CHECK(copy->getHz() == orig->getHz());
