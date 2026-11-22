@@ -2001,7 +2001,7 @@ void mainWindow_c::cb_Convert(void) {
 
   if (win.okSelected())
   {
-    puzzle_c * p = doConvert(puzzle.get(), win.getTargetType(), cutCubeGrids_e::native);
+    puzzle_c * p = doConvert(puzzle.get(), win.getTargetType());
 
     if (p)
     {
@@ -2459,9 +2459,7 @@ bool mainWindow_c::loadPuzzle(std::istream & str, const char * name, bool * repo
   std::unique_ptr<puzzle_c> newPuzzle;
 
   try {
-    /* this program keeps the native rhombic and tetra-octa grids, with
-     * their editors (cutCubeGrids_e) */
-    newPuzzle = puzzle_c::load(str, cutCubeGrids_e::native);
+    newPuzzle = puzzle_c::load(str);
   }
 
   catch (newerFormatException_c & e)

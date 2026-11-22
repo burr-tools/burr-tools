@@ -28,12 +28,13 @@
  * types GT_RHOMBIC and GT_TETRA_OCTA are converted when they are read, new
  * puzzles and conversions from bricks get NG's grids, and files are written
  * with NG's types. NG's rhombic grid has more piece positions (half a cube
- * diagonal) and both of NG's grids disassemble. The FLTK GUI asks for the
- * native grids, which it keeps with their editors until it retires.
+ * diagonal) and both of NG's grids disassemble. Every front end reads them
+ * so, so there is one file format; the native grids are kept for
+ * cross-checks only (burrTxt --native-grids, tests), which write no files.
  */
 enum class cutCubeGrids_e {
   ng,       ///< NG's grids, the default
-  native    ///< GT_RHOMBIC and GT_TETRA_OCTA as they are (the FLTK GUI)
+  native    ///< GT_RHOMBIC and GT_TETRA_OCTA as they are (cross-checks)
 };
 
 #endif

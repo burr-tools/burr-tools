@@ -136,7 +136,7 @@ class gridType_c {
     /** the grids a user can create a puzzle on in the GUIs: bricks,
      *  spheres, and triangular, hexagonal and Cairo prisms (NG's grids,
      *  which every GUI edits); rhombic and tetra-octa on the grids `cut`
-     *  says (the FLTK GUI keeps the native ones). The cross-check grid
+     *  says (NG's for every GUI). The cross-check grid
      *  GT_DESCRIBED_BRICKS is never offered. */
     static bool offeredForNewPuzzles(gridType t, cutCubeGrids_e cut = cutCubeGrids_e::ng) {
       if (t == GT_BRICKS || t == GT_SPHERES || t == GT_TRIANGULAR_PRISM ||

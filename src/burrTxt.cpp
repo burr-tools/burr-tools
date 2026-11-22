@@ -207,8 +207,8 @@ void usage(bool full = false) {
   cout << "        disassembled again), the model they are for and with -P the measured play\n";
   cout << "  -D    solve the puzzle converted to the described grid (BurrTools NG's grid as data)\n";
   cout << "        its grid corresponds to: bricks, triangular prisms, rhombic, tetra-octa (cross-checks)\n";
-  cout << "  --native-grids  keep rhombic and tetra-octa puzzles on their native grids, as the FLTK GUI\n";
-  cout << "        does; without it they are read onto NG's grids, which -D then leaves as they are\n";
+  cout << "  --native-grids  keep rhombic and tetra-octa puzzles on their native grids (cross-checks\n";
+  cout << "        only; with -w refused); without it they are read onto NG's grids, which -D leaves\n";
   cout << "  -s    print the assemby\n";
   cout << "  -q    be quiet and only print statistics\n";
   cout << "  -n    don't print a newline at the end of the line\n";
@@ -429,9 +429,12 @@ int main(int argv, char* args[]) {
     }
     loaded.reset(converted);
   }
-  /* cubes as a described grid are for cross-checks only; no file holds them */
-  if (writeFile && loaded->getGridType()->getType() == gridType_c::GT_DESCRIBED_BRICKS) {
-    cerr << "-w: a brick puzzle solved with -D can not be written\n";
+  /* cubes as a described grid, and the native rhombic and tetra-octa
+   * grids, are for cross-checks only; no new file holds them */
+  if (writeFile && (loaded->getGridType()->getType() == gridType_c::GT_DESCRIBED_BRICKS ||
+                    loaded->getGridType()->getType() == gridType_c::GT_RHOMBIC ||
+                    loaded->getGridType()->getType() == gridType_c::GT_TETRA_OCTA)) {
+    cerr << "-w: a puzzle on a cross-check grid (-D on bricks, --native-grids) can not be written\n";
     return 1;
   }
   puzzle_c & p = *loaded;
