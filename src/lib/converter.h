@@ -29,7 +29,7 @@ class puzzle_c;
  * returns true, if it is possible to convert this puzzle to the
  * given gridType. Bricks convert to rhombic and tetra-octa, on NG's grids
  * (GT_RHOMBIC_TETRAHEDRA, GT_OCTAHEDRAL_TETRAHEDRA) by default and on the
- * native ones (GT_RHOMBIC, GT_TETRA_OCTA) for the FLTK GUI (cutCubeGrids_e).
+ * native ones (GT_RHOMBIC, GT_TETRA_OCTA) for cross-checks (cutCubeGrids_e).
  */
 bool canConvert(gridType_c::gridType src, gridType_c::gridType dst, cutCubeGrids_e cut = cutCubeGrids_e::ng);
 

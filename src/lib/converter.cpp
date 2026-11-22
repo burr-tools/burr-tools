@@ -176,7 +176,7 @@ puzzle_c * doConvert(puzzle_c * p, gridType_c::gridType type, cutCubeGrids_e cut
   if (cut == cutCubeGrids_e::native)
     return doConvertNative(p, type);
 
-  /* NG's grid: through the native grid, the conversion the FLTK GUI makes */
+  /* NG's grid: through the native grid, the native conversion, then convertToDescribed() */
   std::unique_ptr<puzzle_c> nat(doConvertNative(p, nativeCutCube(type)));
   bt_assert(nat);
   puzzle_c * res = convertToDescribed(nat.get());
