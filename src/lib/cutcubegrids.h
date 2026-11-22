@@ -28,12 +28,14 @@
  * types GT_RHOMBIC and GT_TETRA_OCTA are converted when they are read, new
  * puzzles and conversions from bricks get NG's grids, and files are written
  * with NG's types. NG's rhombic grid has more piece positions (half a cube
- * diagonal) and both of NG's grids disassemble. The GUIs ask for the
- * native grids, which is what their editors know.
+ * diagonal) and both of NG's grids disassemble. Every front end but the Qt
+ * GUI, whose editor does not know NG's grids yet, reads them so. Apart from
+ * it, the native grids are kept for cross-checks only (burrTxt
+ * --native-grids, tests), which write no files.
  */
 enum class cutCubeGrids_e {
   ng,       ///< NG's grids, the default
-  native    ///< GT_RHOMBIC and GT_TETRA_OCTA as they are (the GUIs)
+  native    ///< GT_RHOMBIC and GT_TETRA_OCTA as they are (the Qt GUI, cross-checks)
 };
 
 #endif

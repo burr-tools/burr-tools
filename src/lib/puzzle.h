@@ -140,7 +140,8 @@ public:
 
   /** load the puzzle from an XML stream (already decompressed). Rhombic and
    *  tetra-octa puzzles are converted to NG's grids with their saved
-   *  assemblies (convertToDescribed()) unless `cut` is cutCubeGrids_e::native. */
+   *  assemblies (convertToDescribed()) unless `cut` is cutCubeGrids_e::native,
+   *  which the Qt GUI and cross-checks ask for. */
   static std::unique_ptr<puzzle_c> load(std::istream & in, cutCubeGrids_e cut = cutCubeGrids_e::ng);
 
   /** load the puzzle from an XML stream, streaming `<solutions>` in chunks when
