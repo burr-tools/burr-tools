@@ -99,38 +99,6 @@ public:
 };
 
 
-class ToolTab_3 : public ToolTab {
-
-  ChangeSize * changeSize = nullptr;
-  pixmapList_c pm;
-
-public:
-
-  ToolTab_3(int x, int y, int w, int h);
-
-  void setVoxelSpace(puzzle_c * puz, unsigned int sh);
-
-  void cb_size(void);
-  void cb_transform(long task);
-  void applyTask(voxel_c * space, long task, TaskPreviewInfo * info = nullptr);
-};
-
-class ToolTab_4 : public ToolTab {
-
-  ChangeSize * changeSize = nullptr;
-  pixmapList_c pm;
-
-public:
-
-  ToolTab_4(int x, int y, int w, int h);
-
-  void setVoxelSpace(puzzle_c * puz, unsigned int sh);
-
-  void cb_size(void);
-  void cb_transform(long task);
-  void applyTask(voxel_c * space, long task, TaskPreviewInfo * info = nullptr);
-};
-
 /* the tool tab of the described grids (NG's): the operations come from the
  * grid's own transformations and lattice (latticeGridInfo_c::flip, turn,
  * shiftVector; voxel_lattice_c::scale, moveToOrigin, centreInBox), and a

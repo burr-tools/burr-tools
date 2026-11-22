@@ -163,8 +163,6 @@ gui_src = [
   'src/gui/grideditor.cpp',
   'src/gui/grideditor_0.cpp',
   'src/gui/grideditor_2.cpp',
-  'src/gui/grideditor_3.cpp',
-  'src/gui/grideditor_4.cpp',
   'src/gui/grideditor_layers.cpp',
   'src/gui/gridtypegui.cpp',
   'src/gui/groupseditor.cpp',

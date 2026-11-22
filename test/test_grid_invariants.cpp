@@ -567,8 +567,6 @@ TEST_CASE("grid: the transform-preview hint resolves to a rotation or mirror for
   const TabButtons tabs[] = {
     { "ToolTab_0 (bricks)",       gridType_c::GT_BRICKS,           {3,1,12,4,20,16,24,34,32} },
     { "ToolTab_2 (spheres)",      gridType_c::GT_SPHERES,          {9,14,5,16,2,6,120,124,141} },
-    { "ToolTab_3 (rhombic)",      gridType_c::GT_RHOMBIC,          {3,1,12,4,20,16,24,34,32} },
-    { "ToolTab_4 (tetra-octa)",   gridType_c::GT_TETRA_OCTA,       {3,1,12,4,20,16,24,34,32} },
   };
 
   for (const TabButtons & tab : tabs) {
