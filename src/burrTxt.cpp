@@ -554,9 +554,13 @@ int main(int argv, char* args[]) {
 
       if (writeFile) {
         /* the file says which pieces its disassemblies are for */
-        if (rotationMoves)
+        const bool turns = rotationMoves && disassemble && settings.rotation.mode != ROTATION_OFF &&
+            p.getGridType()->getType() == gridType_c::GT_BRICKS;
+        if (turns)
           storeSolveRotationModel(p, settings.rotation);
         problem->removeAllSolutions();
+        /* the file says whether other pieces can change what was found */
+        problem->noteSolveRotationMode(turns ? settings.rotation.mode : ROTATION_OFF);
       }
 
       auto assm = p.getGridType()->findAssembler(*problem, settings);
@@ -625,12 +629,12 @@ int main(int argv, char* args[]) {
     for (unsigned int pr = firstProblem ; pr < lastProblem; pr ++) {
 
       problem_c * problem = p.getProblem(pr);
+      auto context = rotationContext(*problem);
       /* as when assembling: with -w the file says which pieces its
        * disassemblies are for */
-      if (rotationMoves && writeFile)
+      if (context && writeFile)
         storeSolveRotationModel(p, settings.rotation);
 
-      auto context = rotationContext(*problem);
       d = std::make_unique<disassembler_0_c>(*problem, settings, context);
 
       for (unsigned int sol = 0; sol < problem->getNumberOfSavedSolutions(); sol++) {
