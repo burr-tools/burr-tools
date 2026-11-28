@@ -58,7 +58,7 @@ BtDialog {
               opts: [{ value: "okhsl", label: qsTr("Okhsl") }, { value: "muted", label: qsTr("Muted") }, { value: "legacy", label: qsTr("Legacy") }] },
             { key: "undoDepth", prop: "undoDepth", type: "dropdown", title: qsTr("Undo history depth"),
               desc: qsTr("Number of undo steps kept in memory. Higher values use more RAM for large puzzles."),
-              opts: [25, 50, 100, 200, 500] },
+              opts: [{ value: 25, label: "25" }, { value: 50, label: "50" }, { value: 100, label: "100" }, { value: 200, label: "200" }, { value: 500, label: "500" }] },
             { key: "tooltips", prop: "tooltips", type: "switch", title: qsTr("Show tooltips"),
               desc: qsTr("Show short help text when the mouse rests on buttons and other controls.") },
             { key: "singleKeyShortcuts", prop: "singleKeyShortcuts", type: "switch", title: qsTr("Single-key shortcuts"),
@@ -201,16 +201,14 @@ BtDialog {
     Component {
         id: dropdownControl
         Dropdown {
-            // options are plain values (Undo history depth) or { value, label }
-            readonly property bool labelled: typeof parent.row.opts[0] === "object"
             objectName: "settings." + parent.row.key
             Accessible.name: parent.row.title
             model: parent.row.opts
-            textRole: labelled ? "label" : ""
-            // from the options, not indexOfValue(), which runs before the model is in
-            currentIndex: labelled ? parent.row.opts.findIndex(o => o.value === App.settings[parent.row.prop])
-                                   : parent.row.opts.indexOf(App.settings[parent.row.prop])
-            onActivated: (i) => App.settings[parent.row.prop] = labelled ? parent.row.opts[i].value : parent.row.opts[i]
+            textRole: "label"
+            valueRole: "value"
+            // once the options are in: indexOfValue() finds nothing before
+            currentIndex: count > 0 ? indexOfValue(App.settings[parent.row.prop]) : -1
+            onActivated: (i) => App.settings[parent.row.prop] = valueAt(i)
         }
     }
     Component {
