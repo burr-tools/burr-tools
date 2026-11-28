@@ -500,10 +500,12 @@ void ViewportController::updateObjects(void) {
       m_objects->setRows({});
     if (m_labels->count() > 0)
       m_labels->setRows({});
-    // the shape's box, its eight corners on the view
+    // what is drawn, its box's eight corners on the view: the shape, or the
+    // Solver's solution where it stands
     QRectF box;
-    if (m_mesh && !m_mesh->empty()) {
-      const btui::Vec3 lo = m_mesh->boundsMin, hi = m_mesh->boundsMax;
+    const btui::ShapeMesh * mesh = inSolver() ? m_solver->sceneMesh() : m_mesh.get();
+    if (mesh && !mesh->empty()) {
+      const btui::Vec3 lo = mesh->boundsMin, hi = mesh->boundsMax;
       float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
       for (int c = 0; c < 8; c++) {
         const btui::Vec3 p = m_camera.project({ c & 1 ? hi.x : lo.x, c & 2 ? hi.y : lo.y, c & 4 ? hi.z : lo.z });

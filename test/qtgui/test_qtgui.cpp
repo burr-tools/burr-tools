@@ -337,12 +337,14 @@ private slots:
       return missing;
     };
     // Selawik, which Linux and the other Unix desktops draw the UI in: all but
-    // the arrow and the minus sign, which come from the next family there
+    // the arrows, the sort triangles and the minus sign, which come from the
+    // next family there
     QVERIFY(App::registerBundledFonts());
     const QRawFont selawik = QRawFont::fromFont(QFont(QStringLiteral("Selawik")));
     QVERIFY(selawik.isValid());
     QCOMPARE(selawik.familyName(), QStringLiteral("Selawik"));
-    const QStringList selawikMissing = missingIn(selawik, { U'→', U'−' });   // → −
+    const QStringList selawikMissing =
+        missingIn(selawik, { U'←', U'↑', U'→', U'↓', U'▲', U'▼', U'−' });   // ← ↑ → ↓ ▲ ▼ −
     QVERIFY2(selawikMissing.isEmpty(), qPrintable(selawikMissing.join(QStringLiteral(", "))));
 #ifdef Q_OS_WIN
     // Segoe UI, alone on Windows: a fallback there costs the start-up a font scan
