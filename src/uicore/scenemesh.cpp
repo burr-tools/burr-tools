@@ -26,7 +26,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -147,7 +146,7 @@ namespace btui {
        * variable region is one body whose nearest surface is what the
        * renderer blends (the library's flat mesh treats both kinds as
        * filled and draws no face between them). With cellsApart a variable
-       * voxel also faces a variable neighbour, every side a full line. */
+       * voxel also faces a variable neighbour. */
       void addFlatVoxels(void) {
         /* one voxel's sides, their corners in sidePts; the exposed faces,
          * theirs in pts -- flat lists, so a face costs no allocation */
@@ -207,71 +206,23 @@ namespace btui {
               }
             }
 
-        /* A side of a face gets a full line where the shape has an edge
-         * there, and a thin, faint one where another exposed face shares the
-         * side in the same plane and colour: the boundary between two voxels
-         * across a flat region (the FLTK GUI's edge-line style draws the
-         * same two kinds). Faces are matched on their sides' endpoints,
-         * rounded, which works on every grid alike: every side once in one
-         * hash table by its ends, the faces sharing a side chained in one
-         * slot (no allocation per side and no sort; this runs on every edit). */
-        auto quantise = [](const Vec3 & p) -> std::uint64_t {
-          auto q = [](float v) { return std::uint64_t(std::int64_t(std::lround(v * 1024.0f)) & 0x1fffff); };
-          return (q(p.x) << 42) | (q(p.y) << 21) | q(p.z);
-        };
-        struct SideRef { std::uint64_t lo, hi; std::uint32_t face, side; std::int32_t next; };
-        // face f's side i is outlines[faces[f].first + i], as its corners are in pts
+        /* every side of every exposed face is outlined in full, a thin
+         * outline round every voxel face (C06, the mock's render3d) */
         std::vector<float> outlines(pts.size(), 0.0f);
-        if (!cellsApart && !pts.empty()) {
-          std::vector<std::uint64_t> keys(pts.size());
-          for (size_t i = 0; i < pts.size(); i++)
-            keys[i] = quantise(pts[i]);
-          std::vector<SideRef> refs;
-          refs.reserve(pts.size());
-          const size_t tableSize = std::bit_ceil(2 * pts.size());   // at most half full
-          std::vector<std::int32_t> head(tableSize, -1);        // a slot's chain: refs[head], refs[refs[head].next], ...
-          for (size_t f = 0; f < faces.size(); f++) {
-            const std::uint64_t * c = keys.data() + faces[f].first;
-            const size_t k = faces[f].count;
-            for (size_t i = 0; i < k; i++) {
-              const std::uint64_t lo = std::min(c[i], c[(i + 1) % k]), hi = std::max(c[i], c[(i + 1) % k]);
-              // splitmix64's finaliser: grid-aligned ends differ in few bits
-              std::uint64_t m = lo * 0x9E3779B97F4A7C15ull ^ hi;
-              m = (m ^ (m >> 30)) * 0xBF58476D1CE4E5B9ull;
-              m = (m ^ (m >> 27)) * 0x94D049BB133111EBull;
-              size_t h = size_t(m ^ (m >> 31)) & (tableSize - 1);
-              while (head[h] >= 0 && !(refs[size_t(head[h])].lo == lo && refs[size_t(head[h])].hi == hi))
-                h = (h + 1) & (tableSize - 1);
-              refs.push_back({ lo, hi, std::uint32_t(f), std::uint32_t(i), head[h] });
-              head[h] = std::int32_t(refs.size() - 1);
-            }
-          }
-          for (std::int32_t first : head)
-            for (std::int32_t a = first; a >= 0; a = refs[size_t(a)].next)
-              for (std::int32_t b = refs[size_t(a)].next; b >= 0; b = refs[size_t(b)].next) {
-                const SideRef & ra = refs[size_t(a)], & rb = refs[size_t(b)];
-                const Exposed & e = faces[ra.face], & o = faces[rb.face];
-                const bool sameColour = o.col.r == e.col.r && o.col.g == e.col.g && o.col.b == e.col.b && o.col.a == e.col.a;
-                if (ra.face != rb.face && sameColour && dot(o.normal, e.normal) > 0.999f) {
-                  outlines[e.first + ra.side] = kThinOutline;
-                  outlines[o.first + rb.side] = kThinOutline;
-                }
-              }
-        }
         for (const Exposed & e : faces)
           addFlatPolygon(pts.data() + e.first, e.count, e.normal, e.col, e.cell, e.variable, outlines.data() + e.first);
       }
 
       /* A flat-style polygon, fanned into triangles. `outline` gives for
        * each of the polygon's sides (side i runs from corner i to corner
-       * i+1) the edge offset it is drawn with: 0 a full line, kThinOutline a
-       * thin one; the fan's diagonals get kNoOutline: in each triangle
+       * i+1) the edge offset it is drawn with: 0 a line, kNoOutline none;
+       * the fan's diagonals get kNoOutline: in each triangle
        * (0, i, i+1) the side opposite corner 0 is side i of the polygon, the
        * one opposite corner i is the last side, only in the last triangle,
        * the one opposite corner i+1 is side 0, only in the first. A
        * variable voxel's full lines are dashed lines (ShapeMesh::edges)
        * instead of the face shader's outline (`outline` is changed to say
-       * so); its thin ones stay. */
+       * so). */
       void addFlatPolygon(const Vec3 * corners, size_t k, Vec3 n, Rgba8 col, Vec3 cell, bool variable,
                           float * outline) {
         std::vector<MeshVertex> & dst = variable && col.a < 255 ? out.translucent : out.opaque;

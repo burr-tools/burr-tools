@@ -67,11 +67,9 @@ namespace btui {
    * `edge` draws the face outlines in the shader: xyz are the vertex's
    * barycentric coordinates in its triangle -- each is the distance to the
    * opposite edge -- plus kNoOutline where that edge is not part of a face's
-   * outline (the diagonals of a fanned face), or plus kThinOutline where it
-   * is drawn thin and faint (the boundary between two voxels across a flat
-   * face); w is 1 for a dashed outline. The default is no outline at all. */
+   * outline (the diagonals of a fanned face); w is 1 for a dashed outline.
+   * The default is no outline at all. */
   inline constexpr float kNoOutline = 2.0f;
-  inline constexpr float kThinOutline = 4.0f;
   struct MeshVertex {
     float pos[3]{};
     float normal[3]{};
@@ -89,9 +87,8 @@ namespace btui {
    * surface rule (SceneFrame::translucentLayers off): variable voxels hide
    * each other, the fixed voxels and the background show through them, and
    * the fixed voxels in front hide them -- as the FLTK GUI draws them.
-   *   Flat    the redesign's: plain faces in the voxel's colour; the shape's
-   *           edges outlined in full, the boundaries between voxels across a
-   *           flat face in a thin, fainter line
+   *   Flat    the redesign's: plain faces in the voxel's colour, a thin
+   *           outline round every voxel face
    *   Legacy  legacy BurrTools': bevelled voxels in alternating light and
    *           dark shades, variable voxels opaque with a black marker
    *   Stl     the shape as Export ▸ STL makes it (voxel_c::getSTLMeshFor with
@@ -128,8 +125,7 @@ namespace btui {
     std::vector<MeshVertex> opaque;       ///< fixed voxels, triangles
     std::vector<MeshVertex> translucent;  ///< variable voxels, triangles, alpha from MeshOptions
     /* The flat style's variable voxels: the variable region's edges as
-     * dashed lines, each once (the thin lines between its voxels stay in
-     * the face shader). Dashes drawn as lines run evenly along an edge, the same
+     * dashed lines, each once. Dashes drawn as lines run evenly along an edge, the same
      * on both faces that meet there; the face shader's outline dashes
      * could not (they restart in every triangle). */
     std::vector<LineSeg> edges;

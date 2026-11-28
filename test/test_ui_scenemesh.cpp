@@ -183,19 +183,6 @@ namespace {
     }
     return n;
   }
-
-  // the sides drawn with a thin line (edge offset kThinOutline)
-  int thinSides(const std::vector<MeshVertex> & v, size_t tri) {
-    int n = 0;
-    for (int side = 0; side < 3; side++) {
-      bool thin = true;
-      for (size_t k = 0; k < 3; k++)
-        if (v[3 * tri + k].edge[side] < kThinOutline - 0.5f)
-          thin = false;
-      n += thin ? 1 : 0;
-    }
-    return n;
-  }
 }
 
 TEST_CASE("flat style: each exposed face in the shape's own colour, no checker or bevels", "[ui][scenemesh]") {
@@ -245,24 +232,20 @@ TEST_CASE("flat style: the outline follows each face's sides, not the fan's diag
   CHECK(full == 2);
 }
 
-TEST_CASE("flat style: a thin line where a face continues in the same plane and colour", "[ui][scenemesh]") {
-  // two cubes side by side: the sides the two top faces (front, back,
-  // bottom) share lie inside one flat region and get a thin line; the
-  // box's own edges a full one. The box has 12 edges, the four along x
-  // split in two where the cubes meet: 16 edge segments, each on two
-  // faces; and 4 shared sides, each on two faces.
+TEST_CASE("flat style: every voxel face is outlined, inside a flat region too", "[ui][scenemesh]") {
+  // two cubes side by side: ten exposed faces, twenty triangles, each with
+  // two of its square's sides outlined -- the sides the two top faces
+  // (front, back, bottom) share as well as the box's own edges
   gridType_c gt(gridType_c::GT_BRICKS);
   auto v = bttest::makeVoxel(gt, 2, 1, 1);
   v->setState(0, 0, 0, voxel_c::VX_FILLED);
   v->setState(1, 0, 0, voxel_c::VX_FILLED);
   const ShapeMesh m = buildShapeMesh(*v, blue());
-  int outlined = 0, thin = 0;
-  for (size_t t = 0; t < m.opaque.size() / 3; t++) {
+  REQUIRE(m.opaque.size() == 10 * 2 * 3);
+  int outlined = 0;
+  for (size_t t = 0; t < m.opaque.size() / 3; t++)
     outlined += outlinedSides(m.opaque, t);
-    thin += thinSides(m.opaque, t);
-  }
-  CHECK(outlined == 32);
-  CHECK(thin == 8);
+  CHECK(outlined == 40);
 
   // a fixed voxel next to a variable one: the colour changes at the
   // boundary, so the boundary is outlined like an edge (the fixed cube
@@ -271,15 +254,12 @@ TEST_CASE("flat style: a thin line where a face continues in the same plane and 
   // lines rather than by the face shader)
   v->setState(1, 0, 0, voxel_c::VX_VARIABLE);
   const ShapeMesh b = buildShapeMesh(*v, blue());
-  outlined = 0; thin = 0;
+  outlined = 0;
   for (const auto * list : { &b.opaque, &b.translucent })
-    for (size_t t = 0; t < list->size() / 3; t++) {
+    for (size_t t = 0; t < list->size() / 3; t++)
       outlined += outlinedSides(*list, t);
-      thin += thinSides(*list, t);
-    }
   CHECK(outlined == 6 * 4);
   CHECK(b.edges.size() == 12);
-  CHECK(thin == 0);
 
   // a concave corner is an edge too: an L of three cubes
   auto l = bttest::makeVoxel(gt, 2, 2, 1);
@@ -986,15 +966,13 @@ TEST_CASE("flat style: a variable voxel's edges are dashed lines, each edge once
   o.style = VoxelStyle::Flat;
   ShapeMesh m = buildShapeMesh(*v, o);
   // two unit cubes side by side, one body: 8 edges along X, 4 across at
-  // each of x = 0 and 2; the boundary at x = 1 is the thin line between
-  // two voxels, drawn by the face shader
-  REQUIRE(m.edges.size() == 16);
+  // each of x = 0, 1 and 2 -- the boundary between the two voxels is
+  // outlined as every voxel face is
+  REQUIRE(m.edges.size() == 20);
+  int across = 0;
   for (const LineSeg & e : m.edges)
-    CHECK(!(std::abs(e.a.x - 1.0f) < 1e-4f && std::abs(e.b.x - 1.0f) < 1e-4f));
-  int thin = 0;
-  for (size_t t = 0; t < m.translucent.size() / 3; t++)
-    thin += thinSides(m.translucent, t);
-  CHECK(thin == 8);
+    across += std::abs(e.a.x - 1.0f) < 1e-4f && std::abs(e.b.x - 1.0f) < 1e-4f ? 1 : 0;
+  CHECK(across == 4);
   std::set<std::array<float, 6>> seen;
   for (const LineSeg & e : m.edges) {
     CHECK(e.dashDp > 0);
