@@ -92,6 +92,18 @@ qtgui_qmlmod = qt6.qml_module('BurrTools.Ui',
   dependencies: qt6_dep,
 )
 
+# On Windows meson may write the module's resource prefix with backslashes
+# (its os.path.join, under a Python outside an MSYS2 shell: a reconfigure
+# that ninja starts from PowerShell), and Qt then finds none of its types.
+# qml_module has just written the files; this puts forward slashes in them.
+if host_machine.system() == 'windows'
+  run_command(python3, meson.project_source_root() / 'scripts' / 'fix_qml_module_paths.py',
+    meson.current_build_dir() / 'BurrTools_Ui_qml.qrc',
+    meson.current_build_dir() / 'BurrTools_Ui_qmldir.qrc',
+    meson.current_build_dir() / 'BurrTools_Ui_qmldir',
+    check: true)
+endif
+
 # The QML compiled ahead of time (qmlcachegen), as qml_module would, but
 # with the module importable: meson writes its qmldir and .qmltypes flat
 # here, and an `import BurrTools.Ui` cannot find them, so qmlcachegen would
