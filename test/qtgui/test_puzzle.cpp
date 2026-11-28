@@ -859,8 +859,11 @@ void TestPuzzle::thePieceViewShowsTheSelectionTurnedAsTheView() {
   QCOMPARE(fr.mesh->opaque.size() > 0, true);
 
   // one orientation: the 3D view turns it, and it turns the 3D view
+  // component by component: a dot product near 1 hides small turns
   const auto same = [](btui::Quat a, btui::Quat b) {
-    return std::abs(a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z) > 1.0f - 1e-5f;
+    const float s = btui::quatDot(a, b) < 0 ? -1.0f : 1.0f;
+    return std::abs(a.w - s * b.w) < 1e-5f && std::abs(a.x - s * b.x) < 1e-5f &&
+           std::abs(a.y - s * b.y) < 1e-5f && std::abs(a.z - s * b.z) < 1e-5f;
   };
   v->orbitStep(30, 10);
   QVERIFY(same(pv->camera().orientation(), v->camera().orientation()));
@@ -868,6 +871,11 @@ void TestPuzzle::thePieceViewShowsTheSelectionTurnedAsTheView() {
   pv->pointerMove(180, 90);
   pv->pointerRelease(Qt::LeftButton, 180, 90);
   QVERIFY(same(pv->camera().orientation(), v->camera().orientation()));
+  // a slow drag's last step, a thousandth of a radian, still reaches the 3D view
+  const btui::Quat nudged = btui::Quat::axisAngle({ 0, 1, 0 }, 0.001f) * pv->camera().orientation();
+  pv->followOrientation(nudged);
+  QVERIFY(same(pv->camera().orientation(), nudged));
+  QVERIFY(same(v->camera().orientation(), nudged));
   QVERIFY(z->selectedPiece() == 2);       // a drag is no click
 
   z->selectPiece(-1);

@@ -116,8 +116,15 @@ void SceneController::home(void) {
 
 void SceneController::followOrientation(btui::Quat q) {
   const btui::Quat o = m_camera.orientation();
-  // q and -q are one turn; the camera normalizes, so a copy may differ in the last bit
-  if (std::abs(o.w * q.w + o.x * q.x + o.y * q.y + o.z * q.z) > 1.0f - 1e-6f)
+  /* q and -q are one turn; the camera normalizes, so a copy may differ in the
+   * last bits. Compared component by component, not by their dot product: a
+   * dot product near 1 moves with the square of the angle, so any tolerance
+   * that covers rounding there also swallows a slow drag's last steps. Here a
+   * turn of more than about 4e-6 rad (0.0002°) always passes. */
+  const float s = btui::quatDot(o, q) < 0 ? -1.0f : 1.0f;
+  constexpr float kRounding = 1e-6f;
+  if (std::abs(o.w - s * q.w) <= kRounding && std::abs(o.x - s * q.x) <= kRounding &&
+      std::abs(o.y - s * q.y) <= kRounding && std::abs(o.z - s * q.z) <= kRounding)
     return;
   m_camera.cancelAnimation();
   m_camera.setOrientation(q);

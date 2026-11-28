@@ -193,6 +193,23 @@ TEST_CASE("pieces lie five to a row under the goal, none on another", "[ui][puzz
       CHECK(length(s.objects[a].anchor - s.objects[b].anchor) >= s.objects[a].radius + s.objects[b].radius - 1e-3f);
 }
 
+TEST_CASE("selecting a piece moves no row, no other piece and no framing", "[ui][puzzlescene]") {
+  auto p = puzzle(2);
+  setPieceCount(*p, 0, 1, 7, 7);
+
+  const PuzzleScene plain = buildPuzzleScene(*p, 0, -1, MeshOptions{});
+  const PuzzleScene s = buildPuzzleScene(*p, 0, 1, MeshOptions{});
+  REQUIRE(s.emphasis);
+  REQUIRE(s.objects.size() == plain.objects.size());
+  REQUIRE(s.objects[6].anchor.y < s.objects[1].anchor.y);    // two rows of S1
+  for (size_t i = 0; i < s.objects.size(); i++) {
+    CHECK(s.objects[i].anchor.x == plain.objects[i].anchor.x);
+    CHECK(s.objects[i].anchor.y == plain.objects[i].anchor.y);
+  }
+  CHECK(s.radius == plain.radius);
+  CHECK(s.objects[1].radius == Catch::Approx(plain.objects[1].radius * selectedLift));
+}
+
 TEST_CASE("the whole arrangement fits the scene's radius", "[ui][puzzlescene]") {
   auto p = puzzle(3);
   setPieceCount(*p, 0, 1, 9, 9);

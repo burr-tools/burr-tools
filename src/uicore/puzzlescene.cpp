@@ -211,7 +211,7 @@ namespace btui {
         o.copies = n;
         o.optional = k >= e.count.min;
         o.run = run;
-        o.radius = prepared(e.shape).radius * (scene.emphasis && e.shape == selected ? selectedLift : 1.0f);
+        o.radius = prepared(e.shape).radius;
         o.anchor = Vec3{ x + w / 2, 0, 0 };
         x += w;
         scene.runs[size_t(run)].count++;
@@ -271,6 +271,12 @@ namespace btui {
     for (SceneObject & o : pieces)
       o.anchor.y += height / 2;
     scene.radius = std::max({ 0.5f, width / 2, height / 2 });
+    // the selected piece's copies are lifted where they stand: laid out at their
+    // own size, so selecting one moves no row, no other piece and no framing
+    if (scene.emphasis)
+      for (SceneObject & o : pieces)
+        if (o.shape == selected)
+          o.radius *= selectedLift;
 
     for (SceneRun & r : scene.runs)
       r.first += int(top.size());
