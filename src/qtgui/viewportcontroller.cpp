@@ -82,7 +82,8 @@ ViewportController::ViewportController(SettingsController * settings, DocumentCo
                                        QObject * parent) :
   SceneController(settings, parent), m_doc(doc), m_shapes(shapes), m_layout(layout), m_editor(editor), m_puzzle(puzzle)
 {
-  m_objects = new RowsModel({ "role", "shape", "caption", "frameX", "frameY", "frameSize", "selected", "hovered" }, this);
+  m_objects = new RowsModel({ "role", "shape", "caption", "frameX", "frameY", "frameSize", "selected", "hovered",
+                              "frameWidth", "frameHeight" }, this);
   m_labels = new RowsModel({ "kind", "text", "detail", "labelX", "labelY", "labelWidth", "labelHeight", "selected", "hovered" }, this);
   m_workspace = m_layout->workspace();
   /* the camera, lighting and voxel style follow the settings in
@@ -361,12 +362,48 @@ void ViewportController::buildPuzzleMesh(void) {
  * object can reach, so that it stays still while the object turns inside it
  * (AC-C18-02). Around the frames, in dp: the zones, the groups' outlines and
  * the runs' brackets. */
+void ViewportController::setContent(std::vector<QRectF> rects) {
+  m_content = std::move(rects);
+  updateHintCovered();
+}
+
+void ViewportController::setHintRect(const QRectF & r) {
+  if (r == m_hintRect)
+    return;
+  m_hintRect = r;
+  updateHintCovered();
+}
+
+void ViewportController::updateHintCovered(void) {
+  // a margin: the hint steps aside a little before content touches it
+  const QRectF around = m_hintRect.adjusted(-8, -8, 8, 8);
+  const bool covered = !m_hintRect.isEmpty()
+                       && std::any_of(m_content.begin(), m_content.end(), [&](const QRectF & r) { return r.intersects(around); });
+  if (covered != m_hintCovered) {
+    m_hintCovered = covered;
+    emit hintCoveredChanged();
+  }
+}
+
 void ViewportController::updateObjects(void) {
   if (!inPuzzle()) {
     if (m_objects->count() > 0)
       m_objects->setRows({});
     if (m_labels->count() > 0)
       m_labels->setRows({});
+    // the shape's box, its eight corners on the view
+    QRectF box;
+    if (m_mesh && !m_mesh->empty()) {
+      const btui::Vec3 lo = m_mesh->boundsMin, hi = m_mesh->boundsMax;
+      float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+      for (int c = 0; c < 8; c++) {
+        const btui::Vec3 p = m_camera.project({ c & 1 ? hi.x : lo.x, c & 2 ? hi.y : lo.y, c & 4 ? hi.z : lo.z });
+        x0 = std::min(x0, p.x); y0 = std::min(y0, p.y);
+        x1 = std::max(x1, p.x); y1 = std::max(y1, p.y);
+      }
+      box = QRectF(x0, y0, x1 - x0, y1 - y0);
+    }
+    setContent(box.isEmpty() ? std::vector<QRectF>{} : std::vector<QRectF>{ box });
     return;
   }
   const btui::Mat4 view = m_camera.viewMatrix();
@@ -392,7 +429,8 @@ void ViewportController::updateObjects(void) {
   const int hovered = m_puzzle->hoveredPiece();
   for (size_t i = 0; i < m_scene.objects.size(); i++) {
     const btui::SceneObject & o = m_scene.objects[i];
-    const btui::Vec3 at = target + o.anchor;
+    // at the target's depth, as the shader places it: a stacked copy's depth only orders it
+    const btui::Vec3 at = target + btui::Vec3{ o.anchor.x, o.anchor.y, 0 };
     const QPointF centre = toScreen(at);
     const float half = float(toScreen(at + btui::Vec3{ o.radius, 0, 0 }).x() - centre.x());
     m_frames.push_back({ float(centre.x()) - half, float(centre.y()) - half, 2 * half });
@@ -400,7 +438,28 @@ void ViewportController::updateObjects(void) {
     // a goal is named under it; a piece's copies once, under their run
     rows.push_back({ piece ? QStringLiteral("piece") : QStringLiteral("goal"), o.shape, piece ? QString() : name(o.shape),
                      m_frames.back().x, m_frames.back().y, m_frames.back().size,
-                     piece && o.shape == selected, piece && o.shape == hovered });
+                     piece && o.shape == selected, piece && o.shape == hovered,
+                     m_frames.back().size, m_frames.back().size });
+  }
+  // a stack: one frame around all its copies, on its front copy
+  for (const btui::SceneRun & r : m_scene.runs) {
+    if (!r.stacked || r.count <= 0)
+      continue;
+    const size_t front = size_t(r.first);
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (int i = r.first; i < r.first + r.count; i++) {
+      const ObjectFrame & f = m_frames[size_t(i)];
+      x0 = std::min(x0, f.x); y0 = std::min(y0, f.y);
+      x1 = std::max(x1, f.x + f.size); y1 = std::max(y1, f.y + f.size);
+    }
+    for (int i = r.first; i < r.first + r.count; i++) {
+      RowsModel::Row & row = rows[size_t(i)];
+      if (size_t(i) == front) {
+        row[3] = x0; row[4] = y0; row[8] = x1 - x0; row[9] = y1 - y0;
+      } else {
+        row[6] = false; row[7] = false; row[8] = 0.0; row[9] = 0.0;
+      }
+    }
   }
   m_objects->setRows(std::move(rows));
 
@@ -426,6 +485,12 @@ void ViewportController::updateObjects(void) {
   Box goal, pieces;
   for (size_t i = 0; i < m_scene.objects.size(); i++)
     (m_scene.objects[i].role == btui::SceneRole::Goal ? goal : pieces).add(m_frames[i]);
+  // a stack's column, whose bracket spans it, is in the zone too
+  for (const btui::SceneRun & r : m_scene.runs)
+    if (r.stacked && !pieces.empty()) {
+      pieces.x0 = std::min(pieces.x0, float(toScreen({ target.x + r.slotLeft, target.y, target.z }).x()));
+      pieces.x1 = std::max(pieces.x1, float(toScreen({ target.x + r.slotRight, target.y, target.z }).x()));
+    }
   if (!goal.empty())
     label(QStringLiteral("zone"), tr("RESULT"), tr("what the pieces must fill"),
           goal.x0 - kPad, goal.y0 - kHeading, goal.x1 + kPad, goal.y1 + kCaption + kPad / 2, false, false);
@@ -456,17 +521,52 @@ void ViewportController::updateObjects(void) {
     Box b;
     for (int i = r.first; i < r.first + r.count; i++)
       b.add(m_frames[size_t(i)]);
+    if (r.stacked) {
+      // a stack's bracket spans its column, every stack's as wide, room for its name on one line
+      b.x0 = float(toScreen({ target.x + r.slotLeft, target.y, target.z }).x());
+      b.x1 = float(toScreen({ target.x + r.slotRight, target.y, target.z }).x());
+    }
     QString text;
-    if (r.continued)
+    if (r.stacked) {
+      // a stack shows its copies one behind the other: its count in words
+      const btui::PieceCount c = btui::pieceCount(p, m_puzzle->problem(), r.shape);
+      text = name(r.shape) + QStringLiteral(" · ")
+             + (c.min != c.max ? tr("Range from %1 to %2").arg(c.min).arg(c.max)
+                : c.max == 1    ? tr("Fixed 1 copy")
+                                : tr("Fixed %1 copies").arg(c.max));
+    } else if (r.continued)
       text = tr("%1 (continued)").arg(QString::fromStdString(btui::shapeId(r.shape)));
     else {
       const btui::PieceCount c = btui::pieceCount(p, m_puzzle->problem(), r.shape);
       text = name(r.shape) + QStringLiteral("  ")
              + (c.min == c.max ? tr("×%1").arg(c.max) : tr("×%1–%2").arg(c.min).arg(c.max));
     }
-    label(QStringLiteral("run"), text, QString(), b.x0 + 8, b.y1 + 2, b.x1 - 8, b.y1 + 8,
+    label(r.stacked ? QStringLiteral("stack") : QStringLiteral("run"), text, QString(), b.x0 + 8, b.y1 + 2, b.x1 - 8, b.y1 + 8,
           r.shape == selected, r.shape == hovered);
   }
+  // what is drawn: the frames; a bracket with its name under it; a zone's or a
+  // group's outline (its edges, not the inside) and heading
+  std::vector<QRectF> content;
+  for (size_t i = 0; i < m_frames.size(); i++) {
+    const ObjectFrame & fr = m_frames[i];
+    // a goal's name is under its frame
+    const qreal caption = m_scene.objects[i].role == btui::SceneRole::Goal ? kCaption + 4 : 0;
+    content.emplace_back(fr.x, fr.y, fr.size, fr.size + caption);
+  }
+  for (const RowsModel::Row & l : labels) {
+    const QString kind = l[0].toString();
+    const QRectF r(l[3].toReal(), l[4].toReal(), l[5].toReal(), l[6].toReal());
+    if (kind == QLatin1String("run") || kind == QLatin1String("stack"))
+      content.push_back(r.adjusted(-12, 0, 12, 24));
+    else {
+      constexpr qreal edge = 2;
+      content.emplace_back(r.left(), r.top(), r.width(), kHeading);
+      content.emplace_back(r.left(), r.bottom() - edge, r.width(), edge);
+      content.emplace_back(r.left(), r.top(), edge, r.height());
+      content.emplace_back(r.right() - edge, r.top(), edge, r.height());
+    }
+  }
+  setContent(std::move(content));
   m_labels->setRows(std::move(labels));
 }
 

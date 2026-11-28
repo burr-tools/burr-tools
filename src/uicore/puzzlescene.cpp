@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <cmath>
 #include <map>
 
 namespace btui {
@@ -37,6 +38,7 @@ namespace btui {
     constexpr float kSlot = 1.2f;         // an object's slot: its width over the object's diameter
     constexpr float kRunMin = 0.65f;      // a run spans this much of a large slot at least: room for its name
     constexpr float kRowGap = 0.9f;       // between rows, of the largest radius: a run's bracket and name
+    constexpr float kStackGap = 0.4f;     // between stacks, of a diameter: room for a stack's one-line name
     constexpr float kZoneGap = 1.5f;      // between the zones, of the largest radius: a caption and a heading
 
     /* a shape's mesh around its own centre */
@@ -76,6 +78,11 @@ namespace btui {
     void place(ShapeMesh & dst, const ShapeMesh & src, const SceneObject & o, float alpha) {
       for (const auto * list : { &src.opaque, &src.translucent })
         for (MeshVertex v : *list) {
+          if (o.shade < 1) {
+            v.color.r = std::uint8_t(float(v.color.r) * o.shade + 0.5f);
+            v.color.g = std::uint8_t(float(v.color.g) * o.shade + 0.5f);
+            v.color.b = std::uint8_t(float(v.color.b) * o.shade + 0.5f);
+          }
           v.cell[0] = o.anchor.x;
           v.cell[1] = o.anchor.y;
           v.cell[2] = o.anchor.z;
@@ -95,7 +102,8 @@ namespace btui {
     }
   }
 
-  PuzzleScene buildPuzzleScene(const puzzle_c & p, int problem, int selected, const MeshOptions & options) {
+  PuzzleScene buildPuzzleScene(const puzzle_c & p, int problem, int selected, const MeshOptions & options,
+                               const PuzzleLayout & layout) {
     PuzzleScene scene;
     const std::vector<GoalSlot> goal = goalSlots(p, problem);
     if (problem < 0 || unsigned(problem) >= p.getNumberOfProblems())
@@ -161,7 +169,7 @@ namespace btui {
     for (const Entry & e : entries)
       pieceRadius = std::max(pieceRadius, prepared(e.shape).radius);
     const float big = 2 * pieceRadius * kSlot;
-    const float maxWidth = kColumns * big;
+    float maxWidth = kColumns * big;
     const float runMin = kRunMin * big;
     constexpr float slack = 1e-4f;
 
@@ -170,11 +178,72 @@ namespace btui {
      * what is left of this one */
     std::vector<SceneObject> pieces;
     std::vector<int> rowOf;
+    std::vector<float> lift;      // a stacked copy's rise above its row's line
     float x = 0;
     int row = 0;
+    const bool stack = scene.copies > layout.threshold;
+    // a stack's steps, of its shape's diameter: as many as it has copies, up
+    // to `steps` of them; more copies share that spread
+    const auto spread = [&](int copies) { return float(std::min(copies - 1, layout.steps)); };
+    const auto per = [&](int copies) { return copies > 1 ? spread(copies) / float(copies - 1) : 0.0f; };
+    float widest = 0;             // a stack's column: the widest stack's
+    if (stack && !entries.empty()) {
+      // the stacks in a grid of equal columns, about as wide as it is tall: ceil(sqrt(n)) a row
+      for (const Entry & e : entries) {
+        const float d = 2 * prepared(e.shape).radius;
+        widest = std::max({ widest, d * (kSlot + kStackGap) + spread(e.count.max) * layout.step * d, runMin });
+      }
+      maxWidth = float(std::ceil(std::sqrt(double(entries.size())))) * widest;
+    }
     for (const Entry & e : entries) {
       const int n = e.count.max;
       const float w = 2 * prepared(e.shape).radius * kSlot;
+      if (stack) {
+        /* one stack per shape: copy k a step to the right, a diameter
+         * further back (the stack centred in depth, so that it turns in
+         * the camera's sphere), never closer than its own size to the copy
+         * before: whatever way they turn, the copy in front stays in front */
+        const float r = prepared(e.shape).radius, d = 2 * r;
+        const float step = per(n) * layout.step * d, rise = per(n) * layout.rise * d, shade = per(n) * layout.shade;
+        const float stackWidth = widest;
+        if (x > 0 && x + stackWidth > maxWidth + slack) {
+          row++;
+          x = 0;
+        }
+        SceneRun run;
+        run.shape = e.shape;
+        run.first = int(pieces.size());
+        run.row = row;
+        run.group = e.group;
+        run.stacked = true;
+        run.slotLeft = x;
+        run.slotRight = x + stackWidth;
+        const float left = x + (stackWidth - w - spread(n) * layout.step * d) / 2;
+        for (int k = 0; k < n; k++) {
+          if (int(pieces.size()) >= maxSceneObjects || drawn + vertices(e.shape) > maxSceneVertices) {
+            scene.hidden += n - k;
+            break;
+          }
+          drawn += vertices(e.shape);
+          SceneObject o;
+          o.shape = e.shape;
+          o.copy = k;
+          o.copies = n;
+          o.optional = k >= e.count.min;
+          o.run = int(scene.runs.size());
+          o.radius = r;
+          o.shade = 1 - float(k) * shade;
+          o.anchor = Vec3{ left + w / 2 + float(k) * step, 0, (float(n - 1) / 2 - float(k)) * d * 1.01f };
+          run.count++;
+          pieces.push_back(o);
+          rowOf.push_back(row);
+          lift.push_back((float(k) - float(n - 1) / 2) * rise);
+        }
+        if (run.count > 0)
+          scene.runs.push_back(run);
+        x += stackWidth;
+        continue;
+      }
       if (x > 0 && x + std::min(std::max(float(n) * w, runMin), maxWidth) > maxWidth + slack) {
         row++;
         x = 0;
@@ -213,6 +282,7 @@ namespace btui {
         scene.runs[size_t(run)].count++;
         pieces.push_back(o);
         rowOf.push_back(row);
+        lift.push_back(0);
       }
       // a short run is widened, its copies centred in it, to make room for its name
       if (run >= 0) {
@@ -226,15 +296,19 @@ namespace btui {
       }
     }
 
-    // rows top down, each as tall as its largest piece; the goal above them
+    // rows top down, each as tall as its largest piece (a stack with its rise); the goal above them
+    const float rowGap = stack ? 1.4f * kRowGap : kRowGap;
     const int rows = pieces.empty() ? 0 : rowOf.back() + 1;
     std::vector<float> rowRadius(size_t(rows), 0.5f);
     float width = 0;
     for (size_t i = 0; i < pieces.size(); i++) {
       const size_t r = size_t(rowOf[i]);
-      rowRadius[r] = std::max(rowRadius[r], pieces[i].radius);
+      rowRadius[r] = std::max(rowRadius[r], pieces[i].radius + std::abs(lift[i]));
       width = std::max(width, pieces[i].anchor.x + pieces[i].radius * kSlot);
     }
+    for (const SceneRun & r : scene.runs)
+      if (r.stacked)
+        width = std::max(width, r.slotRight);
     float topRadius = 0.5f;
     for (const SceneObject & o : top)
       topRadius = std::max(topRadius, o.radius);
@@ -250,15 +324,19 @@ namespace btui {
     std::vector<float> rowY(static_cast<size_t>(rows));
     for (int r = 0; r < rows; r++) {
       rowY[size_t(r)] = y - rowRadius[size_t(r)];
-      y -= 2 * rowRadius[size_t(r)] + kRowGap * pieceRadius;
+      y -= 2 * rowRadius[size_t(r)] + rowGap * pieceRadius;
     }
     // the last row's names below it
-    const float height = -(rows > 0 ? y + kRowGap * pieceRadius / 2 : y);
+    const float height = -(rows > 0 ? y + rowGap * pieceRadius / 2 : y);
 
     // rows start at the left, the block of them centred; the whole centred on the origin
     for (size_t i = 0; i < pieces.size(); i++) {
       pieces[i].anchor.x -= width / 2;
-      pieces[i].anchor.y = rowY[size_t(rowOf[i])];
+      pieces[i].anchor.y = rowY[size_t(rowOf[i])] + lift[i];
+    }
+    for (SceneRun & r : scene.runs) {
+      r.slotLeft -= width / 2;
+      r.slotRight -= width / 2;
     }
     if (!top.empty())
       width = std::max(width, float(top.size()) * 2 * topRadius * kSlot);
@@ -267,6 +345,9 @@ namespace btui {
     for (SceneObject & o : pieces)
       o.anchor.y += height / 2;
     scene.radius = std::max({ 0.5f, width / 2, height / 2 });
+    // a stack reaches back and forth in depth: the camera's sphere holds it
+    for (const SceneObject & o : pieces)
+      scene.radius = std::max(scene.radius, std::abs(o.anchor.z) + o.radius);
 
     for (SceneRun & r : scene.runs)
       r.first += int(top.size());

@@ -206,12 +206,12 @@ Rectangle {
                     font.weight: Font.Bold
                 }
 
-                // a run: a bracket under a shape's copies, its name under that
+                // a run or a stack: a bracket under a shape's copies, its name under that
                 Item {
                     id: bracket
                     objectName: "puzzle.scene.label." + label.index + ".bracket"
                     anchors.fill: parent
-                    visible: label.kind === "run"
+                    visible: label.kind === "run" || label.kind === "stack"
                     readonly property color ink: label.lit ? Theme.accent : Theme.muted
                     Rectangle { x: 0; width: 1.5; height: bracket.height; color: bracket.ink }
                     Rectangle { x: bracket.width - 1.5; width: 1.5; height: bracket.height; color: bracket.ink }
@@ -219,8 +219,12 @@ Rectangle {
                 }
                 Text {
                     objectName: "puzzle.scene.label." + label.index + ".name"
-                    visible: label.kind === "run"
+                    visible: label.kind === "run" || label.kind === "stack"
                     anchors { horizontalCenter: parent.horizontalCenter; top: parent.bottom; topMargin: 3 }
+                    // a stack's name and count, one line where its column has room for it
+                    width: label.kind === "stack" ? Math.min(implicitWidth, label.width + 16) : implicitWidth
+                    wrapMode: label.kind === "stack" ? Text.WordWrap : Text.NoWrap
+                    horizontalAlignment: Text.AlignHCenter
                     text: label.text
                     textFormat: Text.PlainText
                     Accessible.ignored: true
@@ -243,11 +247,13 @@ Rectangle {
                 required property real frameSize
                 required property bool selected
                 required property bool hovered
+                required property real frameWidth
+                required property real frameHeight
                 objectName: "puzzle.scene.object." + index
                 x: frameX
                 y: frameY
-                width: frameSize
-                height: frameSize
+                width: frameWidth
+                height: frameHeight
 
                 // C18: every copy of the selected piece in a solid frame; of the hovered one, dashed
                 Rectangle {
@@ -589,19 +595,33 @@ Rectangle {
 
     // --- hint (bottom left) ---
     Column { // ⑥
+        id: hint
         objectName: "entities.viewport.hint"
-        visible: !root.focus2d && !Theme.minimal
+        /* it steps aside where the drawn content reaches it -- zoomed in,
+         * panned over it, or a scene that fills the view -- and comes back
+         * when the content leaves (user feedback 2026-11-28) */
+        visible: !root.focus2d && !Theme.minimal && opacity > 0
+        opacity: App.viewport.hintCovered ? 0 : 1
+        Behavior on opacity { NumberAnimation { duration: Theme.reducedMotion ? 0 : 150 } }
         anchors { left: parent.left; bottom: parent.bottom; margins: 14 }
-        spacing: 4
+        spacing: 3
+        // where it is, for the view to say whether content reaches it
+        Binding {
+            target: App.viewport
+            property: "hintRect"
+            value: Qt.rect(hint.x, hint.y, hint.width, hint.height)
+        }
 
-        /* Each pair reads "key + gesture" then what it does: the gesture
-         * muted, its effect in the text colour, pairs apart by a dot (user
-         * feedback 2026-10-28: C06's "Shift click 1 fixed" read as a riddle) */
+        /* Each pair reads "key + gesture" then what it does, pairs apart by a
+         * dot (user feedback 2026-10-28: C06's "Shift click 1 fixed" read as a
+         * riddle). All of it muted, the effect told by its weight: quiet
+         * beside the scene (user feedback 2026-11-28) */
         component HintText: Text {
             property bool effect: false
             anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-            color: effect ? Theme.text : Theme.muted
-            font.pixelSize: Theme.fontSecondary
+            color: Theme.muted
+            font.pixelSize: Theme.fontMicro
+            font.weight: effect ? Font.DemiBold : Font.Normal
         }
         component Dot: HintText { text: "  ·  " }
 

@@ -845,7 +845,8 @@ TestCase {
             verify(!overlaps(tag, bar) && !overlaps(tag, c), "tag clear of toolbar and cube")
         }
         if (data.density === "standard") {
-            verify(hint.visible)
+            // shown, unless the shape reaches its corner (it steps aside then)
+            verify(hint.visible || App.viewport.hintCovered)
             const h = rectOf(hint)
             verify(within(h, view), "hint inside the viewport")
             verify(!overlaps(h, bar) && !overlaps(h, c), "hint clear of toolbar and cube")

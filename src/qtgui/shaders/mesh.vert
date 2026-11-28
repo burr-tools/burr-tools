@@ -38,8 +38,15 @@ void main()
     vAlpha = a;
 
     gl_Position = ubuf.mvp * vec4(position, 1.0);
-    if (ubuf.misc.y > 0.5)
-        gl_Position += ubuf.proj * vec4(cell, 0.0);
+    if (ubuf.misc.y > 0.5) {
+        /* the object's place: x and y move it on the view as at the target's
+         * depth, z only says what is in front -- a stacked copy further back
+         * is hidden by the ones before it, never moved or made smaller, so
+         * the layout lands on the view as laid out (PuzzleLayout) */
+        gl_Position.xy += (ubuf.proj * vec4(cell.xy, 0.0, 0.0)).xy;
+        vec4 d = ubuf.proj * vec4(0.0, 0.0, (ubuf.modelView * vec4(position, 1.0)).z + cell.z, 1.0);
+        gl_Position.z = d.z / d.w * gl_Position.w;
+    }
     // the layer slab's faces lie exactly on voxel faces in the flat style;
     // a hair toward the viewer, so it tints them rather than fighting them
     gl_Position.z -= ubuf.outline.w * gl_Position.w;

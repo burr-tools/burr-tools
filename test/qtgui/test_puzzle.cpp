@@ -805,6 +805,77 @@ void TestPuzzle::aSelectionMovesNoFrameOrLabel() {
   QCOMPARE(layout(), before);
 }
 
+void TestPuzzle::aCrowdedPuzzleStacksEachShapeAndSaysItsCount() {
+  // past 16 copies, a stack per shape, its count in words (product decision 2026-11-28)
+  PuzzleFixture f;
+  PuzzleController * z = f.puzzle();
+  z->setRange(1, 0, 9);
+  z->setCount(2, 8);
+  f.flush();
+  QCOMPARE(f.labels("stack"), (QStringList{ QStringLiteral("S2 · Range from 0 to 9|"), QStringLiteral("S3 · Fixed 8 copies|") }));
+  QVERIFY(f.labels("run").isEmpty());
+  z->setRange(1, 0, 16);
+  z->setCount(2, 1);
+  f.flush();
+  QCOMPARE(f.labels("stack").last(), QStringLiteral("S3 · Fixed 1 copy|"));
+
+  // one frame around a whole stack, on its front copy; the copies behind have none
+  z->setCount(2, 3);
+  z->selectPiece(2);
+  f.flush();
+  RowsModel * o = f.viewport()->sceneObjects();
+  int framed = 0, behind = 0;
+  for (int i = 0; i < o->count(); i++) {
+    if (f.object(i, "shape").toInt() != 2)
+      continue;
+    if (f.object(i, "frameWidth").toDouble() > 0) {
+      framed++;
+      QVERIFY(f.object(i, "selected").toBool());
+      QVERIFY(f.object(i, "frameWidth").toDouble() > f.object(i, "frameSize").toDouble());
+    } else {
+      behind++;
+      QVERIFY(!f.object(i, "selected").toBool());
+    }
+  }
+  QCOMPARE(framed, 1);
+  QCOMPARE(behind, 2);
+}
+
+void TestPuzzle::theHintStepsAsideWhereContentReachesIt() {
+  // user feedback 2026-11-28: the hint gets out of the way of what is drawn
+  PuzzleFixture f;
+  f.puzzle()->stepPiece(1, 2);
+  f.flush();
+  ViewportController * v = f.viewport();
+  QSignalSpy spy(v, &ViewportController::hintCoveredChanged);
+  // over a copy's frame
+  const QRectF frame(f.object(1, "frameX").toDouble(), f.object(1, "frameY").toDouble(),
+                     f.object(1, "frameSize").toDouble(), f.object(1, "frameSize").toDouble());
+  v->setHintRect(frame.adjusted(10, 10, -10, -10));
+  QVERIFY(v->hintCovered());
+  // in an empty corner
+  v->setHintRect(QRectF(2, 770, 60, 20));
+  QVERIFY(!v->hintCovered());
+  QCOMPARE(spy.count(), 2);
+  // a copy panned into the corner: the hint steps aside; panned back, it returns
+  const QPointF from = f.frameCentre(1);
+  v->panStep(float(32 - from.x()), float(780 - from.y()));
+  QVERIFY(v->hintCovered());
+  v->panStep(float(from.x() - 32), float(from.y() - 780));
+  QVERIFY(!v->hintCovered());
+
+  // Entities: the shape's box, small in the middle at first
+  f.app->layout()->setWorkspace(LayoutController::Entities);
+  f.app->shapes()->select(1);
+  QCoreApplication::sendPostedEvents();
+  v->frame(1);
+  v->fit();
+  QTRY_VERIFY(!v->animating());
+  QVERIFY(!v->hintCovered());
+  v->setHintRect(QRectF(390, 390, 20, 20));
+  QVERIFY(v->hintCovered());
+}
+
 void TestPuzzle::aClickSelectsAPieceAnythingElseNone() {
   // AC-C18-03, T-C18-3; a click off the pieces deselects (product decision 2026-11-17)
   PuzzleFixture f;

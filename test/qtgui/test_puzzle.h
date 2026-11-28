@@ -39,6 +39,8 @@ private slots:
   void theSceneNamesItsZonesRunsAndGroups();
   void aSelectedPieceStepsTheOthersBack();
   void aSelectionMovesNoFrameOrLabel();
+  void aCrowdedPuzzleStacksEachShapeAndSaysItsCount();
+  void theHintStepsAsideWhereContentReachesIt();
   void aClickSelectsAPieceAnythingElseNone();
   void hoverLightsEveryCopyFromEitherSide();
   void thePieceViewShowsTheSelectionTurnedAsTheView();

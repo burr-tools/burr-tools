@@ -82,8 +82,9 @@ namespace {
     float mvp[16];
     float viewport[4];
     float proj[16];
+    float modelView[16];
   };
-  static_assert(sizeof(LineUniforms) == 144);
+  static_assert(sizeof(LineUniforms) == 208);
 
   struct CompositeUniforms {
     float target[4];
@@ -666,6 +667,7 @@ bool SceneRenderer::render(QRhiCommandBuffer * cb, QRhiRenderTarget * rt, const 
   lu.viewport[1] = float(px.height());
   lu.viewport[2] = lin;
   copyMat(lu.proj, proj);
+  copyMat(lu.modelView, f.view);
   u->updateDynamicBuffer(d->lineUbo.get(), 0, sizeof(lu), &lu);
   // the depth of the lines' solid core alone (linesFirst)
   lu.viewport[3] = 0.5f;

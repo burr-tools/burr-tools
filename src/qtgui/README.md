@@ -344,10 +344,13 @@ the network.
   shell's, `workspace.left.rail.expand` / `workspace.right.rail.expand`, one
   per side for all three workspaces (C01: `entities.shapes.rail.expand`).
   Every card's header is `<card>.header` (`entities.shapes.header`).
-- **3D view hint** (C06): each pair reads key + gesture, then its effect in
-  the text colour -- "Shift +click fixed voxel", "Drag orbit", "Shift +drag
-  or middle-drag pan" -- without the tool numbers (spec: "Shift click 1
-  fixed"; user feedback 2026-10-28).
+- **3D view hint** (C06): each pair reads key + gesture, then its effect, set
+  apart by its weight -- "Shift +click fixed voxel", "Drag orbit", "Shift
+  +drag or middle-drag pan" -- without the tool numbers (spec: "Shift click 1
+  fixed"; user feedback 2026-10-28). All of it muted and at the small size,
+  and it fades out while drawn content reaches its corner -- zoomed in,
+  panned over it, a scene that fills the view -- and back when it leaves
+  (`ViewportController::hintCovered`; user feedback 2026-11-28).
 - **Variable voxels** (Flat) are 60 % opaque and the inner ones show
   through (spec: 50 %, outer surface only). The **Classic** and **STL**
   voxel styles are additions.
@@ -1065,7 +1068,15 @@ Product decisions of 2026-11-06, unless a line says otherwise.
   each slot as wide as its shape needs, under one bracket named "S2 Label ×3"
   (or "×0–3", "S2 (continued)" where a run breaks a row, which it does only
   when no row holds it); a group's members stand first, in a dashed outline
-  ("Group 1", by a piece's lowest group). The selected piece's copies keep
+  ("Group 1", by a piece's lowest group). Past 16 copies in the problem each
+  shape's copies stand in one **stack** instead (`btui::PuzzleLayout`,
+  product decision 2026-11-28): each next copy a little to the right, up and
+  darker, and a diameter further back in the view's depth, which only orders
+  them (the shaders move an object on the view as at the target's depth), so
+  the first copy stays in front however they turn and the layout lands as
+  laid out. Every copy is drawn; more copies share the spread three would
+  have. The stacks stand in equal columns, about as many across as down,
+  each named on one line, "S2 · Range from 0 to 6" or "S3 · Fixed 1 copy". The selected piece's copies keep
   their size and get a solid frame, the other pieces drop to 55 % (their faces
   go to the translucent ones; `btui::othersAlpha`), so a selection moves no
   frame, bracket or label (2026-11-28: the 7 % lift moved them); the piece itself

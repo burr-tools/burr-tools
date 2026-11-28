@@ -48,8 +48,9 @@ class puzzle_c;
 namespace btui {
 
   /* more copies than anyone can look at are left out of the picture, and
-   * counted; a count can be as high as 65535 */
-  constexpr int maxSceneObjects = 100;
+   * counted; a count can be as high as 65535. Stacks draw every copy, so
+   * this holds a puzzle of 25 shapes of 6 copies and more */
+  constexpr int maxSceneObjects = 300;
   /* so are copies of shapes so detailed that the picture would cost more than
    * a click can wait for: the goal always shows */
   constexpr size_t maxSceneVertices = 3'000'000;
@@ -71,6 +72,7 @@ namespace btui {
     int run = -1;              ///< its run in PuzzleScene::runs, -1 for a goal
     Vec3 anchor;               ///< its centre on the view plane
     float radius = 0.5f;       ///< what it can reach, however it turns
+    float shade = 1.0f;        ///< its colour's brightness: a stacked copy further back is darker
   };
 
   /* copies of one shape side by side in one row, objects [first, first + count) */
@@ -81,6 +83,24 @@ namespace btui {
     int row = 0;
     bool continued = false;    ///< the shape's copies began on the row before
     int group = 0;             ///< the lowest group the piece is in, 0 for none
+    bool stacked = false;      ///< the copies stand one behind the other (PuzzleLayout)
+    float slotLeft = 0, slotRight = 0;  ///< a stack's column on the view plane: every stack's as wide
+  };
+
+  /* How a shape's copies stand in the pieces' zone. Up to `threshold`
+   * copies in the problem, side by side, a run per shape, in rows. Past it,
+   * one stack per shape: each next copy a step to the right, a rise up and
+   * a diameter further back in the view, a shade darker -- whatever way the
+   * copies turn, the first stays in front. Every copy is drawn; a stack
+   * spreads at most `steps` steps of `step` and `rise` (of the shape's
+   * diameter) and darkens by at most `steps` times `shade`, its copies
+   * closer together the more there are. (Product decision 2026-11-28.) */
+  struct PuzzleLayout {
+    int threshold = 16;
+    float step = 0.28f;
+    float rise = 0.14f;
+    float shade = 0.12f;
+    int steps = 3;
   };
 
   struct PuzzleScene {
@@ -101,7 +121,8 @@ namespace btui {
    *
    * Pieces are ordered by their lowest group, then by shape (ungrouped ones
    * last), so that a group's members stand together. */
-  PuzzleScene buildPuzzleScene(const puzzle_c & p, int problem, int selected, const MeshOptions & options);
+  PuzzleScene buildPuzzleScene(const puzzle_c & p, int problem, int selected, const MeshOptions & options,
+                               const PuzzleLayout & layout = {});
 }
 
 #endif

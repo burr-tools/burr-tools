@@ -298,3 +298,77 @@ TEST_CASE("copies past what a click can wait for are counted, not drawn", "[ui][
   CHECK(scene.hidden > 0);
   CHECK(int(scene.objects.size()) - 1 + scene.hidden == 100);
 }
+
+TEST_CASE("past 16 copies a shape's copies stand in one stack, every copy drawn", "[ui][puzzlescene]") {
+  // product decision 2026-11-28: option B, stacked past 16 copies, all drawn
+  auto p = puzzle(4);
+  setPieceCount(*p, 0, 1, 0, 6);
+  setPieceCount(*p, 0, 2, 6, 6);
+  setPieceCount(*p, 0, 3, 0, 5);
+  const PuzzleLayout layout;
+  const PuzzleScene s = buildPuzzleScene(*p, 0, -1, MeshOptions{}, layout);
+  REQUIRE(s.copies == 17);
+  CHECK(s.hidden == 0);
+  REQUIRE(s.runs.size() == 3);
+  for (const SceneRun & r : s.runs) {
+    INFO("S" << r.shape + 1);
+    CHECK(r.stacked);
+    CHECK_FALSE(r.continued);
+    CHECK(r.count == (r.shape == 3 ? 5 : 6));
+    const SceneObject & front = s.objects[size_t(r.first)];
+    const SceneObject & back = s.objects[size_t(r.first + r.count - 1)];
+    const float d = 2 * front.radius;
+    for (int k = r.first + 1; k < r.first + r.count; k++) {
+      const SceneObject & a = s.objects[size_t(k - 1)], & b = s.objects[size_t(k)];
+      // each next copy a diameter further back: however they turn, the one before stays in front
+      CHECK(a.anchor.z - b.anchor.z >= d);
+      CHECK(b.anchor.x > a.anchor.x);    // to the right
+      CHECK(b.anchor.y > a.anchor.y);    // and up
+      CHECK(b.shade < a.shade);          // and darker
+    }
+    // more copies share option B's spread of three steps
+    CHECK(back.anchor.x - front.anchor.x == Catch::Approx(layout.steps * layout.step * d).epsilon(1e-4));
+    CHECK(back.anchor.y - front.anchor.y == Catch::Approx(layout.steps * layout.rise * d).epsilon(1e-4));
+    CHECK(front.shade == 1.0f);
+    CHECK(back.shade == Catch::Approx(1 - layout.steps * layout.shade));
+  }
+  // every stack in a column as wide as the others, side by side
+  const float column = s.runs[0].slotRight - s.runs[0].slotLeft;
+  for (size_t i = 1; i < s.runs.size(); i++) {
+    CHECK(s.runs[i].slotRight - s.runs[i].slotLeft == Catch::Approx(column));
+    if (s.runs[i].row == s.runs[i - 1].row)
+      CHECK(s.runs[i].slotLeft >= s.runs[i - 1].slotRight - 1e-4f);
+  }
+  // the camera's sphere holds the stacks' depth
+  for (const SceneObject & o : s.objects)
+    CHECK(std::abs(o.anchor.z) + o.radius <= s.radius + 1e-4f);
+}
+
+TEST_CASE("a stack of few copies keeps option B's step", "[ui][puzzlescene]") {
+  auto p = puzzle(3);
+  setPieceCount(*p, 0, 1, 2, 2);
+  setPieceCount(*p, 0, 2, 15, 15);
+  const PuzzleLayout layout;
+  const PuzzleScene s = buildPuzzleScene(*p, 0, -1, MeshOptions{}, layout);
+  REQUIRE(s.runs.size() == 2);
+  const SceneRun & two = s.runs[0];
+  REQUIRE(two.count == 2);
+  const SceneObject & a = s.objects[size_t(two.first)], & b = s.objects[size_t(two.first + 1)];
+  CHECK(b.anchor.x - a.anchor.x == Catch::Approx(layout.step * 2 * a.radius).epsilon(1e-4));
+  // fifteen copies: all drawn, in the same spread
+  CHECK(s.runs[1].count == 15);
+}
+
+TEST_CASE("up to 16 copies the copies stand side by side in rows", "[ui][puzzlescene]") {
+  auto p = puzzle(3);
+  setPieceCount(*p, 0, 1, 8, 8);
+  setPieceCount(*p, 0, 2, 0, 8);
+  const PuzzleScene s = buildPuzzleScene(*p, 0, -1, MeshOptions{});
+  REQUIRE(s.copies == 16);
+  for (const SceneRun & r : s.runs)
+    CHECK_FALSE(r.stacked);
+  for (const SceneObject & o : s.objects) {
+    CHECK(o.anchor.z == 0.0f);
+    CHECK(o.shade == 1.0f);
+  }
+}

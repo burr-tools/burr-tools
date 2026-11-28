@@ -62,9 +62,10 @@ namespace btui {
         const Mat4 & m = mvp;
         const Mat4 & q = in.projection;
         const Vec3 o = offset;
-        const float cx = m(0, 0) * v.x + m(0, 1) * v.y + m(0, 2) * v.z + m(0, 3) + q(0, 0) * o.x + q(0, 1) * o.y + q(0, 2) * o.z;
-        const float cy = m(1, 0) * v.x + m(1, 1) * v.y + m(1, 2) * v.z + m(1, 3) + q(1, 0) * o.x + q(1, 1) * o.y + q(1, 2) * o.z;
-        const float cw = m(3, 0) * v.x + m(3, 1) * v.y + m(3, 2) * v.z + m(3, 3) + q(3, 0) * o.x + q(3, 1) * o.y + q(3, 2) * o.z;
+        // the offset as the mesh shader adds it: x and y on the view, z in the depth only
+        const float cx = m(0, 0) * v.x + m(0, 1) * v.y + m(0, 2) * v.z + m(0, 3) + q(0, 0) * o.x + q(0, 1) * o.y;
+        const float cy = m(1, 0) * v.x + m(1, 1) * v.y + m(1, 2) * v.z + m(1, 3) + q(1, 0) * o.x + q(1, 1) * o.y;
+        const float cw = m(3, 0) * v.x + m(3, 1) * v.y + m(3, 2) * v.z + m(3, 3);
         const Mat4 & w = in.view;
         const float vz = w(2, 0) * v.x + w(2, 1) * v.y + w(2, 2) * v.z + w(2, 3) + o.z;
         Projected r{ 0, 0, -vz, cw > 1e-6f };

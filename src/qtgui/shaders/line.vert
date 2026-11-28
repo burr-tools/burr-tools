@@ -23,13 +23,24 @@ layout(std140, binding = 0) uniform Buf {
     vec4 viewport;   // xy: target size in pixels, z: 1 when drawing in linear light,
                      // w: the least coverage drawn (line.frag)
     mat4 proj;
+    mat4 modelView;
 } ubuf;
+
+/* a point with the offset added as mesh.vert adds an object's place: x and y
+ * on the view at the target's depth, z only in the depth */
+vec4 place(vec3 p)
+{
+    vec4 c = ubuf.mvp * vec4(p, 1.0);
+    c.xy += (ubuf.proj * vec4(offset.xy, 0.0, 0.0)).xy;
+    vec4 d = ubuf.proj * vec4(0.0, 0.0, (ubuf.modelView * vec4(p, 1.0)).z + offset.z, 1.0);
+    c.z = d.z / d.w * c.w;
+    return c;
+}
 
 void main()
 {
-    vec4 shift = ubuf.proj * vec4(offset, 0.0);
-    vec4 a = ubuf.mvp * vec4(p0, 1.0) + shift;
-    vec4 b = ubuf.mvp * vec4(p1, 1.0) + shift;
+    vec4 a = place(p0);
+    vec4 b = place(p1);
     vec2 half_ = 0.5 * ubuf.viewport.xy;
     vec2 sa = a.xy / a.w * half_;
     vec2 sb = b.xy / b.w * half_;

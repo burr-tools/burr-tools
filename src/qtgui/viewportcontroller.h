@@ -31,6 +31,7 @@
 #include "../uicore/voxeledit.h"
 
 #include <QColor>
+#include <QRectF>
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
 
@@ -91,6 +92,12 @@ class ViewportController : public SceneController {
   Q_PROPERTY(RowsModel * sceneLabels READ sceneLabels CONSTANT FINAL)
   // copies too many to draw (btui::maxSceneObjects)
   Q_PROPERTY(int sceneHidden READ sceneHidden NOTIFY sceneChanged FINAL)
+  /* The hint's place on the view (dp, set by the card), and whether drawn
+   * content reaches it: the shape's box in Entities; in Puzzle a frame, a
+   * bracket and its name, a zone's or a group's outline or heading. The hint
+   * steps aside while it does (user feedback 2026-11-28). */
+  Q_PROPERTY(QRectF hintRect READ hintRect WRITE setHintRect NOTIFY hintCoveredChanged FINAL)
+  Q_PROPERTY(bool hintCovered READ hintCovered NOTIFY hintCoveredChanged FINAL)
 
 public:
 
@@ -130,6 +137,9 @@ public:
   RowsModel * sceneObjects(void) const { return m_objects; }
   RowsModel * sceneLabels(void) const { return m_labels; }
   int sceneHidden(void) const { return m_scene.hidden; }
+  QRectF hintRect(void) const { return m_hintRect; }
+  void setHintRect(const QRectF & r);
+  bool hintCovered(void) const { return m_hintCovered; }
 
   /* Export ▸ Vector Image: write the view as it is now to file in the
    * format btui::VectorFormat names (0 PS, 1 EPS, 2 TeX, 3 PDF, 4 SVG,
@@ -176,6 +186,7 @@ signals:
 
   void optionsChanged(void);
   void sceneChanged(void);
+  void hintCoveredChanged(void);
 
 private:
 
@@ -186,6 +197,8 @@ private:
   /* the Puzzle scene (C18): its mesh, and the objects' frames on screen */
   void buildPuzzleMesh(void);
   void updateObjects(void);
+  void setContent(std::vector<QRectF> rects);
+  void updateHintCovered(void);
   bool inPuzzle(void) const;
   /* the object whose frame holds the point, -1 for none */
   int objectAt(float x, float y) const;
@@ -217,6 +230,9 @@ private:
   const voxel_c * m_shape = nullptr;
   int m_shapeIndex = -1;
   std::shared_ptr<const btui::ShapeMesh> m_mesh;
+  std::vector<QRectF> m_content;   ///< what is drawn on the view, in dp (hintCovered)
+  QRectF m_hintRect;
+  bool m_hintCovered = false;
   quint64 m_meshRevision = 0;
   btui::VoxelStyle m_meshStyle = btui::VoxelStyle::Flat;   ///< the voxel style m_mesh was built in
   bool m_meshDirty = false;        ///< m_mesh is not the selected shape's as it is now
