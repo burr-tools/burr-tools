@@ -38,6 +38,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QFont>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QQmlEngine>
 #include <QScreen>
@@ -50,6 +51,16 @@
 
 namespace {
   App * s_app = nullptr;
+}
+
+bool App::registerBundledFonts(void) {
+  static const bool done = [] {
+    bool any = false;
+    for (const char * file : { ":/burrtools/fonts/selawk.ttf", ":/burrtools/fonts/selawksb.ttf", ":/burrtools/fonts/selawkb.ttf" })
+      any = QFontDatabase::addApplicationFont(QString::fromLatin1(file)) >= 0 || any;
+    return any && QFontDatabase::hasFamily(QStringLiteral("Selawik"));
+  }();
+  return done;
 }
 
 App::App(const QString & settingsFile, const QString & legacySettingsFile, QObject * parent) :
@@ -73,8 +84,20 @@ App::App(const QString & settingsFile, const QString & legacySettingsFile, QObje
      * (TestTheme::uiTextNeedsNoFallbackFont); a name in another script
      * still finds its font then. */
     font.setFamilies({ m_theme->fontFamilies().constFirst() });
-#else
+#elif defined(Q_OS_MACOS)
     font.setFamilies(m_theme->fontFamilies());
+#else
+    /* Linux and the other Unix desktops have none of the stack's families as
+     * a rule, and fontconfig's default sans (DejaVu Sans, mostly) is up to a
+     * quarter wider than Segoe UI, which the cards are measured against: a
+     * label that fits on Windows is cut there (PR #213, 2026-11-28). Selawik,
+     * Microsoft's open font with Segoe UI's metrics, comes with the program
+     * (resources/fonts) and goes first; a character it lacks (→, −) comes
+     * from the families after it, or fontconfig's fallback. */
+    QStringList families = m_theme->fontFamilies();
+    if (registerBundledFonts())
+      families.prepend(QStringLiteral("Selawik"));
+    font.setFamilies(families);
 #endif
     QGuiApplication::setFont(font);
   }

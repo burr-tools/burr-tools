@@ -1165,6 +1165,17 @@ Product decisions of 2026-11-06, unless a line says otherwise.
 - **The left card scrolls in a short window, its summary stays**: what is above
   the strip scrolls by the bar and the wheel, never by dragging, which the lists
   in it use.
+- **Linux draws the UI in Selawik** (product decision 2026-11-28, PR #213 review).
+  The cards are measured against Segoe UI, and a Linux desktop has none of the
+  token's families as a rule: fontconfig's default sans, DejaVu Sans mostly, is
+  12-23 % wider, and "Result: Please choose a shape" came out "...a sha…".
+  Selawik, Microsoft's open font (OFL 1.1) with Segoe UI's metrics, comes with
+  the program (`resources/fonts`, 3 weights, 44 KB each) and goes first on
+  every platform but Windows and macOS (`App::registerBundledFonts`). Regular
+  is Segoe UI's to the pixel, bold a little narrower, semibold 1-2 % wider;
+  "→" and "−" come from the next family. `tst_quality`'s
+  `test_noLabelIsCutOff` fails on any label elided or wider than its box, in
+  Entities and Puzzle, both densities, on every CI platform.
 - **Shape colours: Okhsl by default, Muted and Legacy in a dropdown** (product
   decisions 2026-11-08 and 2026-11-28, Settings ▸ General, `btui::ShapeColours`).
   The legacy table's pure primaries glare on the dark panel, and dark blue nearly

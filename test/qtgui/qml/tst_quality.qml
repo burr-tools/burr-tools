@@ -36,6 +36,8 @@ TestCase {
                 d.close()
         }
         App.settings.theme = "system"
+        App.settings.density = "standard"
+        App.layout.workspace = LayoutController.Entities
         App.settings.tooltips = true
         App.viewport.navMode = "orbit"
     }
@@ -156,6 +158,58 @@ TestCase {
             verify(p.x >= -1 && p.x + t.width <= root.width + 1,
                    "\"" + t.text.substring(0, 30) + "\" spans " + p.x + ".." + (p.x + t.width) + " of " + root.width)
         }
+    }
+
+    // --- no label is cut off ------------------------------------------------------
+
+    /* The cards are measured against Segoe UI, and Linux draws them in Selawik,
+     * a font with its metrics (App::registerBundledFonts): text that fits on one
+     * fits on all three. A label is cut when it is elided, or laid out wider than
+     * its own box with nothing to wrap or elide it (user feedback 2026-11-28:
+     * "Result: Please choose a sha…" in Linux's DejaVu Sans). In the window as a
+     * user first sees it, both densities. */
+    function cutTexts(item, out) {
+        for (const child of item.children) {
+            if (!child.visible || child.opacity === 0)
+                continue
+            if (child.text !== undefined && typeof child.text === "string" && child.text.length > 0
+                    && child.hasOwnProperty("truncated") && child.width > 0) {
+                const overflows = child.elide === Text.ElideNone && child.wrapMode === Text.NoWrap
+                                  && child.implicitWidth > child.width + 1
+                if (child.truncated || overflows)
+                    out.push(child)
+            }
+            cutTexts(child, out)
+        }
+        return out
+    }
+    function test_noLabelIsCutOff_data() {
+        const rows = []
+        for (const density of ["standard", "minimal"])
+            for (const view of ["entities", "puzzle", "new problem", "stacks"])
+                rows.push({ tag: view + " " + density, density: density, view: view })
+        return rows
+    }
+    function test_noLabelIsCutOff(data) {
+        App.settings.density = data.density
+        if (data.view === "stacks") {
+            App.document.openFile(Qt.resolvedUrl("../../../examples/SolidSixPieceBurrs.xmpuzzle"))
+        }
+        App.layout.workspace = data.view === "entities" ? LayoutController.Entities : LayoutController.Puzzle
+        if (data.view === "new problem")
+            App.puzzle.newProblem()
+        if (data.view === "stacks")
+            tryVerify(() => App.viewport.sceneObjects.count > 100, 5000)     // 150 copies in 25 stacks
+        if (data.view === "new problem")       // its result row asks for one (the label of the report)
+            tryVerify(() => findChild(win.contentItem, "puzzle.goal.result.name")
+                            && findChild(win.contentItem, "puzzle.goal.result.name").text.indexOf("Please choose") >= 0, 5000)
+        // what is built after start-up, a step at a time (App.builds), is there
+        tryVerify(() => App.builds.idle, 5000)
+        waitForRendering(win.contentItem)
+        const cut = cutTexts(win.contentItem, [])
+        const names = cut.map(t => (t.objectName || "?") + " \"" + t.text.substring(0, 40) + "\" "
+                                   + Math.round(t.implicitWidth) + " > " + Math.round(t.width))
+        verify(cut.length === 0, "cut off: " + names.join("; "))
     }
 
     function test_dialogBackgroundIsTheThemesPanel_data() {

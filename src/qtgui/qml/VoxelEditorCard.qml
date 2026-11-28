@@ -388,8 +388,9 @@ Card {
                     id: stripHeader
                     objectName: "entities.editor.layers.caption"
                     visible: !Theme.minimal
-                    height: visible ? implicitHeight : 0
-                    anchors { top: parent.top; topMargin: visible ? 8 : 0; horizontalCenter: parent.horizontalCenter }
+                    // from the density, not `visible`: reading it here looped when the density changed
+                    height: Theme.minimal ? 0 : implicitHeight
+                    anchors { top: parent.top; topMargin: Theme.minimal ? 0 : 8; horizontalCenter: parent.horizontalCenter }
                     text: qsTr("%1 layer").arg(root.editor.layerAxisName)
                     color: root.axisColours[root.editor.layerAxis]
                     font.pixelSize: Theme.fontMicro

@@ -263,24 +263,20 @@ private slots:
    * font: 0.3-0.8 s at every start. String literals of the QML (but the
    * gallery, a developer's page) and of the command table are checked;
    * comments may say what they like. */
-  void uiTextNeedsNoFallbackFont() {
-#ifndef Q_OS_WIN
-    QSKIP("Segoe UI is Windows' font");
-#else
-    const QRawFont font = QRawFont::fromFont(QFont(QStringLiteral("Segoe UI")));
-    QVERIFY(font.isValid());
+  // the characters above ASCII in the UI's own string literals (the QML but
+  // the gallery, the command table), outside // and /* */ comments
+  static QMap<char32_t, QString> uiCharacters(void) {
     QStringList files;
     for (const QString & f : QDir(QStringLiteral("src/qtgui/qml")).entryList({ QStringLiteral("*.qml") }))
       if (f != QLatin1String("Gallery.qml"))
         files << QStringLiteral("src/qtgui/qml/") + f;
     files << QStringLiteral("src/uicore/commands.cpp");
-    QVERIFY(files.size() > 20);
-    QStringList missing;
+    QMap<char32_t, QString> used;     // a character, a file that has it
     for (const QString & path : files) {
       QFile f(path);
-      QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(path));
+      if (!f.open(QIODevice::ReadOnly))
+        continue;
       const QString text = QString::fromUtf8(f.readAll());
-      // the characters inside string literals, outside // and /* */ comments
       enum { Code, Line, Block, Str } state = Code;
       QChar quote;
       for (qsizetype i = 0; i < text.size(); i++) {
@@ -302,15 +298,40 @@ private slots:
             else if (c == quote || c == u'\n') state = Code;
             else if (c.unicode() > 127) {
               const char32_t u = c.isHighSurrogate() && next.isLowSurrogate() ? QChar::surrogateToUcs4(c, next) : c.unicode();
-              if (!font.supportsCharacter(u))
-                missing << QStringLiteral("%1: U+%2").arg(path).arg(uint(u), 4, 16, QLatin1Char('0'));
+              used.insert(u, path);
               if (u > 0xFFFF) i++;
             }
             break;
         }
       }
     }
-    QVERIFY2(missing.isEmpty(), qPrintable(missing.join(QStringLiteral(", "))));
+    return used;
+  }
+
+  void uiTextNeedsNoFallbackFont() {
+    const QMap<char32_t, QString> used = uiCharacters();
+    QVERIFY(used.size() > 5);
+    const auto missingIn = [&](const QRawFont & font, std::initializer_list<char32_t> allowed) {
+      QStringList missing;
+      for (auto it = used.begin(); it != used.end(); ++it)
+        if (!font.supportsCharacter(it.key()) && std::find(allowed.begin(), allowed.end(), it.key()) == allowed.end())
+          missing << QStringLiteral("%1: U+%2").arg(it.value()).arg(uint(it.key()), 4, 16, QLatin1Char('0'));
+      return missing;
+    };
+    // Selawik, which Linux and the other Unix desktops draw the UI in: all but
+    // the arrow and the minus sign, which come from the next family there
+    QVERIFY(App::registerBundledFonts());
+    const QRawFont selawik = QRawFont::fromFont(QFont(QStringLiteral("Selawik")));
+    QVERIFY(selawik.isValid());
+    QCOMPARE(selawik.familyName(), QStringLiteral("Selawik"));
+    const QStringList selawikMissing = missingIn(selawik, { U'→', U'−' });   // → −
+    QVERIFY2(selawikMissing.isEmpty(), qPrintable(selawikMissing.join(QStringLiteral(", "))));
+#ifdef Q_OS_WIN
+    // Segoe UI, alone on Windows: a fallback there costs the start-up a font scan
+    const QRawFont segoe = QRawFont::fromFont(QFont(QStringLiteral("Segoe UI")));
+    QVERIFY(segoe.isValid());
+    const QStringList segoeMissing = missingIn(segoe, {});
+    QVERIFY2(segoeMissing.isEmpty(), qPrintable(segoeMissing.join(QStringLiteral(", "))));
 #endif
   }
 

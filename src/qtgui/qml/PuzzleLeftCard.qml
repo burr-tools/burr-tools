@@ -696,6 +696,9 @@ Card {
                                         text: slotRow.name === slotRow.title ? slotRow.name
                                                                              : qsTr("%1: %2").arg(slotRow.title).arg(slotRow.name)
                                         textFormat: Text.PlainText
+                                        // Minimal has no detail line: a long name takes its room
+                                        wrapMode: Theme.minimal ? Text.Wrap : Text.NoWrap
+                                        maximumLineCount: Theme.minimal ? 2 : 1
                                         elide: Text.ElideRight
                                         color: Theme.text
                                         font.pixelSize: Theme.fontBody

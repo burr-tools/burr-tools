@@ -104,6 +104,9 @@ public:
 
   static App * instance(void);
   static App * create(QQmlEngine *, QJSEngine *);
+  /* the fonts that come with the program (Selawik: resources/fonts), added
+   * to the application's once; whether Selawik is there to use */
+  static bool registerBundledFonts(void);
 
   SettingsController * settings(void) const { return m_settings; }
   DocumentController * document(void) const { return m_document; }
