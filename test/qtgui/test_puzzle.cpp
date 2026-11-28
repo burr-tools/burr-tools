@@ -1229,25 +1229,34 @@ void TestPuzzle::anOddValueChangesNothing() {
   QCOMPARE(f.puzzle()->piecesView(), QStringLiteral("chips"));
 }
 
-void TestPuzzle::shapeColoursDefaultToMutedAndSwitchBack() {
+void TestPuzzle::shapeColoursDefaultToOkhslAndSwitchBack() {
   PuzzleFixture f;
   SettingsController * s = f.app->settings();
-  QCOMPARE(s->shapeColours(), QStringLiteral("muted"));
-  QVERIFY(ShapesModel::chipColor(2) != QColor(255, 0, 0));
+  f.app->settings()->setTheme(QStringLiteral("light"));
+  // a chip's colour in the 8 bits a pixel has (ShapesModel::chipColor)
+  const auto chip = [](btui::Rgb c) { return QColor(qRound(c.r * 255), qRound(c.g * 255), qRound(c.b * 255)); };
+  QCOMPARE(s->shapeColours(), QStringLiteral("okhsl"));
+  QCOMPARE(ShapesModel::chipColor(2), chip(btui::pieceColorFor(false, 2)));
+  QCOMPARE(ShapesModel::chipTextColor(2), QColor(Qt::white));
 
-  s->setShapeColours(QStringLiteral("classic"));
+  s->setShapeColours(QStringLiteral("muted"));
+  QCOMPARE(s->shapeColours(), QStringLiteral("muted"));
+  QCOMPARE(ShapesModel::chipColor(2), chip(btui::mutedColour(btui::legacyPieceColor(2), false)));
+
+  s->setShapeColours(QStringLiteral("legacy"));
   QCOMPARE(ShapesModel::chipColor(2), QColor(255, 0, 0));
   QCOMPARE(ShapesModel::chipColor(0), QColor(0, 0, 255));
+  QCOMPARE(ShapesModel::chipTextColor(4), QColor(Qt::black));     // yellow
 
   // an unknown word is the default, as in every setting of its kind
   s->setShapeColours(QStringLiteral("neon"));
-  QCOMPARE(s->shapeColours(), QStringLiteral("muted"));
+  QCOMPARE(s->shapeColours(), QStringLiteral("okhsl"));
 
   // a reset of its page brings the default back
-  s->setShapeColours(QStringLiteral("classic"));
+  s->setShapeColours(QStringLiteral("legacy"));
   s->resetSection(QStringLiteral("general"));
-  QCOMPARE(s->shapeColours(), QStringLiteral("muted"));
-  QVERIFY(ShapesModel::chipColor(2) != QColor(255, 0, 0));
+  QCOMPARE(s->shapeColours(), QStringLiteral("okhsl"));
+  QCOMPARE(ShapesModel::chipColor(2), chip(btui::pieceColorFor(false, 2)));
 }
 
 void TestPuzzle::everyViewFollowsTheShapeColours() {
@@ -1267,35 +1276,42 @@ void TestPuzzle::everyViewFollowsTheShapeColours() {
         seen.insert(quint32(v.color.r) << 16 | quint32(v.color.g) << 8 | v.color.b);
     return seen;
   };
-  const QColor mutedChip = f.puzzle()->pieces()->value(0, QStringLiteral("chipColor")).value<QColor>();
-  const QSet<quint32> muted = sceneColours();
+  const QColor okhslChip = f.puzzle()->pieces()->value(0, QStringLiteral("chipColor")).value<QColor>();
+  const QSet<quint32> okhsl = sceneColours();
 
-  f.app->settings()->setShapeColours(QStringLiteral("classic"));
+  f.app->settings()->setShapeColours(QStringLiteral("legacy"));
   QCoreApplication::sendPostedEvents();
   f.flush();
 
   QVERIFY(rows.count() >= 1);
   QVERIFY(scene.count() >= 1);
-  const QColor classicChip = f.puzzle()->pieces()->value(0, QStringLiteral("chipColor")).value<QColor>();
-  QVERIFY(classicChip != mutedChip);
-  QCOMPARE(classicChip, ShapesModel::chipColor(1));
-  QCOMPARE(f.puzzle()->pieceColor(), classicChip);
-  QVERIFY(sceneColours() != muted);
+  const QColor legacyChip = f.puzzle()->pieces()->value(0, QStringLiteral("chipColor")).value<QColor>();
+  QVERIFY(legacyChip != okhslChip);
+  QCOMPARE(legacyChip, ShapesModel::chipColor(1));
+  QCOMPARE(f.puzzle()->pieceColor(), legacyChip);
+  QVERIFY(sceneColours() != okhsl);
 }
 
-void TestPuzzle::theThemePicksItsMutedSet() {
+void TestPuzzle::theThemePicksItsShapeColourSet() {
   PuzzleFixture f;
-  f.app->settings()->setTheme(QStringLiteral("light"));
-  const QColor light = ShapesModel::chipColor(2);
-  QSignalSpy spy(Theme::instance(), &Theme::shapeColoursChanged);
-  f.app->settings()->setTheme(QStringLiteral("dark"));
-  QCOMPARE(spy.count(), 1);
-  QVERIFY(ShapesModel::chipColor(2) != light);
-  QVERIFY(ShapesModel::chipColor(2).lightnessF() > light.lightnessF());
+  // Okhsl and Muted have a lighter set for the dark theme
+  for (const char * palette : { "okhsl", "muted" }) {
+    f.app->settings()->setShapeColours(QString::fromLatin1(palette));
+    f.app->settings()->setTheme(QStringLiteral("light"));
+    const QColor light = ShapesModel::chipColor(2);
+    QSignalSpy spy(Theme::instance(), &Theme::shapeColoursChanged);
+    f.app->settings()->setTheme(QStringLiteral("dark"));
+    QCOMPARE(spy.count(), 1);
+    QVERIFY2(ShapesModel::chipColor(2) != light, palette);
+    QVERIFY2(ShapesModel::chipColor(2).lightnessF() > light.lightnessF(), palette);
+  }
+  // Okhsl's text is one colour per set: black on the lighter, dark-theme one
+  f.app->settings()->setShapeColours(QStringLiteral("okhsl"));
+  QCOMPARE(ShapesModel::chipTextColor(0), QColor(Qt::black));
 
-  // classic does not depend on the theme
-  f.app->settings()->setShapeColours(QStringLiteral("classic"));
-  const QColor classic = ShapesModel::chipColor(2);
+  // Legacy does not depend on the theme
+  f.app->settings()->setShapeColours(QStringLiteral("legacy"));
+  const QColor legacy = ShapesModel::chipColor(2);
   f.app->settings()->setTheme(QStringLiteral("light"));
-  QCOMPARE(ShapesModel::chipColor(2), classic);
+  QCOMPARE(ShapesModel::chipColor(2), legacy);
 }

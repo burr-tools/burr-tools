@@ -122,16 +122,27 @@ TestCase {
         compare(App.settings.voxelStyle, "flat")
     }
 
-    function test_shapeColoursAreASegmentedChoice() {
-        // softer by default; the colours BurrTools has always used behind Classic
+    function test_shapeColoursAreADropdownChoice() {
+        // Okhsl by default; Muted and Legacy in the same list, by their names
+        activate()
         const d = openSettings()
         mouseClick(inside(d, "settings.nav.general"))
         waitForRendering(d.contentItem)
+        const colours = inside(d, "settings.shapeColours")
+        compare(App.settings.shapeColours, "okhsl")
+        compare(colours.count, 3)
+        compare(colours.currentText, "Okhsl")
+        colours.forceActiveFocus()
+        tryVerify(() => colours.activeFocus, 2000)
+        keyClick(Qt.Key_Down)
         compare(App.settings.shapeColours, "muted")
-        mouseClick(inside(d, "settings.shapeColours.classic"))
-        compare(App.settings.shapeColours, "classic")
-        mouseClick(inside(d, "settings.shapeColours.muted"))
-        compare(App.settings.shapeColours, "muted")
+        compare(colours.currentText, "Muted")
+        keyClick(Qt.Key_Down)
+        compare(App.settings.shapeColours, "legacy")
+        compare(colours.currentText, "Legacy")
+        // a change from elsewhere shows in the list
+        App.settings.shapeColours = "okhsl"
+        compare(colours.currentText, "Okhsl")
     }
 
     function test_antialiasingIsASegmentedChoice() {

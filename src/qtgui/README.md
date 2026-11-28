@@ -673,8 +673,8 @@ would take; open questions are the product's to settle before it starts.
      (Duplicate is there already) or a problem per result shape.
 
 4. **More voxel styles and materials** (C06 Display menu, `btui::VoxelStyle`).
-   Today a voxel is Flat, Legacy or STL, in the shape colours (Muted or
-   Classic). Materials would make a shape look like what it is made of:
+   Today a voxel is Flat, Legacy or STL, in the shape colours (Okhsl, Muted
+   or Legacy). Materials would make a shape look like what it is made of:
    metallic in a choice of metals (brass, copper, steel, aluminium, gold),
    wooden in a choice of woods, 3D printed with the printer's layer lines.
    - The work: a material per shape, or one for the puzzle, as a setting and
@@ -718,8 +718,8 @@ would take; open questions are the product's to settle before it starts.
      - the pre-tinted glyph folders (`resources/glyphs/light`, `dark`), and
        `glyphFolder`;
      - the edit cursors' `dark` flag (`editcursor::glyph`);
-     - the shape colours' lightness band (`ShapeColours`, Muted made per
-       theme).
+     - the shape colours' sets per theme (`ShapeColours`: Okhsl's two, Muted
+       made per theme).
 
      A theme whose surfaces differ much from its base needs the glyphs
      tinted at load (as `Icon` tints the icons) instead of two fixed folders,
@@ -1153,17 +1153,20 @@ Product decisions of 2026-11-06, unless a line says otherwise.
 - **The left card scrolls in a short window, its summary stays**: what is above
   the strip scrolls by the bar and the wheel, never by dragging, which the lists
   in it use.
-- **Shape colours: Muted by default, Classic a setting away** (product decision
-  2026-11-08, Settings ▸ General, `btui::ShapeColours`). The pure primaries glare on
-  the dark panel, and dark blue nearly vanishes there (1.2:1). Muted keeps each hue
-  at half the chroma, the lightness spread over a band per theme, because one set
-  cannot serve both: the dark theme's would fall below 3:1 on white for 13 of the 18
-  colours. Every shape then reaches 3:1 on its panel in both themes (Classic: 4 fail
-  on dark, 7 on light) and text on a shape keeps 4.5:1. The price is colours that sit
-  closer together, so the S number stays on every chip and object. It is a mapping
-  for the screen: `palette.cpp`, the legacy GUI and the file keep the table, as do
-  image exports (`buildAssemblyScene`); a vector export is the view as it is on
-  screen, so it follows the setting.
+- **Shape colours: Okhsl by default, Muted and Legacy in a dropdown** (product
+  decisions 2026-11-08 and 2026-11-28, Settings ▸ General, `btui::ShapeColours`).
+  The legacy table's pure primaries glare on the dark panel, and dark blue nearly
+  vanishes there (1.2:1). Okhsl is `palette.cpp`'s since #202: every hue at about
+  one apparent lightness, a set per background, one text colour per set (white on
+  the light set, as low as 3.1:1; black on the dark one). Muted keeps the legacy
+  hues at half the chroma, the lightness spread over a band per theme: every
+  shape reaches 3:1 on its panel and text 4.5:1 in both themes, at the price of
+  colours that sit closer together (S1 and S7, the table's two blues, ΔE 0.08),
+  so the S number stays on every chip and object. Legacy is the table itself (4
+  fail 3:1 on dark, 7 on light). It is a mapping for the screen: the legacy GUI,
+  the file and image exports (`buildAssemblyScene`) keep `palette.cpp`'s Okhsl
+  colours; a vector export is the view as it is on screen, so it follows the
+  setting.
 - **Text on the accent is a token of its own** (product decision 2026-11-07):
   `onAccent`, white on the light accent and `#0b1220` on the dark one (6.76:1).
   Darkening the dark accent for white text would have dropped the accent used as

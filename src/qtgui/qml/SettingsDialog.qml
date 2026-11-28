@@ -53,9 +53,9 @@ BtDialog {
             { key: "theme", prop: "theme", type: "seg", title: qsTr("Theme"),
               desc: qsTr("Light (the default), Dark, or System. System follows the operating system’s light/dark choice when the OS provides one, otherwise Light."),
               opts: [{ value: "light", label: qsTr("Light") }, { value: "dark", label: qsTr("Dark") }, { value: "system", label: qsTr("System") }] },
-            { key: "shapeColours", prop: "shapeColours", type: "seg", title: qsTr("Shape colours"),
-              desc: qsTr("Muted (the default) is softer on the eyes and keeps every shape visible on its panel, in either theme. Classic is the bright set BurrTools has always used. Exported images keep the classic colours."),
-              opts: [{ value: "muted", label: qsTr("Muted") }, { value: "classic", label: qsTr("Classic") }] },
+            { key: "shapeColours", prop: "shapeColours", type: "dropdown", title: qsTr("Shape colours"),
+              desc: qsTr("Okhsl (the default) draws every hue at the same apparent brightness, lighter on the dark theme. Muted is softer: BurrTools’ own hues at half their strength, every shape clear of its panel in either theme. Legacy is the bright set BurrTools has always used. Exported images use the Okhsl colours whatever is chosen here."),
+              opts: [{ value: "okhsl", label: qsTr("Okhsl") }, { value: "muted", label: qsTr("Muted") }, { value: "legacy", label: qsTr("Legacy") }] },
             { key: "undoDepth", prop: "undoDepth", type: "dropdown", title: qsTr("Undo history depth"),
               desc: qsTr("Number of undo steps kept in memory. Higher values use more RAM for large puzzles."),
               opts: [25, 50, 100, 200, 500] },
@@ -201,11 +201,16 @@ BtDialog {
     Component {
         id: dropdownControl
         Dropdown {
+            // options are plain values (Undo history depth) or { value, label }
+            readonly property bool labelled: typeof parent.row.opts[0] === "object"
             objectName: "settings." + parent.row.key
             Accessible.name: parent.row.title
             model: parent.row.opts
-            currentIndex: parent.row.opts.indexOf(App.settings[parent.row.prop])
-            onActivated: (i) => App.settings[parent.row.prop] = parent.row.opts[i]
+            textRole: labelled ? "label" : ""
+            // from the options, not indexOfValue(), which runs before the model is in
+            currentIndex: labelled ? parent.row.opts.findIndex(o => o.value === App.settings[parent.row.prop])
+                                   : parent.row.opts.indexOf(App.settings[parent.row.prop])
+            onActivated: (i) => App.settings[parent.row.prop] = labelled ? parent.row.opts[i].value : parent.row.opts[i]
         }
     }
     Component {

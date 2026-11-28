@@ -58,9 +58,9 @@ ShapeStatusModel::ShapeStatusModel(DocumentController * doc, QObject * parent) :
   m_timer.setSingleShot(true);
   m_timer.setInterval(0);
   connect(&m_timer, &QTimer::timeout, this, &ShapeStatusModel::step);
-  // the piece colours follow the theme's background (Theme::updateDark)
-  if (Theme * t = Theme::instance())
-    connect(t, &Theme::changed, this, [this] {
+  // the piece colours follow Settings › Shape colours and the theme's background
+  if (const Theme * t = Theme::instance())
+    connect(t, &Theme::shapeColoursChanged, this, [this] {
       if (rowCount() > 0)
         emit dataChanged(index(0), index(rowCount() - 1), { ColorRole });
     });

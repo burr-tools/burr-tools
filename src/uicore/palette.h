@@ -51,6 +51,10 @@ namespace btui {
    */
   Rgb pieceColor(int shape, int copy);
 
+  /* the same, from the set for a dark or a light background whatever the
+   * switch above says (Settings › Shape colours, which follows the theme) */
+  Rgb pieceColorFor(bool darkBackground, int shape, int copy = 0);
+
   /* the same colours as 0 to 255 per channel, cut off rather than rounded
    * (legacy pieceColorRi and friends, the FLTK GUI's colours); the
    * drawing colours' RGB is one too (drawcolours)

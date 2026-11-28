@@ -180,8 +180,8 @@ namespace btui {
     }
   }
 
-  Rgb mutedColour(const Rgb & classic, bool dark) {
-    const Lab c = toOklab(classic);
+  Rgb mutedColour(const Rgb & legacy, bool dark) {
+    const Lab c = toOklab(legacy);
     const double low = dark ? kOnDarkLow : kOnLightLow, high = dark ? kOnDarkHigh : kOnLightHigh;
     const double spread = (c.l - kTableDark) / (kTableLight - kTableDark);
     const double l = low + std::clamp(spread, 0.0, 1.0) * (high - low);
@@ -201,16 +201,25 @@ namespace btui {
   }
 
   Rgb ShapeColours::of(int shape) const {
-    const Rgb c = legacyPieceColor(shape);
-    return palette == ShapePalette::Muted ? mutedColour(c, dark) : c;
+    switch (palette) {
+      case ShapePalette::Muted:  return mutedColour(legacyPieceColor(shape), dark);
+      case ShapePalette::Legacy: return legacyPieceColor(shape);
+      case ShapePalette::Okhsl:  break;
+    }
+    return pieceColorFor(dark, shape);
   }
 
   Rgb ShapeColours::of(int shape, int copy) const {
-    const Rgb c = legacyPieceColor(shape, copy);
-    return palette == ShapePalette::Muted ? mutedColour(c, dark) : c;
+    switch (palette) {
+      case ShapePalette::Muted:  return mutedColour(legacyPieceColor(shape, copy), dark);
+      case ShapePalette::Legacy: return legacyPieceColor(shape, copy);
+      case ShapePalette::Okhsl:  break;
+    }
+    return pieceColorFor(dark, shape, copy);
   }
 
   bool ShapeColours::whiteText(int shape) const {
-    return whiteTextOn(of(shape));
+    // Okhsl's sets are built at one lightness each: white on the light one
+    return palette == ShapePalette::Okhsl ? !dark : whiteTextOn(of(shape));
   }
 }

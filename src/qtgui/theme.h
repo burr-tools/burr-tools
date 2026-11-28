@@ -309,7 +309,7 @@ private:
 
   QString m_mode = QStringLiteral("light");      // the settings' default
   bool m_dark = false;
-  btui::ShapePalette m_shapePalette = btui::ShapePalette::Muted;
+  btui::ShapePalette m_shapePalette = btui::ShapePalette::Okhsl;
   Qt::ColorScheme m_systemScheme = Qt::ColorScheme::Unknown;
   int m_motionOverride = -1;                       ///< setReducedMotionForTesting
   bool m_minimal = false;

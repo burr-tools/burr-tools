@@ -61,9 +61,9 @@ private slots:
   void aVectorExportFromPuzzleSpreadsTheObjects();
   void theTopCountStops();
   void anOddValueChangesNothing();
-  void shapeColoursDefaultToMutedAndSwitchBack();
+  void shapeColoursDefaultToOkhslAndSwitchBack();
   void everyViewFollowsTheShapeColours();
-  void theThemePicksItsMutedSet();
+  void theThemePicksItsShapeColourSet();
 };
 
 #endif

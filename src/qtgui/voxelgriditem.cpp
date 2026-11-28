@@ -106,11 +106,14 @@ VoxelGridItem::VoxelGridItem(QQuickItem * parent) : QQuickPaintedItem(parent) {
   setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
   setAcceptHoverEvents(true);
   setAntialiasing(true);
-  if (Theme * t = Theme::instance())
+  if (Theme * t = Theme::instance()) {
     connect(t, &Theme::changed, this, [this] {
       updateCursor();
       update();
     });
+    // the cells are painted in the shape's colour (Settings › Shape colours)
+    connect(t, &Theme::shapeColoursChanged, this, [this] { update(); });
+  }
 }
 
 void VoxelGridItem::setEditor(EditorController * e) {

@@ -200,8 +200,8 @@ bool Theme::updateDark(void) {
   if (d == m_dark)
     return false;
   m_dark = d;
-  // the piece colours come in a set for each background; whoever shows
-  // them redraws on changed()
+  // the piece colours come in a set for each background: the FLTK-shared
+  // palette's switch, and whoever shows Theme::shapeColours() redraws
   btui::setPieceColorsForDarkBackground(d);
   emit changed();
   emit shapeColoursChanged();

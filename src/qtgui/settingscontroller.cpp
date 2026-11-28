@@ -294,9 +294,9 @@ void SettingsController::setRotationMethod(const QString & v) {
     emit changed();
 }
 
-/* Muted by default; Classic is legacy's colours */
+/* Okhsl (palette.h's) by default; Muted and Legacy a choice away */
 btui::ShapePalette SettingsController::shapeColoursValue(void) const {
-  return wordSetting(kShapeColours, btui::kShapePalettes, btui::ShapePalette::Muted);
+  return wordSetting(kShapeColours, btui::kShapePalettes, btui::ShapePalette::Okhsl);
 }
 
 QString SettingsController::shapeColours(void) const {
@@ -304,7 +304,7 @@ QString SettingsController::shapeColours(void) const {
 }
 
 void SettingsController::setShapeColours(const QString & v) {
-  if (!setWordSetting(kShapeColours, btui::kShapePalettes, btui::ShapePalette::Muted, btui::kShapePalettes.parse(v.toStdString())))
+  if (!setWordSetting(kShapeColours, btui::kShapePalettes, btui::ShapePalette::Okhsl, btui::kShapePalettes.parse(v.toStdString())))
     return;
   applyToTheme();
   emit changed();

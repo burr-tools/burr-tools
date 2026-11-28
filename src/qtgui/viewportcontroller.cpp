@@ -95,6 +95,8 @@ ViewportController::ViewportController(SettingsController * settings, DocumentCo
       scheduleMesh();
     emit optionsChanged();
   });
+  // the piece colour is baked into the mesh: Settings › Shape colours and the
+  // theme's background (Theme::updateDark) both change it
   if (const Theme * t = Theme::instance())
     connect(t, &Theme::shapeColoursChanged, this, [this] {
       scheduleMesh();
@@ -109,13 +111,6 @@ ViewportController::ViewportController(SettingsController * settings, DocumentCo
     emit optionsChanged();
     emit frameChanged();
   });
-  // the piece colour is baked into the mesh, and it follows the theme's
-  // background (Theme::updateDark)
-  if (Theme * t = Theme::instance())
-    connect(t, &Theme::changed, this, [this, t] {
-      if (t->dark() != m_meshDark)
-        scheduleMesh();
-    });
   // the Puzzle scene follows the selected problem and piece
   const auto puzzleChanged = [this] {
     if (inPuzzle())
@@ -321,7 +316,6 @@ void ViewportController::buildMesh(void) {
     m_pickDirty = false;
   }
   m_meshStyle = m_voxelStyle;
-  m_meshDark = btui::pieceColorsForDarkBackground();
   updateSlab();
   m_meshRevision++;
 

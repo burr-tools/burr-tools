@@ -116,8 +116,8 @@ namespace btui {
       return place;
     }
 
-    Okhsl baseHsl(int x) {
-      const Anchor * anchors = darkBackground ? darkAnchors : lightAnchors;
+    Okhsl baseHsl(int x, bool dark) {
+      const Anchor * anchors = dark ? darkAnchors : lightAnchors;
       const float t = cyclePosition(x);
       const int i = int(t) % ANCHORS;
       const float f = t - float(int(t));
@@ -146,8 +146,8 @@ namespace btui {
       {  20.f,  0.f   }, { -20.f,  0.f   },
     };
 
-    Okhsl copyHsl(int shape, int copy) {
-      Okhsl c = baseHsl(shape);
+    Okhsl copyHsl(int shape, int copy, bool dark) {
+      Okhsl c = baseHsl(shape, dark);
       if (copy > 0) {
         const Nudge & n = nudges[(copy - 1) % NUDGES];
         // past the table the hue drifts a little further each time round
@@ -162,11 +162,15 @@ namespace btui {
   bool pieceColorsForDarkBackground(void) { return darkBackground; }
 
   Rgb pieceColor(int shape) {
-    return toRgb(baseHsl(shape));
+    return toRgb(baseHsl(shape, darkBackground));
   }
 
   Rgb pieceColor(int shape, int copy) {
-    return toRgb(copyHsl(shape, copy));
+    return toRgb(copyHsl(shape, copy, darkBackground));
+  }
+
+  Rgb pieceColorFor(bool dark, int shape, int copy) {
+    return toRgb(copyHsl(shape, copy, dark));
   }
 
   Rgb8 pieceColor8(int shape) {
