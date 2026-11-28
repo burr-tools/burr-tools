@@ -258,7 +258,8 @@ namespace {
       "                       instead of the main window\n"
       "  --screenshot=<png>   save the window 1.5 s after the puzzle opened, then quit\n"
       "  --command=<key>      run a command once the window is up -- a key of the\n"
-      "                       command table, e.g. export.stl\n"
+      "                       command table, e.g. export.stl; given more than once,\n"
+      "                       the commands run in that order\n"
       "  --self-check         check the program's invariants, print the result, quit\n"
       "  -h, --help           this help\n";
     btenv::print(std::cout, { btenv::Scope::QtGui, btenv::Scope::Gui, btenv::Scope::Solver });
@@ -434,14 +435,15 @@ int main(int argc, char ** argv) {
    * now; another one that starts with "-" is named on stderr and ignored,
    * not opened, but for "-" itself, the puzzle on standard input.
    */
-  QString screenshot, command;
+  QString screenshot;
+  QStringList commands;
   QStringList files;
   const QStringList args = QCoreApplication::arguments();
   for (qsizetype i = 1; i < args.size(); i++) {
     if (args.at(i).startsWith(QLatin1String("--screenshot=")))
       screenshot = args.at(i).mid(13);
     else if (args.at(i).startsWith(QLatin1String("--command=")))
-      command = args.at(i).mid(10);
+      commands << args.at(i).mid(10);
     else if (args.at(i).startsWith(QLatin1String("-qmljsdebugger")))
       continue;           // qmlprofiler's, for Qt (a -Dqml_debug=true build), not a puzzle
     else if (args.at(i).startsWith(QLatin1String("-psn_")))
@@ -478,17 +480,18 @@ int main(int argc, char ** argv) {
   showFile();
 
   // once the files are opened (at once for the gallery, which opens none)
-  QObject::connect(doc, &DocumentController::startupFilesLoaded, &qapp, [&app, mainWindow, command, screenshot, gallery] {
+  QObject::connect(doc, &DocumentController::startupFilesLoaded, &qapp, [&app, mainWindow, commands, screenshot, gallery] {
     /* the update check at launch (UpdateController: at most daily, if on),
      * once the window is up and quiet; never in a scripted run (a
      * screenshot, a command, the gallery, a scratch settings file), which
      * must not reach the network */
-    if (command.isEmpty() && screenshot.isEmpty() && !gallery && qEnvironmentVariableIsEmpty("BURRTOOLS_QT_SETTINGS"))
+    if (commands.isEmpty() && screenshot.isEmpty() && !gallery && qEnvironmentVariableIsEmpty("BURRTOOLS_QT_SETTINGS"))
       QTimer::singleShot(2000, &app, [&app] { app.updates()->checkAtLaunch(); });
-    if (!command.isEmpty())
-      QTimer::singleShot(300, &app, [&app, command] { app.commands()->trigger(command); });
+    // in the order given, each after the one before has had its animation (360 ms)
+    for (qsizetype i = 0; i < commands.size(); i++)
+      QTimer::singleShot(300 + int(i) * 450, &app, [&app, command = commands.at(i)] { app.commands()->trigger(command); });
     if (!screenshot.isEmpty())
-      QTimer::singleShot(1500, &app, [mainWindow, screenshot] {
+      QTimer::singleShot(1500 + int(commands.size()) * 450, &app, [mainWindow, screenshot] {
         if (!mainWindow->grabWindow().save(screenshot))
           fprintf(stderr, "could not write %s\n", qPrintable(screenshot));
         QCoreApplication::exit(0);
