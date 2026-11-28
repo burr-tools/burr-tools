@@ -248,12 +248,15 @@ private slots:
 #endif
     QTemporaryDir dir;
     App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN)
     // one family: fallback families would make Qt read every installed font
     // at the first text (App's constructor)
     QCOMPARE(QGuiApplication::font().families(), QStringList{ stack.first() });
-#else
+#elif defined(Q_OS_MACOS)
     QCOMPARE(QGuiApplication::font().families(), stack);
+#else
+    // Selawik first, which comes with the program: Segoe UI's metrics
+    QCOMPARE(QGuiApplication::font().families(), QStringList{ QStringLiteral("Selawik") } + stack);
 #endif
   }
 

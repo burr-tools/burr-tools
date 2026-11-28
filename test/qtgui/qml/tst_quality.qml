@@ -195,6 +195,10 @@ TestCase {
         if (data.view === "stacks") {
             App.document.openFile(Qt.resolvedUrl("../../../examples/SolidSixPieceBurrs.xmpuzzle"))
         }
+        // the program's own words: a name from the file is any length, and a
+        // fixed tile elides a long one by design (macOS's font: "Cage" by 1 px)
+        for (let i = 0; i < App.shapes.count; i++)
+            App.shapes.renameShape(i, "")
         App.layout.workspace = data.view === "entities" ? LayoutController.Entities : LayoutController.Puzzle
         if (data.view === "new problem")
             App.puzzle.newProblem()
