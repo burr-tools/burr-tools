@@ -38,6 +38,7 @@ private slots:
   void theSceneHasAnObjectPerCopy();
   void theSceneNamesItsZonesRunsAndGroups();
   void aSelectedPieceStepsTheOthersBack();
+  void aSelectionMovesNoFrameOrLabel();
   void aClickSelectsAPieceAnythingElseNone();
   void hoverLightsEveryCopyFromEitherSide();
   void thePieceViewShowsTheSelectionTurnedAsTheView();

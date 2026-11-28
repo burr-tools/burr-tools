@@ -71,13 +71,11 @@ namespace btui {
       return std::uint8_t(float(a) * alpha + 0.5f);
     }
 
-    /* `scale` lifts a selected copy; `alpha` below 1 makes another piece
-     * step back, its faces then among the translucent ones */
-    void place(ShapeMesh & dst, const ShapeMesh & src, const SceneObject & o, float scale, float alpha) {
+    /* `alpha` below 1 makes another piece step back, its faces then among
+     * the translucent ones */
+    void place(ShapeMesh & dst, const ShapeMesh & src, const SceneObject & o, float alpha) {
       for (const auto * list : { &src.opaque, &src.translucent })
         for (MeshVertex v : *list) {
-          for (float & c : v.pos)
-            c *= scale;
           v.cell[0] = o.anchor.x;
           v.cell[1] = o.anchor.y;
           v.cell[2] = o.anchor.z;
@@ -90,8 +88,6 @@ namespace btui {
             (list == &src.translucent ? dst.translucent : dst.opaque).push_back(v);
         }
       for (LineSeg s : src.edges) {
-        s.a = s.a * scale;
-        s.b = s.b * scale;
         s.color.a = faded(s.color.a, alpha);
         s.offset = o.anchor;
         dst.edges.push_back(s);
@@ -271,12 +267,6 @@ namespace btui {
     for (SceneObject & o : pieces)
       o.anchor.y += height / 2;
     scene.radius = std::max({ 0.5f, width / 2, height / 2 });
-    // the selected piece's copies are lifted where they stand: laid out at their
-    // own size, so selecting one moves no row, no other piece and no framing
-    if (scene.emphasis)
-      for (SceneObject & o : pieces)
-        if (o.shape == selected)
-          o.radius *= selectedLift;
 
     for (SceneRun & r : scene.runs)
       r.first += int(top.size());
@@ -295,8 +285,9 @@ namespace btui {
     for (const SceneObject & o : scene.objects) {
       const bool piece = o.role == SceneRole::Piece;
       const bool mine = piece && scene.emphasis && o.shape == selected;
-      place(scene.mesh, prepared(o.shape).mesh, o, mine ? selectedLift : 1.0f,
-            piece && scene.emphasis && !mine ? othersAlpha : 1.0f);
+      // the selected piece keeps its size, so a selection moves nothing: its
+      // frame (drawn by the view) marks it, the others step back
+      place(scene.mesh, prepared(o.shape).mesh, o, piece && scene.emphasis && !mine ? othersAlpha : 1.0f);
     }
     scene.mesh.boundsMin = Vec3{ -scene.radius, -scene.radius, -scene.radius };
     scene.mesh.boundsMax = Vec3{ scene.radius, scene.radius, scene.radius };

@@ -12,6 +12,8 @@
 #include "../src/lib/voxel.h"
 
 #include <algorithm>
+#include <array>
+#include <set>
 #include <memory>
 
 using namespace btui;
@@ -73,7 +75,7 @@ TEST_CASE("the scene holds the result and every copy, a shape's copies in one ru
     CHECK(s.objects[size_t(i)].run == 0);
 }
 
-TEST_CASE("a selected piece's copies are lifted and the other pieces step back", "[ui][puzzlescene]") {
+TEST_CASE("a selected piece's copies stay as they are and the other pieces step back", "[ui][puzzlescene]") {
   auto p = puzzle(3);
   setPieceCount(*p, 0, 1, 2, 2);
   setPieceCount(*p, 0, 2, 1, 1);
@@ -84,8 +86,17 @@ TEST_CASE("a selected piece's copies are lifted and the other pieces step back",
   const PuzzleScene s = buildPuzzleScene(*p, 0, 2, MeshOptions{});
   CHECK(s.emphasis);
   REQUIRE(s.objects.size() == 4);
-  CHECK(s.objects[3].radius == Catch::Approx(plain.objects[3].radius * selectedLift));
+  CHECK(s.objects[3].radius == plain.objects[3].radius);
   CHECK(s.objects[1].radius == plain.objects[1].radius);
+  // drawn at their own size: the opaque faces, the selected piece's and the
+  // result's, are the plain scene's own vertices
+  std::set<std::array<float, 5>> drawn;
+  for (const MeshVertex & w : plain.mesh.opaque)
+    drawn.insert({ w.pos[0], w.pos[1], w.pos[2], w.cell[0], w.cell[1] });
+  size_t missing = 0;
+  for (const MeshVertex & v : s.mesh.opaque)
+    missing += drawn.count({ v.pos[0], v.pos[1], v.pos[2], v.cell[0], v.cell[1] }) ? 0 : 1;
+  CHECK(missing == 0);
   // the result and the selected piece stay opaque; S2's two copies fade
   CHECK_FALSE(s.mesh.translucent.empty());
   const auto at = [](const MeshVertex & v, const SceneObject & o) { return v.cell[0] == o.anchor.x && v.cell[1] == o.anchor.y; };
@@ -207,7 +218,8 @@ TEST_CASE("selecting a piece moves no row, no other piece and no framing", "[ui]
     CHECK(s.objects[i].anchor.y == plain.objects[i].anchor.y);
   }
   CHECK(s.radius == plain.radius);
-  CHECK(s.objects[1].radius == Catch::Approx(plain.objects[1].radius * selectedLift));
+  for (size_t i = 0; i < s.objects.size(); i++)
+    CHECK(s.objects[i].radius == plain.objects[i].radius);
 }
 
 TEST_CASE("the whole arrangement fits the scene's radius", "[ui][puzzlescene]") {

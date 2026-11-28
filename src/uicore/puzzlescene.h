@@ -54,9 +54,9 @@ namespace btui {
    * a click can wait for: the goal always shows */
   constexpr size_t maxSceneVertices = 3'000'000;
 
-  /* while a piece of the problem is selected: its copies drawn this much
-   * larger, the other pieces' faces at this much of their opacity */
-  constexpr float selectedLift = 1.07f;
+  /* while a piece of the problem is selected: the other pieces' faces at
+   * this much of their opacity. The selected piece keeps its size, so that a
+   * selection moves no frame, bracket or label. */
   constexpr float othersAlpha = 0.55f;
 
   enum class SceneRole { Goal, Piece };
@@ -70,7 +70,7 @@ namespace btui {
     bool optional = false;     ///< a range's copy beyond the minimum (C18)
     int run = -1;              ///< its run in PuzzleScene::runs, -1 for a goal
     Vec3 anchor;               ///< its centre on the view plane
-    float radius = 0.5f;       ///< what it can reach, however it turns (lifted, when selected)
+    float radius = 0.5f;       ///< what it can reach, however it turns
   };
 
   /* copies of one shape side by side in one row, objects [first, first + count) */
@@ -97,7 +97,7 @@ namespace btui {
 
   /* `options` gives the voxel style, the colour view and the palette; each
    * shape takes its own colour. `selected` is the selected shape, -1 for
-   * none: when it has copies here, they are lifted and the others step back.
+   * none: when it has copies here, the others step back.
    *
    * Pieces are ordered by their lowest group, then by shape (ungrouped ones
    * last), so that a group's members stand together. */

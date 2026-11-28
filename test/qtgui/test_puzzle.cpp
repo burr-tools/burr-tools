@@ -747,7 +747,7 @@ void TestPuzzle::theSceneNamesItsZonesRunsAndGroups() {
 }
 
 void TestPuzzle::aSelectedPieceStepsTheOthersBack() {
-  // the selected piece's copies lifted, the others translucent (btui::othersAlpha)
+  // the selected piece's copies as they were, the others translucent (btui::othersAlpha)
   PuzzleFixture f;
   PuzzleController * z = f.puzzle();
   z->stepPiece(1, 1);
@@ -766,6 +766,43 @@ void TestPuzzle::aSelectedPieceStepsTheOthersBack() {
   z->selectPiece(0);                // the result: nothing steps back
   f.flush();
   QVERIFY(f.viewport()->frame(1).mesh->translucent.empty());
+}
+
+void TestPuzzle::aSelectionMovesNoFrameOrLabel() {
+  // the selected piece keeps its size: its frame turns solid and the others
+  // fade, while every frame, bracket and name stays where it was
+  PuzzleFixture f;
+  PuzzleController * z = f.puzzle();
+  z->stepPiece(1, 2);
+  z->stepPiece(2, 1);
+  f.flush();
+  RowsModel * o = f.viewport()->sceneObjects();
+  RowsModel * l = f.viewport()->sceneLabels();
+  const auto layout = [&] {
+    QStringList out;
+    for (int i = 0; i < o->count(); i++)
+      out << QStringLiteral("%1 %2 %3").arg(f.object(i, "frameX").toDouble(), 0, 'f', 2)
+                 .arg(f.object(i, "frameY").toDouble(), 0, 'f', 2).arg(f.object(i, "frameSize").toDouble(), 0, 'f', 2);
+    for (int i = 0; i < l->count(); i++)
+      out << QStringLiteral("%1 %2 %3 %4 %5").arg(f.label(i, "kind").toString())
+                 .arg(f.label(i, "labelX").toDouble(), 0, 'f', 2).arg(f.label(i, "labelY").toDouble(), 0, 'f', 2)
+                 .arg(f.label(i, "labelWidth").toDouble(), 0, 'f', 2).arg(f.label(i, "labelHeight").toDouble(), 0, 'f', 2);
+    return out;
+  };
+  const QStringList before = layout();
+  QVERIFY(o->count() >= 3);
+
+  z->selectPiece(1);
+  f.flush();
+  QCOMPARE(layout(), before);
+  bool marked = false;
+  for (int i = 0; i < o->count(); i++)
+    marked = marked || (f.object(i, "shape").toInt() == 1 && f.object(i, "selected").toBool());
+  QVERIFY(marked);
+
+  z->selectPiece(-1);
+  f.flush();
+  QCOMPARE(layout(), before);
 }
 
 void TestPuzzle::aClickSelectsAPieceAnythingElseNone() {

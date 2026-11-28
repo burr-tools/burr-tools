@@ -1065,9 +1065,10 @@ Product decisions of 2026-11-06, unless a line says otherwise.
   each slot as wide as its shape needs, under one bracket named "S2 Label ×3"
   (or "×0–3", "S2 (continued)" where a run breaks a row, which it does only
   when no row holds it); a group's members stand first, in a dashed outline
-  ("Group 1", by a piece's lowest group). The selected piece's copies are
-  drawn 7 % larger and the other pieces at 55 % (their faces go to the
-  translucent ones; `btui::selectedLift`, `othersAlpha`), and the piece itself
+  ("Group 1", by a piece's lowest group). The selected piece's copies keep
+  their size and get a solid frame, the other pieces drop to 55 % (their faces
+  go to the translucent ones; `btui::othersAlpha`), so a selection moves no
+  frame, bracket or label (2026-11-28: the 7 % lift moved them); the piece itself
   is a small 3D view at the top of the Selected piece section
   (`PieceViewController`, `puzzle.piece.view`), which shares the 3D view's
   orientation both ways. A click off the pieces, the result too, deselects
