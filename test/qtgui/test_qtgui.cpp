@@ -3840,6 +3840,30 @@ private slots:
     QVERIFY(e->writtenFiles().size() > 1);
   }
 
+  /* The pictures are drawn from the solution as it was when the export
+   * began: a solve that starts afresh meanwhile empties the list the
+   * export's later pictures would otherwise read */
+  void anExportDrawsTheSolutionItBeganWith() {
+    GPU_OR_SKIP(haveGraphics());
+    Fixture f;
+    f.make();
+    QVERIFY(f.app->document()->loadPath(QStringLiteral("examples/PelikanBurr.xmpuzzle")));
+    ImageExportController * e = f.app->images();
+    e->begin();
+    e->setSupersampling(1);
+    e->setPixelX(300);
+    e->setPixelY(100);
+    e->setMode(QStringLiteral("disassembly"));
+    e->setPages(50);
+    QSignalSpy done(e, &ImageExportController::finished);
+    e->start(QUrl::fromLocalFile(f.file("d.png")));
+    QVERIFY(e->busy());
+    f.app->document()->editResults([](puzzle_c & p) { p.getProblem(0)->removeAllSolutions(); });
+    e->finish();
+    QCOMPARE(done.count(), 1);
+    QVERIFY(e->writtenFiles().size() > 1);
+  }
+
   void aShapeBecomesOnePage() {
     GPU_OR_SKIP(haveGraphics());
     Fixture f;

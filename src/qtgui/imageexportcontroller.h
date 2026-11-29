@@ -37,6 +37,8 @@
 #include <vector>
 
 class DocumentController;
+class assembly_c;
+class separation_c;
 class OffscreenRenderer;
 class ShapesModel;
 
@@ -161,13 +163,22 @@ signals:
 
 private:
 
+  /* A picture to draw. An assembly's is drawn from copies of the solution,
+   * taken under the list's lock when the job is made: a solve or a staged
+   * reading may change the list while the export runs, and the job is
+   * drawn on later timer ticks */
   struct Job {
     bool assembly = false;
     unsigned int shape = 0;          // a shape picture
-    unsigned int problem = 0, solution = 0;
+    unsigned int problem = 0;
+    std::shared_ptr<const assembly_c> pieces{};    // the solution's assembly
+    std::shared_ptr<const separation_c> tree{};    // its disassembly, for a step
     int step = -1;                   // -1: the assembly as it is
     bool dim = false;
   };
+  /* a job of the problem's solution `solution`, with its disassembly when
+   * `withTree`; none when there is no such solution (any more) */
+  std::optional<Job> assemblyJob(unsigned int problem, unsigned int solution, bool withTree) const;
 
   enum class Phase { Idle, Measure, Draw };
 

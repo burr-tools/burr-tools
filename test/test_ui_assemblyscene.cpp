@@ -7,6 +7,7 @@
 #include "../src/uicore/assemblyscene.h"
 #include "../src/uicore/imagepages.h"
 
+#include "../src/lib/assembly.h"
 #include "../src/lib/disasmtomoves.h"
 #include "../src/lib/disassembly.h"
 #include "../src/lib/problem.h"
@@ -102,6 +103,26 @@ TEST_CASE("no assembly without a solution", "[ui][assemblyscene]") {
   auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
   REQUIRE(p);
   CHECK(buildAssemblyScene(*p->getProblem(0), 9999, ColorMode::Piece).mesh.empty());
+}
+
+TEST_CASE("a copy of a solution's assembly draws as the solution does, after the list has changed",
+          "[ui][assemblyscene]") {
+  auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p);
+  problem_c & pr = *p->getProblem(0);
+  REQUIRE(pr.getNumberOfSavedSolutions() > 0);
+  const SceneContent fromList = buildAssemblyScene(pr, 0, ColorMode::Piece);
+  REQUIRE_FALSE(fromList.mesh.empty());
+  // the copy an export keeps, the list then emptied as a new solve does
+  const assembly_c copy(pr.getSavedSolution(0)->getAssembly());
+  pr.removeAllSolutions();
+  const SceneContent fromCopy = buildAssemblyScene(pr, copy, ColorMode::Piece);
+  CHECK(fromCopy.mesh.opaque.size() == fromList.mesh.opaque.size());
+  CHECK(fromCopy.centre.x == fromList.centre.x);
+  CHECK(fromCopy.radius == fromList.radius);
+  // one of another problem's, with another piece count: nothing
+  const assembly_c none(p->getGridType());
+  CHECK(buildAssemblyScene(pr, none, ColorMode::Piece).mesh.empty());
 }
 
 TEST_CASE("paper sizes become pixels the legacy way", "[ui][imagepages]") {
