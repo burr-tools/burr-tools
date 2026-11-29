@@ -100,7 +100,8 @@ public:
    * threadStopped() does, with one message (busyRefused). Solver results
    * change it through session().editWithoutUndo(), which is not gated. */
   bool busy(void) const { return m_busy || m_loading || m_opening; }
-  void setBusy(bool busy);
+  /* `why`: what a refused action says ("Stop the solver first" when empty) */
+  void setBusy(bool busy, const QString & why = QString());
   /* true, and the message, while busy: the caller does nothing. A flow that
    * replaces the document (replacing) goes ahead while solutions are being
    * read: the file still holds them, and the reading stops with it. */
@@ -131,10 +132,14 @@ public:
   bool loadingSolutions(void) const { return m_loading; }
   double loadProgress(void) const { return m_loading ? m_session.loadProgress() : 1.0; }
   QString loadProgressText(void) const;
-  /* what stops the work that makes the document busy, and waits for it
-   * (SolverController::stopAndWait): Quit runs it before it asks about
-   * unsaved changes, so a Save there writes a puzzle nothing else writes */
-  void setBusyStopper(std::function<void()> stop) { m_stopBusy = std::move(stop); }
+  /* what asks the work that makes the document busy to stop, without
+   * waiting for it (SolverController::stop). Quit asks it, and goes on --
+   * the question about unsaved changes -- once the document is no longer
+   * busy (setBusy), so a Save there writes a puzzle nothing else writes;
+   * the window meanwhile draws on, the status bar saying why it waits */
+  void setBusyStopRequest(std::function<void()> stop) { m_requestStop = std::move(stop); }
+  /* Quit waits for the solver to stop */
+  bool quitWaiting(void) const { return m_quitAfterStop; }
 
   /* Any edit removes the solutions it makes wrong, and they leave the file
    * with the next save. They can be found again, so one warning a session
@@ -414,6 +419,8 @@ private:
   /* no longer reading (the reading over, or stopped with its document) */
   void endLoading(void);
   void setPending(Pending p);
+  /* the solver Quit waited for has stopped: the unsaved-changes question */
+  void continueQuit(void);
   /* the edit waits for the warning (mayCostSolutions, mayDropSolutions, mayDropProblemSolutions) */
   bool holdForWarning(std::function<void()> retry, bool tooBigToKeep);
 
@@ -427,7 +434,9 @@ private:
   QStringList m_startupQueue;            ///< loadStartupFiles()' files not tried yet
   bool m_startupWaiting = false;         ///< ... waiting for one opened on a thread
   QTimer * m_loadPoll = nullptr;
-  std::function<void()> m_stopBusy;
+  std::function<void()> m_requestStop;
+  bool m_quitAfterStop = false;          ///< Quit asked the solver to stop, and goes on when it has
+  QString m_busyText;                    ///< setBusy's why
   bool m_solutionsWarned = false;
   std::function<void()> m_heldEdit;      ///< the edit the solutions warning holds
   bool m_heldTooBig = false;             ///< ... warned of as too big to keep (mayDropSolutions)

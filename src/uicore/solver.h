@@ -118,6 +118,7 @@ namespace btui {
     bool hasAssembler = false;     ///< a prepared or stopped search is in memory
     bool prepared = false;         ///< the last run of it was Prepare
     bool busy = false;             ///< an analysis runs, or the file's solutions are being read
+    bool analysing = false;        ///< an analysis of this problem runs, not told to stop yet: Stop stops it
   };
 
   RunState runState(const RunFacts & f);

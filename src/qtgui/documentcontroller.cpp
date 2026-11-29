@@ -173,6 +173,7 @@ void DocumentController::setPending(Pending p) {
   if (p == Pending::None) {
     m_pendingPath.clear();
     m_continueAfterSaveAs = false;
+    m_quitAfterStop = false;
   }
   emit stateChanged();
 }
@@ -184,11 +185,21 @@ void DocumentController::setPending(Pending p) {
  */
 void DocumentController::start(Pending p, const char * action) {
   guarded([&] {
-    if (m_pending != Pending::None)
+    if (m_pending != Pending::None) {
+      if (m_quitAfterStop)
+        emit flashRequested(tr("Stopping the solver before quitting…"));
       return;
-    // quitting stops the solver first; the other flows replace the puzzle it reads
-    if (p == Pending::Quit && m_busy && m_stopBusy)
-      m_stopBusy();
+    }
+    /* quitting stops the solver first; the other flows replace the puzzle
+     * it reads. Not waited for here: a disassembly in progress runs to its
+     * end, and the window must draw on meanwhile (continueQuit) */
+    if (p == Pending::Quit && m_busy && m_requestStop) {
+      setPending(p);
+      m_quitAfterStop = true;
+      emit flashRequested(tr("Stopping the solver before quitting…"));
+      m_requestStop();
+      return;
+    }
     if (refuseWhileBusy(true))
       return;
     setPending(p);
@@ -196,6 +207,22 @@ void DocumentController::start(Pending p, const char * action) {
       emit confirmDiscardRequested(QString::fromLatin1(action));
     else
       proceed();      // may open a file (requestOpenPath)
+  });
+}
+
+void DocumentController::continueQuit(void) {
+  guarded([&] {
+    if (!m_quitAfterStop || m_pending != Pending::Quit || m_busy)
+      return;
+    m_quitAfterStop = false;
+    if (refuseWhileBusy(true)) {
+      setPending(Pending::None);
+      return;
+    }
+    if (m_session.isModified())
+      emit confirmDiscardRequested(QStringLiteral("quit"));
+    else
+      proceed();
   });
 }
 
@@ -589,15 +616,20 @@ void DocumentController::setSolutionsWarned(bool warned) {
   emit solutionsWarnedChanged();
 }
 
-void DocumentController::setBusy(bool busy) {
+void DocumentController::setBusy(bool busy, const QString & why) {
+  m_busyText = busy ? why : QString();
   if (busy == m_busy)
     return;
   changingBusy([&] { m_busy = busy; });
+  /* the solver Quit waits for has stopped: on from the event loop, not
+   * from inside the solver's poll that said so */
+  if (!busy && m_quitAfterStop)
+    QMetaObject::invokeMethod(this, [this] { continueQuit(); }, Qt::QueuedConnection);
 }
 
 bool DocumentController::refuseWhileBusy(bool replacing) {
   if (m_busy) {
-    emit busyRefused(tr("Stop the solver first"));
+    emit busyRefused(m_busyText.isEmpty() ? tr("Stop the solver first") : m_busyText);
     return true;
   }
   if (m_opening && !replacing) {

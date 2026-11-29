@@ -870,15 +870,21 @@ Card {
                 objectName: "solver.act.manage"
                 Layout.fillWidth: true
                 small: true
+                // while an analysis runs, the way to stop it (as the Run row's Stop)
                 text: App.solver.analysing ? App.solver.analysingText : qsTr("Manage solutions")
-                enabled: App.solver.canManage
-                Accessible.name: qsTr("Manage solutions")
-                onClicked: manageMenu.open()
+                enabled: App.solver.canManage || (App.solver.analysing && App.solver.canStop)
+                Accessible.name: App.solver.analysing ? qsTr("Stop the analysis") : qsTr("Manage solutions")
+                onClicked: {
+                    if (App.solver.analysing)
+                        App.solver.stop()
+                    else
+                        manageMenu.open()
+                }
                 rightPadding: 26
                 Icon {
                     anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
-                    visible: !App.solver.analysing
-                    name: "chevD"
+                    visible: !App.solver.analysing || App.solver.canStop
+                    name: App.solver.analysing ? "close" : "chevD"
                     size: 12
                 }
 

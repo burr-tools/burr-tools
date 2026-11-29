@@ -42,6 +42,8 @@ private slots:
   void scrubbingSelectsAtOnceAndDrawsOnceAFrame();
   void theExplorerClosesWhenTheSelectionCannotShowIt();
   void quittingStopsTheSolverFirst();
+  void quittingStopsAnAnalysisWithoutWaitingForIt();
+  void stopEndsAnAnalysis();
   void anUndoThatCostsSolutionsAsksOnceASession();
 };
 

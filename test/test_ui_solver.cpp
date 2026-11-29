@@ -170,6 +170,21 @@ TEST_CASE("nothing runs while another problem is solved or an analysis runs", "[
   CHECK_FALSE(runButtons(f).start);
 }
 
+TEST_CASE("an analysis of the problem is stopped with Stop, and nothing else runs meanwhile", "[ui][solver]") {
+  RunFacts f;
+  f.problem = f.solvable = true;
+  f.solveState = SS_SOLVED;
+  f.busy = f.analysing = true;
+  CHECK(runButtons(f) == RunButtons{ false, false, false, true, false, false });
+  // told to stop: nothing to press until it has
+  f.analysing = false;
+  CHECK(runButtons(f) == RunButtons{});
+  // nothing without a problem, whatever else is said
+  f.problem = false;
+  f.analysing = true;
+  CHECK(runButtons(f) == RunButtons{});
+}
+
 TEST_CASE("time is said in the largest unit that fits, as legacy", "[ui][solver]") {
   using U = TimeText::Unit;
   CHECK(timeText(0) == TimeText{ U::Seconds, 0 });

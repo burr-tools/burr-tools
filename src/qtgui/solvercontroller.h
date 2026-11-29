@@ -37,6 +37,7 @@
 #include <QtQml/qqmlregistration.h>
 
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -361,7 +362,8 @@ signals:
 
 private:
 
-  problem_c * currentProblem(void) const;
+  /* read-only, as the document's puzzle is: a change goes through m_doc */
+  const problem_c * currentProblem(void) const;
   /* What the solver runs with, as the legacy GUI's solverSettings: the
    * Settings thread count unless it is 0, then the BURRTOOLS_ environment
    * (solverConfig_t::resolve). A malformed variable is said, and nullopt. */
@@ -391,6 +393,9 @@ private:
   /* a row as a screen reader hears it when the keys move the selection */
   QString rowName(int row) const;
   void finishAnalysis(void);
+  /* the analysis told to stop; the poll finishes it once its worker has
+   * returned, which its search's stop makes soon */
+  void stopAnalysis(void);
   void run(bool fresh, bool prepareOnly);
   void setOptions(const btui::SolverOptions & o);
   void buildScene(void);
@@ -416,6 +421,11 @@ private:
   /* per problem, this session; keyed by the problem itself, which an edit
    * that adds, removes or moves problems keeps (an undo rebuilds them) */
   std::map<const problem_c *, btui::SolverOptions> m_optionsOf;
+  /* ... those the user set (setOptions), not derived from the solutions:
+   * kept when a staged file's solutions are all in (loadEnded) */
+  std::set<const problem_c *> m_optionsChosen;
+  bool m_wasLoading = false;                        ///< a staged file's solutions were being read
+  void loadEnded(void);
   bool m_optionsOpen = false;
 
   std::unique_ptr<solveThread_c> m_thread;

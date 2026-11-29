@@ -143,6 +143,9 @@ namespace btui {
       case RunState::Stopping:
         break;
     }
+    // Manage ▸ Analyse makes the document busy: Stop is the way out of it
+    if (f.problem && f.analysing)
+      b.stop = true;
     return b;
   }
 

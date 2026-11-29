@@ -106,7 +106,11 @@ namespace {
 /* Manage ▸ Analyse: the assemblies copied, disassembled one after another on
  * a thread of its own; the results are handed over under a mutex and stored
  * on the GUI thread, under the problem's solution lock. The document is busy
- * meanwhile, so the problem the disassembler reads does not change. */
+ * meanwhile, so the problem the disassembler reads does not change.
+ *
+ * Stop sets `stop`, which the disassembler checks as it searches: the
+ * worker then returns soon, and the poll joins it once it has (`finished`),
+ * so the GUI thread never waits for a search. */
 struct SolverController::Analysis {
   int problem = -1;
   int total = 0;
@@ -118,6 +122,9 @@ struct SolverController::Analysis {
   };
   std::vector<Result> results;              ///< under mutex
   std::atomic<bool> failed{ false };
+  std::atomic<bool> stop{ false };          ///< Stop pressed: the search gives up (disassembler_a_c::setStop)
+  std::atomic<bool> finished{ false };      ///< the worker has returned, or is about to: joining is quick
+  bool stopped = false;                     ///< Stop pressed (the GUI thread's)
   /* each assembly's place in the saved list, found once: the list does not
    * change while the analysis runs (the document is busy) */
   std::unordered_map<unsigned int, unsigned int> where;
@@ -166,8 +173,11 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
   // can change without the count changing (Analyse), so read them all
   // a large file's solutions coming in: the list follows as during a solve
   connect(m_doc, &DocumentController::loadChanged, this, [this] {
-    if (m_doc->loadingSolutions() && !m_poll.isActive())
+    const bool loading = m_doc->loadingSolutions();
+    if (loading && !m_poll.isActive())
       m_poll.start();
+    if (std::exchange(m_wasLoading, loading) && !loading)
+      loadEnded();
     refreshRun();
   });
   connect(m_doc, &DocumentController::resultsChanged, this, [this] {
@@ -209,6 +219,7 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
 SolverController::~SolverController() {
   // App stops them before the document goes (stopAndWait); this is the last guard
   if (m_analysis) {
+    m_analysis->stop = true;
     m_analysis->worker.request_stop();
     if (m_analysis->worker.joinable())
       m_analysis->worker.join();
@@ -220,7 +231,8 @@ SolverController::~SolverController() {
 void SolverController::stopAndWait(void) {
   guarded([&] {
     if (m_analysis) {
-      m_analysis->worker.request_stop();
+      stopAnalysis();
+      // the search gives up at its next node: a short wait
       if (m_analysis->worker.joinable())
         m_analysis->worker.join();
       finishAnalysis();               // stores what was done; the rest stays unchecked
@@ -251,15 +263,17 @@ void SolverController::forgetProblemState(Forget how) {
   closeExplorer();
   if (how == Forget::Edited)
     return;
-  if (how == Forget::Rebuilt)
+  if (how == Forget::Rebuilt) {
     m_optionsOf.clear();
-  else {
+    m_optionsChosen.clear();
+  } else {
     // the problems that went: their options with them (a new problem may reuse the address)
     const puzzle_c & p = m_doc->session().puzzle();
     std::set<const problem_c *> live;
     for (unsigned i = 0; i < p.getNumberOfProblems(); i++)
       live.insert(p.getProblem(i));
     std::erase_if(m_optionsOf, [&](const auto & e) { return !live.contains(e.first); });
+    std::erase_if(m_optionsChosen, [&](const problem_c * pr) { return !live.contains(pr); });
   }
   m_hasSelection = false;
   if (m_problem >= 0) {
@@ -300,8 +314,8 @@ btui::SolverOptions SolverController::optionsFor(int problem) const {
   return o;
 }
 
-problem_c * SolverController::currentProblem(void) const {
-  puzzle_c & p = const_cast<puzzle_c &>(m_doc->session().puzzle());
+const problem_c * SolverController::currentProblem(void) const {
+  const puzzle_c & p = m_doc->session().puzzle();
   if (m_problem < 0 || unsigned(m_problem) >= p.getNumberOfProblems())
     return nullptr;
   return p.getProblem(unsigned(m_problem));
@@ -320,6 +334,25 @@ std::optional<solverSettings_t> SolverController::solverSettings(void) {
     emit messageRequested(tr("Solver"), QString::fromUtf8(e.what()));
     return std::nullopt;
   }
+}
+
+/* A staged file's solutions are all in: the options its problems got from
+ * their solution lists while those were still empty (optionsFor) are
+ * derived again, but for those the user has chosen meanwhile, so a file
+ * whose solutions have disassemblies shows them as one read at once does */
+void SolverController::loadEnded(void) {
+  std::erase_if(m_optionsOf, [&](const auto & e) { return !m_optionsChosen.contains(e.first); });
+  const problem_c * pr = currentProblem();
+  if (!pr || m_optionsChosen.contains(pr))
+    return;
+  const btui::SolverOptions o = optionsFor(m_problem);
+  if (o == m_options)
+    return;
+  const bool filter = btui::checksDisassembly(o) != btui::checksDisassembly(m_options);
+  m_options = o;
+  emit optionsChanged();
+  if (filter)
+    refreshSolutions(true);
 }
 
 void SolverController::documentChanged(void) {
@@ -402,8 +435,10 @@ void SolverController::setOptions(const btui::SolverOptions & o) {
     return;
   const bool filter = btui::checksDisassembly(n) != btui::checksDisassembly(m_options);
   m_options = n;
-  if (const problem_c * pr = currentProblem())
+  if (const problem_c * pr = currentProblem()) {
     m_optionsOf[pr] = m_options;
+    m_optionsChosen.insert(pr);
+  }
   emit optionsChanged();
   if (filter)
     refreshSolutions(true);     // the list shows only what comes apart, or all
@@ -466,7 +501,7 @@ void SolverController::resetOptions(void) {
 
 void SolverController::run(bool fresh, bool prepareOnly) {
   guarded([&] {
-    problem_c * pr = currentProblem();
+    const problem_c * pr = currentProblem();
     if (!pr || m_thread || m_analysis)
       return;
     const gridType_c * gt = m_doc->session().puzzle().getGridType();
@@ -491,20 +526,25 @@ void SolverController::run(bool fresh, bool prepareOnly) {
 
     stopPlaying();
     m_assemblerState.reset();
+    /* The problem the thread changes. The solve thread is the one writer
+     * outside the document's edits: the document is busy while it runs,
+     * and what it did reads unsaved once it ends (retireThread) -- or, for
+     * a run that ends in an error, stays saved (LIFECYCLE-4), which is why
+     * a Continue does not go through an edit here */
+    problem_c * target = const_cast<problem_c *>(pr);
     if (fresh) {
       // legacy cb_BtnStart: the earlier results go, then the run starts afresh
       m_doc->editResults([&](puzzle_c & p) {
-        problem_c * q = p.getProblem(unsigned(m_problem));
-        q->removeAllSolutions();
+        target = p.getProblem(unsigned(m_problem));
+        target->removeAllSolutions();
         for (unsigned i = 0; i < p.getNumberOfShapes(); i++)
           p.getShape(i)->initHotspot();
       });
       m_cannot.erase(m_problem);
       m_hasSelection = false;
-      pr = currentProblem();
     }
     const btui::SolverParameters par = btui::solverParameters(m_options);
-    auto t = std::make_unique<solveThread_c>(*pr, par.flags, *settings);
+    auto t = std::make_unique<solveThread_c>(*target, par.flags, *settings);
     t->setSortMethod(par.sortMethod);
     t->setSolutionLimits(par.limit, par.drop);
     t->setLiveSort(par.liveSort);
@@ -531,24 +571,41 @@ void SolverController::start(void) { run(true, false); }
 void SolverController::resume(void) { run(false, false); }
 
 void SolverController::stop(void) {
-  if (m_thread)
-    m_thread->stop();
-  refreshRun();
+  guarded([&] {
+    if (m_thread)
+      m_thread->stop();
+    if (m_analysis && !m_analysis->stopped) {
+      stopAnalysis();
+      emit announceRequested(tr("Stopping the analysis"));
+    }
+    refreshRun();
+  });
+}
+
+void SolverController::stopAnalysis(void) {
+  // the poll finishes it once the worker has returned (finishAnalysis)
+  m_analysis->stopped = true;
+  m_analysis->stop = true;
+  m_analysis->worker.request_stop();
+  updateBusy();
 }
 
 void SolverController::step(void) {
   guarded([&] {
-    problem_c * pr = currentProblem();
-    if (!pr || !m_buttons.step)
+    const problem_c * pr = currentProblem();
+    if (!pr || !m_buttons.step || !pr->getAssembler())
       return;
-    assembler_c * assm = pr->getAssembler();
-    if (!assm)
-      return;
-    // legacy cb_BtnAssemblerStep: one step, on this thread; no solve runs
-    assm->debug_step(1);
-    if (assm->getFinished() >= 1)
-      m_doc->editResults([&](puzzle_c & p) { p.getProblem(unsigned(m_problem))->finishedSolving(); });
-    m_assemblerState = assm->getAssembly();
+    /* legacy cb_BtnAssemblerStep: one step, on this thread; no solve runs.
+     * The search's position is the problem's saved state: a change of the
+     * document, which reads unsaved after it */
+    m_doc->editResults([&](puzzle_c & p) {
+      problem_c * q = p.getProblem(unsigned(m_problem));
+      assembler_c * assm = q->getAssembler();
+      assm->debug_step(1);
+      if (assm->getFinished() >= 1)
+        q->finishedSolving();
+      m_assemblerState = assm->getAssembly();
+    });
     if (m_assemblerState) {
       int placed = 0;
       for (unsigned i = 0; i < m_assemblerState->placementCount(); i++)
@@ -649,7 +706,11 @@ void SolverController::retireThread(bool results) {
 }
 
 void SolverController::updateBusy(void) {
-  m_doc->setBusy(m_thread != nullptr || m_analysis != nullptr);
+  // what a refused action says: the analysis has a Stop of its own
+  const QString why = m_thread ? QString()
+                    : m_analysis && m_analysis->stopped ? tr("Wait until the analysis has stopped")
+                    : m_analysis ? tr("Stop the analysis first") : QString();
+  m_doc->setBusy(m_thread != nullptr || m_analysis != nullptr, why);
 }
 
 QString SolverController::progressText(void) const {
@@ -659,13 +720,14 @@ QString SolverController::progressText(void) const {
 }
 
 void SolverController::refreshRun(void) {
-  problem_c * pr = currentProblem();
+  const problem_c * pr = currentProblem();
   const gridType_c * gt = m_doc->session().puzzle().getGridType();
   btui::RunFacts f;
   f.problem = pr != nullptr;
   f.threadHere = m_thread && m_threadProblem == m_problem;
   f.threadElsewhere = m_thread && m_threadProblem != m_problem;
   f.busy = m_analysis != nullptr || m_doc->loadingSolutions();
+  f.analysing = m_analysis && m_analysis->problem == m_problem && !m_analysis->stopped;
   // the state once: the thread may change it between two reads
   const solveState_e st = pr ? pr->getSolveState() : SS_UNSOLVED;
   if (pr) {
@@ -751,7 +813,7 @@ void SolverController::refreshRun(void) {
 // --- the solutions ------------------------------------------------------------------------
 
 void SolverController::refreshSolutions(bool force) {
-  problem_c * pr = currentProblem();
+  const problem_c * pr = currentProblem();
   const bool here = m_thread && m_threadProblem == m_problem;
   m_listClock.start();
   m_listStale = false;
@@ -1098,7 +1160,7 @@ void SolverController::closeExplorer(void) {
  * state places it now */
 void SolverController::refreshPlacements(void) {
   std::vector<RowsModel::Row> rows;
-  problem_c * pr = currentProblem();
+  const problem_c * pr = currentProblem();
   if (pr && m_explorer == QLatin1String("placements") && !m_thread)
     if (const assembler_c * assm = pr->getAssembler())
       for (const btui::PieceChip & c : btui::pieceChips(*pr)) {
@@ -1265,7 +1327,7 @@ QString SolverController::rowName(int row) const {
 
 void SolverController::buildScene(void) {
   guarded([&] {
-    problem_c * pr = currentProblem();
+    const problem_c * pr = currentProblem();
     m_scene = btui::SolutionScene();
     m_moves.reset();
     m_total = 0;
@@ -1428,6 +1490,8 @@ bool SolverController::canAnalyse(void) const {
 QString SolverController::analysingText(void) const {
   if (!m_analysis)
     return QString();
+  if (m_analysis->stopped)
+    return tr("Stopping the analysis…");
   return m_analysis->total == 1 ? tr("Analysing 1 assembly…") : tr("Analysing %1 assemblies…").arg(m_analysis->total);
 }
 
@@ -1502,7 +1566,7 @@ void SolverController::deleteDisassembly(bool all) {
 
 void SolverController::analyse(const QString & which) {
   guarded([&] {
-    problem_c * pr = currentProblem();
+    const problem_c * pr = currentProblem();
     if (!pr || !canAnalyse())
       return;
     const btui::SolutionFacts * sel = selectedFacts();
@@ -1538,12 +1602,21 @@ void SolverController::analyse(const QString & which) {
     Analysis * raw = a.get();
     const problem_c * prob = pr;
     a->worker = std::jthread([raw, prob, settings = *settings, work = std::move(work)](std::stop_token stop) mutable {
+      // on every way out, the last thing it does: the poll may join it then
+      struct Finished {
+        std::atomic<bool> & f;
+        ~Finished() { f.store(true, std::memory_order_release); }
+      } finished{ raw->finished };
       try {
         disassembler_0_c dis(*prob, settings);
+        dis.setStop(&raw->stop);
         for (auto & [number, assembly] : work) {
           if (stop.stop_requested())
             return;
           auto tree = dis.disassemble(assembly.get());
+          // given up on: that says nothing of the assembly
+          if (dis.stopped())
+            return;
           std::lock_guard<std::mutex> g(raw->mutex);
           raw->results.push_back({ number, std::move(tree) });
           raw->done++;
@@ -1579,10 +1652,12 @@ void SolverController::finishAnalysis(void) {
   bool over = false;
   {
     // the results and whether that was all, together: a result handed over
-    // between the two reads would otherwise be dropped with the analysis
+    // between the two reads would otherwise be dropped with the analysis.
+    // Over once the worker has returned, never only because a stop was
+    // asked for: joining a worker still searching would hold the GUI thread
     std::lock_guard<std::mutex> g(a.mutex);
     results.swap(a.results);
-    over = a.done.load() >= a.total || a.failed || a.worker.get_stop_token().stop_requested();
+    over = a.finished.load(std::memory_order_acquire);
   }
   if (!results.empty()) {
     // the list follows at the poll's rate, the analysed rows only (refreshSolutions)
@@ -1634,8 +1709,8 @@ void SolverController::finishAnalysis(void) {
   }
   if (over && m_analysis) {
     const bool failed = a.failed;
-    const bool stopped = a.worker.get_stop_token().stop_requested();
     const int total = a.total, done = a.done.load();
+    const bool stopped = a.stopped && done < total;
     if (a.worker.joinable())
       a.worker.join();
     m_analysis.reset();

@@ -827,12 +827,19 @@ private slots:
     QVERIFY(!QFile::exists(f.file("x.xmpuzzle")));
     QVERIFY(refused.count() >= 7);
     d->setBusy(false);
-    // quitting stops the solver instead of waiting for it
+    // quitting asks the solver to stop, and goes on once it has -- not
+    // waiting for it here, so the window draws on meanwhile
     QSignalSpy quit(d, &DocumentController::quitApproved);
     d->setBusy(true);
     d->requestQuit();
-    QCOMPARE(quit.count(), 1);
+    QCOMPARE(quit.count(), 0);
+    QVERIFY(d->quitWaiting());
+    QVERIFY(d->flowPending());
+    d->requestQuit();                             // again: still the one Quit
+    QCOMPARE(quit.count(), 0);
     d->setBusy(false);
+    QTRY_COMPARE(quit.count(), 1);
+    QVERIFY(!d->quitWaiting());
   }
 
   /* guarded(): an internal error under an entry point QML calls -- a failed

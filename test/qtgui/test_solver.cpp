@@ -387,6 +387,9 @@ void TestSolver::aLargeFileShowsAtOnceAndItsSolutionsFollow() {
   QTRY_VERIFY_WITH_TIMEOUT(!doc->loadingSolutions(), 60000);
   QVERIFY(!doc->busy());
   QCOMPARE(doc->loadProgress(), 1.0);
+  // the options from the solutions read, as for a file read at once: they were solved disassembled
+  QVERIFY(s->disassemble());
+  QVERIFY(s->searchSortAvailable(int(btui::SearchSort::Moves)));
   QCOMPARE(s->savedCount(), 3818);
   QCOMPARE(rows->count(), 3818);
   QVERIFY(s->canStart() || s->canContinue() || s->canPrepare());
@@ -545,7 +548,13 @@ void TestSolver::prepareThenStepShowsTheAssemblersState() {
   QVERIFY(s->canStep());
   QVERIFY(s->canPlacements());
   QVERIFY(s->canContinue());
-  for (int i = 0; i < 3; i++)
+  // saved prepared: a step moves the search on, which the file keeps -- unsaved then
+  DocumentController * d = f.app->document();
+  d->saveAsFile(QUrl::fromLocalFile(f.dir.filePath(QStringLiteral("prepared.xmpuzzle"))));
+  QVERIFY(!d->modified());
+  s->step();
+  QVERIFY(d->modified());
+  for (int i = 0; i < 2; i++)
     s->step();
   QVERIFY(s->assemblerStateShown());
   QVERIFY(s->assemblerCaption().startsWith(QStringLiteral("Assembler state")));
@@ -897,18 +906,64 @@ void TestSolver::theExplorerClosesWhenTheSelectionCannotShowIt() {
 }
 
 void TestSolver::quittingStopsTheSolverFirst() {
-  // Quit while a solve runs: the solver stops, then the usual question
+  // Quit while a solve runs: the solver told to stop, the window drawing on
+  // meanwhile; once it has, the usual question
   SolverFixture f;
   SolverController * s = f.solver();
   DocumentController * d = f.app->document();
   QSignalSpy refused(d, &DocumentController::busyRefused);
+  QSignalSpy quit(d, &DocumentController::quitApproved);
+  QSignalSpy asked(d, &DocumentController::confirmDiscardRequested);
   s->setDisassemble(true);
   s->start();
   QVERIFY(s->solving());
   d->requestQuit();
+  QVERIFY(d->quitWaiting());                     // returned at once, nothing asked yet
+  QCOMPARE(quit.count() + asked.count(), 0);
+  QVERIFY(QTest::qWaitFor([&] { return quit.count() + asked.count() > 0; }, kSolveTimeout));
   QVERIFY(!s->solving());
   QVERIFY(!d->busy());
+  QVERIFY(!d->quitWaiting());
+  QCOMPARE(quit.count() + asked.count(), 1);
   QCOMPARE(refused.count(), 0);
+}
+
+void TestSolver::quittingStopsAnAnalysisWithoutWaitingForIt() {
+  // the analysis given up on at its next node: Quit goes on soon after
+  SolverFixture f;
+  QVERIFY(f.solve(false));
+  SolverController * s = f.solver();
+  DocumentController * d = f.app->document();
+  QSignalSpy quit(d, &DocumentController::quitApproved);
+  QSignalSpy asked(d, &DocumentController::confirmDiscardRequested);
+  s->analyse(QStringLiteral("all"));
+  QVERIFY(s->analysing());
+  d->requestQuit();
+  QVERIFY(d->quitWaiting());
+  QVERIFY(QTest::qWaitFor([&] { return quit.count() + asked.count() > 0; }, kSolveTimeout));
+  QVERIFY(!s->analysing());
+  QVERIFY(!d->busy());
+}
+
+void TestSolver::stopEndsAnAnalysis() {
+  // Analyse makes the document busy; Stop is the way out, and the refusals say so
+  SolverFixture f;
+  QVERIFY(f.solve(false));
+  SolverController * s = f.solver();
+  DocumentController * d = f.app->document();
+  QSignalSpy refused(d, &DocumentController::busyRefused);
+  s->analyse(QStringLiteral("all"));
+  QVERIFY(s->analysing());
+  QVERIFY(s->canStop());
+  QVERIFY(d->refuseWhileBusy());
+  QCOMPARE(refused.last().at(0).toString(), QStringLiteral("Stop the analysis first"));
+  s->stop();
+  QVERIFY(!s->canStop());                        // told once
+  QVERIFY(s->analysingText().startsWith(QStringLiteral("Stopping")));
+  QVERIFY(QTest::qWaitFor([&] { return !s->analysing(); }, kSolveTimeout));
+  QVERIFY(!d->busy());
+  QVERIFY(!d->refuseWhileBusy());
+  QVERIFY(s->canManage());
 }
 
 void TestSolver::anUndoThatCostsSolutionsAsksOnceASession() {
