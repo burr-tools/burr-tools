@@ -75,7 +75,8 @@ namespace btui {
     fname.clear();
   }
 
-  DocumentSession::FileRead DocumentSession::readFile(const std::filesystem::path & file, size_t stageAbove) {
+  DocumentSession::FileRead DocumentSession::readFile(const std::filesystem::path & file, size_t stageAbove,
+                                                       std::stop_token stop) {
 
     FileRead f;
     LoadResult & r = f.result;
@@ -87,14 +88,14 @@ namespace btui {
 
     // openGzFile() can still fail after fileExists() passed: the file may
     // have gone in between, or gzopen() may fail to allocate
-    auto str = openGzFile(file);
+    auto str = puzzleLoader::stoppable(openGzFile(file), stop);
     if (!str) {
       r.error = "The file could not be opened.";
       return f;
     }
 
     // a large file's solutions are read after it opens, from the file again (staged)
-    return readStream(*str, [file] { return openGzFile(file); }, stageAbove);
+    return readStream(*str, [file, stop] { return puzzleLoader::stoppable(openGzFile(file), stop); }, stageAbove);
   }
 
   DocumentSession::FileRead DocumentSession::readStream(std::istream & in, const puzzleLoader::opener & reopen,
@@ -176,9 +177,10 @@ namespace btui {
     opener->file = file;
     Opening * o = opener.get();
     const size_t stage = stageAbove;
-    o->worker = std::jthread([o, stage, done = std::move(done)] {
+    // stopOpening() drops it: the thread's stop then ends the reading soon
+    o->worker = std::jthread([o, stage, done = std::move(done)](std::stop_token stop) {
       try {
-        o->read = readFile(o->file, stage);
+        o->read = readFile(o->file, stage, stop);
       } catch (std::exception & e) {
         o->read = FileRead();
         o->read.result.error = e.what();
@@ -209,7 +211,7 @@ namespace btui {
   }
 
   void DocumentSession::stopOpening(void) {
-    opener.reset();             // waits for the reading, which it drops
+    opener.reset();             // stops the reading (readFile's stop), waits for it and drops it
   }
 
   double DocumentSession::loadProgress(void) const {

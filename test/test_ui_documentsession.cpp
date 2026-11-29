@@ -1104,3 +1104,58 @@ TEST_CASE("beginLoad loads a small file at once, and a new document drops one be
   CHECK(d.puzzle().getNumberOfProblems() == 0);
   CHECK_FALSE(d.finishOpening().ok);            // nothing being opened
 }
+
+TEST_CASE("a file being opened is dropped without reading it to its end", "[ui][document][staged][parallel]") {
+  // the example's solutions 300 times over: some 48 MB of XML, seconds to parse
+  std::string text;
+  {
+    auto in = openGzFile("examples/SolidSixPieceBurrs.xmpuzzle");
+    REQUIRE(in);
+    text.assign(std::istreambuf_iterator<char>(*in), {});
+  }
+  const size_t b = text.find("<solutions>") + 11, e = text.find("</solutions>");
+  REQUIRE(e > b);
+  const std::string body = text.substr(b, e - b);
+  std::string more;
+  more.reserve(body.size() * 300);
+  for (int i = 0; i < 300; i++)
+    more += body;
+  text.replace(b, e - b, more);
+  TempDir dir;
+  const std::filesystem::path file = dir.path / "large.xmpuzzle";
+  {
+    std::ofstream out(file, std::ios::binary);
+    out << text;
+  }
+
+  for (const size_t stage : { SIZE_MAX, size_t(0) }) {
+    INFO((stage == 0 ? "staged" : "read whole"));
+    // how long the opening takes when nothing stops it
+    std::chrono::steady_clock::duration whole;
+    {
+      btui::DocumentSession d;
+      d.setOpenAsyncAbove(0);
+      d.setStageAbove(stage);
+      const auto t0 = std::chrono::steady_clock::now();
+      REQUIRE(d.beginLoad(file).opening);
+      const auto until = t0 + std::chrono::seconds(120);
+      while (!d.openingDone() && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      whole = std::chrono::steady_clock::now() - t0;
+      REQUIRE(d.finishOpening().ok);
+    }
+    btui::DocumentSession d;
+    d.setOpenAsyncAbove(0);
+    d.setStageAbove(stage);
+    REQUIRE(d.beginLoad(file).opening);
+    std::this_thread::sleep_for(whole / 10);
+    const auto t0 = std::chrono::steady_clock::now();
+    d.newDocument(gridType_c::GT_BRICKS);          // stops the reading, and waits for it
+    const auto dropped = std::chrono::steady_clock::now() - t0;
+    INFO("whole " << std::chrono::duration<double>(whole).count() << " s, dropped in "
+         << std::chrono::duration<double>(dropped).count() << " s");
+    CHECK(dropped < whole / 3);
+    CHECK_FALSE(d.opening());
+    CHECK(d.puzzle().getNumberOfProblems() == 0);
+  }
+}

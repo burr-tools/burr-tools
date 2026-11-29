@@ -414,6 +414,66 @@ namespace puzzleLoader {
     return d;
   }
 
+  namespace {
+
+    /* reads `in` through, until the stop: then it reports the end. A read of
+     * many bytes (solutionsScanner's) goes to `in` straight, 64 KiB at a
+     * time; a byte at a time (xmlParser_c's) through a buffer of its own */
+    class stopBuf : public std::streambuf {
+    public:
+      stopBuf(std::unique_ptr<std::istream> s, std::stop_token t) : in(std::move(s)), stop(std::move(t)) {}
+
+    protected:
+      int_type underflow(void) override {
+        if (gptr() < egptr())
+          return traits_type::to_int_type(*gptr());
+        if (stop.stop_requested())
+          return traits_type::eof();
+        const std::streamsize n = in->rdbuf()->sgetn(buf, sizeof(buf));
+        if (n <= 0)
+          return traits_type::eof();
+        setg(buf, buf, buf + n);
+        return traits_type::to_int_type(*gptr());
+      }
+
+      std::streamsize xsgetn(char * s, std::streamsize n) override {
+        std::streamsize got = std::min<std::streamsize>(n, egptr() - gptr());
+        if (got > 0) {
+          std::memcpy(s, gptr(), size_t(got));
+          gbump(int(got));
+        }
+        while (got < n && !stop.stop_requested()) {
+          const std::streamsize r = in->rdbuf()->sgetn(s + got, std::min<std::streamsize>(n - got, kChunk));
+          if (r <= 0)
+            break;
+          got += r;
+        }
+        return got;
+      }
+
+    private:
+      static constexpr std::streamsize kChunk = 64 * 1024;
+      std::unique_ptr<std::istream> in;
+      std::stop_token stop;
+      char buf[64 * 1024];
+    };
+
+    class stopStream : public std::istream {
+    public:
+      stopStream(std::unique_ptr<std::istream> in, std::stop_token stop) :
+        std::istream(nullptr), sb(std::move(in), std::move(stop)) { rdbuf(&sb); }
+
+    private:
+      stopBuf sb;
+    };
+  }
+
+  std::unique_ptr<std::istream> stoppable(std::unique_ptr<std::istream> in, std::stop_token stop) {
+    if (!in)
+      return nullptr;
+    return std::make_unique<stopStream>(std::move(in), std::move(stop));
+  }
+
 }
 
 solutionReader_c::solutionReader_c(puzzle_c & p, puzzleLoader::opener r, size_t b, unsigned t, size_t batch) :
@@ -457,8 +517,15 @@ void solutionReader_c::run(std::stop_token stop) {
     unsigned pieces;
     std::string doc;
     std::vector<std::unique_ptr<solution_c>> solutions;
+    unsigned problemIndex = 0;
+    unsigned first = 0;            // the problem's solutions in the batches before
     unsigned skipped = 0;          // solutions that did not read, left out
     std::string why;               // what was wrong with the first
+    /* with solutions left out, the batch holds markup a solution's end tag
+     * can stand in (a comment, CDATA, a processing instruction): the cuts
+     * may be in the wrong place, and the reading whole tells */
+    bool unsure = false;
+    std::string failure;           // not read at all: what was thrown
     bool done = false;
   };
 
@@ -471,8 +538,12 @@ void solutionReader_c::run(std::stop_token stop) {
     unsigned threads;
     std::string doc = kOpen;
     bool failed = false;
+    std::string failure;           // a batch's, when one did not read at all
     unsigned skipped = 0;
     std::string why;
+    bool unsure = false;
+    /* per problem: its solutions ended so far, and in the batches made */
+    std::vector<unsigned> seen, batched;
 
     std::mutex m;
     std::condition_variable cv;                    // a batch read, or one to read
@@ -482,7 +553,8 @@ void solutionReader_c::run(std::stop_token stop) {
     std::vector<std::thread> parsers;
 
     reader(puzzle_c & p, std::stop_token s, std::atomic<size_t> & n, size_t b, unsigned t) :
-      puzzle(p), gt(p.getGridType()), stop(std::move(s)), scanned(n), batchBytes(b), threads(t)
+      puzzle(p), gt(p.getGridType()), stop(std::move(s)), scanned(n), batchBytes(b), threads(t),
+      seen(p.getNumberOfProblems(), 0), batched(p.getNumberOfProblems(), 0)
     {
       for (unsigned i = 0; threads > 1 && i < threads; i++)
         parsers.emplace_back([this] { parse(); });
@@ -499,22 +571,38 @@ void solutionReader_c::run(std::stop_token stop) {
         t.join();
     }
 
+    /* never throws: on a parser thread an exception would end the program */
     void readOne(batch_t & b) {
       try {
-        readSolutions(b.doc, b.pieces, gt, b.solutions);
-      } catch (...) {
-        // one that does not read: the batch again, a solution at a time
+        try {
+          readSolutions(b.doc, b.pieces, gt, b.solutions);
+        } catch (...) {
+          // one that does not read: the batch again, a solution at a time
+          b.solutions.clear();
+          readEach(b);
+        }
+        if (b.skipped)
+          b.unsure = b.doc.find("<!--") != std::string::npos || b.doc.find("-->") != std::string::npos ||
+                     b.doc.find("<![CDATA[") != std::string::npos || b.doc.find("]]>") != std::string::npos ||
+                     b.doc.find("<?") != std::string::npos;
+      } catch (std::exception & x) {
         b.solutions.clear();
-        readEach(b);
+        b.failure = x.what();
+      } catch (...) {
+        b.solutions.clear();
+        b.failure = "an unknown exception";
       }
       std::string().swap(b.doc);                   // its XML no longer needed
     }
 
     /* the batch's solutions one by one, from one solution's end to the
-     * next: those that do not read are left out, and counted */
+     * next: those that do not read are left out, and counted. What is
+     * wrong says which solution of which problem it is: the position the
+     * parser gives counts from that solution's start */
     void readEach(batch_t & b) {
       static const std::string kEnd = "</solution>";
       const size_t to = b.doc.size() - kClose.size();
+      unsigned number = b.first;
       for (size_t at = kOpen.size(); at < to;) {
         size_t e = b.doc.find(kEnd, at);
         e = e == std::string::npos || e + kEnd.size() > to ? to : e + kEnd.size();
@@ -530,13 +618,18 @@ void solutionReader_c::run(std::stop_token stop) {
         } catch (std::exception & x) {
           wrong = x.what();
         }
+        // the stretch after the last end tag holds no solution
+        const bool isOne = e < to || b.doc.find("<solution", at) < to;
+        if (isOne)
+          number++;
         if (wrong.empty())
           for (auto & sol : got)
             b.solutions.push_back(std::move(sol));
         else {
           b.skipped++;
           if (b.why.empty())
-            b.why = wrong;
+            b.why = "solution " + std::to_string(number) + " of problem " + std::to_string(b.problemIndex + 1) +
+                    ": " + wrong + " (from the solution's start)";
         }
         at = e;
       }
@@ -572,9 +665,16 @@ void solutionReader_c::run(std::stop_token stop) {
           b = std::move(inOrder.front());
           inOrder.pop_front();
         }
+        if (!b->failure.empty()) {
+          if (!failed)
+            failure = b->failure;
+          failed = true;
+          continue;
+        }
         if (b->skipped && skipped == 0)
           why = b->why;
         skipped += b->skipped;
+        unsure = unsure || b->unsure;
         b->problem->appendLoadedSolutions(b->solutions);
       }
     }
@@ -587,6 +687,9 @@ void solutionReader_c::run(std::stop_token stop) {
       auto b = std::make_unique<batch_t>();
       b->problem = puzzle.getProblem(k);
       b->pieces = b->problem->getNumberOfPieces();
+      b->problemIndex = k;
+      b->first = batched[k];
+      batched[k] = seen[k];
       doc += kClose;
       b->doc.swap(doc);
       doc.assign(kOpen);
@@ -610,6 +713,8 @@ void solutionReader_c::run(std::stop_token stop) {
 
     void inside(unsigned, const char * p, size_t n) override { doc.append(p, n); }
     bool cut(unsigned k) override {
+      if (k < seen.size())
+        seen[k]++;
       if (stop.stop_requested())
         return false;
       return doc.size() < batchBytes || submit(k);
@@ -619,10 +724,12 @@ void solutionReader_c::run(std::stop_token stop) {
   };
 
   bool ok = false;
+  bool unsure = false;
   unsigned skipped = 0;
   std::string skippedWhy;
+  std::string failure;             // what was thrown, when the batches did not get through
   try {
-    std::unique_ptr<std::istream> in = reopen();
+    std::unique_ptr<std::istream> in = puzzleLoader::stoppable(reopen(), stop);
     if (in) {
       reader r(puzzle, stop, scanned, batchBytes, threads);
       solutionsScanner scan(*in);
@@ -635,25 +742,47 @@ void solutionReader_c::run(std::stop_token stop) {
       ok = walked && !r.failed && scan.staged && scan.problems == puzzle.getNumberOfProblems() && scan.bytes == bytes;
       skipped = r.skipped;
       skippedWhy = r.why;
+      unsure = r.unsure;
+      failure = r.failure;
     }
+  } catch (std::exception & e) {
+    ok = false;
+    failure = e.what();
   } catch (...) {
     ok = false;
+    failure = "an unknown exception";
   }
 
-  if (!stop.stop_requested() && (!ok || skipped > 0)) {
+  if (stop.stop_requested()) {
+    finished.store(true, std::memory_order_release);
+    return;
+  }
+
+  if (ok && skipped > 0 && !unsure) {
+    /* The batches were cut where solutions end, with nothing a solution's
+     * end tag could hide in: those that did not read are wrong in
+     * themselves. Reading the file whole would only say the first of them
+     * again, after parsing everything before it a third time and holding a
+     * second copy of every solution meanwhile */
+    std::lock_guard<std::mutex> g(errorMutex);
+    skippedCount = skipped;
+    skipText = skippedWhy;
+  } else if (!ok || skipped > 0) {
     /* Read whole, the file says what is wrong with it, and where. When that
      * reads, the batches were cut in the wrong place (an end tag in a
      * comment): its solutions are the file's. When it does not, the ones
      * left out stay out (skipped) -- or, when the batches did not even get
      * through the file, the reading failed (error) */
     std::string why;
-    if (!readWhole(why)) {
+    const bool whole = readWhole(why, stop);
+    if (!whole && !stop.stop_requested()) {
       std::lock_guard<std::mutex> g(errorMutex);
       if (ok) {
         skippedCount = skipped;
         skipText = why.empty() ? skippedWhy : why;
       } else
-        errorText = why;
+        // what stopped the batches first, when it was not the file
+        errorText = failure.empty() ? why : failure + " (reading the file whole: " + why + ")";
     }
   }
   finished.store(true, std::memory_order_release);
@@ -669,9 +798,9 @@ std::string solutionReader_c::skipError(void) const {
   return skipText;
 }
 
-bool solutionReader_c::readWhole(std::string & why) {
+bool solutionReader_c::readWhole(std::string & why, std::stop_token stop) {
   try {
-    std::unique_ptr<std::istream> in = reopen();
+    std::unique_ptr<std::istream> in = puzzleLoader::stoppable(reopen(), std::move(stop));
     if (!in)
       why = "the file could not be opened again";
     else {
@@ -689,6 +818,9 @@ bool solutionReader_c::readWhole(std::string & why) {
     why = e.what();
   } catch (std::exception & e) {
     why = e.what();
+  } catch (...) {
+    // on the reader's thread: escaping it, it would end the program
+    why = "an unknown exception";
   }
   return false;
 }

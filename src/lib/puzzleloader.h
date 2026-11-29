@@ -27,6 +27,7 @@
 #include <iosfwd>
 #include <memory>
 #include <mutex>
+#include <stop_token>
 #include <string>
 #include <thread>
 
@@ -50,10 +51,12 @@ class puzzle_c;
  * and so is an error: what the staged read is not sure of (a problem's
  * solutions before its shapes, a document type declaration, markup out of
  * place) it leaves to the whole load. A solution that does not read is
- * left out, the others read on, and the reader reads the file whole at the
- * end: when that reads, the batches were cut in the wrong place (an end tag
- * in a comment) and its solutions are the file's; when it does not, the
- * solutions left out are counted, with what the whole read says of them.
+ * left out and the others read on. When the batches it was in hold markup
+ * an end tag can stand in (a comment, CDATA), the reader then reads the
+ * file whole: when that reads, the batches were cut in the wrong place and
+ * its solutions are the file's; when it does not, the solutions left out
+ * are counted, with what the whole read says of them. Otherwise they are
+ * counted at once, with the solution and the problem the first one is.
  */
 namespace puzzleLoader {
 
@@ -74,6 +77,12 @@ namespace puzzleLoader {
    * solutions run to `threshold` bytes or more, whole otherwise (then from
    * a stream `reopen` makes). Throws what loading it whole throws. */
   definitions_t readDefinitions(std::istream & in, const opener & reopen, size_t threshold);
+
+  /* `in`, ending as a file does once `stop` is requested: a reading on
+   * another thread that is told to stop then fails within 64 KiB or so,
+   * as a file cut short does, instead of reading to the end.
+   * Null in, null out. */
+  std::unique_ptr<std::istream> stoppable(std::unique_ptr<std::istream> in, std::stop_token stop);
 }
 
 /* Reads a staged puzzle's solutions (puzzleLoader above) on a thread of its
@@ -117,8 +126,8 @@ private:
 
   void run(std::stop_token stop);
   /* the solutions as loading the file whole reads them, for a reading that
-   * went wrong; false, with why, when that goes wrong too */
-  bool readWhole(std::string & why);
+   * went wrong; false, with why, when that goes wrong too, or is stopped */
+  bool readWhole(std::string & why, std::stop_token stop);
 
   puzzle_c & puzzle;
   puzzleLoader::opener reopen;

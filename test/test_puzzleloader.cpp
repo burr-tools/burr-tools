@@ -7,12 +7,14 @@
 #include "tools/gzstream.h"
 #include "tools/xml.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <iterator>
 #include <memory>
 #include <sstream>
+#include <stop_token>
 #include <string>
 #include <thread>
 
@@ -60,6 +62,37 @@ namespace {
       n += p.getProblem(k)->getNumberOfSavedSolutions();
     return n;
   }
+
+  /* the same text as fromText(), counting the streams made */
+  puzzleLoader::opener counting(const std::string & text, std::shared_ptr<std::atomic<int>> made) {
+    return [text, made] {
+      (*made)++;
+      return std::unique_ptr<std::istream>(std::make_unique<std::istringstream>(text));
+    };
+  }
+
+  /* a stream that hands out its bytes slowly, 4 KiB at a time */
+  struct slowBuf : std::streambuf {
+    std::string text;
+    size_t at = 0;
+    std::chrono::microseconds pause;
+    explicit slowBuf(std::string t, std::chrono::microseconds p = std::chrono::microseconds(200)) :
+      text(std::move(t)), pause(p) {}
+    int_type underflow() override {
+      if (at >= text.size())
+        return traits_type::eof();
+      std::this_thread::sleep_for(pause);
+      const size_t n = std::min<size_t>(4096, text.size() - at);
+      setg(text.data() + at, text.data() + at, text.data() + at + n);
+      at += n;
+      return traits_type::to_int_type(*gptr());
+    }
+  };
+  struct slowStream : std::istream {
+    slowBuf buf;
+    explicit slowStream(std::string t, std::chrono::microseconds p = std::chrono::microseconds(200)) :
+      std::istream(nullptr), buf(std::move(t), p) { rdbuf(&buf); }
+  };
 
   /* the example with the most solutions, as text */
   std::string sixPieceBurrs() { return gunzip("examples/SolidSixPieceBurrs.xmpuzzle"); }
@@ -151,10 +184,12 @@ TEST_CASE("puzzle loader: what a staged read cannot be sure of is read whole", "
     std::istringstream in(t);
     auto d = puzzleLoader::readDefinitions(in, fromText(t), 0);
     REQUIRE(d.staged);
-    solutionReader_c r(*d.puzzle, fromText(t), d.bytes, 1, 1);
+    auto made = std::make_shared<std::atomic<int>>(0);
+    solutionReader_c r(*d.puzzle, counting(t, made), d.bytes, 1, 1);
     waitFor(r);
     CHECK(r.error().empty());
     CHECK(saved(*d.puzzle) == saved(*whole(t)));
+    CHECK(*made == 2);           // the batches, then the file whole
   }
   SECTION("a comment in the definitions that looks like solutions is skipped over") {
     std::string t = text;
@@ -209,13 +244,6 @@ TEST_CASE("puzzle loader: a broken file is reported as the whole read reports it
     drop(without.find("<assembly>"));
     breakAt(t.rfind("<assembly>"));
     breakAt(t.find("<assembly>"));
-    std::string want;
-    try {
-      whole(t);
-    } catch (xmlParserException_c & e) {
-      want = e.what();
-    }
-    REQUIRE_FALSE(want.empty());
     const std::string expected = saved(*whole(without));
 
     for (auto [threads, threshold] : { std::pair<unsigned, size_t>(1, 0), std::pair<unsigned, size_t>(4, 0),
@@ -224,12 +252,18 @@ TEST_CASE("puzzle loader: a broken file is reported as the whole read reports it
       std::istringstream in(t);
       auto d = puzzleLoader::readDefinitions(in, fromText(t), threshold);
       REQUIRE(d.staged);
-      solutionReader_c r(*d.puzzle, fromText(t), d.bytes, threads, 1);
+      auto made = std::make_shared<std::atomic<int>>(0);
+      solutionReader_c r(*d.puzzle, counting(t, made), d.bytes, threads, 1);
       waitFor(r);
       CHECK(r.error().empty());
       CHECK(r.skipped() == 2);
-      CHECK(r.skipError() == want);
+      // the first of them, by its place: a position in a batch means nothing in the file
+      const std::string why = r.skipError();
+      CHECK(why.starts_with("solution 1 of problem 1: xml Parser Exception"));
+      CHECK(why.ends_with("(from the solution's start)"));
       CHECK(saved(*d.puzzle) == expected);
+      // nothing the cuts could have gone wrong in: the file is not read whole a third time
+      CHECK(*made == 1);
     }
   }
   SECTION("broken definitions: readDefinitions throws what the whole read throws") {
@@ -288,26 +322,7 @@ TEST_CASE("puzzle loader: stopping keeps the solutions read, in their order", "[
 }
 
 TEST_CASE("puzzle loader: the solutions arrive in batches while the reader runs", "[puzzleloader][parallel]") {
-  /* a stream that hands out its bytes slowly: the list is seen growing */
-  struct slowBuf : std::streambuf {
-    std::string text;
-    size_t at = 0;
-    explicit slowBuf(std::string t) : text(std::move(t)) {}
-    int_type underflow() override {
-      if (at >= text.size())
-        return traits_type::eof();
-      std::this_thread::sleep_for(std::chrono::microseconds(200));
-      const size_t n = std::min<size_t>(4096, text.size() - at);
-      setg(text.data() + at, text.data() + at, text.data() + at + n);
-      at += n;
-      return traits_type::to_int_type(*gptr());
-    }
-  };
-  struct slowStream : std::istream {
-    slowBuf buf;
-    explicit slowStream(std::string t) : std::istream(nullptr), buf(std::move(t)) { rdbuf(&buf); }
-  };
-
+  /* a stream that hands out its bytes slowly (slowStream): the list is seen growing */
   const std::string text = manySolutions();
   std::istringstream in(text);
   auto d = puzzleLoader::readDefinitions(in, fromText(text), 0);
@@ -336,4 +351,66 @@ TEST_CASE("puzzle loader: the solutions arrive in batches while the reader runs"
   CHECK(sizes > 1);
   CHECK(progressRose);
   CHECK(saved(*d.puzzle) == saved(*whole(text)));
+}
+
+TEST_CASE("puzzle loader: a stoppable stream ends at the stop", "[puzzleloader][stop]") {
+  const std::string big(3 << 20, 'x');
+  {
+    auto in = puzzleLoader::stoppable(std::make_unique<std::istringstream>(big), std::stop_token());
+    REQUIRE(in != nullptr);
+    CHECK(std::string(std::istreambuf_iterator<char>(*in), {}) == big);   // never stopped: all of it
+  }
+  std::stop_source stop;
+  auto in = puzzleLoader::stoppable(std::make_unique<std::istringstream>(big), stop.get_token());
+  std::string got(1000, '\0');
+  in->read(got.data(), std::streamsize(got.size()));        // many bytes at once
+  CHECK(in->gcount() == 1000);
+  CHECK(in->get() == 'x');                                   // and one at a time
+  stop.request_stop();
+  // at most what it had in hand
+  const std::string rest(std::istreambuf_iterator<char>(*in), {});
+  CHECK(rest.size() <= 64 * 1024);
+  CHECK(rest.size() + 1001 < big.size());
+  CHECK(puzzleLoader::stoppable(nullptr, std::stop_token()) == nullptr);
+}
+
+TEST_CASE("puzzle loader: a stopped reading of the definitions fails at once", "[puzzleloader][stop]") {
+  const std::string text = manySolutions();
+  std::stop_source stop;
+  stop.request_stop();
+  auto in = puzzleLoader::stoppable(std::make_unique<std::istringstream>(text), stop.get_token());
+  const puzzleLoader::opener again = [&] { return puzzleLoader::stoppable(fromText(text)(), stop.get_token()); };
+  const auto t0 = std::chrono::steady_clock::now();
+  CHECK_THROWS_AS(puzzleLoader::readDefinitions(*in, again, 0), xmlParserException_c);
+  CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2));
+}
+
+TEST_CASE("puzzle loader: stopping the reader while it reads the file whole waits for none of it", "[puzzleloader][stop]") {
+  // an end tag in a comment: the batches are cut wrongly, then the file is read whole
+  std::string t = manySolutions();
+  t.insert(t.find("<solution "), "<!-- </solution> -->");
+  std::istringstream in(t);
+  auto d = puzzleLoader::readDefinitions(in, fromText(t), 0);
+  REQUIRE(d.staged);
+  // the whole read from a stream that takes 20 ms for each 4 KiB: many seconds
+  const std::chrono::microseconds pause(20000);
+  REQUIRE(t.size() / 4096 * 20 > 8000);
+  auto made = std::make_shared<std::atomic<int>>(0);
+  solutionReader_c r(*d.puzzle, [t, made, pause]() -> std::unique_ptr<std::istream> {
+    if ((*made)++ == 0)
+      return std::make_unique<std::istringstream>(t);
+    return std::make_unique<slowStream>(t, pause);
+  }, d.bytes, 1, 1);
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while (*made < 2 && std::chrono::steady_clock::now() < until)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  REQUIRE(*made == 2);
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  const auto t0 = std::chrono::steady_clock::now();
+  r.stop();
+  CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5));
+  CHECK(r.done());
+  // a stop is no error, and leaves nothing out
+  CHECK(r.error().empty());
+  CHECK(r.skipped() == 0);
 }

@@ -31,6 +31,7 @@
 #include <functional>
 #include <memory>
 #include <iosfwd>
+#include <stop_token>
 #include <string>
 #include <utility>
 #include <vector>
@@ -370,7 +371,9 @@ namespace btui {
         bool staged = false;
         size_t bytes = 0;
       };
-      static FileRead readFile(const std::filesystem::path & file, size_t stageAbove);
+      /* `stop`: a stop requested (beginLoad's thread going, stopOpening)
+       * ends the reading within 64 KiB or so, its result an error */
+      static FileRead readFile(const std::filesystem::path & file, size_t stageAbove, std::stop_token stop = {});
       /* the parsing half: staged only with `reopen`, to read the solutions again */
       static FileRead readStream(std::istream & in, const std::function<std::unique_ptr<std::istream>(void)> & reopen,
                                  size_t stageAbove);
