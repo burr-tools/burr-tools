@@ -1094,7 +1094,10 @@ bool stepExact(Manifold & m, faces_s & f, const std::vector<vec3> & unit, int64_
   for (const std::vector<vec3> & piece : f.pieces) {
     std::vector<vec3> pts;
     for (const vec3 & p : piece) for (const vec3 & b : unit) pts.push_back(p + b * (double)size);
-    hulls.push_back(Manifold::Hull(pts));
+    /* a hull built from points has float precision by default, and a union
+     * of nothing but such hulls would run at it: at coordinates of this size
+     * that tolerance spans several whole units */
+    hulls.push_back(Manifold::Hull(pts).WithPrecision(manifold::kMinRelativePrecision));
     if (hulls.back().Status() != Manifold::Error::NoError) { err = "the hull of a piece of a Minkowski step is not a valid solid"; return false; }
     if (hulls.back().IsEmpty()) { err = "a piece of a Minkowski step sweeps into nothing"; return false; }
   }
