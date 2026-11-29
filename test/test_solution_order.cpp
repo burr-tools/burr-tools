@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -280,4 +281,69 @@ TEST_CASE("solution order: a changed disassembly counts as a change", "[solver][
   const uint64_t before = solution_c::changeCount();
   pr->getSavedSolution(0)->removeDisassembly();
   REQUIRE(solution_c::changeCount() > before);
+}
+
+TEST_CASE("solution order: a list out of order when the solve starts gets the places the scan gives",
+          "[solver][order]") {
+  // a stopped solve's list sorted by another key, then continued: no
+  // solution is in the order sortMethod places by, so each goes by the scan
+  NoPool np;
+  const unsigned int kBefore = 20;
+  for (const int sort : { int(solveThread_c::SRT_COMPLETE_MOVES), int(solveThread_c::SRT_LEVEL) }) {
+    INFO("sort " << sort);
+    const auto & found = arrivals().found;
+    REQUIRE(found.size() > kBefore);
+
+    Run r;
+    r.puzzle = puzzle_c::load(kPuzzle);
+    REQUIRE(r.puzzle != nullptr);
+    r.problem = r.puzzle->getProblem(0);
+    r.problem->removeAllSolutions();
+    {
+      solveThread_c prepare(*r.problem, solveThread_c::PAR_DISASSM, bttest::withThreads(1));
+      REQUIRE(prepare.start(true));
+      prepare.joinThread();
+      REQUIRE(prepare.currentAction() == solveThread_c::ACT_PAUSING);
+    }
+
+    // the first arrivals, most moves first, numbered 0 to kBefore - 1
+    std::vector<const solution_c *> before(found.begin(), found.begin() + kBefore);
+    std::stable_sort(before.begin(), before.end(), [](const solution_c * a, const solution_c * b) {
+      return a->getDisassembly()->sumMoves() > b->getDisassembly()->sumMoves();
+    });
+    REQUIRE(before.front()->getDisassembly()->sumMoves() > before.back()->getDisassembly()->sumMoves());
+    for (const solution_c * s : before) {
+      r.problem->addSolution(new assembly_c(s->getAssembly()), new separation_c(s->getDisassembly()));
+      r.problem->incNumSolutions();
+    }
+
+    solveThread_c t(*r.problem, solveThread_c::PAR_DISASSM, bttest::withThreads(1));
+    t.setSortMethod(sort);
+    t.setSolutionLimits(kAll, 1);
+    REQUIRE(t.start());
+    t.joinThread();
+    REQUIRE(t.currentAction() == solveThread_c::ACT_FINISHED);
+
+    // the replay: the list as it was, then each arrival where the scan puts it
+    struct entry { const disassembly_c * key; unsigned int number; };
+    auto keyOf = [sort](const solution_c * s) -> const disassembly_c * {
+      return sort == solveThread_c::SRT_COMPLETE_MOVES ? s->getDisassembly() : s->getDisassemblyInfo();
+    };
+    std::vector<entry> list;
+    for (unsigned int i = 0; i < kBefore; i++)
+      list.push_back({ keyOf(before[i]), i });
+    for (const solution_c * s : found) {
+      const disassembly_c * d = keyOf(s);
+      size_t i = 0;
+      for (; i < list.size(); i++)
+        if (sort == solveThread_c::SRT_COMPLETE_MOVES ? list[i].key->sumMoves() > d->sumMoves()
+                                                      : list[i].key->compare(d) > 0)
+          break;
+      list.insert(list.begin() + std::ptrdiff_t(i), { d, kBefore + s->getSolutionNumber() });
+    }
+    std::vector<unsigned int> want;
+    for (const entry & e : list)
+      want.push_back(e.number);
+    REQUIRE(order(*r.problem) == want);
+  }
 }

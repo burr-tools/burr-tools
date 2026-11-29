@@ -235,14 +235,30 @@ void solveThread_c::run(void){
   }
 
   catch (assert_exception & a) {
-
     ae = a;
-    action = solveThread_c::ACT_ASSERT;
-    if (disasm_pool)
-      disasm_pool->abort();
-    if (puzzle.getAssembler())
-      puzzle.removeAllSolutions();
+    runFailed();
   }
+  /* any other exception ends the run the same way: escaping this thread it
+   * would terminate the program. Pool workers' exceptions arrive here too,
+   * rethrown by finish() */
+  catch (std::exception & e) {
+    failure = e.what();
+    ae = assert_exception(failure.c_str(), __FILE__, __LINE__, __func__);
+    runFailed();
+  }
+  catch (...) {
+    failure = "an unknown exception";
+    ae = assert_exception(failure.c_str(), __FILE__, __LINE__, __func__);
+    runFailed();
+  }
+}
+
+void solveThread_c::runFailed(void) {
+  action = solveThread_c::ACT_ASSERT;
+  if (disasm_pool)
+    disasm_pool->abort();
+  if (puzzle.getAssembler())
+    puzzle.removeAllSolutions();
 }
 
 solveThread_c::solveThread_c(problem_c & puz, int par, const solverSettings_t & s) :
@@ -456,8 +472,12 @@ void solveThread_c::keepInsertOrder(unsigned int pos, unsigned int keyedBefore, 
     // there; an unkeyed one after the keyed prefix
     const unsigned int before = puzzle.getNumberOfSavedSolutions() - 1;   // the list without it
     insertOrdered = keyed ? (pos < keyedBefore || keyedBefore == before) : pos >= keyedBefore;
-  } else
-    insertOrdered = insertOrderHolds();
+  }
+  /* else it stays false: a list out of order is still out of order with one
+   * more solution in it, so reading the whole list again after each one
+   * (insertOrderHolds) would only double the scan's cost. Only a whole sort
+   * (keepLiveSort) or a change from outside (onDisassemblyResult) can put
+   * it in order, and those read it again */
 }
 
 void solveThread_c::keepLiveSort(int added) {
@@ -480,7 +500,7 @@ void solveThread_c::keepLiveSort(int added) {
   }
   puzzle.sortSolutions(ls);
   liveSortedBy = puzzle.solutionsSortedBy(ls) ? ls : -1;
-  if (sameKey && insertOrdered)
+  if (sameKey)
     insertOrdered = insertOrderHolds();   // a whole sort by the same key keeps it, or makes it
 }
 
@@ -508,7 +528,8 @@ void solveThread_c::onDisassemblyResult(uint64_t /*seqNo*/, std::unique_ptr<asse
   // list's order stays true (listUnchanged)
   std::unique_lock<std::recursive_mutex> solGuard = puzzle.lockSolutions();
   if (!listUnchanged()) {
-    insertOrdered = false;
+    // read once here, not after every solution (keepInsertOrder)
+    insertOrdered = (sortMethod == SRT_COMPLETE_MOVES || sortMethod == SRT_LEVEL) && insertOrderHolds();
     liveSortedBy = -1;
   }
   int added = -1;
