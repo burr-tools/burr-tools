@@ -1288,8 +1288,10 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
   Solver opens and nothing runs (legacy keeps a separate selector).
 - **The busy gate** is `DocumentController::busy`: every path that changes
   or replaces the puzzle asks first and says "Stop the solver first" in the
-  status bar; quitting stops the solve as legacy's window does. The solver's
-  results go in through `editResults`.
+  status bar ("Stop the analysis first" while Manage ▸ Analyse runs);
+  quitting stops the solve as legacy's window does. The solver's results go
+  in through `editResults`, and so does Step, whose search position the
+  file keeps.
 - **The scene** builds each piece's mesh once per solution and voxel style
   and only moves them for a move position (`btui::SolutionScene`), so the
   player redraws every frame. A wireframe piece is its hull's edges
@@ -1320,7 +1322,15 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
   "cannot be disassembled" marks and the progress floor.
 - **Quitting stops the solver first** (the window's close and the Quit
   command alike), then asks about unsaved changes; the program's end and an
-  internal-error rescue stop it too.
+  internal-error rescue stop it too. Since the review of 2026-11-25 Quit
+  does not wait for it on the GUI thread: it asks the solve or the analysis
+  to stop, the status bar says so and the window draws on, and the
+  question comes once they have (`DocumentController::continueQuit`).
+- **An analysis can be stopped** (2026-11-29): the Run row's Stop, or the
+  Manage button, which reads "Analysing … assemblies" then, stops it. The
+  disassembler is given a stop flag it checks as it searches
+  (`disassembler_a_c::setStop`), and the poll joins the worker only once it
+  has returned, so neither Stop nor Quit waits for a search.
 - **The list's empty states** say why: *Search not finished* after Prepare
   or a stop before the first assembly, *No solutions kept* when all were
   removed or Keep every dropped them; the 3D view's message follows.
@@ -1388,7 +1398,10 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
   - *Meanwhile* the document is busy, *view only*: edits, Save and the
     Solver's actions are refused ("Wait until the file is open", "Wait
     until the solutions are read"); New, Open and Quit stop the opening or
-    the reading, the file still holding everything. The Solutions card
+    the reading, the file still holding everything. They stop it at once:
+    the reading's streams end when it is told to stop
+    (`puzzleLoader::stoppable`), so the parse in progress fails within
+    64 KiB instead of reading to the end of the file. The Solutions card
     shows a bar while the solutions are read; the status bar says when all
     are in.
   - *That file* (release build, offscreen, start-up with it): the window's
@@ -1398,11 +1411,14 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
     the whole read before (7 to 9 s with the faster parser).
   - *A broken solution is left out*, the others read: a batch that does not
     read is read again a solution at a time, those that do not read
-    counted; at the end the file is read whole once more -- when that
-    reads, the batches were only cut in the wrong place and its solutions
-    are taken -- and otherwise a message says how many were left out and
-    what the whole read says is wrong, and that a save writes the puzzle
-    without them. A small file whose solution does not read opens the same
+    counted, and a message says how many were left out, which solution of
+    which problem the first is and what is wrong with it, and that a save
+    writes the puzzle without them. Only when the batches with such a
+    solution hold markup an end tag can stand in (a comment, CDATA) is the
+    file read whole once more -- when that reads, the batches were only
+    cut in the wrong place and its solutions are taken, else the whole
+    read says what is wrong. (Until 2026-11-29 it was read whole for every
+    such file: a third parse, holding a second copy of every solution.) A small file whose solution does not read opens the same
     way. What the quick pass cannot be sure of (a problem's solutions before
     its shapes, a document type declaration) is read whole, so a broken
     definition is an error as before, and a file that changed between the
