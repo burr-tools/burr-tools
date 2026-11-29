@@ -455,7 +455,7 @@ namespace puzzleLoader {
       static constexpr std::streamsize kChunk = 64 * 1024;
       std::unique_ptr<std::istream> in;
       std::stop_token stop;
-      char buf[64 * 1024];
+      char buf[64 * 1024] = {};
     };
 
     class stopStream : public std::istream {
@@ -513,8 +513,8 @@ void solutionReader_c::run(std::stop_token stop) {
    * batches are made and put behind the lists in the file's order, read in
    * any, on `threads` threads of their own (none for one: read where made). */
   struct batch_t {
-    problem_c * problem;
-    unsigned pieces;
+    problem_c * problem = nullptr;
+    unsigned pieces = 0;
     std::string doc;
     std::vector<std::unique_ptr<solution_c>> solutions;
     unsigned problemIndex = 0;
