@@ -227,6 +227,10 @@ void DocumentController::finishLoad(const btui::DocumentSession::LoadResult & r,
   emit fileChanged();
   emit stateChanged();
 
+  if (!r.skippedResultsNotice.empty())
+    emit messageRequested(tr("Open"), QString::fromStdString(r.skippedResultsNotice));
+  if (!r.newerVersionNotice.empty())
+    emit messageRequested(tr("Open"), QString::fromStdString(r.newerVersionNotice));
   if (r.containsStartedSearch)
     emit messageRequested(tr("Open"), tr("This puzzle file contains started but not finished search for solutions."));
   if (r.showComment)

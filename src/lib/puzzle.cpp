@@ -26,8 +26,18 @@
 #include "solution.h"
 #include "voxel.h"
 
+#include "io/xmpuzzle_v3.h"
+#include "io/xmpuzzle_v3_bridge.h"
+
 #include "../tools/xml.h"
 #include "../tools/gzstream.h"
+
+#include "version.h"
+
+#include <cctype>
+
+#include <iterator>
+#include <sstream>
 
 #include <vector>
 #include <stdio.h>
@@ -191,43 +201,20 @@ void puzzle_c::getColor(unsigned int idx, unsigned char * r, unsigned char * g, 
   *b = (colors[idx] >> 16) & 0xFF;
 }
 
-namespace {
-
-bool hasRotationData(const separation_c * s)
+bool puzzle_c::needsV3(void) const
 {
-  if (!s)
-    return false;
-  for (unsigned int i = 0; i <= s->getMoves(); i++)
-    if (s->getState(i)->hasTrans() || s->getState(i)->getRotation())
-      return true;
-  return hasRotationData(s->getLeft()) || hasRotationData(s->getRemoved());
-}
-
-bool hasRotationData(const problem_c & pr)
-{
-  for (unsigned int i = 0; i < pr.getNumberOfSavedSolutions(); i++)
-  {
-    const solution_c * s = pr.getSavedSolution(i);
-    if (s->getPlay() || hasRotationData(s->getDisassembly()))
-      return true;
-  }
-  return false;
-}
-
+  return v3::needsV3(*this);
 }
 
 void puzzle_c::save(xmlWriter_c & xml) const
 {
-  /* version 3 only for turns: 0.8 would skip <dt> and <rotation> and
-   * keep disassemblies it cannot play. The model alone is safe to skip
-   * (0.8 ignores attributes it does not know), so it goes into a version 2
-   * file as well */
-  bool v3 = false;
-  for (const auto & pr : problems)
-    v3 = v3 || hasRotationData(*pr);
+  /* turns and measured clearances need v3 (save(std::ostream &)); the
+   * model alone is safe in v2 (0.8 ignores attributes it does not know) */
+  if (needsV3())
+    bt_te("puzzle_c::save: turns and measured clearances need the v3 format");
 
   xml.newTag("puzzle");
-  xml.newAttrib("version", v3 ? "3" : "2");
+  xml.newAttrib("version", "2");
   if (rotationModel) {
     xml.newAttrib("rotationPlay", xmlDouble(rotationModel->play));
     xml.newAttrib("rotationBevel", xmlDouble(rotationModel->chamfer));
@@ -270,24 +257,60 @@ void puzzle_c::save(xmlWriter_c & xml) const
   xml.endTag("puzzle");
 }
 
-std::unique_ptr<puzzle_c> puzzle_c::load(const std::filesystem::path & filename)
+void puzzle_c::save(std::ostream & out, puzzleSaveFormat_e format) const
+{
+  if (format == puzzleSaveFormat_e::Auto)
+    format = needsV3() ? puzzleSaveFormat_e::V3 : puzzleSaveFormat_e::V2;
+
+  if (format == puzzleSaveFormat_e::V3) {
+    v3::write(v3::toV3(*this), out, v3::Envelope::V2);
+  } else {
+    if (needsV3())
+      throw std::runtime_error("this puzzle has turns or measured clearances, which only the v3 format keeps");
+    xmlWriter_c xml(out);
+    save(xml);
+  }
+}
+
+std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, bool allowSkippedResults)
+{
+  const std::string buf((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+
+  if (v3::detect(buf) != v3::FileKind::Legacy) {
+    std::unique_ptr<puzzle_c> p;
+    try {
+      p = v3::fromV3(v3::read(buf));
+    } catch (const xmlParserException_c &) {
+      throw;
+    } catch (const std::exception & e) {
+      throw xmlParserException_c(e.what());
+    }
+    if (!p->getSkippedResults().empty() && !allowSkippedResults)
+      throw xmlParserException_c(skippedResultsNotice(*p, false));
+    return p;
+  }
+
+  std::istringstream str(buf);
+  xmlParser_c pars(str);
+  return std::make_unique<puzzle_c>(pars);
+}
+
+std::unique_ptr<puzzle_c> puzzle_c::load(const std::filesystem::path & filename, bool allowSkippedResults)
 {
   auto str = openGzFile(filename);
   if (!str || !str->good()) {
     throw std::runtime_error("Could not open puzzle file: " + filename.string());
   }
-  xmlParser_c pars(*str);
-  return std::make_unique<puzzle_c>(pars);
+  return load(*str, allowSkippedResults);
 }
 
-void puzzle_c::save(const std::filesystem::path & filename) const
+void puzzle_c::save(const std::filesystem::path & filename, puzzleSaveFormat_e format) const
 {
   ogzstream out(filename.string().c_str());
   if (!out.good()) {
     throw std::runtime_error("Could not open puzzle file for writing: " + filename.string());
   }
-  xmlWriter_c xml(out);
-  save(xml);
+  save(out, format);
 }
 
 puzzle_c::puzzle_c(xmlParser_c & pars)
@@ -302,8 +325,11 @@ puzzle_c::puzzle_c(xmlParser_c & pars)
 
   unsigned int version = atoi(versionStr.c_str());
 
-  if ((version < 1) || (version > 3))
-    pars.exception("can only load files of version 1 to 3");
+  if (version > 2)
+    pars.exception(std::string("This puzzle file has format version ") + versionStr +
+                   ", which this BurrTools cannot read. Please download the latest version from " + v3::releasesUrl);
+  if (version < 1)
+    pars.exception("can only load files of version 1 and 2");
 
   {
     const std::string play = pars.getAttributeValue("rotationPlay");
@@ -425,16 +451,10 @@ puzzle_c::puzzle_c(xmlParser_c & pars)
 
   } while (true);
 
-  /* rotation moves exist only on the cube grid: nothing else makes, draws
-   * or exports them */
-  if (gt && gt->getType() != gridType_c::GT_BRICKS)
-  {
-    bool rotations = rotationModel.has_value();
-    for (const auto & pr : problems)
-      rotations = rotations || hasRotationData(*pr);
-    if (rotations)
-      pars.exception("rotation moves and the rotation play and bevel need the cube grid");
-  }
+  /* the rotation model exists only on the cube grid: nothing else makes,
+   * draws or exports turns */
+  if (gt && gt->getType() != gridType_c::GT_BRICKS && rotationModel)
+    pars.exception("the rotation play and bevel need the cube grid");
 
   pars.require(xmlParser_c::END_TAG, "puzzle");
 }
@@ -560,4 +580,103 @@ void puzzle_c::clearRotationModel(void)
     return;
   setRotationModel(rotationSettings_t{}.model);
   rotationModel.reset();
+}
+
+namespace {
+
+/* the numeric components of a version's release, "0.9.0" of "v0.9.0" and of
+ * the development build "0.9.0-87-g5f2e8a9a"; anything after them is ignored */
+std::optional<std::vector<unsigned long>> parseVersion(const std::string & v)
+{
+  size_t i = 0;
+  if (i < v.size() && (v[i] == 'v' || v[i] == 'V'))
+    i++;
+  std::vector<unsigned long> parts;
+  for (;;) {
+    if (i >= v.size() || !std::isdigit(static_cast<unsigned char>(v[i])))
+      return std::nullopt;
+    unsigned long n = 0;
+    while (i < v.size() && std::isdigit(static_cast<unsigned char>(v[i])) && n < 100000000)
+      n = n * 10 + (v[i++] - '0');
+    parts.push_back(n);
+    if (i < v.size() && v[i] == '.' && parts.size() < 4) {
+      i++;
+      continue;
+    }
+    break;
+  }
+  while (parts.size() < 3)
+    parts.push_back(0);
+  return parts;
+}
+
+}
+
+std::optional<int> compareBurrToolsVersions(const std::string & a, const std::string & b)
+{
+  const auto pa = parseVersion(a), pb = parseVersion(b);
+  if (!pa || !pb)
+    return std::nullopt;
+  if (*pa != *pb)
+    return *pa < *pb ? -1 : 1;
+  return 0;
+}
+
+std::string burrToolsVersion(void)
+{
+  std::string v = BURRTOOLS_VERSION;
+  if (!v.empty() && (v[0] == 'v' || v[0] == 'V'))
+    v.erase(0, 1);
+  return v;
+}
+
+namespace {
+
+/* where to get the writer: only a web link from the file, else the release page */
+std::string downloadUrl(const puzzle_c & puzzle)
+{
+  const std::string & url = puzzle.getWriterUrl();
+  const bool https = url.rfind("https://", 0) == 0 && url.size() < 300 &&
+                     std::none_of(url.begin(), url.end(), [](char ch) { return ch <= ' ' || ch == '\x7f'; });
+  return https ? url : std::string(v3::releasesUrl);
+}
+
+}
+
+std::string newerVersionNotice(const puzzle_c & puzzle)
+{
+  if (puzzle.getWriterName() != "BurrTools" || puzzle.getWriterVersion().empty())
+    return "";
+  const auto c = compareBurrToolsVersions(puzzle.getWriterVersion(), burrToolsVersion());
+  if (!c || *c <= 0)
+    return "";
+  return "This puzzle file was saved by BurrTools " + puzzle.getWriterVersion() +
+         ", which is newer than this version (" + burrToolsVersion() + ").\n\n"
+         "The latest version is available from:\n" + downloadUrl(puzzle);
+}
+
+std::string skippedResultsNotice(const puzzle_c & puzzle, bool opened)
+{
+  const auto & sk = puzzle.getSkippedResults();
+  if (sk.empty())
+    return "";
+  std::string problems;
+  unsigned long long version = 0;
+  for (size_t i = 0; i < sk.size(); i++) {
+    if (i)
+      problems += i + 1 == sk.size() ? " and " : ", ";
+    problems += "'" + sk[i].first + "'";
+    version = std::max(version, sk[i].second);
+  }
+  std::string writer = puzzle.getWriterName().empty() ? std::string("a newer program") : puzzle.getWriterName();
+  if (!puzzle.getWriterVersion().empty())
+    writer += " " + puzzle.getWriterVersion();
+  return std::string("The solutions and search state of ") + (sk.size() == 1 ? "problem " : "problems ") + problems +
+         " were saved by " + writer + " in a newer format (version " + std::to_string(version) +
+         ") than this version of BurrTools reads. " +
+         (opened ? std::string("The puzzle is opened without them: ") +
+                       (sk.size() == 1 ? "that problem is" : "those problems are") +
+                       " unsolved here, and saving the puzzle removes them from the file.\n\n"
+                 : std::string("Load it allowing skipped results to open the puzzle without them.\n\n")) +
+         "The latest version is available from:\n" + downloadUrl(puzzle);
 }

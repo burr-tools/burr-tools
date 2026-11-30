@@ -102,8 +102,7 @@ namespace btui {
     std::unique_ptr<puzzle_c> np;
 
     try {
-      xmlParser_c pars(in);
-      np = std::make_unique<puzzle_c>(pars);
+      np = puzzle_c::load(in, true);   // results in a newer format: r.skippedResultsNotice
     }
     catch (xmlParserException_c & e) {
       r.error = std::string("load error: ") + e.what();
@@ -115,6 +114,9 @@ namespace btui {
         r.containsStartedSearch = true;
 
     r.showComment = np->getCommentPopup();
+    r.skippedResultsNotice = skippedResultsNotice(*np);
+    if (r.skippedResultsNotice.empty())
+      r.newerVersionNotice = newerVersionNotice(*np);
 
     adopt(std::move(np));
     fname = name;
@@ -222,8 +224,7 @@ namespace btui {
       tmp = other;
     }
     {
-      xmlWriter_c xml(*ostr);
-      p.save(xml);
+      p.save(*ostr);
       ostr->close();
       if (!*ostr)
         return false;

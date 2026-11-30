@@ -148,119 +148,7 @@ void state_c::save(xmlWriter_c & xml, unsigned int piecenumber) const
   }
   xml.endTag("dz");
 
-  if (rot && !rot->dt.empty())
-  {
-    xml.newTag("dt");
-    std::ostream & str = xml.addContent();
-    for (unsigned int ii = 0; ii < piecenumber; ii++)
-    {
-      str << (unsigned int)rot->dt[ii];
-      if (ii < piecenumber-1)
-        str << " ";
-    }
-    xml.endTag("dt");
-  }
-
-  if (rot && rot->rotation)
-  {
-    const stateRotation_t & r = *rot->rotation;
-    static const char * axes[] = { "x", "y", "z" };
-    xml.newTag("rotation");
-    xml.newAttrib("axis", std::string(axes[r.axis]));
-    xml.newAttrib("pu", r.pivotU);
-    xml.newAttrib("pv", r.pivotV);
-    xml.newAttrib("angle", std::string(r.path.sense == 0 ? "90" : "-90"));
-    {
-      /* the file names the pieces that follow the path. Inverted, those are
-       * the others, which include piece 0: a reader tells an inverted turn
-       * by piece 0 being among them. */
-      std::vector<unsigned int> group;
-      for (unsigned int k = 0; k < piecenumber; k++)
-        if (!pieceRemoved(k) && r.turns(k) != r.inverse)
-          group.push_back(k);
-      std::ostringstream pcs;
-      for (size_t i = 0; i < group.size(); i++)
-        pcs << (i ? " " : "") << group[i];
-      xml.newAttrib("pieces", pcs.str());
-    }
-    {
-      /* every path as its polyline, whichever family or planner found it:
-       * the family can change without the format. Every digit, so the
-       * loaded polyline is bit for bit the one that was certified. */
-      const rotationGeometry::path_t path = rotationGeometry::makePath(r.path);
-      std::ostringstream wp;
-      wp.precision(17);
-      for (size_t i = 0; i < path.size(); i++)
-        /* + 0.0: a shift of -0 (a zero profile times a negative
-         * direction) is written as 0 */
-        wp << (i ? " " : "") << path[i].theta + 0.0 << " " << path[i].du + 0.0 << " " << path[i].dv + 0.0;
-      xml.newAttrib("waypoints", wp.str());
-    }
-    xml.endTag("rotation");
-  }
-
   xml.endTag("state");
-}
-
-namespace {
-
-stateRotation_t loadRotation(xmlParser_c & pars)
-{
-  stateRotation_t r = {};
-  try
-  {
-    /* x, y or z; anything else is caught as an invalid axis below */
-    const std::string axis = pars.getAttributeValue("axis");
-    r.axis = (axis == "x") ? 0 : (axis == "y") ? 1 : (axis == "z") ? 2 : 3;
-    r.pivotU = std::stoi(pars.getAttributeValue("pu"));
-    r.pivotV = std::stoi(pars.getAttributeValue("pv"));
-    /* degrees about the axis, right-handed: 90 or -90 (sense 0 or 1) */
-    const std::string angle = pars.getAttributeValue("angle");
-    r.path.sense = (angle == "90") ? 0 : (angle == "-90") ? 1 : 2;
-    {
-      std::istringstream pcs(pars.getAttributeValue("pieces"));
-      unsigned int p;
-      while (pcs >> p)
-        r.pieces.push_back(p);
-      if (!pcs.eof())
-        pars.exception("rotation pieces must be numbers");
-    }
-    /* every path is a polyline, see save */
-    r.path.kind = rotationGeometry::PATH_PLANNED;
-    std::istringstream wp(pars.getAttributeValue("waypoints"));
-    std::vector<double> v;
-    double x;
-    while (wp >> x)
-      v.push_back(x);
-    if (!wp.eof() || v.size() % 3)
-      pars.exception("rotation waypoints must be numbers, three per pose");
-    for (size_t i = 0; i < v.size(); i += 3)
-      r.path.waypoints.push_back({ v[i], v[i + 1], v[i + 2] });
-  }
-  catch (const std::logic_error &)
-  {
-    /* stoi and friends on a missing or malformed attribute */
-    pars.exception("rotation needs numeric pu and pv");
-  }
-
-  if (r.axis > 2 || r.path.sense > 1)
-    pars.exception("rotation with an invalid axis or angle");
-
-  /* makePath's requirements: from the identity to the quarter turn; and
-   * within what a search makes (family shifts up to a cell, the planner's
-   * up to maxShift), with room to spare */
-  const double end = (r.path.sense == 0 ? 0.5 : -0.5) * std::numbers::pi;
-  if (r.path.waypoints.size() < 2 || r.path.waypoints.front().theta != 0 ||
-      r.path.waypoints.front().du != 0 || r.path.waypoints.front().dv != 0 ||
-      r.path.waypoints.back().theta != end || r.path.waypoints.back().du != 0 || r.path.waypoints.back().dv != 0)
-    pars.exception("a rotation path runs from the identity to the quarter turn");
-  for (const rotationGeometry::pose_t & q : r.path.waypoints)
-    if (!(std::fabs(q.theta) <= std::numbers::pi) || !(std::fabs(q.du) <= 2) || !(std::fabs(q.dv) <= 2))
-      pars.exception("a rotation path turns at most half a turn and shifts at most two cells");
-
-  return r;
-}
-
 }
 
 state_c::state_c(xmlParser_c & pars, unsigned int pn)
@@ -304,64 +192,12 @@ state_c::state_c(xmlParser_c & pars, unsigned int pn)
       pars.require(xmlParser_c::END_TAG, "dz");
       has_dz = true;
     }
-    else if (pars.getName() == "dt")
-    {
-      std::vector<unsigned int> t(pn);
-      pars.next();
-      getNumbers(pars.getText(), t.begin(), t.end(), false);
-      pars.next();
-      pars.require(xmlParser_c::END_TAG, "dt");
-      /* the grid's range is checked with the solution (solution_c) */
-      for (unsigned int v : t)
-        if (v > 255)
-          pars.exception("piece orientation out of range");
-      if (!rot)
-        rot = std::make_unique<rotData_t>();
-      rot->dt.assign(t.begin(), t.end());
-    }
-    else if (pars.getName() == "rotation")
-    {
-      stateRotation_t r = loadRotation(pars);
-      if (r.pieces.empty())
-        pars.exception("rotation without turning pieces");
-      for (unsigned int p : r.pieces)
-        if (p >= pn)
-          pars.exception("rotation turns a piece that does not exist");
-      {
-        std::vector<unsigned int> sorted = r.pieces;
-        std::sort(sorted.begin(), sorted.end());
-        if (std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end())
-          pars.exception("rotation names a piece twice");
-      }
-      /* the pivot is at a cube centre (both even) or a cube corner (both
-       * odd); a quarter turn about an edge midpoint (mixed parity) does
-       * not map the lattice onto itself */
-      if ((r.pivotU ^ r.pivotV) & 1)
-        pars.exception("rotation pivot pu and pv must both be even or both be odd");
-      setRotation(r);
-      pars.skipSubTree();
-    }
     else
       pars.skipSubTree();
   } while (true);
 
   if (!has_dx || !has_dy || !has_dz)
     pars.exception("disassembly state needs dx, dy and dz subnode");
-
-  /* the listed pieces follow the path; piece 0 stays in place in every
-   * state, so when it is among them the others turned instead */
-  if (rot && rot->rotation &&
-      std::find(rot->rotation->pieces.begin(), rot->rotation->pieces.end(), 0u) != rot->rotation->pieces.end()) {
-    std::vector<unsigned int> others;
-    for (unsigned int k = 0; k < pn; k++)
-      if (!pieceRemoved(k) &&
-          std::find(rot->rotation->pieces.begin(), rot->rotation->pieces.end(), k) == rot->rotation->pieces.end())
-        others.push_back(k);
-    if (others.empty())
-      pars.exception("rotation turns every piece");
-    rot->rotation->pieces = others;
-    rot->rotation->inverse = true;
-  }
 
   pars.require(xmlParser_c::END_TAG, "state");
 }
@@ -789,6 +625,7 @@ separationInfo_c::separationInfo_c(xmlParser_c & pars)
   }
 
   values.push_back(num);
+  rotations.assign(values.size(), 0);
 
   pars.next();
   pars.require(xmlParser_c::END_TAG, "separationInfo");
@@ -822,15 +659,36 @@ separationInfo_c::separationInfo_c(xmlParser_c & pars)
 void separationInfo_c::recursiveConstruction(const separation_c * sep) {
   values.push_back(sep->getMoves()+1);
 
+  unsigned int turns = 0;
+  for (unsigned int i = 1; i <= sep->getMoves(); i++)
+    if (sep->getState(i)->getRotation())
+      turns++;
+  rotations.push_back(turns);
+
   if (sep->getLeft())
     recursiveConstruction(sep->getLeft());
-  else
+  else {
     values.push_back(0);
+    rotations.push_back(0);
+  }
 
   if (sep->getRemoved())
     recursiveConstruction(sep->getRemoved());
-  else
+  else {
     values.push_back(0);
+    rotations.push_back(0);
+  }
+}
+
+separationInfo_c::separationInfo_c(std::vector<unsigned int> vals, std::vector<unsigned int> rots)
+  : values(std::move(vals)), rotations(std::move(rots))
+{
+  bt_assert(rotations.size() == values.size());
+}
+
+bool separationInfo_c::hasTurns(void) const
+{
+  return std::any_of(rotations.begin(), rotations.end(), [](unsigned int r) { return r > 0; });
 }
 
 separationInfo_c::separationInfo_c(const separation_c * sep) {

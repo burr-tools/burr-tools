@@ -42,6 +42,14 @@ class problem_c;
 class xmlWriter_c;
 class xmlParser_c;
 
+/** The file format puzzle_c::save writes (design/2026-11-22-xml-format-v3.md,
+ *  section 2.4). */
+enum class puzzleSaveFormat_e {
+  Auto,   ///< v3 (in the v2 envelope) when only v3 keeps the puzzle, else v2
+  V2,     ///< the released format; refused for what only v3 keeps
+  V3,     ///< v3 in the v2 envelope
+};
+
 /**
  * This class defines the puzzle.
  * A puzzle is a collection of shapes and a set of problems associated
@@ -99,6 +107,15 @@ private:
    */
   bool commentPopup;
 
+  /* the program and version a loaded v3 file names as its writer, and
+   * where that program can be downloaded; in memory only (a save writes
+   * this program's) */
+  std::string writerName, writerVersion, writerUrl;
+
+  /* the problems whose results a loaded v3 file holds in a newer format,
+   * and that version; in memory only */
+  std::vector<std::pair<std::string, unsigned long long>> skippedResults;
+
 public:
 
   /**
@@ -116,20 +133,38 @@ public:
   puzzle_c(std::unique_ptr<gridType_c> g);
 
   /**
-   * load the puzzle from the XML file
+   * load the puzzle from a released v1 or v2 XML file; load() reads v3 as
+   * well
    */
   puzzle_c(xmlParser_c & pars);
 
-  /** load the puzzle from a file (handles gzip and uncompressed) */
-  static std::unique_ptr<puzzle_c> load(const std::filesystem::path & filename);
+  /** load the puzzle from a file (handles gzip and uncompressed), any
+   *  format: v3 (standalone or in the v2 envelope) or a released v1 or v2.
+   *  Throws xmlParserException_c for a file it cannot read. A v3 file whose
+   *  definition this version reads but some of whose problems' results are
+   *  in a newer format throws as well, unless allowSkippedResults: then
+   *  those problems load unsolved, and getSkippedResults() names them (tell
+   *  the user, skippedResultsNotice). */
+  static std::unique_ptr<puzzle_c> load(const std::filesystem::path & filename, bool allowSkippedResults = false);
+  /** the same from an uncompressed stream */
+  static std::unique_ptr<puzzle_c> load(std::istream & in, bool allowSkippedResults = false);
 
   /**
-   * save the puzzle using the given XML-writer
+   * save the puzzle as v2 using the given XML-writer; throws for a puzzle
+   * only v3 keeps (needsV3)
    */
   void save(xmlWriter_c & xml) const;
 
+  /** save the puzzle, uncompressed, in the given format */
+  void save(std::ostream & out, puzzleSaveFormat_e format = puzzleSaveFormat_e::Auto) const;
+
   /** save the puzzle to a gzip-compressed XML file */
-  void save(const std::filesystem::path & filename) const;
+  void save(const std::filesystem::path & filename, puzzleSaveFormat_e format = puzzleSaveFormat_e::Auto) const;
+  void saveV3(const std::filesystem::path & filename) const { save(filename, puzzleSaveFormat_e::V3); }
+
+  /** whether the puzzle holds what only a v3 file keeps: turns in a
+   *  disassembly or a measured clearance */
+  bool needsV3(void) const;
 
   /**
    * Destructor.
@@ -254,6 +289,27 @@ public:
   void setCommentPopup(bool val) { commentPopup = val; }
   //@}
 
+  /** \name the program that wrote the loaded file (v3 files name it) */
+  //@{
+  void setWriter(const std::string & name, const std::string & version, const std::string & url) {
+    writerName = name;
+    writerVersion = version;
+    writerUrl = url;
+  }
+  const std::string & getWriterName(void) const { return writerName; }
+  const std::string & getWriterVersion(void) const { return writerVersion; }
+  const std::string & getWriterUrl(void) const { return writerUrl; }
+  //@}
+
+  /** \name results a loaded v3 file holds in a newer format (left out) */
+  //@{
+  void addSkippedResults(const std::string & problem, unsigned long long version) {
+    skippedResults.emplace_back(problem, version);
+  }
+  /** the problems (name, or id when unnamed) and their results' version */
+  const std::vector<std::pair<std::string, unsigned long long>> & getSkippedResults(void) const { return skippedResults; }
+  //@}
+
   /** \name the pieces' actual play and bevel */
   //@{
   /** the stored model, unset when the default applies */
@@ -283,5 +339,24 @@ public:
   puzzle_c& operator=(const puzzle_c&) = delete;
 
 };
+
+/** Compare the releases of two BurrTools versions ("0.9.0", and
+ *  "v0.8.0-87-g5f2e8a9a-dirty" counts as 0.8.0: development builds are not
+ *  ordered across branches): negative, 0 or positive as a is older, the
+ *  same or newer; none when one does not parse. */
+std::optional<int> compareBurrToolsVersions(const std::string & a, const std::string & b);
+
+/** This program's version, as written into files. */
+std::string burrToolsVersion(void);
+
+/** When the loaded file was written by a newer BurrTools than this one: a
+ *  notice for the user naming that version and where to get it; else empty. */
+std::string newerVersionNotice(const puzzle_c & puzzle);
+
+/** When the loaded file holds results in a newer format, which were left
+ *  out: what to tell the user (the problems, the writer, where to get a
+ *  newer BurrTools, and, when opened, that saving removes them); else
+ *  empty. Not opened: the error of a load that does not allow it. */
+std::string skippedResultsNotice(const puzzle_c & puzzle, bool opened = true);
 
 #endif

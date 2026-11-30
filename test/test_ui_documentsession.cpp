@@ -664,3 +664,52 @@ TEST_CASE("an undo that changes a shape drops the solutions no step kept for it"
   d.undo();
   CHECK(unsolved(d, 0));
 }
+
+TEST_CASE("a file from a newer BurrTools says so when it is opened", "[ui][document]") {
+  /* the example as v3, then with the writer's version edited */
+  std::unique_ptr<puzzle_c> p = puzzle_c::load("examples/PelikanBurr.xmpuzzle");
+  std::ostringstream out;
+  p->save(out, puzzleSaveFormat_e::V3);
+  const std::string file = out.str();
+  const std::string ours = "version=\"" + burrToolsVersion() + "\"";
+  REQUIRE(file.find(ours) != std::string::npos);
+
+  auto open = [&](const std::string & version) {
+    std::string text = file;
+    text.replace(text.find(ours), ours.size(), "version=\"" + version + "\"");
+    std::istringstream in(text);
+    DocumentSession d;
+    auto r = d.loadUnnamed(in);
+    REQUIRE(r.ok);
+    return r.newerVersionNotice;
+  };
+  {
+    std::istringstream in(file);
+    DocumentSession d;
+    CHECK(d.loadUnnamed(in).newerVersionNotice.empty());   // this version's own file
+  }
+  CHECK(open("0.1.0").empty());
+  const std::string notice = open("999.0.0");
+  CHECK(notice.find("999.0.0") != std::string::npos);
+  CHECK(notice.find("https://github.com/burr-tools/burr-tools/releases") != std::string::npos);
+  /* a released v2 file names no writer */
+  DocumentSession d;
+  CHECK(d.load("examples/PelikanBurr.xmpuzzle").newerVersionNotice.empty());
+
+  /* results in a newer format: opened without them, told why (instead of
+   * the newer-version notice, which it includes) */
+  {
+    std::string text = file;
+    text.replace(text.find(ours), ours.size(), "version=\"999.0.0\"");
+    const std::string known = "<results version=\"3\">";
+    REQUIRE(text.find(known) != std::string::npos);
+    text.replace(text.find(known), known.size(), "<results version=\"4\">");
+    std::istringstream in(text);
+    DocumentSession s;
+    auto r = s.loadUnnamed(in);
+    REQUIRE(r.ok);
+    CHECK(r.newerVersionNotice.empty());
+    CHECK(r.skippedResultsNotice.find("BurrTools 999.0.0") != std::string::npos);
+    CHECK(s.puzzle().getProblem(0)->getNumberOfSavedSolutions() == 0);
+  }
+}

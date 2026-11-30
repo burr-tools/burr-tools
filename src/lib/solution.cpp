@@ -89,28 +89,6 @@ solution_c::solution_c(xmlParser_c & pars, unsigned int pieces, const gridType_c
   if (str.length())
     solutionNum = atoi(str.c_str());
 
-  {
-    const std::string upper = pars.getAttributeValue("playUpper");
-    const std::string lower = pars.getAttributeValue("playLower");
-    const std::string bevel = pars.getAttributeValue("playBevel");
-    if (upper.length() || lower.length() || bevel.length()) {
-      solutionPlay_t p;
-      const std::string bUpper = pars.getAttributeValue("bevelUpper");
-      const std::string bLower = pars.getAttributeValue("bevelLower");
-      const std::string bPlay = pars.getAttributeValue("bevelPlay");
-      p.hasBevel = bUpper.length() || bLower.length() || bPlay.length();
-      if (!xmlParseDouble(upper, &p.upper) || !xmlParseDouble(lower, &p.lower) ||
-          !xmlParseDouble(bevel, &p.bevel) ||
-          (p.hasBevel && (!xmlParseDouble(bUpper, &p.bevelUpper) || !xmlParseDouble(bLower, &p.bevelLower) ||
-                          !xmlParseDouble(bPlay, &p.bevelPlay))) ||
-          !validPlay(p))
-        pars.exception("playUpper, playLower and playBevel must all be given, "
-                       "with 0 <= playLower <= playUpper < 1 and playBevel >= 0; bevelUpper, bevelLower and "
-                       "bevelPlay all or none, with 0 <= bevelLower <= bevelUpper < 0.5 and 0 < bevelPlay < 1");
-      play = p;
-    }
-  }
-
   do {
     int state = pars.nextTag();
 
@@ -171,17 +149,6 @@ void solution_c::save(xmlWriter_c & xml) const
 
   if ((tree || treeInfo) && solutionNum)
     xml.newAttrib("solNum", solutionNum);
-
-  if (play) {
-    xml.newAttrib("playUpper", xmlDouble(play->upper));
-    xml.newAttrib("playLower", xmlDouble(play->lower));
-    xml.newAttrib("playBevel", xmlDouble(play->bevel));
-    if (play->hasBevel) {
-      xml.newAttrib("bevelUpper", xmlDouble(play->bevelUpper));
-      xml.newAttrib("bevelLower", xmlDouble(play->bevelLower));
-      xml.newAttrib("bevelPlay", xmlDouble(play->bevelPlay));
-    }
-  }
 
   assembly->save(xml);
 

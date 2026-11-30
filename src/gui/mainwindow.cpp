@@ -1979,8 +1979,7 @@ void mainWindow_c::cb_Save(void) {
       ogzstream ostr(fname.c_str());
 
       if (ostr) {
-        xmlWriter_c xml(ostr);
-        puzzle->save(xml);
+        puzzle->save(ostr);
       }
 
       if (!ostr)
@@ -2146,8 +2145,7 @@ void mainWindow_c::cb_SaveAs(void) {
 
         if (ostr)
         {
-          xmlWriter_c xml(ostr);
-          puzzle->save(xml);
+          puzzle->save(ostr);
         }
 
         if (!ostr)
@@ -2446,12 +2444,10 @@ bool mainWindow_c::tryToLoadStdin(void) {
 
 bool mainWindow_c::loadPuzzle(std::istream & str, const char * name, bool * reportedError) {
 
-  xmlParser_c pars(str);
-
   std::unique_ptr<puzzle_c> newPuzzle;
 
   try {
-    newPuzzle = std::make_unique<puzzle_c>(pars);
+    newPuzzle = puzzle_c::load(str, true);   // results in a newer format: told below
   }
 
   catch (xmlParserException_c &e)
@@ -2487,6 +2483,13 @@ bool mainWindow_c::loadPuzzle(std::istream & str, const char * name, bool * repo
       break;
     }
   }
+
+  /* first, so that what follows is read knowing it; left out results say
+   * that the file is newer, too */
+  const std::string skipped = skippedResultsNotice(*puzzle);
+  const std::string newer = skipped.empty() ? newerVersionNotice(*puzzle) : skipped;
+  if (!newer.empty())
+    fl_message("%s", newer.c_str());
 
   if (containsStarted)
     fl_message("This puzzle file contains started but not finished search for solutions.");

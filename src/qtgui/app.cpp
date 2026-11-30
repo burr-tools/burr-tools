@@ -230,8 +230,7 @@ QString App::rescueSave(void) {
       ogzstream ostr(std::filesystem::path(name.toStdU16String()).string().c_str());
       if (!ostr.rdbuf()->is_open())
         continue;
-      xmlWriter_c xml(ostr);
-      m_document->session().puzzle().save(xml);
+      m_document->session().puzzle().save(ostr);
       ostr.close();
       if (ostr)
         return QDir::toNativeSeparators(name);
