@@ -102,7 +102,7 @@ namespace btui {
     std::unique_ptr<puzzle_c> np;
 
     try {
-      np = puzzle_c::load(in);
+      np = puzzle_c::load(in, cutCubeGrids_e::ng, true);   // results in a newer format: r.skippedResultsNotice
     }
     catch (newerFormatException_c & e) {
       r.error = e.what();   // a message for users already
@@ -118,7 +118,9 @@ namespace btui {
         r.containsStartedSearch = true;
 
     r.showComment = np->getCommentPopup();
-    r.newerVersionNotice = newerVersionNotice(*np);
+    r.skippedResultsNotice = skippedResultsNotice(*np);
+    if (r.skippedResultsNotice.empty())
+      r.newerVersionNotice = newerVersionNotice(*np);
 
     adopt(std::move(np));
     fname = name;

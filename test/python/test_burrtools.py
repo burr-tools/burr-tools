@@ -136,8 +136,8 @@ class TestBurrTools(unittest.TestCase):
             f.write('<?xml version="1.0"?><puzzle version="2"><gridType type="0"/>'
                     '<comment popup="">upgrade</comment><burrtools version="%s">'
                     '<meta><generator name="BurrTools" version="%s" url="https://example.org/bt"/></meta>'
-                    '<gridType type="0"/><colors/><shapes><voxel x="1" y="1" z="1" type="0">#</voxel></shapes>'
-                    '<problems/><comment/></burrtools></puzzle>' % (version, writer))
+                    '<grid id="bricks"/><shapes><shape id="s1"><cell n="0 0 0"/></shape></shapes>'
+                    '</burrtools></puzzle>' % (version, writer))
         return path
 
     def test_newer_release_warns(self):
@@ -158,7 +158,28 @@ class TestBurrTools(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx:
                 burrtools.load(path)
             self.assertTrue(str(ctx.exception).startswith(
-                "This puzzle was saved with BurrTools 1.2.0 and needs a newer version"))
+                "This puzzle file was created by BurrTools 1.2.0 in file format version 4"))
+
+    def test_results_in_a_newer_format(self):
+        import warnings
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "newer_results.xmpuzzle")
+            with open(path, "w") as f:
+                f.write('<burrtools version="3">'
+                        '<meta><generator name="BurrTools" version="1.2.0" url="https://example.org/bt"/></meta>'
+                        '<grid id="bricks"/><shapes><shape id="s1"><cell n="0 0 0"/></shape></shapes>'
+                        '<problems><problem id="prob1" name="the one"><result shape="s1"/>'
+                        '<parts><part id="p1" shape="s1" count="1"/></parts>'
+                        '<results version="4"><solutions><solution><future/></solution></solutions></results>'
+                        '</problem></problems></burrtools>')
+            with self.assertRaises(RuntimeError) as ctx:
+                burrtools.load(path)
+            self.assertIn("allowing skipped results", str(ctx.exception))
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                puzzle = burrtools.load(path, allow_skipped_results=True)
+            self.assertEqual(len(caught), 1)
+            self.assertIn("'the one'", str(caught[0].message))
 
     def test_nonexistent_file(self):
         with self.assertRaises(RuntimeError):
