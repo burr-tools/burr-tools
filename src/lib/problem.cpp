@@ -103,7 +103,7 @@ problem_c::problem_c(const problem_c * orig, puzzle_c & puz) :
   // likely give a new name any way
 }
 
-void problem_c::save(xmlWriter_c & xml, const rotationGeometry::model_t * model) const
+void problem_c::save(xmlWriter_c & xml) const
 {
   xml.newTag("problem");
 
@@ -133,12 +133,6 @@ void problem_c::save(xmlWriter_c & xml, const rotationGeometry::model_t * model)
 
   if (maxHoles != 0xFFFFFFFF)
     xml.newAttrib("maxHoles", maxHoles);
-
-  if (model)
-  {
-    xml.newAttrib("play", xmlDouble(model->play));
-    xml.newAttrib("bevel", xmlDouble(model->chamfer));
-  }
 
   xml.newTag("shapes"); // for historical reasons, parts are saved in an XML-tag called shapes
 

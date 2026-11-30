@@ -116,8 +116,8 @@ class TestBurrTools(unittest.TestCase):
             f.write('<?xml version="1.0"?><puzzle version="2"><gridType type="0"/>'
                     '<comment popup="">upgrade</comment><burrtools version="%s">'
                     '<meta><generator name="BurrTools" version="%s" url="https://example.org/bt"/></meta>'
-                    '<gridType type="0"/><colors/><shapes><voxel x="1" y="1" z="1" type="0">#</voxel></shapes>'
-                    '<problems/><comment/></burrtools></puzzle>' % (version, writer))
+                    '<grid id="bricks"/><shapes><shape id="s1"><cell n="0 0 0"/></shape></shapes>'
+                    '</burrtools></puzzle>' % (version, writer))
         return path
 
     def test_newer_release_warns(self):
@@ -138,7 +138,7 @@ class TestBurrTools(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx:
                 burrtools.load(path)
             self.assertTrue(str(ctx.exception).startswith(
-                "This puzzle was saved with BurrTools 1.2.0 and needs a newer version"))
+                "This puzzle file was created by BurrTools 1.2.0 in file format version 4"))
 
     def test_nonexistent_file(self):
         with self.assertRaises(RuntimeError):

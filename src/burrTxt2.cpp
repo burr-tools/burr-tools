@@ -268,8 +268,9 @@ static int solve(int argv, char* args[]) {
   std::unique_ptr<puzzle_c> loaded;
 
   try {
-    loaded = puzzle_c::load(*str);
-    const std::string newer = newerVersionNotice(*loaded);
+    loaded = puzzle_c::load(*str, cutCubeGrids_e::ng, true);
+    const std::string skipped = skippedResultsNotice(*loaded);
+    const std::string newer = skipped.empty() ? newerVersionNotice(*loaded) : skipped;
     if (!newer.empty())
       std::cerr << "note: " << newer << "\n";
   }
@@ -433,10 +434,7 @@ static int solve(int argv, char* args[]) {
 
   std::ostream & result = fromStdin ? cout : ostr;
 
-  {
-    xmlWriter_c xml(result);
-    p.save(xml);
-  }
+  p.save(result);
 
   // a full disk or a closed pipe shows only here
   if (!result.flush()) {

@@ -626,10 +626,7 @@ namespace {
 std::unique_ptr<puzzle_c> reloadEdited(const puzzle_c & puzzle,
                                        const std::function<void(std::string &)> & edit) {
   std::ostringstream saved;
-  {
-    xmlWriter_c xml(saved);
-    puzzle.save(xml);
-  }
+  puzzle.save(saved);
   std::string text = saved.str();
   edit(text);
   std::istringstream in(text);
@@ -762,7 +759,7 @@ TEST_CASE("solution: the measured bevel is saved with the play", "[problem][rota
   s->setPlay({ 0.0616, 0.0348, 0.032, true, 0.0453, 0.0441, 0.0126 });
 
   auto p = reloadEdited(*f.puzzle, [](std::string & text) {
-    CHECK(text.find("bevelUpper=\"0.0453\" bevelLower=\"0.0441\" bevelPlay=\"0.0126\"") != std::string::npos);
+    CHECK(text.find("<bevel lower=\"0.0441\" upper=\"0.0453\" atPlay=\"0.0126\" />") != std::string::npos);
   });
   REQUIRE(p->getProblem(0)->getSavedSolution(0)->getPlay());
   const solutionPlay_t back = *p->getProblem(0)->getSavedSolution(0)->getPlay();
@@ -774,13 +771,13 @@ TEST_CASE("solution: the measured bevel is saved with the play", "[problem][rota
 
   /* without it, none of the three is written */
   s->setPlay({ 0.0616, 0.0348, 0.032 });
-  reloadEdited(*f.puzzle, [](std::string & text) { CHECK(text.find("bevelUpper") == std::string::npos); });
+  reloadEdited(*f.puzzle, [](std::string & text) { CHECK(text.find("<bevel ") == std::string::npos); });
 
   /* in a file, all three or none, and valid */
   s->setPlay({ 0.0616, 0.0348, 0.032, true, 0.0453, 0.0441, 0.0126 });
-  for (auto [from, to] : { std::pair{ " bevelPlay=\"0.0126\"", "" },
-                           { "bevelLower=\"0.0441\"", "bevelLower=\"0.05\"" },
-                           { "bevelUpper=\"0.0453\"", "bevelUpper=\"x\"" } }) {
+  for (auto [from, to] : { std::pair{ " atPlay=\"0.0126\"", "" },
+                           { "lower=\"0.0441\"", "lower=\"0.05\"" },
+                           { "upper=\"0.0453\"", "upper=\"x\"" } }) {
     INFO(from << " -> " << to);
     CHECK_THROWS(reloadEdited(*f.puzzle, [&](std::string & text) { replaceOnce(text, from, to); }));
   }
@@ -946,7 +943,10 @@ TEST_CASE("solution: the measured play is saved with the solution", "[problem][r
   s->setPlay({ 0.0616, 0.0348, 0.032 });
 
   auto p = reloadEdited(*f.puzzle, [](std::string & text) {
+    /* only v3 keeps it: the file is v3 in the v2 envelope */
+    CHECK(text.find("<puzzle version=\"2\">") != std::string::npos);
     CHECK(text.find("<burrtools version=\"3\">") != std::string::npos);
+    CHECK(text.find("<play lower=\"0.0348\" upper=\"0.0616\" atBevel=\"0.032\" />") != std::string::npos);
   });
   const problem_c * pr = p->getProblem(0);
   REQUIRE(pr->getNumberOfSavedSolutions() == 2);
@@ -962,9 +962,9 @@ TEST_CASE("solution: the measured play is saved with the solution", "[problem][r
 
   /* in a file, all three or none, and valid */
   s->setPlay({ 0.0616, 0.0348, 0.032 });
-  for (auto [from, to] : { std::pair{ " playBevel=\"0.032\"", "" },
-                           { "playLower=\"0.0348\"", "playLower=\"0.07\"" },
-                           { "playUpper=\"0.0616\"", "playUpper=\"high\"" } }) {
+  for (auto [from, to] : { std::pair{ " atBevel=\"0.032\"", "" },
+                           { "lower=\"0.0348\"", "lower=\"0.07\"" },
+                           { "upper=\"0.0616\"", "upper=\"high\"" } }) {
     INFO(from << " -> " << to);
     CHECK_THROWS(reloadEdited(*f.puzzle, [&](std::string & text) { replaceOnce(text, from, to); }));
   }

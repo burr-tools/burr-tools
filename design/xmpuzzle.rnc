@@ -10,50 +10,21 @@
 # reads numbers with atoi. Change this file together with the code.
 #
 # A file is gzip-compressed XML 1.0 in UTF-8 (uncompressed XML is read as
-# well). It is one of:
+# well). This file describes version 2, the format of the released
+# BurrTools 0.6 to 0.8: <puzzle version="2">. BurrTools writes it unless the
+# puzzle holds something version 2 cannot keep, which BurrTools 0.8 would
+# silently drop on saving (turns in a disassembly, a measured clearance).
 #
-# - a version 2 file, the format of the released BurrTools 0.6 to 0.8:
-#   <puzzle version="2">
-# - a version 3 file in the v2 envelope:
-#   <puzzle version="2"> holding <burrtools version="3">
-# - a standalone <burrtools version="3"> (read, never written)
-#
-# Versions
-# --------
-# A file has ONE format version: the whole puzzle is either version 2 or
-# version 3. A reader reads the versions it knows and refuses every other
-# one as a whole, naming the program that wrote the file and where to get it
-# (<generator>). There are no compatible minor versions: a file that needs a
-# newer BurrTools is not opened partly.
-#
-# A writer writes the oldest version that holds the puzzle. BurrTools writes
-# version 2 unless the puzzle holds something version 2 cannot keep, which
-# BurrTools 0.8 would silently drop on saving:
-# - turns in a disassembly (<state> with <dt> or <rotation>), or
-# - a measured clearance (<solution playUpper ...>).
-# Then it writes version 3 in the v2 envelope.
-#
-# Version 3 is version 2 with the turns and the clearance, with the play
-# and bevel per problem, and with <meta>. Formats that were never in a
-# release change in place: version 3 stays version 3 until a release has
-# it.
-#
-# The v2 envelope
-# ---------------
-# BurrTools 0.8 and older read the envelope as a version 2 file: an empty
-# puzzle on the cube grid whose comment pops up on opening, telling to
-# download a newer BurrTools and not to save the file. They skip
-# <burrtools>, which they do not know. The envelope's comment repeats the
-# puzzle's own comment after "--- Puzzle description ---", without "@"
-# and "%", which FLTK's message box would interpret.
-#
-# A reader of version 3 ignores everything in the envelope but <burrtools>:
-# the envelope is made again on every save.
+# Then it writes version 3, which has its own specification and schema:
+# design/2026-11-22-xml-format-v3.md and design/2026-11-22-xml-format-v3.rnc
+# (in the v2 envelope that BurrTools 0.8 opens as an empty puzzle telling to
+# upgrade). A file has one format version; a reader refuses every version it
+# does not know as a whole.
 
 default namespace = ""
 datatypes xsd = "http://www.w3.org/2001/XMLSchema-datatypes"
 
-start = puzzle2 | envelope | burrtools
+start = puzzle2
 
 # ---------------------------------------------------------------------------
 # The roots
@@ -62,49 +33,15 @@ start = puzzle2 | envelope | burrtools
 puzzle2 =
   element puzzle {
     attribute version { "2" },
-    ## The pieces' actual play and bevel (see problemModel), when one was
-    ## chosen. BurrTools 0.8 ignores them, so they need no version 3.
+    ## The pieces' actual play and bevel, as they are or will be printed or
+    ## cut, when one was chosen: turns in disassemblies are checked against
+    ## them. BurrTools 0.8 ignores them, so they need no version 3.
+    ## play: the gap between neighbouring cubes, as a fraction of a cube,
+    ## 0.001 <= play < 1; bevel: the 45 degree bevel of the cube edges, the
+    ## length cut off each adjacent face, 0 <= bevel < 0.5.
     (attribute rotationPlay { play },
      attribute rotationBevel { bevel })?,
     body2
-  }
-
-envelope =
-  element puzzle {
-    attribute version { "2" },
-    element gridType { attribute type { "0" } },
-    element comment {
-      attribute popup { "" },
-      text
-    },
-    burrtools
-  }
-
-burrtools =
-  element burrtools {
-    ## The format version of the whole file.
-    attribute version { "3" },
-    meta,
-    body3
-  }
-
-## Information about the file, not the puzzle.
-meta =
-  element meta {
-    ## The program that wrote the file: its name, version and where to get
-    ## it. BurrTools writes name="BurrTools", its version in git describe's
-    ## form without the "v" ("0.9.0", "0.8.0-87-g5f2e8a9a") and its release
-    ## page. A reader refusing the file names the program and its version
-    ## and links the url, but only an https:// url, else BurrTools' release
-    ## page. When BurrTools opens a file saved by a newer BurrTools release
-    ## (comparing major.minor.patch only: a development build counts as the
-    ## release it is based on), it says so; information only, the file was
-    ## read completely.
-    element generator {
-      attribute name { text },
-      attribute version { text }?,
-      attribute url { text }?
-    }?
   }
 
 # ---------------------------------------------------------------------------
@@ -112,7 +49,6 @@ meta =
 # ---------------------------------------------------------------------------
 
 body2 = gridType, colors, shapes, element problems { problem2* }, comment
-body3 = gridType, colors, shapes, element problems { problem3* }, comment
 
 ## The grid all shapes are on:
 ##   0 cubes, 1 triangular prisms, 2 spheres, 3 rhombic tetrahedra
@@ -180,10 +116,6 @@ comment =
 # Problems
 # ---------------------------------------------------------------------------
 
-# Versions 2 and 3 differ in the play and bevel (on <problem> in 3) and in
-# what only version 3 keeps: the clearance on <solution> and the turns in
-# <state>. Everything else is shared.
-
 problem2 =
   element problem {
     problemAttributes,
@@ -192,30 +124,6 @@ problem2 =
     element solutions { solution2+ }?,
     stashedAssemblies?
   }
-
-problem3 =
-  element problem {
-    problemAttributes,
-    problemModel?,
-    problemDefinition,
-    assembler?,
-    element solutions { solution3+ }?,
-    stashedAssemblies?
-  }
-
-## The pieces' actual play and bevel, as they are or will be printed or cut:
-## turns in disassemblies are checked against them. In version 3 they
-## belong to each problem. In version 2 they are <puzzle rotationPlay
-## rotationBevel>. Absent: none was chosen.
-##
-## For now BurrTools has one model per puzzle: it writes it into every
-## problem, and on reading takes the first problem that has them (the
-## others are not looked at). That must change before a release has
-## version 3: a version 3 file is read completely, so a release must keep
-## every problem's model.
-problemModel =
-  attribute play { play },
-  attribute bevel { bevel }
 
 ## Gap between neighbouring cubes, as a fraction of a cube: 0.001 <= play < 1.
 play = xsd:double
@@ -300,7 +208,6 @@ part =
 ## disassembly's summary (moves per step, without the moves), as kept for
 ## solutions whose disassembly was not stored.
 solution2 = element solution { solutionNumbers, assembly, (separation2 | separationInfo)? }
-solution3 = element solution { solutionNumbers, clearance?, assembly, (separation3 | separationInfo)? }
 
 ## The number of the assembly among all found, and, when it has a
 ## disassembly, of the solution among all solutions. Omitted when 0
@@ -308,20 +215,6 @@ solution3 = element solution { solutionNumbers, clearance?, assembly, (separatio
 solutionNumbers =
   attribute asmNum { xsd:unsignedLong }?,
   attribute solNum { xsd:unsignedLong }?
-
-clearance =
-  ## The measured clearance (version 3): how much play the disassembly
-  ## needs. It works for any play from playLower to playUpper; playBevel
-  ## is the bevel this was measured at. With a bevel measurement as well:
-  ## it works for bevels from bevelLower to bevelUpper at play bevelPlay.
-  ## 0 <= playLower <= playUpper < 1, playBevel >= 0;
-  ## 0 <= bevelLower <= bevelUpper < 0.5, 0 < bevelPlay < 1.
-  (attribute playUpper { xsd:double },
-   attribute playLower { xsd:double },
-   attribute playBevel { xsd:double },
-   (attribute bevelUpper { xsd:double },
-    attribute bevelLower { xsd:double },
-    attribute bevelPlay { xsd:double })?)
 
 ## Where each piece of the problem goes: per piece "x y z t", or "x" when the
 ## piece is not placed. (x, y, z) is the position of the piece's hotspot in
@@ -335,19 +228,12 @@ assembly = element assembly { list { ((xsd:int, xsd:int, xsd:int, xsd:unsignedBy
 ## removed: the part that was moved out) only the pieces of their group, and
 ## only when the group has more than one piece. Written removed first.
 separation2 = element separation { separationContent2 }
-separation3 = element separation { separationContent3 }
 
 separationContent2 =
   pieces,
   state2+,
   element separation { attribute type { "removed" }, separationContent2 }?,
   element separation { attribute type { "left" }, separationContent2 }?
-
-separationContent3 =
-  pieces,
-  state3+,
-  element separation { attribute type { "removed" }, separationContent3 }?,
-  element separation { attribute type { "left" }, separationContent3 }?
 
 ## The numbers of the pieces in this step. The states that follow hold the
 ## positions after each move, the first being where the step starts (all 0
@@ -363,47 +249,11 @@ pieces =
 ## positions. A piece more than 10000 away in any direction has been
 ## removed: the last state of a step moves one group out that way.
 state2 = element state { positions }
-state3 = element state { positions, turns }
 
 positions =
   element dx { list { xsd:int+ } },
   element dy { list { xsd:int+ } },
   element dz { list { xsd:int+ } }
-
-turns =
-  ## (version 3) The pieces' orientations after the move, one per piece:
-  ## the index of the grid's transformation (as in <assembly>) that
-  ## takes each piece from its orientation in the assembly to its
-  ## orientation now. Omitted when no piece has turned in this
-  ## disassembly.
-  element dt { list { xsd:unsignedByte+ } }?,
-  ## (version 3) The move into this state is a quarter turn on the cube
-  ## grid, not a slide.
-  rotation?
-
-rotation =
-  element rotation {
-    ## The axis turned about.
-    attribute axis { "x" | "y" | "z" },
-    ## The axis's position in the plane across it (y z, z x, x y for axes
-    ## x, y, z), in half cubes: both even, a cube centre; both odd, a cube
-    ## corner.
-    attribute pu { xsd:int },
-    attribute pv { xsd:int },
-    ## Degrees about the axis, right-handed.
-    attribute angle { "90" | "-90" },
-    ## The pieces that follow the path below, as indices into the step's
-    ## <pieces>; the others stand still. When piece 0 is among them, they
-    ## are the step's other pieces that stood still, turned the other way
-    ## (the step's first piece keeps its place).
-    attribute pieces { list { xsd:unsignedInt+ } },
-    ## The certified motion as a polyline of poses "theta du dv": the turn
-    ## so far in radians, and a shift in the plane in cubes. It runs from
-    ## 0 0 0 to +-pi/2 0 0 (the sign of angle), |theta| <= pi, |du|, |dv| <= 2.
-    ## Every digit is written, so the polyline read is exactly the one that
-    ## was checked.
-    attribute waypoints { list { (xsd:double, xsd:double, xsd:double)+ } }
-  }
 
 ## A disassembly's summary, the tree of steps in preorder: for each step
 ## the number of its states (its moves plus 1), then its left and its

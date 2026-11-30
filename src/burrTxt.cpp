@@ -66,6 +66,8 @@ solverConfig_t solverConfig;
 std::optional<rotationGeometry::model_t> cliModel;
 /* -w: the file the solved puzzle is written to, nullptr without it */
 const char * writeFile = nullptr;
+/* --v3: -w writes the v3 format whatever the puzzle holds */
+bool writeV3 = false;
 solverSettings_t settings;
 
 std::unique_ptr<disassembler_c> d;
@@ -205,6 +207,8 @@ void usage(bool full = false) {
   cout << "        tries works below the lower\n";
   cout << "  -w file  write the puzzle to file: the solutions found (or with -x, those\n";
   cout << "        disassembled again), the model they are for and with -P the measured play\n";
+  cout << "  --v3  with -w: write the v3 file format (else v3 only when the puzzle has turns\n";
+  cout << "        or measured play, which only v3 keeps)\n";
   cout << "  -D    solve the puzzle converted to the described grid (BurrTools NG's grid as data)\n";
   cout << "        its grid corresponds to: bricks, triangular prisms, rhombic, tetra-octa (cross-checks)\n";
   cout << "  --native-grids  keep rhombic and tetra-octa puzzles on their native grids (cross-checks\n";
@@ -315,6 +319,8 @@ int main(int argv, char* args[]) {
         }
         writeFile = args[++i];
       }
+      else if (strcmp(args[i], "--v3") == 0)
+        writeV3 = true;
       else if (strcmp(args[i], "-x") == 0)
         assemble = false;
       else if (strcmp(args[i], "-t") == 0) {
@@ -373,6 +379,11 @@ int main(int argv, char* args[]) {
     }
   }
 
+  if (writeV3 && !writeFile) {
+    cout << "--v3 needs -w\n";
+    return 1;
+  }
+
   const char * file = filenumber ? args[filenumber] : nullptr;
   const bool fromStdin = btcli::solverReadsStdin(file);
 
@@ -410,8 +421,9 @@ int main(int argv, char* args[]) {
   std::unique_ptr<puzzle_c> loaded;
 
   try {
-    loaded = puzzle_c::load(*str, nativeGrids ? cutCubeGrids_e::native : cutCubeGrids_e::ng);
-    const std::string newer = newerVersionNotice(*loaded);
+    loaded = puzzle_c::load(*str, nativeGrids ? cutCubeGrids_e::native : cutCubeGrids_e::ng, true);
+    const std::string skipped = skippedResultsNotice(*loaded);
+    const std::string newer = skipped.empty() ? newerVersionNotice(*loaded) : skipped;
     if (!newer.empty())
       cerr << "note: " << newer << "\n";
   }
@@ -733,8 +745,8 @@ int main(int argv, char* args[]) {
 
   if (writeFile) {
     try {
-      p.save(writeFile);
-    } catch (const std::runtime_error & e) {
+      p.save(writeFile, writeV3 ? puzzleSaveFormat_e::V3 : puzzleSaveFormat_e::Auto);
+    } catch (const std::exception & e) {
       cerr << e.what() << "\n";
       return 2;
     }

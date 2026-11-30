@@ -620,6 +620,17 @@ TEST_CASE("problemCollector_c + problem_c resumeData_t XML roundtrip without tou
     REQUIRE(prob2->canStartSolving());
     CHECK(prob2->cloneResumeData().nextSeq == savedSeq);
 
+    // the same through the v3 format, which counts from 1
+    {
+      std::ostringstream v3out;
+      p->save(v3out, puzzleSaveFormat_e::V3);
+      REQUIRE(v3out.str().find("nextSeq=\"" + std::to_string(savedSeq + 1) + "\"") != std::string::npos);
+      std::istringstream v3in(v3out.str());
+      auto v3loaded = puzzle_c::load(v3in);
+      REQUIRE(v3loaded->getProblem(0)->hasResumeData());
+      CHECK(v3loaded->getProblem(0)->cloneResumeData().nextSeq == savedSeq);
+    }
+
     // Finish from loaded resumeData_t on a brand-new solverSession_c
     solverSession_c s2(makeSolverSpec(*prob2), opts);
     s2.setResume(prob2->takeResumeData());

@@ -138,8 +138,10 @@ PYBIND11_MODULE(burrtools, m) {
   // Puzzle
   py::class_<PyPuzzle, std::shared_ptr<PyPuzzle>>(m, "Puzzle", "A BurrTools puzzle definition containing shapes and problems")
     .def(py::init<>(), "Create a new empty puzzle with standard 3D cubic/bricks grid")
-    .def_static("load", &PyPuzzle::load, py::arg("filename"),
-          "Load a puzzle from an .xmpuzzle file; warns (UserWarning) when a newer BurrTools release saved it")
+    .def_static("load", &PyPuzzle::load, py::arg("filename"), py::arg("allow_skipped_results") = false,
+          "Load a puzzle from an .xmpuzzle file; warns (UserWarning) when a newer BurrTools release saved it. "
+          "A file whose solutions are in a newer format raises, unless allow_skipped_results: then those "
+          "problems load unsolved and warn")
     .def("save", &PyPuzzle::save, py::arg("filename"), "Save the puzzle to an .xmpuzzle file")
     .def_property("comment", &PyPuzzle::get_comment, &PyPuzzle::set_comment, "Puzzle description or comments")
     .def_property("rotation_model", &PyPuzzle::get_rotation_model, &PyPuzzle::set_rotation_model,
@@ -164,8 +166,10 @@ PYBIND11_MODULE(burrtools, m) {
              " shapes=" + std::to_string(p.get_num_shapes()) + ">";
     });
 
-  m.def("load", &PyPuzzle::load, py::arg("filename"),
-          "Load a puzzle from an .xmpuzzle file; warns (UserWarning) when a newer BurrTools release saved it");
+  m.def("load", &PyPuzzle::load, py::arg("filename"), py::arg("allow_skipped_results") = false,
+          "Load a puzzle from an .xmpuzzle file; warns (UserWarning) when a newer BurrTools release saved it. "
+          "A file whose solutions are in a newer format raises, unless allow_skipped_results: then those "
+          "problems load unsolved and warn");
   m.def("release_rotation_tables", &releaseRotationTables,
         "Free the rotation tables kept from earlier solves (the two most recently used sets stay alive "
         "between solves, so designs of one size solved in sequence build them once)");

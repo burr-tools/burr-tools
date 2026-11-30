@@ -1,0 +1,1181 @@
+/* Tests of the v3 puzzle file format: the codec (src/lib/io/xmpuzzle_v3.h),
+ * the grid geometry (v3_grids.h) and the bridge to puzzle_c
+ * (xmpuzzle_v3_bridge.h). See design/2026-11-22-xml-format-v3.md. */
+#include <catch2/catch_test_macros.hpp>
+
+#include "test_helpers.h"
+
+#include "lib/io/v3_grids.h"
+#include "lib/io/xmpuzzle_v3.h"
+#include "lib/io/xmpuzzle_v3_bridge.h"
+
+#include "lib/assembly.h"
+#include "lib/disassembly.h"
+#include "lib/gridtype.h"
+#include "lib/problem.h"
+#include "lib/puzzle.h"
+#include "lib/solution.h"
+#include "lib/voxel.h"
+#include "tools/gzstream.h"
+#include "tools/xml.h"
+
+#include <climits>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace v3;
+
+namespace {
+
+std::vector<std::filesystem::path> examplePuzzles(void)
+{
+  std::vector<std::filesystem::path> r;
+  for (const char * dir : {"examples", "doc_src"})
+    if (std::filesystem::is_directory(dir))
+      for (const auto & e : std::filesystem::directory_iterator(dir))
+        if (e.path().extension() == ".xmpuzzle")
+          r.push_back(e.path());
+  std::sort(r.begin(), r.end());
+  return r;
+}
+
+/* the first line where two texts differ, with its number, for messages */
+std::string firstDifference(const std::string & a, const std::string & b)
+{
+  std::istringstream sa(a), sb(b);
+  std::string la, lb;
+  for (int n = 1;; n++) {
+    const bool ga = static_cast<bool>(std::getline(sa, la));
+    const bool gb = static_cast<bool>(std::getline(sb, lb));
+    if (!ga && !gb)
+      return "";
+    if (!ga || !gb || la != lb)
+      return "line " + std::to_string(n) + ":\n  " + (ga ? la : "<end>") + "\n  " + (gb ? lb : "<end>");
+  }
+}
+
+std::string movesOf(const solution_c & s)
+{
+  if (const disassembly_c * d = s.getDisassemblyInfo())
+    return d->movesText();
+  return "-";
+}
+
+} // namespace
+
+TEST_CASE("v3: every example puzzle survives toV3, the codec and fromV3", "[v3][roundtrip]")
+{
+  const auto files = examplePuzzles();
+  REQUIRE(files.size() > 10);
+  std::set<gridType_c::gridType> grids;
+  for (const auto & f : files) {
+    INFO(f.string());
+    std::unique_ptr<puzzle_c> p = puzzle_c::load(f);
+    grids.insert(p->getGridType()->getType());
+
+    const v3::Document doc = v3::toV3(*p);
+    const std::string xml = v3::write(doc);
+    REQUIRE(v3::detect(xml) == v3::FileKind::V3Wrapped);
+
+    std::unique_ptr<puzzle_c> back = v3::fromV3(v3::read(xml));
+    const std::string xml2 = v3::write(v3::toV3(*back));
+    CHECK(firstDifference(xml, xml2) == "");
+
+    REQUIRE(back->getNumberOfProblems() == p->getNumberOfProblems());
+    REQUIRE(back->getNumberOfShapes() == p->getNumberOfShapes());
+    for (unsigned int i = 0; i < p->getNumberOfProblems(); i++) {
+      const problem_c & a = *p->getProblem(i);
+      const problem_c & b = *back->getProblem(i);
+      CHECK(a.getSolveState() == b.getSolveState());
+      REQUIRE(a.getNumberOfSavedSolutions() == b.getNumberOfSavedSolutions());
+      for (unsigned int s = 0; s < a.getNumberOfSavedSolutions(); s++)
+        CHECK(movesOf(*a.getSavedSolution(s)) == movesOf(*b.getSavedSolution(s)));
+    }
+  }
+  /* the examples cover all five original grids (prisms, rhombic and tetra-octa
+   * converted to NG's grids on load) */
+  CHECK(grids.size() == 5);
+}
+
+/* ===================================================================== */
+/* the codec                                                              */
+/* ===================================================================== */
+
+namespace {
+
+/* a document that uses every element and attribute of the format */
+Document featureDocument(void)
+{
+  Document d;
+  Meta m;
+  m.title = "Feature test";
+  m.author = "Somebody";
+  m.generator = Generator{"BurrTools", std::string("0.9.0"), std::string("https://example.org/")};
+  m.comment = Comment{"Line one\nwith @ and % in it", true};
+  d.meta = m;
+  d.grid = GridId::Bricks;
+  d.colors = {{"c1", 0xe63946, std::string("Red")}, {"c2", 0x457b9d, std::nullopt}};
+
+  Shape s1;
+  s1.id = "s1";
+  s1.name = "Stick";
+  s1.weight = 2;
+  s1.workspace = Workspace{IVec3{-1, 0, 0}, IVec3{5, 3, 2}, {}};
+  for (int x = 0; x < 3; x++) {
+    ShapeCell b;
+    b.n = {x, 0, 0};
+    s1.cells.push_back(b);
+  }
+  ShapeCell c;
+  c.n = {-1, 1, 0};
+  c.color = "c1";
+  s1.cells.push_back(c);
+  Shape s2;
+  s2.id = "s2";
+  for (int z = 0; z < 2; z++)
+    for (int y = 0; y < 4; y++)
+      for (int x = 0; x < 4; x++) {
+        ShapeCell v;
+        v.n = {x, y, z};
+        v.state = CellState::Variable;
+        v.color = "c2";
+        s2.cells.push_back(v);
+      }
+  Shape s3;
+  s3.id = "s3";
+  s3.name = "Empty";
+  d.shapes = {s1, s2, s3};
+
+  Problem p;
+  p.id = "prob1";
+  p.name = "Main";
+  p.maxHoles = 2;
+  p.physicalModel = PhysicalModel{0.0126, 0.032};
+  p.result = "s2";
+  Part p1{"p1", "s1", 1, 1, {}};
+  Part p2{"p2", "s1", 0, 3, {{"g1", 2}}};
+  Part p3{"p3", "s3", 1, 1, {{"g1", 1}}};
+  p.parts = {p1, p2, p3};
+  p.colorRules = {{"c1", "c2"}, {"c1", "c1"}};
+  p.solveStatus = SolveStatus{SolveState::Solving, 1420, 18, 4.73, true};
+  Resume r;
+  r.engine = "1.6";
+  r.rotationMode = "fast";
+  r.nextSeq = 1421;
+  r.state = "1 3 16 7";
+  r.pending.push_back({1420, Assembly{{{"p1", "p1", "id", std::nullopt, {0, 0, 0}},
+                                       {"p3", "p3", "z90", std::nullopt, {1, 0, 0}}}}});
+  p.resume = r;
+
+  /* slides and turns, an exit, and child stages for both parts */
+  Solution a;
+  a.assemblySeq = 14;
+  a.solutionSeq = 3;
+  a.clearance = Clearance{PlayBound{0.0112, 0.0118, 0.032}, BevelBound{0.0285, 0.0291, 0.0126}};
+  a.assembly.places = {{"p1", "p1", "id", std::nullopt, {0, 0, 0}},
+                       {"p2.1", "p2", "z90", std::nullopt, {2, 1, 0}},
+                       {"p2.2", "p2", "x-yz240", std::nullopt, {0, 3, 1}},
+                       {"p3", "p3", "id", std::nullopt, {5, 5, 5}}};
+  Stage root;
+  root.pieces = {"p1", "p2.1", "p2.2", "p3"};
+  root.moves.emplace_back(Slide{{"p1", "p3"}, {1, 0, 0}});
+  Turn t;
+  t.pieces = {"p2.1"};
+  t.axis = 2;
+  t.pivotU = 1.5;
+  t.pivotV = 2.5;
+  t.angle = -90;
+  t.waypoints = {{0, 0, 0}, {-45, 0.02, -0.01}, {-90, 0, 0}};
+  root.moves.emplace_back(t);
+  Turn pure;
+  pure.pieces = {"p2.2"};
+  pure.axis = 0;
+  pure.pivotU = 0;
+  pure.pivotV = 1;
+  pure.angle = 90;
+  root.moves.emplace_back(pure);
+  root.exit = Exit{{"p1", "p2.2"}, {0, 0, 1}};
+  Stage leaving;
+  leaving.pieces = {"p2.2", "p1"};
+  leaving.exit = Exit{{"p2.2"}, {-1, 0, 0}};
+  Stage staying;
+  staying.pieces = {"p2.1", "p3"};
+  staying.moves.emplace_back(Slide{{"p3"}, {0, 1, 0}});
+  staying.exit = Exit{{"p3"}, {0, 0, -1}};
+  root.children = {leaving, staying};
+  a.disassembly = Disassembly{root};
+  p.solutions.push_back(a);
+
+  /* no disassembly known */
+  Solution b0;
+  b0.assembly.places = {{"p1", "p1", "id", std::nullopt, {0, 0, 0}}, {"p3", "p3", "id", std::nullopt, {9, 9, 9}}};
+  p.solutions.push_back(b0);
+
+  /* a summary, its children named by the part they describe */
+  Solution c0;
+  c0.assembly = a.assembly;
+  SummaryNode n;
+  n.moves = 5;
+  n.rotations = 2;
+  SummaryNode ne;
+  ne.part = SummaryPart::Exit;
+  ne.moves = 2;
+  SummaryNode nr;
+  nr.part = SummaryPart::Rest;
+  nr.moves = 1;
+  n.children = {nr, ne};
+  c0.summary = DisassemblySummary{n};
+  p.solutions.push_back(c0);
+
+  d.problems.push_back(p);
+
+  /* a second problem: the one-group 0-move disassembly */
+  Problem q;
+  q.id = "prob2";
+  q.parts = {{"p1", "s1", 2, 2, {{"g", 2}}}};
+  q.solveStatus = SolveStatus{SolveState::Unknown, 0, 0, 0, std::nullopt};
+  Solution z;
+  z.assembly.places = {{"p1.1", "p1", "id", std::nullopt, {0, 0, 0}}, {"p1.2", "p1", "y180", std::nullopt, {0, 2, 0}}};
+  z.disassembly = Disassembly{};
+  q.solutions.push_back(z);
+  Solution z2 = z;
+  z2.disassembly.reset();
+  z2.summary = DisassemblySummary{};
+  q.solutions.push_back(z2);
+  d.problems.push_back(q);
+  return d;
+}
+
+/* a small valid standalone document, the base of the negative tests */
+const std::string base = R"(<burrtools version="3">
+  <meta><title>Base</title><generator name="BurrTools" version="0.9" url="https://example.org/"/><comment popup="false">x</comment></meta>
+  <grid id="bricks"/>
+  <colors><color id="c1" rgb="#a0B0c0" name="One"/></colors>
+  <shapes>
+    <shape id="s1" weight="3"><workspace n="0 0 0" size="3 3 3"/><cell n="0 0 0"/><cell n="1 0 0"/><cell n="0 1 0" color="c1"/></shape>
+    <shape id="s2"><cell n="0 0 0" state="variable"/><cell n="1 0 0" state="variable"/><cell n="2 0 0" state="variable"/><cell n="0 1 0" state="variable"/><cell n="1 1 0" state="variable"/><cell n="2 1 0" state="variable"/><cell n="0 2 0" state="variable"/><cell n="1 2 0" state="variable"/><cell n="2 2 0" state="variable"/></shape>
+  </shapes>
+  <problems>
+    <problem id="prob1" maxHoles="1">
+      <physicalModel play="0.05" bevel="0.03"/>
+      <result shape="s2"/>
+      <parts><part id="p1" shape="s1" count="2"/></parts>
+      <colorRules><allow piece="c1" result="c1"/></colorRules>
+      <results version="3">
+      <solveStatus state="solved" assemblies="1" solutions="1" elapsedSeconds="0.5" turns="false"/>
+      <solutions>
+        <solution assemblySeq="1" solutionSeq="1">
+          <clearance><play lower="0.01" upper="0.02" atBevel="0.03"/></clearance>
+          <assembly>
+            <place id="p1.1" part="p1" rot="id" t="0 0 0"/>
+            <place id="p1.2" part="p1" rot="z180" t="2 2 0"/>
+          </assembly>
+          <disassembly>
+            <stage pieces="p1.1 p1.2">
+              <slide pieces="p1.2" dn="0 0 1"/>
+              <turn pieces="p1.1" axis="z" pivot="0.5 0.5" angle="90"><waypoints>0 0 0 45 0.01 0 90 0 0</waypoints></turn>
+              <exit pieces="p1.2" dn="1 0 0"/>
+            </stage>
+          </disassembly>
+        </solution>
+        <solution>
+          <assembly>
+            <place id="p1.1" part="p1" rot="id" t="0 0 0"/>
+            <place id="p1.2" part="p1" rot="z180" t="2 2 0"/>
+          </assembly>
+          <disassemblySummary><node moves="3" rotations="1"><node part="rest" moves="1"/></node></disassemblySummary>
+        </solution>
+      </solutions>
+      </results>
+    </problem>
+  </problems>
+</burrtools>
+)";
+
+std::string edit(std::string text, const std::string & from, const std::string & to)
+{
+  const size_t at = text.find(from);
+  REQUIRE(at != std::string::npos);
+  text.replace(at, from.size(), to);
+  return text;
+}
+
+} // namespace
+
+TEST_CASE("v3: a document with every feature is written and read back unchanged", "[v3][codec]")
+{
+  const Document d = featureDocument();
+  for (Envelope e : {Envelope::V2, Envelope::Standalone}) {
+    const std::string xml = write(d, e);
+    CHECK(detect(xml) == (e == Envelope::V2 ? FileKind::V3Wrapped : FileKind::V3Standalone));
+    const Document back = read(xml);
+    CHECK(firstDifference(write(back, e), xml) == "");
+    REQUIRE(back.meta);
+    REQUIRE(back.shapes[0].workspace);
+    CHECK(back.shapes[0].workspace->n == IVec3{-1, 0, 0});
+    CHECK(back.problems[0].solutions[2].summary->root->children[1].part == SummaryPart::Exit);
+    CHECK(back.meta->comment->text == "Line one\nwith @ and % in it");
+  }
+  /* the envelope's notice carries the comment, without @ and % */
+  const std::string notice = envelopeNotice(d);
+  CHECK(notice.find(releasesUrl) != std::string::npos);
+  CHECK(notice.find("--- Puzzle description ---\nLine one\nwith  and  in it") != std::string::npos);
+  CHECK(notice.find('@') == std::string::npos);
+  CHECK(notice.find('%') == std::string::npos);
+}
+
+TEST_CASE("v3: every grid's turns and kinds", "[v3][codec]")
+{
+  for (GridId g : {GridId::Bricks, GridId::TriangularPrism,
+                   GridId::RhombicTetrahedra, GridId::OctahedralTetrahedra, GridId::Spheres}) {
+    INFO(gridName(g));
+    Document d;
+    d.grid = g;
+    Shape s;
+    s.id = "s1";
+    for (int x = -1; x <= 0; x++)
+      for (unsigned int k = 0; k < kindCount(g); k++) {
+        ShapeCell b;
+        b.n = {x, 0, 2};
+        b.k = k;
+        s.cells.push_back(b);
+      }
+    d.shapes.push_back(s);
+    Problem p;
+    p.id = "pr";
+    const unsigned int turns = std::max<size_t>(turnNames(turnGroup(g)).size(), 1);
+    p.parts = {{"p", "s1", turns, turns, {}}};
+    Solution sol;
+    for (unsigned int i = 0; i < turns; i++) {
+      Place pl;
+      pl.id = "p." + std::to_string(i + 1);
+      pl.part = "p";
+      if (g == GridId::Spheres)
+        pl.q = IntQuat{3, 1, 1, 1};
+      else
+        pl.rot = turnNames(turnGroup(g))[i];
+      pl.t = {static_cast<int>(i), 0, 0};
+      sol.assembly.places.push_back(pl);
+    }
+    p.solutions.push_back(sol);
+    d.problems.push_back(p);
+    const std::string xml = write(d, Envelope::Standalone);
+    CHECK(write(read(xml), Envelope::Standalone) == xml);
+
+    /* a kind too many, a turn of another grid */
+    Document bad = d;
+    bad.shapes[0].cells[0].k = kindCount(g);
+    CHECK_THROWS_AS(write(bad), FormatError);
+    bad = d;
+    if (g == GridId::Spheres) {
+      bad.problems[0].solutions[0].assembly.places[0].q = IntQuat{2, 2, 0, 0};   // not primitive
+      CHECK_THROWS_AS(write(bad), FormatError);
+      bad.problems[0].solutions[0].assembly.places[0].q = IntQuat{-1, 0, 0, 0};  // not canonical
+      CHECK_THROWS_AS(write(bad), FormatError);
+    } else {
+      bad.problems[0].solutions[0].assembly.places[0].rot = turnGroup(g) == TurnGroup::O ? "z60" : "xyz120";
+      CHECK_THROWS_AS(write(bad), FormatError);
+    }
+  }
+}
+
+TEST_CASE("v3: the reader is strict", "[v3][codec]")
+{
+  REQUIRE_NOTHROW(read(base));
+
+  const std::vector<std::pair<std::string, std::string>> bad = {
+    /* other versions: there are no compatible ones */
+    {"version=\"3\"", "version=\"4\""},
+    {"version=\"3\"", "version=\"3.0\""},
+    {"version=\"3\"", "version=\"03\""},
+    /* unknown or misplaced elements and attributes, <meta> included */
+    {"<grid id=\"bricks\"/>", "<grid id=\"bricks\"/><foo/>"},
+    {"<grid id=\"bricks\"/>", "<grid id=\"bricks\" size=\"1\"/>"},
+    {"<grid id=\"bricks\"/>", "<grid id=\"cubes\"/>"},
+    {"<physicalModel play=\"0.05\" bevel=\"0.03\"/>\n      <result shape=\"s2\"/>",
+     "<result shape=\"s2\"/>\n      <physicalModel play=\"0.05\" bevel=\"0.03\"/>"},
+    /* the model belongs to a problem, not to the puzzle */
+    {"<grid id=\"bricks\"/>", "<grid id=\"bricks\"/><physicalModel play=\"0.05\" bevel=\"0.03\"/>"},
+    {"<physicalModel play=\"0.05\" bevel=\"0.03\"/>", "<physicalModel play=\"1\" bevel=\"0.03\"/>"},
+    {"<physicalModel play=\"0.05\" bevel=\"0.03\"/>", "<physicalModel play=\"0.05\" bevel=\"0.48\"/>"},
+    {"<title>", "<camera zoom=\"2\"/><title>"},
+    {"<title>", "<title extra=\"1\">"},
+    {"<meta>", "<meta future=\"yes\">"},
+    {"<title>Base</title>", "<title>Base</title><title>Again</title>"},
+    {"url=\"https://example.org/\"", "url=\"\""},
+    {"<shapes>", "<shapes>text"},
+    {"<comment popup=\"false\">", "<comment popup=\"yes\">"},
+    {"<slide pieces=\"p1.2\"", "<wiggle pieces=\"p1.1\"/><slide pieces=\"p1.2\""},
+    /* tabled for later versions: paths, physical exits, steps, k-way splits */
+    {"<slide pieces=\"p1.2\" dn=\"0 0 1\"/>", "<step><slide pieces=\"p1.2\" dn=\"0 0 1\"/></step>"},
+    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<separate><exit pieces=\"p1.2\" dn=\"1 0 0\"/></separate>"},
+    {"<slide pieces=\"p1.2\"", "<path pieces=\"p1.2\"><poses format=\"translation\">0 0 0 0 1 0 0 1</poses></path><slide pieces=\"p1.2\""},
+    {"<node moves=\"3\" rotations=\"1\">", "<node moves=\"3\" rotations=\"1\" splits=\"3\">"},
+    /* physical model */
+    {"play=\"0.05\"", "play=\"1\""},
+    {"bevel=\"0.03\"", "bevel=\"0.48\""},
+    /* colours */
+    {"<colors><color id=\"c1\" rgb=\"#a0B0c0\" name=\"One\"/></colors>", "<colors></colors>"},
+    {"rgb=\"#a0B0c0\"", "rgb=\"#a0B0c\""},
+    {"rgb=\"#a0B0c0\"", "rgb=\"#a0B0cG\""},
+    {"id=\"c1\"", "id=\"1c\""},
+    {"<color id=\"c1\" rgb=\"#a0B0c0\" name=\"One\"/>", "<color id=\"c1\" rgb=\"#a0B0c0\"/><color id=\"c1\" rgb=\"#000000\"/>"},
+    /* shapes */
+    {"color=\"c1\"", "color=\"c2\""},
+    {"<cell n=\"0 1 0\"", "<cell k=\"1\" n=\"0 1 0\""},
+    {"<cell n=\"0 1 0\"", "<cell n=\"1 0 0\""},
+    {"<cell n=\"1 0 0\"/>", "<box n=\"1 0 0\" size=\"1 1 1\"/>"},
+    {"weight=\"3\"", "weight=\"2147483648\""},
+    {"weight=\"3\"", "weight=\"-0\""},
+    {"<cell n=\"0 1 0\"", "<cell n=\"0 +1 0\""},
+    {"<cell n=\"0 1 0\"", "<cell n=\"0 01 0\""},
+    {"<cell n=\"0 1 0\"", "<cell n=\"-0 1 0\""},
+    {"<cell n=\"0 1 0\"", "<cell n=\"0 1.0 0\""},
+    {"<cell n=\"0 1 0\"", "<cell n=\"0 1\""},
+    {"<cell n=\"0 1 0\"", "<cell n=\"0 99999999999 0\""},
+    {"state=\"variable\"", "state=\"empty\""},
+    {"<workspace n=\"0 0 0\" size=\"3 3 3\"/>", "<workspace n=\"0 0 0\" size=\"1 3 3\"/>"},
+    {"<workspace n=\"0 0 0\" size=\"3 3 3\"/>", "<workspace n=\"0 0 0\" size=\"3 0 3\"/>"},
+    {"<workspace n=\"0 0 0\" size=\"3 3 3\"/><cell n=\"0 0 0\"/>", "<cell n=\"5 5 5\"/><workspace n=\"0 0 0\" size=\"3 3 3\"/><cell n=\"0 0 0\"/>"},
+    /* problems and parts */
+    {"<result shape=\"s2\"/>", "<result shape=\"s3\"/>"},
+    {"count=\"2\"", "count=\"2\" min=\"1\""},
+    {"count=\"2\"", "min=\"2\" max=\"2\""},
+    {"count=\"2\"", "min=\"3\" max=\"2\""},
+    {"count=\"2\"", "count=\"0\""},
+    {"count=\"2\"/>", "count=\"2\"><group id=\"g1\" count=\"3\"/></part>"},
+    {"count=\"2\"/>", "count=\"2\"><group id=\"g1\" count=\"1\"/><group id=\"g1\" count=\"1\"/></part>"},
+    {"shape=\"s1\" count", "shape=\"s9\" count"},
+    {"<allow piece=\"c1\"", "<allow piece=\"c9\""},
+    {"maxHoles=\"1\"", "maxHoles=\"-1\""},
+    /* solve status and resume */
+    {"state=\"solved\"", "state=\"done\""},
+    {"turns=\"false\"", "turns=\"no\""},
+    {"elapsedSeconds=\"0.5\"", "elapsedSeconds=\"-1\""},
+    {"elapsedSeconds=\"0.5\"", "elapsedSeconds=\"NaN\""},
+    {"assemblies=\"1\"", "assemblies=\"18446744073709551616\""},
+    {"turns=\"false\"/>", "turns=\"false\"/><resume engine=\"x\"><state>1</state></resume>"},
+    {"turns=\"false\"/>", "turns=\"false\" rotationMode=\"off\"/>"},
+    /* clearance */
+    {"lower=\"0.01\"", "lower=\"0.03\""},
+    {"atBevel=\"0.03\"", "atBevel=\"-0.03\""},
+    {"<clearance><play lower=\"0.01\" upper=\"0.02\" atBevel=\"0.03\"/></clearance>", "<clearance></clearance>"},
+    {"<clearance><play", "<clearance><bevel lower=\"0.01\" upper=\"0.02\" atPlay=\"0\"/><play"},
+    {"assemblySeq=\"1\"", "assemblySeq=\"0\""},
+    /* assemblies */
+    {"rot=\"z180\"", "rot=\"z60\""},
+    {"rot=\"z180\"", "q=\"1 0 0 0\""},
+    {"rot=\"z180\"", "rot=\"z180\" q=\"1 0 0 0\""},
+    {"id=\"p1.2\"", "id=\"p1.1\""},
+    {"part=\"p1\" rot=\"z180\"", "part=\"p2\" rot=\"z180\""},
+    {"t=\"2 2 0\"/>", "t=\"2 2 0\"/><place id=\"p1.3\" part=\"p1\" rot=\"id\" t=\"9 9 9\"/>"},
+    {"<place id=\"p1.2\" part=\"p1\" rot=\"z180\" t=\"2 2 0\"/>", ""},   // fewer than the count
+    /* disassemblies */
+    {"<stage pieces=\"p1.1 p1.2\">", "<stage pieces=\"p1.1 p1.1\">"},
+    {"<stage pieces=\"p1.1 p1.2\">", "<stage pieces=\"p1.1\">"},
+    {"dn=\"0 0 1\"", "dn=\"0 0 0\""},
+    {"<slide pieces=\"p1.2\"", "<slide pieces=\"p2\""},
+    {"<slide pieces=\"p1.2\"", "<slide pieces=\"p1.2 p1.1\""},
+    {"<slide pieces=\"p1.2\"", "<slide pieces=\"p1.2 p1.2\""},
+    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<exit pieces=\"p1.1 p1.2\" dn=\"1 0 0\"/>"},
+    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<exit pieces=\"p1.2\" dn=\"0 0 0\"/>"},
+    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", ""},
+    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<exit pieces=\"p1.2\" dn=\"1 0 0\"/><slide pieces=\"p1.2\" dn=\"0 0 1\"/>"},
+    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<exit pieces=\"p1.2\" dn=\"1 0 0\"/><stage pieces=\"p1.1 p1.2\"><exit pieces=\"p1.1\" dn=\"1 0 0\"/></stage>"},
+    {"90 0 0</waypoints>", "1.5707963267948966 0 0</waypoints>"},
+    {"90 0 0</waypoints>", "89.99999999 0 0</waypoints>"},
+    {"<waypoints>0 0 0", "<waypoints>0.001 0 0"},
+    {"90 0 0</waypoints>", "90 0</waypoints>"},
+    {"45 0.01 0 90", "x 0.01 0 90"},
+    {"angle=\"90\"", "angle=\"0\""},
+    {"angle=\"90\"", "angle=\"inf\""},
+    {"angle=\"90\"", "angle=\"+90\""},
+    {"axis=\"z\"", "axis=\"w\""},
+    {"pivot=\"0.5 0.5\"", "pivot=\"0.5\""},
+    {"pivot=\"0.5 0.5\"", "pivot=\"0.5 1\""},
+    {"pivot=\"0.5 0.5\"", "pivot=\"0.25 0.25\""},
+    {"angle=\"90\"><waypoints>0 0 0 45 0.01 0 90 0 0</waypoints>", "angle=\"180\"><waypoints>0 0 0 90 0.01 0 180 0 0</waypoints>"},
+    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<exit pieces=\"p1.2\" dn=\"2 0 0\"/>"},
+    /* summaries */
+    {"<node part=\"rest\" moves=\"1\"/>", "<node moves=\"1\"/>"},
+    {"<node part=\"rest\" moves=\"1\"/>", "<node part=\"left\" moves=\"1\"/>"},
+    {"<node part=\"rest\" moves=\"1\"/>", "<node part=\"rest\" moves=\"1\"/><node part=\"rest\" moves=\"2\"/>"},
+    {"<node moves=\"3\" rotations=\"1\">", "<node part=\"exit\" moves=\"3\" rotations=\"1\">"},
+    {"<node moves=\"3\" rotations=\"1\">", "<node moves=\"3\" rotations=\"3\">"},
+    /* lexical */
+    {"play=\"0.05\"", "play=\"+0.05\""},
+    {"play=\"0.05\"", "play=\"1e\""},
+    {"play=\"0.05\"", "play=\".\""},
+    {"play=\"0.05\"", "play=\"0,05\""},
+  };
+  for (const auto & [from, to] : bad) {
+    INFO(from << "  ->  " << to);
+    const std::string text = edit(base, from, to);
+    CHECK_THROWS_AS(read(text), FormatError);
+  }
+
+  auto failsWith = [](const std::string & text, const std::string & what) {
+    try {
+      read(text);
+    } catch (const FormatError & e) {
+      return std::string(e.what()).find(what) != std::string::npos;
+    }
+    return false;
+  };
+  /* turns only on the cube grid */
+  CHECK(failsWith(edit(base, "<grid id=\"bricks\"/>", "<grid id=\"triangular-prism\"/>"), "needs the bricks grid"));
+  /* the paused search's rotation mode agrees with whether it takes turns */
+  {
+    const std::string solving = edit(base, "state=\"solved\"", "state=\"solving\"");
+    auto paused = [&](const std::string & turns, const std::string & mode) {
+      return edit(solving, "turns=\"false\"/>",
+                  "turns=\"" + turns + "\"/><resume engine=\"x\" rotationMode=\"" + mode + "\"><state>1</state></resume>");
+    };
+    CHECK_NOTHROW(read(paused("false", "off")));
+    CHECK_NOTHROW(read(paused("true", "slow")));
+    CHECK_NOTHROW(read(paused("true", "mixed")));
+    CHECK(failsWith(paused("false", "fast"), "disagree"));
+    CHECK(failsWith(paused("true", "off"), "disagree"));
+    CHECK(failsWith(paused("true", "turbo"), "unknown rotation mode"));
+  }
+
+  /* lists take any ASCII white space */
+  CHECK_NOTHROW(read(edit(base, "t=\"2 2 0\"", "t=\"\n 2\t2   0 \"")));
+  CHECK_NOTHROW(read(edit(base, "<workspace n=\"0 0 0\" size=\"3 3 3\"/>", "")));
+  /* the envelope */
+  CHECK(detect("<puzzle version=\"2\"><gridType type=\"0\"/><comment popup=\"\">x</comment>" + base.substr(0) +
+               "</puzzle>") == FileKind::V3Wrapped);
+  CHECK(detect("<puzzle version=\"2\"><gridType type=\"0\"/></puzzle>") == FileKind::Legacy);
+  CHECK(detect("not xml at all") == FileKind::Legacy);
+}
+
+TEST_CASE("v3: a file of another format version is refused, naming its writer", "[v3][codec]")
+{
+  auto message = [](const std::string & text) {
+    try {
+      read(text);
+    } catch (const FormatError & e) {
+      return std::string(e.what());
+    }
+    FAIL("no exception");
+    return std::string();
+  };
+  /* the writer and its download link, from the file's <meta> */
+  const std::string m = message(edit(base, "version=\"3\"", "version=\"4\""));
+  CHECK(m.find("BurrTools 0.9") != std::string::npos);
+  CHECK(m.find("format version 4") != std::string::npos);
+  CHECK(m.find("https://example.org/") != std::string::npos);
+  /* without a usable link, the release page; it is refused before anything
+   * else in it is looked at */
+  const std::string n = message(edit(edit(edit(base, "version=\"3\"", "version=\"5\""), "url=\"https://example.org/\"",
+                                          "url=\"javascript:x\""), "<grid id=\"bricks\"/>", "<grid id=\"cylinder\"/>"));
+  CHECK(n.find("javascript") == std::string::npos);
+  CHECK(n.find(releasesUrl) != std::string::npos);
+  /* and through puzzle_c::load as well */
+  std::istringstream in(edit(base, "version=\"3\"", "version=\"4\""));
+  try {
+    puzzle_c::load(in);
+    FAIL("no exception");
+  } catch (const xmlParserException_c & e) {
+    CHECK(std::string(e.what()).find("https://example.org/") != std::string::npos);
+  }
+}
+
+/* ===================================================================== */
+/* the grids                                                              */
+/* ===================================================================== */
+
+TEST_CASE("v3: results in a newer format are skipped unread, the definition is read", "[v3][codec][results]")
+{
+  /* a newer section may hold anything: it is not looked into */
+  const std::string newer = R"(<results version="99" more="x"><turbo/><solveStatus state="who knows"/></results>)";
+  const size_t from = base.find("<results version=\"3\">");
+  const size_t to = base.find("</results>") + std::string("</results>").size();
+  REQUIRE(from != std::string::npos);
+  std::string text = base;
+  text.replace(from, to - from, newer);
+
+  const Document d = read(text);
+  REQUIRE(d.problems.size() == 1);
+  CHECK(d.problems[0].skippedResults == 99u);
+  CHECK_FALSE(d.problems[0].solveStatus);
+  CHECK(d.problems[0].solutions.empty());
+  CHECK(d.problems[0].parts.size() == 1);
+  CHECK(d.shapes.size() == 2);
+  /* never written back */
+  CHECK(write(d, Envelope::Standalone).find("<results") == std::string::npos);
+
+  /* a known version is read strictly; versions below 3 and malformed ones
+   * do not exist */
+  for (const auto & [from2, to2] : std::vector<std::pair<std::string, std::string>>{
+         {"<results version=\"3\">", "<results version=\"2\">"},
+         {"<results version=\"3\">", "<results version=\"03\">"},
+         {"<results version=\"3\">", "<results version=\"x\">"},
+         {"<results version=\"3\">", "<results>"},
+         {"<results version=\"3\">", "<results version=\"3\" more=\"x\">"},
+         {"<results version=\"3\">", "<results version=\"3\"><turbo/>"},
+       }) {
+    INFO(to2);
+    CHECK_THROWS_AS(read(edit(base, from2, to2)), FormatError);
+  }
+  CHECK_THROWS_AS(read(edit(base, base.substr(from, to - from), "<results version=\"3\"/>")), FormatError);
+  /* a newer definition is refused as a whole */
+  CHECK_THROWS_AS(read(edit(base, "<burrtools version=\"3\">", "<burrtools version=\"4\">")), FormatError);
+}
+
+TEST_CASE("v3: a puzzle with results in a newer format opens without them when allowed", "[v3][bridge][results]")
+{
+  /* an example with solutions, saved as v3, its results then made newer */
+  std::unique_ptr<puzzle_c> p = puzzle_c::load("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p->getProblem(0)->getNumberOfSavedSolutions() > 0);
+  std::ostringstream out;
+  p->save(out, puzzleSaveFormat_e::V3);
+  std::string file = out.str();
+  const std::string known = "<results version=\"3\">";
+  REQUIRE(file.find(known) != std::string::npos);
+  file.replace(file.find(known), known.size(), "<results version=\"7\"><newMove/>");
+
+  /* refused unless allowed, saying why */
+  {
+    std::istringstream in(file);
+    try {
+      puzzle_c::load(in);
+      FAIL("loaded without being allowed to skip");
+    } catch (const xmlParserException_c & e) {
+      const std::string what = e.what();
+      CHECK(what.find("newer format (version 7)") != std::string::npos);
+      CHECK(what.find("allowing skipped results") != std::string::npos);
+    }
+  }
+
+  std::istringstream in(file);
+  std::unique_ptr<puzzle_c> q = puzzle_c::load(in, cutCubeGrids_e::ng, true);
+  REQUIRE(q->getSkippedResults().size() == 1);
+  CHECK(q->getSkippedResults()[0].second == 7u);
+  /* the definition is all there, the problem unsolved */
+  CHECK(q->getNumberOfShapes() == p->getNumberOfShapes());
+  CHECK(q->getProblem(0)->getNumberOfParts() == p->getProblem(0)->getNumberOfParts());
+  CHECK(q->getProblem(0)->getNumberOfSavedSolutions() == 0);
+  CHECK(q->getProblem(0)->getSolveState() == SS_UNSOLVED);
+
+  const std::string notice = skippedResultsNotice(*q);
+  CHECK(notice.find("'" + q->getSkippedResults()[0].first + "'") != std::string::npos);
+  CHECK(notice.find("saving the puzzle removes them") != std::string::npos);
+  CHECK(notice.find("https://github.com/burr-tools/burr-tools/releases") != std::string::npos);
+  CHECK(skippedResultsNotice(*p).empty());
+
+  /* saved again, the results are gone and nothing is skipped any more */
+  std::ostringstream again;
+  q->save(again, puzzleSaveFormat_e::V3);
+  CHECK(again.str().find("<results") == std::string::npos);
+  std::istringstream in2(again.str());
+  CHECK(puzzle_c::load(in2)->getSkippedResults().empty());
+}
+
+TEST_CASE("v3: every turn of the master grids takes cells to cells and composes", "[v3][grids]")
+{
+  for (GridId g : {GridId::Bricks, GridId::TriangularPrism, GridId::RhombicTetrahedra,
+                   GridId::OctahedralTetrahedra}) {
+    INFO(gridName(g));
+    const unsigned int nt = turnNames(turnGroup(g)).size();
+    for (unsigned int t = 0; t < nt; t++) {
+      std::set<grids::Cell> images;
+      for (unsigned int k = 0; k < kindCount(g); k++)
+        for (int x = -1; x <= 1; x++) {
+          const grids::Cell c{{x, 2 * x, -x}, k};
+          const grids::Cell i = grids::turnCell(g, t, c);
+          CHECK(i.k < kindCount(g));
+          images.insert(i);
+          /* the embedded position and back */
+          CHECK(grids::cellAt(g, grids::embedded(g, c)) == c);
+        }
+      /* a bijection */
+      CHECK(images.size() == 3 * kindCount(g));
+    }
+  }
+  /* bricks: the named turns are the right-handed ones */
+  const grids::Cell x{{1, 0, 0}, 0};
+  CHECK(grids::turnCell(GridId::Bricks, *grids::turnIndex(GridId::Bricks, "z90"), x).n == IVec3{0, 1, 0});
+  CHECK(grids::turnCell(GridId::Bricks, *grids::turnIndex(GridId::Bricks, "xyz120"), x).n == IVec3{0, 1, 0});
+  CHECK(grids::turnCell(GridId::Bricks, *grids::turnIndex(GridId::Bricks, "y90"), x).n == IVec3{0, 0, -1});
+  /* spheres: B_FCC and back */
+  CHECK(grids::sphereCentre({1, 2, 3}) == IVec3{6, 1, 3});
+  CHECK(grids::sphereCell({6, 1, 3}) == IVec3{1, 2, 3});
+  CHECK(grids::sphereCell({-2, 0, 0}) == IVec3{-1, -1, 0});
+  CHECK_FALSE(grids::sphereCell({1, 0, 0}));
+}
+
+/* ===================================================================== */
+/* the bridge                                                             */
+/* ===================================================================== */
+
+TEST_CASE("v3: an inverted turn is saved as the others following the path", "[v3][bridge][rotations]")
+{
+  stateRotation_t r = {};
+  r.axis = 2;
+  r.pivotU = 1;
+  r.pivotV = 1;
+  r.path.kind = rotationGeometry::PATH_PURE;
+  r.path.sense = 1;
+  r.pieces = {1};
+  r.inverse = true;
+  auto p = bttest::puzzleWithTurn(r);
+
+  std::string file;
+  auto back = bttest::savedAndLoaded(*p, &file);
+  /* piece 1 turned in memory; piece 0 followed the path relative to it,
+   * and the file names piece 0 (part p1) with the path's sense */
+  CHECK(file.find("<turn pieces=\"p1\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"-90\" />") != std::string::npos);
+
+  const stateRotation_t * t = bttest::firstTurn(*back);
+  REQUIRE(t != nullptr);
+  CHECK(t->inverse);
+  CHECK(t->pieces == std::vector<unsigned int>{1});
+  CHECK(t->turnSense() == 0);
+  CHECK(t->pivotU == 1);
+  CHECK(t->pivotV == 1);
+  const separation_c * a = p->getProblem(0)->getSavedSolution(0)->getDisassembly();
+  const separation_c * b = back->getProblem(0)->getSavedSolution(0)->getDisassembly();
+  for (unsigned int i = 0; i <= a->getMoves(); i++)
+    for (unsigned int j = 0; j < 2; j++) {
+      INFO("state " << i << " piece " << j);
+      CHECK(a->getState(i)->getX(j) == b->getState(i)->getX(j));
+      CHECK(a->getState(i)->getY(j) == b->getState(i)->getY(j));
+      CHECK(a->getState(i)->getZ(j) == b->getState(i)->getZ(j));
+      CHECK(a->getState(i)->getTrans(j) == b->getState(i)->getTrans(j));
+    }
+
+  /* the same turn not inverted: piece 1 follows the path itself */
+  r.inverse = false;
+  auto plain = bttest::savedAndLoaded(*bttest::puzzleWithTurn(r), &file);
+  CHECK(file.find("<turn pieces=\"p2\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"-90\" />") != std::string::npos);
+  REQUIRE(bttest::firstTurn(*plain));
+  CHECK_FALSE(bttest::firstTurn(*plain)->inverse);
+}
+
+TEST_CASE("v3: the format a save picks", "[v3][bridge]")
+{
+  stateRotation_t r = {};
+  r.axis = 0;
+  r.pivotU = 3;
+  r.pivotV = 1;
+  r.path.kind = rotationGeometry::PATH_PURE;
+  r.pieces = {1};
+  auto turned = bttest::puzzleWithTurn(r);
+
+  auto text = [](const puzzle_c & p, puzzleSaveFormat_e f) {
+    std::ostringstream out;
+    p.save(out, f);
+    return out.str();
+  };
+  auto isV3 = [](const std::string & t) { return t.find("<burrtools version=\"3\">") != std::string::npos; };
+
+  /* a puzzle with a turn needs v3, and Auto writes it */
+  CHECK(turned->needsV3());
+  CHECK(isV3(text(*turned, puzzleSaveFormat_e::Auto)));
+  CHECK_THROWS(text(*turned, puzzleSaveFormat_e::V2));
+
+  /* the summary left when the moves are dropped still counts the turn */
+  puzzle_c & plain = *turned;
+  plain.getProblem(0)->getSavedSolution(0)->removeDisassembly();
+  CHECK(plain.needsV3());
+  {
+    std::string file;
+    auto back = bttest::savedAndLoaded(plain, &file);
+    CHECK(file.find("rotations=\"1\"") != std::string::npos);
+    CHECK(back->needsV3());
+  }
+
+  /* without: v2, also with a model of the pieces, unless asked for v3 */
+  plain.getProblem(0)->removeAllSolutions();
+  CHECK_FALSE(plain.needsV3());
+  CHECK_FALSE(isV3(text(plain, puzzleSaveFormat_e::Auto)));
+  plain.setRotationModel({0.05, 0.03});
+  CHECK_FALSE(isV3(text(plain, puzzleSaveFormat_e::Auto)));
+  const std::string forced = text(plain, puzzleSaveFormat_e::V3);
+  CHECK(isV3(forced));
+  CHECK(forced.find("<physicalModel play=\"0.05\" bevel=\"0.03\" />") != std::string::npos);
+
+  /* the envelope's comment is only for old versions: not read back, so
+   * saving again does not repeat the notice */
+  plain.setComment("A @-sign and 100% puzzle");
+  plain.setCommentPopup(true);
+  std::istringstream in(text(plain, puzzleSaveFormat_e::V3));
+  auto back = puzzle_c::load(in);
+  CHECK(back->getComment() == "A @-sign and 100% puzzle");
+  CHECK(back->getCommentPopup());
+  CHECK(text(*back, puzzleSaveFormat_e::V3) == text(plain, puzzleSaveFormat_e::V3));
+}
+
+TEST_CASE("v3: a shape keeps its box on every grid", "[v3][bridge]")
+{
+  for (gridType_c::gridType gt : {gridType_c::GT_BRICKS, gridType_c::GT_TRIANGULAR_PRISM, gridType_c::GT_SPHERES}) {
+    INFO("grid " << gt);
+    puzzle_c p(std::make_unique<gridType_c>(gt));
+    voxel_c * v = p.getShape(p.addShape(8, 6, 4));
+    for (unsigned int z = 0; z < 4; z++)
+      for (unsigned int y = 0; y < 6; y++)
+        for (unsigned int x = 0; x < 8; x++)
+          if (v->countState(voxel_c::VX_FILLED) == 0 && v->validCoordinate(x, y, z))
+            v->setState(x, y, z, voxel_c::VX_FILLED);
+    REQUIRE(v->countState(voxel_c::VX_FILLED) == 1);
+    std::ostringstream out;
+    p.save(out, puzzleSaveFormat_e::V3);
+    std::istringstream in(out.str());
+    auto back = puzzle_c::load(in, cutCubeGrids_e::native);
+    const voxel_c * b = back->getShape(0);
+    CHECK(b->getX() == 8);
+    CHECK(b->getY() == 6);
+    CHECK(b->getZ() == 4);
+  }
+}
+
+TEST_CASE("v3: a hostile file is refused, not believed", "[v3][codec][bridge]")
+{
+  /* vectors are limited, so that adding them cannot overflow */
+  CHECK_THROWS_AS(read(edit(base, "dn=\"1 0 0\"", "dn=\"1 0 2147483647\"")), FormatError);
+  CHECK_THROWS_AS(read(edit(base, "t=\"2 2 0\"/>\n          </assembly>\n          <disassembly>",
+                            "t=\"2 2 16777217\"/>\n          </assembly>\n          <disassembly>")), FormatError);
+  REQUIRE_NOTHROW(read(edit(base, "dn=\"0 0 1\"/>", "dn=\"0 0 16777216\"/>")));
+  /* many long slides: the bridge stops them before the sums overflow */
+  {
+    std::string slides;
+    for (int i = 0; i < 200; i++)
+      slides += "<slide pieces=\"p1.2\" dn=\"0 0 16777216\"/>";
+    CHECK_THROWS(fromV3(read(edit(base, "<slide pieces=\"p1.2\" dn=\"0 0 1\"/>", slides))));
+  }
+
+  /* nesting deeper than a stack holds */
+  {
+    std::string open, close;
+    for (int i = 0; i < 1001; i++) {
+      open += "<node part=\"rest\" moves=\"1\">";
+      close += "</node>";
+    }
+    const std::string deep = "<disassemblySummary><node moves=\"3\" rotations=\"1\">" + open + close + "</node></disassemblySummary>";
+    try {
+      read(edit(base, "<disassemblySummary><node moves=\"3\" rotations=\"1\"><node part=\"rest\" moves=\"1\"/></node></disassemblySummary>", deep));
+      FAIL("not refused");
+    } catch (const FormatError & e) {
+      CHECK(std::string(e.what()).find("1000 levels") != std::string::npos);
+    }
+  }
+
+  /* more pieces than any real puzzle: a short file would make gigabytes */
+  CHECK_THROWS(fromV3(read(edit(base, "count=\"2\"", "min=\"2\" max=\"10001\""))));
+  REQUIRE_NOTHROW(fromV3(read(edit(base, "count=\"2\"", "min=\"2\" max=\"10000\""))));
+}
+
+TEST_CASE("v3: a weight of 0 or below is kept", "[v3][bridge]")
+{
+  /* released BurrTools let a weight go there, and it decides which group moves */
+  for (int w : {0, -3, INT_MIN}) {
+    puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+    p.getShape(p.addShape(1, 1, 1))->setWeight(w);
+    std::ostringstream out;
+    p.save(out, puzzleSaveFormat_e::V3);
+    std::istringstream in(out.str());
+    CHECK(puzzle_c::load(in)->getShape(0)->getWeight() == w);
+  }
+}
+
+TEST_CASE("v3: a solved problem keeps solutions of fewer pieces than a minimum", "[v3][codec]")
+{
+  /* released files hold such solutions: a problem edited after its search */
+  auto back = fromV3(read(edit(base, "count=\"2\"", "min=\"3\" max=\"4\"")));
+  CHECK(back->getProblem(0)->getNumberOfSavedSolutions() == 2);
+}
+
+TEST_CASE("v3: the model of the pieces is kept per problem, the first one read", "[v3][bridge]")
+{
+  auto text = [](const puzzle_c & p) {
+    std::ostringstream out;
+    p.save(out, puzzleSaveFormat_e::V3);
+    return out.str();
+  };
+  auto count = [](const std::string & t, const std::string & what) {
+    size_t n = 0;
+    for (size_t i = t.find(what); i != std::string::npos; i = t.find(what, i + 1))
+      n++;
+    return n;
+  };
+
+  puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  p.addShape(2, 1, 1);
+  p.addProblem();
+  p.addProblem();
+  p.setRotationModel({0.05, 0.03});
+
+  /* written into every problem, as its first child */
+  const std::string t = text(p);
+  CHECK(count(t, "<physicalModel play=\"0.05\" bevel=\"0.03\" />") == 2);
+  Document d = read(t);
+  REQUIRE(d.problems.size() == 2);
+  CHECK(d.problems[0].physicalModel);
+  CHECK(d.problems[1].physicalModel);
+
+  /* read back: the first problem that has one decides */
+  d.problems[0].physicalModel.reset();
+  d.problems[1].physicalModel = PhysicalModel{0.07, 0.04};
+  auto back = fromV3(d);
+  REQUIRE(back->getRotationModel());
+  CHECK(back->getRotationModel()->play == 0.07);
+  CHECK(back->getRotationModel()->chamfer == 0.04);
+
+  /* without problems nothing holds it, and the model is not chosen */
+  puzzle_c none(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  none.addShape(2, 1, 1);
+  none.setRotationModel({0.05, 0.03});
+  const std::string tn = text(none);
+  CHECK(tn.find("<physicalModel") == std::string::npos);
+  std::istringstream in(tn);
+  CHECK_FALSE(puzzle_c::load(in)->getRotationModel());
+}
+
+TEST_CASE("v3: what this version cannot hold yet is refused by name", "[v3][bridge]")
+{
+  auto load = [](const std::string & text) { return fromV3(read(text)); };
+  REQUIRE_NOTHROW(load(base));
+
+  const std::vector<std::pair<std::string, std::string>> unsupported = {
+    {"play=\"0.05\"", "play=\"0\""},
+    {"<clearance><play lower=\"0.01\" upper=\"0.02\" atBevel=\"0.03\"/></clearance>",
+     "<clearance><bevel lower=\"0.01\" upper=\"0.02\" atPlay=\"0.03\"/></clearance>"},
+    {"count=\"2\"/></parts>", "count=\"2\"/><part id=\"p2\" shape=\"s1\" min=\"0\" max=\"1\"/></parts>"},
+  };
+  for (const auto & [from, to] : unsupported) {
+    INFO(from << "  ->  " << to);
+    const std::string text = edit(base, from, to);
+    Document d;
+    REQUIRE_NOTHROW(d = read(text));   // valid v3
+    try {
+      fromV3(d);
+      FAIL("accepted");
+    } catch (const FormatError & e) {
+      CHECK(std::string(e.what()).find("cannot hold yet") != std::string::npos);
+    }
+  }
+
+  /* more than 63 colours */
+  Document many = read(base);
+  for (int i = 2; i <= 64; i++)
+    many.colors.push_back({"c" + std::to_string(i), 0x102030, std::nullopt});
+  CHECK_THROWS_AS(fromV3(many), FormatError);
+}
+
+TEST_CASE("v3: BurrTools versions compare by their release", "[v3][version]")
+{
+  CHECK(compareBurrToolsVersions("0.9.0", "0.8.0") == 1);
+  CHECK(compareBurrToolsVersions("0.8.0", "v0.8.0") == 0);
+  CHECK(compareBurrToolsVersions("0.10.0", "0.9.9") == 1);
+  /* development builds count as their release */
+  CHECK(compareBurrToolsVersions("v0.8.0-87-g5f2e8a9a-dirty", "0.8.0") == 0);
+  CHECK(compareBurrToolsVersions("v0.8.0-87-g5f2e8a9a", "v0.8.0-90-gabcdef0") == 0);
+  CHECK(compareBurrToolsVersions("v0.9.0-3-g5f2e8a9a", "v0.8.0-90-gabcdef0") == 1);
+  CHECK(compareBurrToolsVersions("0.8.1", "v0.8.0-90-gabcdef0") == 1);
+  /* what git describe does not make has no release to compare */
+  CHECK_FALSE(compareBurrToolsVersions("0.9.0-rc1", "0.9.0"));
+  CHECK_FALSE(compareBurrToolsVersions("0.8", "0.8.0"));
+  CHECK_FALSE(compareBurrToolsVersions("unknown", "0.8.0"));
+  CHECK_FALSE(compareBurrToolsVersions("", "0.8.0"));
+}
+
+TEST_CASE("v3: the writer and where to get it are saved, a newer one is announced", "[v3][version]")
+{
+  std::unique_ptr<puzzle_c> p = puzzle_c::load("examples/PelikanBurr.xmpuzzle");
+  const Document d = toV3(*p);
+  REQUIRE(d.meta->generator);
+  CHECK(d.meta->generator->name == "BurrTools");
+  CHECK(*d.meta->generator->version == burrToolsVersion());
+  CHECK(*d.meta->generator->url == releasesUrl);
+
+  auto loaded = [&](const std::string & version, const std::string & url) {
+    Document e = d;
+    e.meta->generator->version = version;
+    e.meta->generator->url = url;
+    return fromV3(read(write(e)));
+  };
+  CHECK(newerVersionNotice(*loaded(burrToolsVersion(), "https://example.org/")).empty());
+  CHECK(newerVersionNotice(*loaded("0.1", "https://example.org/")).empty());
+  CHECK(newerVersionNotice(*loaded("not a version", "https://example.org/")).empty());
+  const std::string n = newerVersionNotice(*loaded("999.1.0", "https://example.org/bt"));
+  CHECK(n.find("999.1.0") != std::string::npos);
+  CHECK(n.find(burrToolsVersion()) != std::string::npos);
+  CHECK(n.find("https://example.org/bt") != std::string::npos);
+  /* only a web link from the file: anything else gives the release page */
+  const std::string m = newerVersionNotice(*loaded("999.1.0", "file:///etc/passwd"));
+  CHECK(m.find("file:") == std::string::npos);
+  CHECK(m.find(releasesUrl) != std::string::npos);
+  /* and another program's version means nothing */
+  Document other = d;
+  other.meta->generator = Generator{"SomeTool", std::string("999.0.0"), std::nullopt};
+  CHECK(newerVersionNotice(*fromV3(read(write(other)))).empty());
+}
+
+TEST_CASE("v3: the unreleased <puzzle version=\"3\"> is refused with the release page", "[v3][bridge]")
+{
+  std::istringstream in("<?xml version=\"1.0\"?>\n<puzzle version=\"3\"><gridType type=\"0\"/></puzzle>");
+  try {
+    puzzle_c::load(in);
+    FAIL("no exception");
+  } catch (const xmlParserException_c & e) {
+    CHECK(std::string(e.what()).find(releasesUrl) != std::string::npos);
+  }
+}
+
+TEST_CASE("v3: unified rot (named + quaternion), coordinated <step>, and extensible <workspace>",
+          "[v3][codec][bridge]")
+{
+  /* 1. Unified rot: spheres use TurnO names for cubic turns and quaternions for others;
+   *    bricks accept integer quaternions and canonicalise them to TurnO names. */
+  {
+    Document sp;
+    sp.grid = GridId::Spheres;
+    Shape sh;
+    sh.id = "s1";
+    sh.cells.push_back({{0, 0, 0}, 0, CellState::Filled, std::nullopt});
+    sp.shapes.push_back(sh);
+    Problem pr;
+    pr.id = "pr1";
+    pr.parts.push_back({"p1", "s1", 2, 2, {}});
+    Solution sol;
+    sol.assembly.places = {
+      {"p1.1", "p1", std::nullopt, IntQuat{1, 1, 0, 0}, {0, 0, 0}},  // x90 (named!)
+      {"p1.2", "p1", std::nullopt, IntQuat{3, 1, 1, 1}, {1, 0, 0}},  // non-cubic quaternion
+    };
+    pr.solutions.push_back(sol);
+    sp.problems.push_back(pr);
+
+    const std::string xml = write(sp, Envelope::Standalone);
+    CHECK(xml.find("rot=\"x90\"") != std::string::npos);
+    CHECK(xml.find("rot=\"3 1 1 1\"") != std::string::npos);
+    CHECK(xml.find(" q=\"") == std::string::npos);
+
+    const Document back = read(xml);
+    REQUIRE(back.problems[0].solutions[0].assembly.places.size() == 2);
+    CHECK(back.problems[0].solutions[0].assembly.places[0].q == IntQuat{1, 1, 0, 0});
+    CHECK(back.problems[0].solutions[0].assembly.places[1].q == IntQuat{3, 1, 1, 1});
+  }
+  {
+    /* Bricks accepting an integer quaternion in rot="..." and canonicalising to x90 */
+    const std::string brickQuat =
+        "<?xml version=\"1.0\"?>\n"
+        "<burrtools version=\"3\">"
+        "<grid id=\"bricks\"/>"
+        "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+        "<problems><problem id=\"pr1\"><parts><part id=\"p1\" shape=\"s1\" count=\"1\"/></parts>"
+        "<results version=\"3\"><solutions><solution><assembly>"
+        "<place id=\"p1\" part=\"p1\" rot=\"1 1 0 0\" t=\"0 0 0\"/>"
+        "</assembly></solution></solutions></results></problem></problems>"
+        "</burrtools>";
+    const Document d = read(brickQuat);
+    REQUIRE(d.problems[0].solutions[0].assembly.places[0].rot == std::optional<std::string>("x90"));
+    CHECK(write(d, Envelope::Standalone).find("rot=\"x90\"") != std::string::npos);
+  }
+
+  /* 2. Coordinated <step>: two disjoint groups sliding in different directions in one step */
+  {
+    puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+    unsigned int s1 = p.addShape(1, 1, 1);
+    p.getShape(s1)->setState(0, 0, 0, voxel_c::VX_FILLED);
+    unsigned int sRes = p.addShape(3, 1, 1);
+    for (unsigned int x = 0; x < 3; x++)
+      p.getShape(sRes)->setState(x, 0, 0, voxel_c::VX_FILLED);
+    unsigned int prIdx = p.addProblem();
+    problem_c * pr = p.getProblem(prIdx);
+    pr->setResultId(sRes);
+    pr->setShapeMinimum(s1, 3);
+    pr->setShapeMaximum(s1, 3);
+
+    auto * assm = new assembly_c(p.getGridType());
+    assm->addPlacement(0, 0, 0, 0);
+    assm->addPlacement(0, 1, 0, 0);
+    assm->addPlacement(0, 2, 0, 0);
+
+    // State 0: at rest; State 1: piece 1 slides +y, piece 2 slides +z simultaneously; State 2: piece 2 exits +z
+    std::vector<state_c> sts;
+    sts.emplace_back(3);
+    sts.emplace_back(3);
+    sts[1].set(1, 0, 1, 0);
+    sts[1].set(2, 0, 0, 1);
+    sts.emplace_back(3);
+    sts[2].set(1, 0, 1, 0);
+    sts[2].set(2, 0, 0, 20001);
+
+    auto subLeft = std::make_unique<separation_c>(nullptr, nullptr, std::vector<unsigned int>{0, 1});
+    std::vector<state_c> lsts;
+    lsts.emplace_back(2);
+    lsts[0].set(1, 0, 1, 0);
+    lsts.emplace_back(2);
+    lsts[1].set(1, 0, 20001, 0);
+    subLeft->addstates(std::move(lsts));
+
+    auto * sep = new separation_c(nullptr, subLeft.release(), std::vector<unsigned int>{0, 1, 2});
+    sep->addstates(std::move(sts));
+
+    pr->setAssembler(std::unique_ptr<assembler_c>());
+    pr->addSolution(assm, sep);
+    pr->finishedSolving();
+
+    const std::string xml = write(toV3(p), Envelope::Standalone);
+    CHECK(xml.find("<step>") != std::string::npos);
+
+    auto back = fromV3(read(xml));
+    REQUIRE(back->getProblem(0)->getNumberOfSavedSolutions() == 1);
+    const separation_c * dback = back->getProblem(0)->getSavedSolution(0)->getDisassembly();
+    REQUIRE(dback != nullptr);
+    REQUIRE(dback->getMoves() == 2);
+    CHECK(dback->getState(1)->getY(1) == 1);
+    CHECK(dback->getState(1)->getZ(2) == 1);
+    CHECK(firstDifference(xml, write(toV3(*back), Envelope::Standalone)) == "");
+  }
+
+  /* 3. Extensible <workspace> with GUI <param> entries (non-box grids like triangular-prism) */
+  {
+    Document hex;
+    hex.grid = GridId::TriangularPrism;
+    Shape sh;
+    sh.id = "s1";
+    sh.workspace = Workspace{std::nullopt, std::nullopt, {{"radius", "4"}, {"layer", "0"}}};
+    sh.cells.push_back({{0, 0, 0}, 0, CellState::Filled, std::nullopt});
+    hex.shapes.push_back(sh);
+
+    const std::string xml = write(hex, Envelope::Standalone);
+    CHECK(xml.find("<param name=\"radius\" value=\"4\"") != std::string::npos);
+    const Document back = read(xml);
+    REQUIRE(back.shapes[0].workspace.has_value());
+    CHECK_FALSE(back.shapes[0].workspace->n.has_value());
+    REQUIRE(back.shapes[0].workspace->params.size() == 2);
+    CHECK(back.shapes[0].workspace->params[0].name == "radius");
+    CHECK(back.shapes[0].workspace->params[0].value == "4");
+
+    // Empty workspace or duplicate param names are refused
+    Document bad = hex;
+    bad.shapes[0].workspace = Workspace{};
+    CHECK_THROWS_AS(write(bad), FormatError);
+    bad.shapes[0].workspace = Workspace{std::nullopt, std::nullopt, {{"a", "1"}, {"a", "2"}}};
+    CHECK_THROWS_AS(write(bad), FormatError);
+  }
+}
+
+/* Not run by default: writes every example as a v3 file into
+ * <temp>/burrtools-v3-examples, to check them against the schema with
+ *   jing -c design/2026-11-22-xml-format-v3.rnc the .xml files there */
+TEST_CASE("v3: write the examples as v3 files", "[.v3dump]")
+{
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / "burrtools-v3-examples";
+  std::filesystem::create_directories(dir);
+  for (const auto & f : examplePuzzles()) {
+    std::unique_ptr<puzzle_c> p = puzzle_c::load(f);
+    std::ofstream out(dir / (f.stem().string() + ".xml"));
+    p->save(out, puzzleSaveFormat_e::V3);
+  }
+  for (Envelope e : {Envelope::V2, Envelope::Standalone}) {
+    std::ofstream out(dir / (e == Envelope::V2 ? "features-wrapped.xml" : "features-standalone.xml"));
+    write(featureDocument(), out, e);
+  }
+  WARN("written to " << dir.string());
+}

@@ -21,7 +21,6 @@
 #include "lib/voxel.h"
 #include "tools/xml.h"
 
-#include <pugixml.hpp>
 #include "../src/uicore/puzzlehistory.h"
 
 #include <algorithm>
@@ -261,44 +260,45 @@ const alPackino_t & alPackino(void) {
 
 }
 
-TEST_CASE("a turn of the group with piece 0 is saved as that group following the path", "[rotations][disasm]") {
+namespace {
 
-  /* in memory pieces 1 and 3 turned and the others (0 and 2) followed the
-   * path relative to them; the file lists the path's followers, 0 among
-   * them, and reading it back gives the same rotation */
-  state_c st(4);
-  for (unsigned int i = 0; i < 4; i++)
-    st.set(i, (int)i, 0, 0);
-  stateRotation_t r = {};
-  r.axis = 2;
-  r.pivotU = 1;
-  r.pivotV = 1;
-  r.path.kind = rotationGeometry::PATH_PURE;
-  r.path.sense = 1;
-  r.pieces = { 1, 3 };
-  r.inverse = true;
-  st.setRotation(r);
-
-  std::ostringstream out;
-  {
-    xmlWriter_c xml(out);
-    st.save(xml, 4);
+/* a disassembly as text, for comparing two: the positions as the v2 file
+ * has them and every state's orientations and turn */
+void describeStates(const separation_c & s, std::ostream & out)
+{
+  for (unsigned int i = 0; i <= s.getMoves(); i++) {
+    const state_c * st = s.getState(i);
+    out << "\nstate";
+    for (unsigned int p = 0; p < s.getPieceNumber(); p++) {
+      out << " " << st->getX(p) << "," << st->getY(p) << "," << st->getZ(p);
+      if (st->hasTrans())
+        out << "@" << st->getTrans(p);
+    }
+    if (const stateRotation_t * r = st->getRotation()) {
+      out << " turn " << r->axis << " " << r->pivotU << " " << r->pivotV << " " << r->path.sense
+          << (r->inverse ? " inverse" : "");
+      for (unsigned int p : r->pieces)
+        out << " " << p;
+      for (const auto & w : rotationGeometry::makePath(r->path))
+        out << " " << w.theta << "/" << w.du << "/" << w.dv;
+    }
   }
-  INFO(out.str());
-  CHECK(out.str().find("pieces=\"0 2\"") != std::string::npos);
-  CHECK(out.str().find("axis=\"z\"") != std::string::npos);
-  CHECK(out.str().find("angle=\"-90\"") != std::string::npos);
-  CHECK(out.str().find("inverse") == std::string::npos);
+  for (const separation_c * c : { s.getRemoved(), s.getLeft() })
+    if (c) {
+      out << "\n(";
+      describeStates(*c, out);
+      out << ")";
+    }
+}
 
-  std::istringstream in(out.str());
-  pugi::xml_document doc;
-  std::vector<char> buf;
-  xmlLoadStream(in, doc, buf);
-  const state_c back(doc.document_element(), 4);
-  REQUIRE(back.getRotation() != nullptr);
-  CHECK(back.getRotation()->inverse);
-  CHECK(back.getRotation()->pieces == std::vector<unsigned int>{ 1, 3 });
-  CHECK(back.getRotation()->turnSense() == 0);
+std::string disassemblyText(const separation_c * s)
+{
+  std::ostringstream out;
+  if (s)
+    describeStates(*s, out);
+  return out.str();
+}
+
 }
 
 TEST_CASE("rotation moves do not grow the search node", "[rotations][disasm]") {
@@ -383,111 +383,100 @@ TEST_CASE("AAA_most_rotations comes apart only with rotation moves", "[rotations
     CHECK(replay.rotations == da->sumRotations());
   }
 
-  SECTION("orientations and rotations survive saving and loading") {
-    std::ostringstream out;
-    {
-      xmlWriter_c xml(out);
-      da->save(xml);
-    }
-    std::istringstream in(out.str());
-    pugi::xml_document doc;
-    std::vector<char> buf;
-    xmlLoadStream(in, doc, buf);
-    separation_c back(doc.document_element(), problem.getNumberOfPieces());
-
-    CHECK(back.movesText() == da->movesText());
-    CHECK(back.sumRotations() == da->sumRotations());
-
-    replay_c replay(problem, settings.model);
-    replay.check(back);
-    CHECK(replay.rotations == da->sumRotations());
-
-    /* a puzzle saved with a rotation disassembly writes version 3 in the v2
-     * envelope, so older BurrTools versions show an empty puzzle telling to
-     * upgrade instead of skipping <dt>/<rotation> */
-    puzzle_c withTurn(aaa().puzzle.get());
+  /* the puzzle with this solution, saved (as v3: only v3 keeps turns) */
+  puzzle_c withTurn(aaa().puzzle.get());
+  {
     problem_c & pr = *withTurn.getProblem(0);
     pr.setAssembler(std::unique_ptr<assembler_c>());
     pr.addSolution(new assembly_c(aaa().assemblies[0].get()), new separation_c(da));
     pr.finishedSolving();
-    std::ostringstream puzzleXml;
-    {
-      xmlWriter_c xml(puzzleXml);
-      withTurn.save(xml);
-    }
-    CHECK(puzzleXml.str().find("<burrtools version=\"3\">") != std::string::npos);
-    std::istringstream puzzleIn(puzzleXml.str());
-    auto reloaded_ptr = puzzle_c::load(puzzleIn);
-    puzzle_c & reloaded = *reloaded_ptr;
-    REQUIRE(reloaded.getProblem(0)->getNumberOfSavedSolutions() == 1);
-    CHECK(reloaded.getProblem(0)->getSavedSolution(0)->getDisassembly()->sumRotations() == da->sumRotations());
+  }
+  std::ostringstream saved;
+  withTurn.save(saved);
+  const std::string file = saved.str();
+  auto load = [](const std::string & text) {
+    std::istringstream in(text);
+    return puzzle_c::load(in);
+  };
 
-    std::string v4 = puzzleXml.str();
+  SECTION("orientations and rotations survive saving and loading") {
+    CHECK(withTurn.needsV3());
+    CHECK(file.find("<puzzle version=\"2\">") != std::string::npos);
+    CHECK(file.find("<burrtools version=\"3\">") != std::string::npos);
+    CHECK(file.find("<turn ") != std::string::npos);
+
+    auto reloaded = load(file);
+    REQUIRE(reloaded->getProblem(0)->getNumberOfSavedSolutions() == 1);
+    const separation_c * back = reloaded->getProblem(0)->getSavedSolution(0)->getDisassembly();
+    REQUIRE(back != nullptr);
+
+    CHECK(back->movesText() == da->movesText());
+    CHECK(back->sumRotations() == da->sumRotations());
+    /* every position, orientation and turn, the polylines bit for bit */
+    CHECK(disassemblyText(back) == disassemblyText(da));
+
+    replay_c replay(problem, settings.model);
+    replay.check(*back);
+    CHECK(replay.rotations == da->sumRotations());
+
+    /* and saved again it is the same file */
+    std::ostringstream again;
+    reloaded->save(again);
+    CHECK(again.str() == file);
+
+    /* a newer major version is refused, as is the unreleased <puzzle version="3"> */
+    std::string v4 = file;
     v4.replace(v4.find("<burrtools version=\"3\">"), 23, "<burrtools version=\"4\">");
-    std::istringstream v4In(v4);
-    CHECK_THROWS_AS(puzzle_c::load(v4In), xmlParserException_c);
+    CHECK_THROWS_AS(load(v4), xmlParserException_c);
+    CHECK_THROWS_AS(load("<?xml version=\"1.0\"?>\n<puzzle version=\"3\"><gridType type=\"0\"/></puzzle>"),
+                    xmlParserException_c);
   }
 
-  SECTION("a solution with an orientation the grid does not have is rejected") {
-    solution_c sol(std::make_unique<assembly_c>(aaa().assemblies[0].get()), 0, std::make_unique<separation_c>(da), 0);
-    std::ostringstream out;
-    {
-      xmlWriter_c xml(out);
-      sol.save(xml);
-    }
-    const gridType_c * gt = problem.getPuzzle().getGridType();
-    auto load = [&](const std::string & text) {
-      std::istringstream in(text);
-      pugi::xml_document doc;
-      std::vector<char> buf;
-      xmlLoadStream(in, doc, buf);
-      solution_c(doc.document_element(), problem.getNumberOfPieces(), gt);
-    };
-    CHECK_NOTHROW(load(out.str()));
+  /* the first <turn>'s attribute `name` replaced by edit(its value) */
+  using edit_t = std::string (*)(const std::string &);
+  auto edited = [](std::string text, const std::string & name, edit_t edit) {
+    const size_t turn = text.find("<turn ");
+    REQUIRE(turn != std::string::npos);
+    const size_t at = text.find(" " + name + "=\"", turn);
+    REQUIRE(at != std::string::npos);
+    const size_t first = at + name.size() + 3, end = text.find('"', first);
+    text.replace(first, end - first, edit(text.substr(first, end - first)));
+    return text;
+  };
 
-    /* the first piece's orientation in the first state that has them */
-    std::string bad = out.str();
-    const size_t dt = bad.find("<dt>");
-    REQUIRE(dt != std::string::npos);
-    const size_t first = dt + 4, end = bad.find_first_of(" <", first);
-    bad.replace(first, end - first, std::to_string(gt->getSymmetries()->getNumTransformationsMirror()));
-    CHECK_THROWS(load(bad));
+  SECTION("a placement with a turn the grid does not have is rejected") {
+    std::string bad = file;
+    const size_t rot = bad.find(" rot=\"");
+    REQUIRE(rot != std::string::npos);
+    bad.replace(rot + 6, bad.find('"', rot + 6) - rot - 6, "z60");
+    CHECK_THROWS_AS(load(bad), xmlParserException_c);
   }
 
   SECTION("a turn about an edge midpoint or naming a piece twice is rejected") {
-    solution_c sol(std::make_unique<assembly_c>(aaa().assemblies[0].get()), 0, std::make_unique<separation_c>(da), 0);
-    std::ostringstream out;
-    {
-      xmlWriter_c xml(out);
-      sol.save(xml);
-    }
-    auto load = [&](const std::string & text) {
-      std::istringstream in(text);
-      pugi::xml_document doc;
-      std::vector<char> buf;
-      xmlLoadStream(in, doc, buf);
-      solution_c(doc.document_element(), problem.getNumberOfPieces(), problem.getPuzzle().getGridType());
+    CHECK_NOTHROW(load(file));
+    /* one coordinate half a cube off: an edge midpoint */
+    const edit_t uOff = [](const std::string & v) {
+      std::istringstream in(v);
+      double u, w;
+      in >> u >> w;
+      std::ostringstream out;
+      out << u + 0.5 << " " << w;
+      return out.str();
     };
-    CHECK_NOTHROW(load(out.str()));
-
-    /* the first turn's attribute `name` replaced by edit(its value) */
-    using edit_t = std::string (*)(const std::string &);
-    auto edited = [](std::string text, const std::string & name, edit_t edit) {
-      const size_t rot = text.find("<rotation ");
-      REQUIRE(rot != std::string::npos);
-      const size_t at = text.find(" " + name + "=\"", rot);
-      REQUIRE(at != std::string::npos);
-      const size_t first = at + name.size() + 3, end = text.find('"', first);
-      text.replace(first, end - first, edit(text.substr(first, end - first)));
-      return text;
+    const edit_t bothOff = [](const std::string & v) {
+      std::istringstream in(v);
+      double u, w;
+      in >> u >> w;
+      std::ostringstream out;
+      out << u + 0.5 << " " << w + 0.5;
+      return out.str();
     };
-    const edit_t plusOne = [](const std::string & v) { return std::to_string(std::stoi(v) + 1); };
-    /* one coordinate one off: mixed parity, an edge midpoint */
-    CHECK_THROWS(load(edited(out.str(), "pu", plusOne)));
-    /* both one off: a centre became a corner, still a pivot */
-    CHECK_NOTHROW(load(edited(edited(out.str(), "pu", plusOne), "pv", plusOne)));
+    CHECK_THROWS_AS(load(edited(file, "pivot", uOff)), xmlParserException_c);
+    /* both off: a centre became a corner, still a pivot */
+    CHECK_NOTHROW(load(edited(file, "pivot", bothOff)));
     /* the first listed piece once more */
-    CHECK_THROWS(load(edited(out.str(), "pieces", [](const std::string & v) { return v + " " + v.substr(0, v.find(' ')); })));
+    CHECK_THROWS_AS(load(edited(file, "pieces", [](const std::string & v) { return v + " " + v.substr(0, v.find(' ')); })),
+                    xmlParserException_c);
   }
 }
 
@@ -1266,14 +1255,7 @@ TEST_CASE("pool workers sharing a rotation context disassemble like one", "[rota
   const problem_c & problem = *alPackino().puzzle->getProblem(0);
   const std::vector<std::unique_ptr<assembly_c>> & assemblies = alPackino().assemblies;
 
-  auto text = [](const separation_c * s) {
-    std::ostringstream out;
-    if (s) {
-      xmlWriter_c xml(out);
-      s->save(xml);
-    }
-    return out.str();
-  };
+  auto text = [](const separation_c * s) { return disassemblyText(s); };
   const std::string serial = text(disassembler_0_c(makeSolverSpec(problem), bttest::settings(), rotationContextFor(makeSolverSpec(problem), rotationSettings_t{}))
                                     .disassemble(assemblies[0].get()).get());
   REQUIRE_FALSE(serial.empty());
@@ -1319,14 +1301,7 @@ TEST_CASE("pool workers that start before their rotation tables are built disass
   settings.wideAmounts = {};      // the compass family: cheap to build
   settings.mode = ROTATION_FAST;  // one set of tables, which the context waits for
 
-  auto text = [](const separation_c * s) {
-    std::ostringstream out;
-    if (s) {
-      xmlWriter_c xml(out);
-      s->save(xml);
-    }
-    return out.str();
-  };
+  auto text = [](const separation_c * s) { return disassemblyText(s); };
 
   const unsigned int copies = 4;
   std::multiset<std::string> pooled;
@@ -1361,7 +1336,7 @@ TEST_CASE("pool workers that start before their rotation tables are built disass
   }
   CHECK(pooled == serial);
   /* it turns: the tables were read, not only waited for */
-  CHECK(std::any_of(serial.begin(), serial.end(), [](const std::string & d) { return d.find("<rotation") != std::string::npos; }));
+  CHECK(std::any_of(serial.begin(), serial.end(), [](const std::string & d) { return d.find(" turn ") != std::string::npos; }));
 }
 
 /* the cells piece p occupies in an assembly */

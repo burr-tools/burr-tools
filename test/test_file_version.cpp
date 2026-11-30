@@ -16,8 +16,8 @@
  */
 
 /* Version 3 files: <burrtools version="3"> in the v2 envelope, its
- * <generator>, the play and bevel per problem, and refusing other versions
- * (design/xmpuzzle.rnc). */
+ * <generator>, physical model and clearances, and refusing other versions
+ * (design/2026-11-22-xml-format-v3.rnc). */
 
 #include <catch2/catch_test_macros.hpp>
 #include "test_helpers.h"
@@ -73,13 +73,10 @@ std::unique_ptr<puzzle_c> barPuzzle(bool play, const std::string & comment = "")
   return p;
 }
 
-std::string saveText(const puzzle_c & p)
+std::string saveText(const puzzle_c & p, puzzleSaveFormat_e format = puzzleSaveFormat_e::Auto)
 {
   std::ostringstream out;
-  {
-    xmlWriter_c xml(out);
-    p.save(xml);
-  }
+  p.save(out, format);
   return out.str();
 }
 
@@ -121,15 +118,23 @@ void replaceOnce(std::string & text, const std::string & from, const std::string
   text.replace(at, from.size(), to);
 }
 
+/* replace every occurrence, of which there must be at least one */
+void replaceAll(std::string & text, const std::string & from, const std::string & to)
+{
+  size_t at = text.find(from);
+  REQUIRE(at != std::string::npos);
+  for (; at != std::string::npos; at = text.find(from, at + to.size()))
+    text.replace(at, from.size(), to);
+}
+
 /* a version 3 file, in the envelope or standalone, without solutions */
 std::string v3File(const std::string & version, const std::string & generator, bool envelope = true)
 {
   std::string body =
       "<burrtools version=\"" + version + "\">"
-      "<meta>" + generator + "</meta>"
-      "<gridType type=\"0\"/><colors/>"
-      "<shapes><voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel></shapes>"
-      "<problems/><comment>inner</comment>"
+      "<meta>" + generator + "<comment>inner</comment></meta>"
+      "<grid id=\"bricks\"/>"
+      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
       "</burrtools>";
   if (!envelope)
     return body;
@@ -154,6 +159,18 @@ TEST_CASE("file version: a puzzle that v2 holds is saved as plain v2", "[filever
   auto back = loadText(text);
   CHECK(back->getWriterName().empty());
   CHECK(back->getWriterVersion().empty());
+
+  /* xmlWriter_c only writes v2, throwing if the puzzle needs v3 */
+  std::ostringstream xmlOut;
+  xmlWriter_c xml(xmlOut);
+  p->save(xml);
+  CHECK(xmlOut.str().find("<puzzle version=\"2\"") != std::string::npos);
+
+  auto v3p = barPuzzle(true);
+  std::ostringstream errOut;
+  xmlWriter_c errXml(errOut);
+  CHECK_THROWS(v3p->save(errXml));
+  CHECK_THROWS(saveText(*v3p, puzzleSaveFormat_e::V2));
 }
 
 TEST_CASE("file version: what only version 3 keeps goes into the v2 envelope", "[fileversion]") {
@@ -194,20 +211,33 @@ TEST_CASE("file version: what only version 3 keeps goes into the v2 envelope", "
     CHECK(std::string(bt.attribute("version").value()) == "3");
     CHECK_FALSE(bt.attribute("rotationPlay"));
 
-    const pugi::xml_node g = bt.first_child().child("generator");
-    CHECK(std::string(bt.first_child().name()) == "meta");
+    const pugi::xml_node meta = bt.first_child();
+    CHECK(std::string(meta.name()) == "meta");
+    const pugi::xml_node g = meta.child("generator");
     CHECK(std::string(g.attribute("name").value()) == "BurrTools");
     CHECK(std::string(g.attribute("version").value()) == burrToolsVersion());
     CHECK(std::string(g.attribute("url").value()) == btversion::RELEASES_PAGE);
 
-    CHECK(std::string(bt.child("comment").child_value()) == "A 50% puzzle @home");
+    const pugi::xml_node c = meta.child("comment");
+    CHECK(std::string(c.attribute("popup").value()) == "true");
+    CHECK(std::string(c.child_value()) == "A 50% puzzle @home");
 
-    /* the play and bevel on every problem */
+    CHECK(std::string(bt.child("grid").attribute("id").value()) == "bricks");
+    CHECK_FALSE(bt.child("physicalModel"));
+
+    /* the model and the measured clearance on every problem */
     int problems = 0;
     for (pugi::xml_node pr : bt.child("problems").children("problem")) {
       problems++;
-      CHECK(std::string(pr.attribute("play").value()) == "0.0126");
-      CHECK(std::string(pr.attribute("bevel").value()) == "0.0317");
+      const pugi::xml_node pm = pr.first_child();
+      CHECK(std::string(pm.name()) == "physicalModel");
+      CHECK(std::string(pm.attribute("play").value()) == "0.0126");
+      CHECK(std::string(pm.attribute("bevel").value()) == "0.0317");
+      const pugi::xml_node pl =
+          pr.child("results").child("solutions").child("solution").child("clearance").child("play");
+      CHECK(std::string(pl.attribute("upper").value()) == "0.0616");
+      CHECK(std::string(pl.attribute("lower").value()) == "0.0348");
+      CHECK(std::string(pl.attribute("atBevel").value()) == "0.032");
     }
     CHECK(problems == 2);
   }
@@ -250,46 +280,30 @@ TEST_CASE("file version: a standalone <burrtools> loads like one in the envelope
   }
 }
 
-TEST_CASE("file version: the model comes from the first problem that has one", "[fileversion]") {
-  std::string text = saveText(*barPuzzle(true));
+TEST_CASE("file version: the physical model in v3", "[fileversion]") {
+  const std::string text = saveText(*barPuzzle(true));
 
-  SECTION("other problems' values are not looked at") {
+  SECTION("absent means no model") {
     std::string edited = text;
-    const size_t second = edited.find("play=\"0.0126\"", edited.find("play=\"0.0126\"") + 1);
-    REQUIRE(second != std::string::npos);
-    edited.replace(second, 13, "play=\"0.5\"");
-    auto back = loadText(edited);
-    CHECK(back->getRotationModel()->play == 0.0126);
-  }
-
-  SECTION("a problem without them is skipped") {
-    std::string edited = text;
-    const size_t first = edited.find(" play=\"0.0126\" bevel=\"0.0317\"");
-    edited.erase(first, std::string(" play=\"0.0126\" bevel=\"0.0317\"").size());
-    replaceOnce(edited, " play=\"0.0126\"", " play=\"0.02\"");
-    auto back = loadText(edited);
-    CHECK(back->getRotationModel()->play == 0.02);
-  }
-
-  SECTION("none at all: no model") {
-    std::string edited = text;
-    for (int i = 0; i < 2; i++)
-      edited.erase(edited.find(" play=\"0.0126\" bevel=\"0.0317\""),
-                   std::string(" play=\"0.0126\" bevel=\"0.0317\"").size());
+    replaceAll(edited, "<physicalModel play=\"0.0126\" bevel=\"0.0317\" />", "");
     CHECK_FALSE(loadText(edited)->getRotationModel());
   }
 
-  SECTION("the first one must be valid") {
-    std::string edited = text;
-    edited.replace(edited.find("bevel=\"0.0317\""), 14, "");
-    CHECK(loadError(edited).find("play and bevel must both be given") != std::string::npos);
+  SECTION("play and bevel must both be given and valid") {
+    std::string missingBevel = text;
+    replaceAll(missingBevel, " bevel=\"0.0317\"", "");
+    CHECK_FALSE(loadError(missingBevel).empty());
+
+    std::string zeroPlay = text;
+    replaceAll(zeroPlay, "play=\"0.0126\"", "play=\"0\"");
+    CHECK_FALSE(loadError(zeroPlay).empty());
   }
 
-  SECTION("<burrtools rotationPlay> is not the model") {
+  SECTION("<burrtools rotationPlay> is rejected") {
     std::string edited = text;
     replaceOnce(edited, "<burrtools version=\"3\">",
                 "<burrtools version=\"3\" rotationPlay=\"0.5\" rotationBevel=\"0.1\">");
-    CHECK(loadText(edited)->getRotationModel()->play == 0.0126);
+    CHECK_FALSE(loadError(edited).empty());
   }
 }
 
@@ -303,26 +317,32 @@ TEST_CASE("file version: another version of <burrtools> is refused naming its wr
     const std::string e = versionError(v3File("4",
         "<generator name=\"BurrTools\" version=\"1.2.0\" url=\"https://example.org/bt\"/>"));
     /* for users, as it is: no technical prefix */
-    CHECK(e == "This puzzle was saved with BurrTools 1.2.0 and needs a newer version of BurrTools "
-               "to open it.\n\nPlease download the latest version from:\nhttps://example.org/bt");
+    CHECK(e == "This puzzle file was created by BurrTools 1.2.0 in file format version 4, "
+               "which this version of BurrTools cannot read. Please download a newer version from:\n"
+               "https://example.org/bt");
   }
 
   SECTION("only a web link is shown, else BurrTools' release page") {
-    for (const char * url : { "http://example.org", "file:///etc/passwd", "https://a b", "", "https://",
-                              "https://example.org/@->" }) {
+    const std::string tooLong = "https://" + std::string(300, 'a');
+    for (const std::string & url : { std::string("http://example.org"), std::string("file:///etc/passwd"),
+                                     std::string("https://a b"), std::string(""), std::string("https://a&#10;b"),
+                                     tooLong }) {
       INFO(url);
       const std::string e = versionError(v3File("4",
-          std::string("<generator name=\"X\" url=\"") + url + "\"/>"));
-      CHECK(e.find("This puzzle was saved with X and needs") == 0);
+          "<generator name=\"X\" url=\"" + url + "\"/>"));
+      CHECK(e.find("This puzzle file was created by X in file format version 4, "
+                   "which this version of BurrTools cannot read.") == 0);
       CHECK(e.find(btversion::RELEASES_PAGE) != std::string::npos);
     }
   }
 
   SECTION("a name that cannot be shown is left out") {
-    for (const char * name : { "   ", "Burr@->Tools", "Burr&#9;Tools" }) {
+    const std::string tooLong(100, 'x');
+    for (const std::string & name : { tooLong, std::string("Burr&#10;Tools"), std::string("Burr&#13;Tools") }) {
       INFO("'" << name << "'");
-      const std::string e = versionError(v3File("4", std::string("<generator name=\"") + name + "\"/>"));
-      CHECK(e.find("This puzzle was saved and needs a newer version of BurrTools") == 0);
+      const std::string e = versionError(v3File("4", "<generator name=\"" + name + "\"/>"));
+      CHECK(e.find("This puzzle file was created in file format version 4, "
+                   "which this version of BurrTools cannot read.") == 0);
     }
   }
 
@@ -330,15 +350,17 @@ TEST_CASE("file version: another version of <burrtools> is refused naming its wr
     for (const char * v : { "4", "2", "03", "3.0", "" }) {
       INFO("'" << v << "'");
       const std::string e = versionError(v3File(v, ""));
-      CHECK(e.find("This puzzle was saved and needs a newer version of BurrTools") == 0);
+      CHECK(e.find(std::string("This puzzle file was created in file format version ") + v +
+                   ", which this version of BurrTools cannot read.") == 0);
       CHECK(e.find(btversion::RELEASES_PAGE) != std::string::npos);
     }
   }
 
-  SECTION("the bare <puzzle version=\"3\"> is malformed like any other version") {
+  SECTION("the bare <puzzle version=\"3\"> is refused with the release page") {
     const std::string e = loadError(
         "<puzzle version=\"3\"><gridType type=\"0\"/><shapes/><problems/></puzzle>");
-    CHECK(e.find("can only load files of version 1 and 2") != std::string::npos);
+    CHECK(e.find("format version 3") != std::string::npos);
+    CHECK(e.find(btversion::RELEASES_PAGE) != std::string::npos);
   }
 }
 
@@ -348,25 +370,29 @@ TEST_CASE("file version: the streaming load ignores the envelope's grid", "[file
   const std::string text =
       "<?xml version=\"1.0\"?>\n"
       "<puzzle version=\"2\"><gridType type=\"0\"/><comment popup=\"\">upgrade</comment>\n"
-      "<burrtools version=\"3\"><meta/>\n"
-      " <gridType type=\"1\"/>\n"
-      " <colors/>\n"
+      "<burrtools version=\"3\"><meta><comment>inner</comment></meta>\n"
+      " <grid id=\"triangular-prism\"/>\n"
       " <shapes>\n"
-      "  <voxel x=\"2\" y=\"1\" z=\"1\" type=\"0\">##</voxel>\n"
-      "  <voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>\n"
+      "  <shape id=\"s0\"><cell n=\"0 0 0\"/><cell n=\"1 0 0\"/></shape>\n"
+      "  <shape id=\"s1\"><cell n=\"0 0 0\"/></shape>\n"
       " </shapes>\n"
       " <problems>\n"
-      "  <problem name=\"p1\" state=\"2\" assemblies=\"2\" solutions=\"2\" time=\"0\">\n"
-      "   <shapes><shape id=\"1\" count=\"2\"/></shapes>\n"
-      "   <result id=\"0\"/>\n"
-      "   <bitmap/>\n"
-      "   <solutions>\n"
-      "    <solution asmNum=\"1\" solNum=\"1\"><assembly>0 0 0 0 1 0 0 0</assembly></solution>\n"
-      "    <solution asmNum=\"2\" solNum=\"2\"><assembly>1 0 0 0 0 0 0 0</assembly></solution>\n"
-      "   </solutions>\n"
+      "  <problem id=\"prob1\" name=\"p1\">\n"
+      "   <result shape=\"s0\"/>\n"
+      "   <parts><part id=\"p1\" shape=\"s1\" count=\"2\"/></parts>\n"
+      "   <results version=\"3\">\n"
+      "    <solveStatus state=\"solved\" assemblies=\"2\" solutions=\"2\" elapsedSeconds=\"0\"/>\n"
+      "    <solutions>\n"
+      "     <solution assemblySeq=\"1\" solutionSeq=\"1\">\n"
+      "      <assembly><place id=\"p1.1\" part=\"p1\" rot=\"id\" t=\"0 0 0\"/><place id=\"p1.2\" part=\"p1\" rot=\"id\" t=\"1 0 0\"/></assembly>\n"
+      "     </solution>\n"
+      "     <solution assemblySeq=\"2\" solutionSeq=\"2\">\n"
+      "      <assembly><place id=\"p1.1\" part=\"p1\" rot=\"id\" t=\"1 0 0\"/><place id=\"p1.2\" part=\"p1\" rot=\"id\" t=\"0 0 0\"/></assembly>\n"
+      "     </solution>\n"
+      "    </solutions>\n"
+      "   </results>\n"
       "  </problem>\n"
       " </problems>\n"
-      " <comment>inner</comment>\n"
       "</burrtools></puzzle>\n";
 
   auto full = loadText(text, 0);
@@ -404,7 +430,7 @@ TEST_CASE("file version: a file from a newer release says so", "[fileversion]") 
 /* Not run by default: writes every example puzzle, saved again, and a
  * version 3 file, as plain XML, to check against the schema by hand:
  *   test_burrtools "[.xmpuzzle-dump]"
- *   jing -c design/xmpuzzle.rnc $TMPDIR/burrtools-xmpuzzle-dump/NAME.xml */
+ *   jing -c design/2026-11-22-xml-format-v3.rnc $TMPDIR/burrtools-xmpuzzle-dump/NAME.xml */
 TEST_CASE("file version: write files to check against the schema", "[.xmpuzzle-dump]") {
   namespace fs = std::filesystem;
   const fs::path dir = fs::temp_directory_path() / "burrtools-xmpuzzle-dump";
@@ -432,13 +458,14 @@ TEST_CASE("file version: the streaming load refuses another version before readi
   const std::string body =
       "<burrtools version=\"4\">"
       "<meta><generator name=\"BurrTools\" version=\"1.2.0\" url=\"https://example.org/bt\"/></meta>"
-      "<gridType type=\"0\"/><colors/>"
-      "<shapes><voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel></shapes>"
-      "<problems><problem state=\"2\"><shapes><shape id=\"0\" count=\"1\"/></shapes>"
-      "<result id=\"0\"/><bitmap/><solutions>"
-      "<solution><assembly><place part=\"p1\" q=\"1 0 0 0\"/></assembly></solution>"
-      "<solution><assembly><place part=\"p1\" q=\"1 0 0 0\"/></assembly></solution>"
-      "</solutions></problem></problems><comment/></burrtools>";
+      "<grid id=\"bricks\"/>"
+      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<problems><problem id=\"prob1\"><result shape=\"s1\"/>"
+      "<parts><part id=\"p1\" shape=\"s1\" count=\"1\"/></parts>"
+      "<results version=\"4\"><solutions>"
+      "<solution><assembly><future/></assembly></solution>"
+      "<solution><assembly><future/></assembly></solution>"
+      "</solutions></results></problem></problems></burrtools>";
   const std::string envelope =
       "<?xml version=\"1.0\"?><puzzle version=\"2\"><gridType type=\"0\"/>"
       "<comment popup=\"\">upgrade</comment>" + body + "</puzzle>";
@@ -452,13 +479,13 @@ TEST_CASE("file version: the streaming load refuses another version before readi
         FAIL("loaded");
       }
       catch (const newerFormatException_c & e) {
-        CHECK(std::string(e.what()).find("saved with BurrTools 1.2.0") != std::string::npos);
+        CHECK(std::string(e.what()).find("created by BurrTools 1.2.0 in file format version 4") != std::string::npos);
       }
     }
   }
 }
 
-TEST_CASE("file version: the envelope repeats only the start of a long comment", "[fileversion]") {
+TEST_CASE("file version: the envelope repeats a sanitized copy of the comment", "[fileversion]") {
   auto noticeOf = [](const std::string & comment) {
     const std::string text = saveText(*barPuzzle(true, comment));
     pugi::xml_document doc;
@@ -470,25 +497,19 @@ TEST_CASE("file version: the envelope repeats only the start of a long comment",
   };
 
   CHECK(noticeOf("short") == "short");
+  CHECK(noticeOf("50% @home") == "50 home");
 
-  /* at most 500 characters */
-  CHECK(noticeOf(std::string(600, 'a')) == std::string(500, 'a') + " ...");
-  CHECK(noticeOf(std::string(500, 'a')) == std::string(500, 'a'));
+  /* multi-line and long comments are repeated in full, preserving UTF-8 */
+  const std::string longComment = std::string(600, 'a') + "\xc3\xb6\xc3\xb6";
+  CHECK(noticeOf(longComment) == longComment);
 
-  /* at most 10 lines */
   std::string lines;
   for (int i = 0; i < 12; i++)
     lines += "line " + std::to_string(i) + "\n";
-  const std::string cut = noticeOf(lines);
-  CHECK(cut.find("line 9") != std::string::npos);
-  CHECK(cut.find("line 10") == std::string::npos);
-  CHECK(cut.substr(cut.size() - 4) == " ...");
+  CHECK(noticeOf(lines) == lines);
 
-  /* never half a UTF-8 character */
-  const std::string umlauts = noticeOf(std::string(499, 'a') + "\xc3\xb6\xc3\xb6");
-  CHECK(umlauts == std::string(499, 'a') + " ...");
-
-  /* the puzzle keeps its whole comment */
-  auto back = loadText(saveText(*barPuzzle(true, std::string(600, 'a'))));
-  CHECK(back->getComment() == std::string(600, 'a'));
+  /* the puzzle keeps its whole original comment */
+  const std::string rich = std::string(600, 'a') + " 50% @home";
+  auto back = loadText(saveText(*barPuzzle(true, rich)));
+  CHECK(back->getComment() == rich);
 }

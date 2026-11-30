@@ -19,12 +19,12 @@ PyPuzzle::PyPuzzle(std::shared_ptr<puzzle_c> puz) : puzzle(std::move(puz)) {
   }
 }
 
-std::shared_ptr<PyPuzzle> PyPuzzle::load(const std::string & filename) {
-  std::shared_ptr<puzzle_c> p = puzzle_c::load(filename);
-  /* information only: the file was read completely */
-  const std::string newer = newerVersionNotice(*p);
-  if (!newer.empty())
-    pybind11::module_::import("warnings").attr("warn")(newer);
+std::shared_ptr<PyPuzzle> PyPuzzle::load(const std::string & filename, bool allowSkippedResults) {
+  std::shared_ptr<puzzle_c> p = puzzle_c::load(filename, allowSkippedResults);
+  const std::string skipped = skippedResultsNotice(*p);
+  const std::string notice = skipped.empty() ? newerVersionNotice(*p) : skipped;
+  if (!notice.empty())
+    pybind11::module_::import("warnings").attr("warn")(notice);
   return std::make_shared<PyPuzzle>(std::move(p));
 }
 

@@ -88,8 +88,7 @@ namespace btui {
       tmp = other;
     }
     {
-      xmlWriter_c xml(*ostr);
-      p.save(xml);
+      p.save(*ostr);
       ostr->close();
       if (!*ostr)
         return false;
