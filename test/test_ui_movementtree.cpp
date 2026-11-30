@@ -634,8 +634,9 @@ TEST_CASE("a stored disassembly that turns pieces is followed through its turns,
     REQUIRE_FALSE(n.pieces.empty());
     CHECK(n.trans.size() == n.pieces.size());
     CHECK(n.turn->pieces == n.pieces);
-    // the path as the file saved it: the motion the player shows
-    CHECK(n.turn->path.kind == rotationGeometry::PATH_PLANNED);
+    // the path as the file saved it, the motion the player shows: the first
+    // turn is pure, the others have their waypoints
+    CHECK(n.turn->path.kind == (turns == 1 ? rotationGeometry::PATH_PURE : rotationGeometry::PATH_PLANNED));
     player.setStep(float(g) - 0.5f);
     std::vector<unsigned> turningNow;
     for (unsigned p = 0; p < prob.getNumberOfPieces(); p++) {

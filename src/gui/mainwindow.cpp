@@ -2458,7 +2458,8 @@ bool mainWindow_c::loadPuzzle(std::istream & str, const char * name, bool * repo
   std::unique_ptr<puzzle_c> newPuzzle;
 
   try {
-    newPuzzle = puzzle_c::load(str);
+    // results in a newer format are left out, and the user told (below)
+    newPuzzle = puzzle_c::load(str, cutCubeGrids_e::ng, true);
   }
 
   catch (newerFormatException_c & e)
@@ -2502,8 +2503,9 @@ bool mainWindow_c::loadPuzzle(std::istream & str, const char * name, bool * repo
     }
   }
 
-  /* information only: the file was read completely */
-  const std::string newer = newerVersionNotice(*puzzle);
+  /* results left out, else information only: the file was read completely */
+  const std::string skipped = skippedResultsNotice(*puzzle);
+  const std::string newer = skipped.empty() ? newerVersionNotice(*puzzle) : skipped;
   if (!newer.empty())
     fl_message("%s", newer.c_str());
 

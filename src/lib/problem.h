@@ -76,7 +76,12 @@ typedef enum {
  * occurrences are possible) that need to be assembles into the given solution
  * shape the class also handles the solutions that belong to the problem
  */
+namespace v3 { struct BridgeAccess; }
+
 class problem_c {
+
+  friend struct v3::BridgeAccess;   // the v3 file bridge (io/xmpuzzle_v3_bridge.cpp)
+
 
 private:
 
@@ -244,10 +249,9 @@ public:
   ~problem_c(void);
 
   /**
-   * save the problem into the returned XML node; v3 picks the names of the
-   * play and bevel attributes (rotationPlay, rotationBevel in version 2)
+   * save the problem into the returned XML node (version 2 files)
    */
-  void save(xmlWriter_c & xml, bool v3 = false) const;
+  void save(xmlWriter_c & xml) const;
 
   /**
    * return the puzzle that this problem belongs to

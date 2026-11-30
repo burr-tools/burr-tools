@@ -15,7 +15,7 @@ public:
   PyPuzzle();
   explicit PyPuzzle(std::shared_ptr<puzzle_c> puz);
 
-  static std::shared_ptr<PyPuzzle> load(const std::string & filename);
+  static std::shared_ptr<PyPuzzle> load(const std::string & filename, bool allowSkippedResults = false);
   void save(const std::string & filename) const;
 
   std::string get_comment() const;

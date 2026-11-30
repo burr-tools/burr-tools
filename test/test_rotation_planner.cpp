@@ -1,11 +1,10 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "test_helpers.h"
 #include "lib/disassembly.h"
 #include "lib/rotationgeometry.h"
 #include "lib/rotationtables.h"
 #include "tools/xml.h"
-
-#include <pugixml.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -527,11 +526,6 @@ TEST_CASE("a planned rotation path survives saving and loading exactly", "[rotat
   const turnPlan_t plan = widestTurn(sceneOf(t, SHARP_MODEL), t.sense, decideSettings_t(), 0.01);
   REQUIRE(plan.found);
 
-  state_c st(2);
-  st.set(0, 0, 0, 0);
-  st.set(1, 1, 2, 3);
-  st.setTrans(0, 0);
-  st.setTrans(1, 5);
   /* field by field: GCC 13 at -O3 takes the nested aggregate's vector for
    * uninitialized (-Wmaybe-uninitialized, an error with --werror) */
   stateRotation_t r;
@@ -542,26 +536,16 @@ TEST_CASE("a planned rotation path survives saving and loading exactly", "[rotat
   r.path.sense = t.sense;
   r.path.waypoints = plan.path;
   r.pieces = { 1 };
-  st.setRotation(r);
 
-  std::ostringstream out;
-  {
-    xmlWriter_c xml(out);
-    st.save(xml, 2);
-  }
-  std::istringstream in(out.str());
-  pugi::xml_document doc;
-  std::vector<char> buf;
-  xmlLoadStream(in, doc, buf);
-  state_c loaded(doc.document_element(), 2);
-
-  REQUIRE(loaded.getRotation() != nullptr);
-  const pathSpec_t & p = loaded.getRotation()->path;
+  auto loaded = bttest::savedAndLoaded(*bttest::puzzleWithTurn(r));
+  const stateRotation_t * back = bttest::firstTurn(*loaded);
+  REQUIRE(back != nullptr);
+  const pathSpec_t & p = back->path;
   CHECK(p.kind == PATH_PLANNED);
   CHECK(p.sense == t.sense);
   REQUIRE(p.waypoints.size() == plan.path.size());
   for (size_t i = 0; i < p.waypoints.size(); i++) {
-    CHECK(p.waypoints[i].theta == plan.path[i].theta);
+    CHECK(std::abs(p.waypoints[i].theta - plan.path[i].theta) <= 1e-15);   // degrees in the file
     CHECK(p.waypoints[i].du == plan.path[i].du);
     CHECK(p.waypoints[i].dv == plan.path[i].dv);
   }
@@ -571,88 +555,78 @@ TEST_CASE("a planned rotation path survives saving and loading exactly", "[rotat
 TEST_CASE("fixed rotation paths of every kind are saved as their polyline", "[rotations]") {
 
   auto save = [](const pathSpec_t & spec) {
-    state_c st(2);
-    st.set(0, 0, 0, 0);
-    st.set(1, 1, 2, 3);
-    st.setRotation({ 2, 1, 3, spec, { 1 }, false });
-    std::ostringstream out;
-    {
-      xmlWriter_c xml(out);
-      st.save(xml, 2);
-    }
-    return out.str();
-  };
-  auto load = [](const std::string & text) {
-    std::istringstream in(text);
-    pugi::xml_document doc;
-    std::vector<char> buf;
-    xmlLoadStream(in, doc, buf);
-    state_c loaded(doc.document_element(), 2);
-    REQUIRE(loaded.getRotation() != nullptr);
-    return loaded.getRotation()->path;
+    std::string file;
+    auto loaded = bttest::savedAndLoaded(*bttest::puzzleWithTurn({ 2, 1, 3, spec, { 1 }, false }), &file);
+    const stateRotation_t * back = bttest::firstTurn(*loaded);
+    REQUIRE(back != nullptr);
+    return std::make_pair(file, back->path);
   };
 
   for (const pathSpec_t & spec : { pathSpec_t{ PATH_PURE, 1, 0, 0 }, pathSpec_t{ PATH_WIGGLE, 0, 3, 0.25 },
                                    pathSpec_t{ PATH_SLIDE, 1, 14, 0.5 }, pathSpec_t{ PATH_RAMP, 0, 9, 0.55, {}, 45, 75 } }) {
     INFO("kind " << spec.kind);
-    const std::string text = save(spec);
+    const auto [text, p] = save(spec);
     /* the file does not name the family: it can change without the format */
-    CHECK(text.find("path=") == std::string::npos);
-    CHECK(text.find("amount=") == std::string::npos);
-    const pathSpec_t p = load(text);
-    CHECK(p.kind == PATH_PLANNED);
+    CHECK(text.find("amount") == std::string::npos);
+    CHECK(text.find("<turn ") != std::string::npos);
+    /* the pure turn is written without a polyline and stays pure */
+    CHECK(p.kind == (spec.kind == PATH_PURE ? PATH_PURE : PATH_PLANNED));
     CHECK(p.sense == spec.sense);
-    /* the motion that is animated and certified is bit for bit the same */
+    /* the motion that is animated and certified is the same: the shifts bit
+     * for bit, the angles up to the rounding of radians to the file's degrees */
     const path_t want = makePath(spec), got = makePath(p);
     REQUIRE(got.size() == want.size());
     for (size_t i = 0; i < got.size(); i++) {
-      CHECK(got[i].theta == want[i].theta);
+      CHECK(std::abs(got[i].theta - want[i].theta) <= 1e-15);
       CHECK(got[i].du == want[i].du);
       CHECK(got[i].dv == want[i].dv);
     }
     /* and saved again it is the same text */
-    CHECK(save(p) == text);
+    CHECK(save(p).first == text);
   }
 }
 
-TEST_CASE("a state with a truncated path or an impossible orientation is rejected on loading", "[rotations]") {
-  auto load = [](const std::string & inner) {
-    std::istringstream in("<state><dx>0 1</dx><dy>0 2</dy><dz>0 3</dz>" + inner + "</state>");
-    pugi::xml_document doc;
-    std::vector<char> buf;
-    xmlLoadStream(in, doc, buf);
-    state_c st(doc.document_element(), 2);
+TEST_CASE("a turn with a truncated or impossible path is rejected on loading", "[rotations]") {
+  std::string file;
+  pathSpec_t planned{ PATH_PLANNED, 0, 0, 0 };
+  planned.waypoints = { { 0, 0, 0 }, { 0, 0.2, 0 }, { std::numbers::pi / 2, 0.2, 0 }, { std::numbers::pi / 2, 0, 0 } };
+  bttest::savedAndLoaded(*bttest::puzzleWithTurn({ 2, 1, 3, planned, { 1 }, false }), &file);
+  const size_t w = file.find("<waypoints>");
+  REQUIRE(w != std::string::npos);
+  const size_t first = w + 11, end = file.find("</waypoints>", first);
+  auto load = [&](const std::string & waypoints) {
+    std::string text = file;
+    text.replace(first, end - first, waypoints);
+    std::istringstream in(text);
+    return puzzle_c::load(in);
   };
-  const std::string planned = "<rotation axis=\"z\" pu=\"1\" pv=\"3\" angle=\"90\" pieces=\"1\" waypoints=\"";
-  CHECK_NOTHROW(load(planned + "0 0 0 1.5707963267948966 0 0\"/>"));
-  CHECK_THROWS(load(planned + "0 0 0 1.5707963267948966 0 0 0.3\"/>"));
-  CHECK_THROWS(load(planned + "0 0 0 x 0 0\"/>"));
+  /* the angles are in degrees */
+  CHECK_NOTHROW(load("0 0 0 0 0.2 0 90 0.2 0 90 0 0"));
+  CHECK_NOTHROW(load("0 0 0 90 0 0"));
+  CHECK_THROWS(load("0 0 0 1.5707963267948966 0 0"));
+  /* not whole triples, not numbers, one pose only */
+  CHECK_THROWS(load("0 0 0 90 0 0 0.3"));
+  CHECK_THROWS(load("0 0 0 x 0 0"));
+  CHECK_THROWS(load("90 0 0"));
+  /* not from the identity to the turn's end, or a shift out of range */
+  CHECK_THROWS(load("0 0 0.1 90 0 0"));
+  CHECK_THROWS(load("0 0 0 90 0.1 0"));
+  CHECK_THROWS(load("0 0 0 -90 0 0"));
+  CHECK_THROWS(load("0 0 0 0 1e300 0 90 0 0"));
+  CHECK_THROWS(load("0 0 0 0 nan 0 90 0 0"));
+  CHECK_THROWS(load("0 0 0 0 inf 0 90 0 0"));
 
-  CHECK_NOTHROW(load("<dt>0 5</dt>"));
-  CHECK_THROWS(load("<dt>0 300</dt>"));
-
-  /* no path, a path that does not start at the identity or end at the
-   * quarter turn, a shift or turn no search makes, a garbled piece list */
-  CHECK_THROWS(load("<rotation axis=\"z\" pu=\"1\" pv=\"3\" angle=\"90\" pieces=\"1\"/>"));
-  CHECK_THROWS(load(planned + "0 0 0.1 1.5707963267948966 0 0\"/>"));
-  CHECK_THROWS(load(planned + "0 0 0 1.5707963267948966 0.1 0\"/>"));
-  CHECK_THROWS(load(planned + "0 0 0 -1.5707963267948966 0 0\"/>"));
-  CHECK_NOTHROW(load(planned + "0 0 0 0 0.2 0 1.5707963267948966 0.2 0 1.5707963267948966 0 0\"/>"));
-  CHECK_THROWS(load(planned + "0 0 0 0 1e300 0 1.5707963267948966 0 0\"/>"));
-  CHECK_THROWS(load(planned + "0 0 0 0 0 -3 1.5707963267948966 0 0\"/>"));
-  CHECK_THROWS(load(planned + "0 0 0 7 0 0 1.5707963267948966 0 0\"/>"));
-  CHECK_THROWS(load(planned + "0 0 0 0 nan 0 1.5707963267948966 0 0\"/>"));
-  const std::string pieces = "<rotation axis=\"z\" pu=\"1\" pv=\"3\" angle=\"90\" waypoints=\"0 0 0 1.5707963267948966 0 0\" pieces=\"";
-  CHECK_NOTHROW(load(pieces + "1\"/>"));
-  CHECK_THROWS(load(pieces + "1 x\"/>"));
-
-  /* the axis is a letter, the angle 90 or -90 degrees */
-  const std::string pure = "<rotation pu=\"1\" pv=\"3\" pieces=\"1\" ";
-  const std::string plus = " waypoints=\"0 0 0 1.5707963267948966 0 0\"/>";
-  CHECK_NOTHROW(load(pure + "axis=\"x\" angle=\"-90\" waypoints=\"0 0 0 -1.5707963267948966 0 0\"/>"));
-  CHECK_NOTHROW(load(pure + "axis=\"z\" angle=\"90\"" + plus));
-  CHECK_THROWS(load(pure + "axis=\"2\" angle=\"90\"" + plus));
-  CHECK_THROWS(load(pure + "axis=\"z\" angle=\"45\"" + plus));
+  /* the axis is a letter, the angle a quarter turn on bricks */
+  auto withTurn = [&](const std::string & from, const std::string & to) {
+    std::string text = file;
+    const size_t at = text.find(from, text.find("<turn "));
+    REQUIRE(at != std::string::npos);
+    text.replace(at, from.size(), to);
+    std::istringstream in(text);
+    return puzzle_c::load(in);
+  };
+  CHECK_THROWS(withTurn("axis=\"z\"", "axis=\"2\""));
+  CHECK_THROWS(withTurn("angle=\"90\"", "angle=\"45\""));
 }
 
 namespace {

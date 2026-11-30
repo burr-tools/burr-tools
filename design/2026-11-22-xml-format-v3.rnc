@@ -163,8 +163,7 @@ Grid =
 # The physical geometry of a problem's pieces, the first child of <problem>, in
 # physical grid units (cube edge length on `bricks`, canonical unit scale on
 # other grids). When omitted, no model has been chosen (a program uses its own
-# default and keeps it unchosen). A program with one model per puzzle writes
-# it into every problem and reads the first problem's.
+# default and keeps it unchosen).
 # Strict: unknown attributes/children fail closed.
 #
 # Semantic invariant:
@@ -291,6 +290,9 @@ Problem =
     attribute name { xsd:string }?,
     # Optional maximum empty variable cells allowed; omitted means unlimited.
     attribute maxHoles { NonNegativeInt }?,
+    # The pieces may turn as well as slide, a setting for solvers; omitted
+    # means false, unless the results already turned pieces.
+    attribute rotations { Bool }?,
     PhysicalModel?,
     Result?,
     Parts?,

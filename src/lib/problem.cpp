@@ -107,7 +107,7 @@ problem_c::problem_c(const problem_c * orig, puzzle_c & puz) :
   // likely give a new name any way
 }
 
-void problem_c::save(xmlWriter_c & xml, bool v3) const
+void problem_c::save(xmlWriter_c & xml) const
 {
   xml.newTag("problem");
 
@@ -145,8 +145,8 @@ void problem_c::save(xmlWriter_c & xml, bool v3) const
     xml.newAttrib("rotations", "1");
   if (rotationModel)
   {
-    xml.newAttrib(v3 ? "play" : "rotationPlay", xmlDouble(rotationModel->play));
-    xml.newAttrib(v3 ? "bevel" : "rotationBevel", xmlDouble(rotationModel->chamfer));
+    xml.newAttrib("rotationPlay", xmlDouble(rotationModel->play));
+    xml.newAttrib("rotationBevel", xmlDouble(rotationModel->chamfer));
   }
 
   xml.newTag("shapes"); // for historical reasons, parts are saved in an XML-tag called shapes
