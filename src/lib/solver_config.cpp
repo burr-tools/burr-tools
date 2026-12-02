@@ -148,7 +148,7 @@ rotationSettings_t rotationConfig_t::resolve(void) const {
   return s;
 }
 
-/* Names 0.8 shipped (and two that were only on master): setting one is an
+/* Names 0.8 shipped (and one that was only on master): setting one is an
  * error rather than silently measuring the default. 0.8 asked only whether
  * a name was there, so an empty value counts too. This is the transition:
  * the release after 0.8's successor drops the check, and with it the names. */
@@ -162,12 +162,23 @@ static void rejectRenamed(void) {
     { "BURRTOOLS_NO_DISASM_SIMD", "BURRTOOLS_DISASM_VECTOR=0" },
     { "BURRTOOLS_NO_DISASM_POOL", "BURRTOOLS_DISASM_POOL=0" },
     { "BURRTOOLS_NO_DONATE", "BURRTOOLS_DONATE=0" },
-    { "BURRTOOLS_SPLIT_BREADTH_FIRST", "BURRTOOLS_SPLIT_ORDER=breadth" },
     { "BURRTOOLS_NO_BUDGET", "BURRTOOLS_THREAD_BUDGET=0" },
   };
   for (const auto & r : renamed)
     if (std::getenv(r[0]) != nullptr)
       throw std::invalid_argument(std::string(r[0]) + " was renamed: use " + r[1]);
+
+  /* toggles of engines that are gone (2026-11-16, design/2026-11-19-ng-
+   * merge-plan.md section 7.1): setting one is an error too, and like
+   * above an empty value counts. Only those the master branch had; the
+   * others never left the development branches */
+  static const char * const removed[][2] = {
+    { "BURRTOOLS_SPLIT_BREADTH_FIRST", "it applied to assembler 0, which is gone" },
+    { "BURRTOOLS_SPLIT_ORDER", "it applied to assembler 0, which is gone" },
+  };
+  for (const auto & r : removed)
+    if (std::getenv(r[0]) != nullptr)
+      throw std::invalid_argument(std::string(r[0]) + " was removed: " + r[1]);
 }
 
 solverSettings_t solverConfig_t::resolve(void) const {
@@ -202,14 +213,6 @@ solverSettings_t solverConfig_t::resolve(void) const {
     if (*splitFanout < 1 || *splitFanout > 4096)
       throw std::invalid_argument("the split fan-out must be a number from 1 to 4096");
     s.splitFanout = *splitFanout;
-  }
-
-  if (splitBreadthFirst)
-    s.splitBreadthFirst = *splitBreadthFirst;
-  else if (auto v = readEnv("BURRTOOLS_SPLIT_ORDER")) {
-    if (*v != "depth" && *v != "breadth")
-      bad("BURRTOOLS_SPLIT_ORDER", "depth or breadth");
-    s.splitBreadthFirst = (*v == "breadth");
   }
 
   s.donate = flag("BURRTOOLS_DONATE", donate, s.donate);

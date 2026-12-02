@@ -31,7 +31,6 @@ import BurrTools.Ui
 //     section 3); the pointer near the top, Tab, its menu or O P E F show it
 //   ⑨ Puzzle's view tag: [P1] Small · Result [S5]
 //   ⑪ Solver's view tag: [P1] Small · Solution 3 of 5
-//   ⑫ Solver: "Assembler state — 3 of 6 pieces placed" (accent, top centre)
 Rectangle {
     id: root
     objectName: "entities.viewport"
@@ -365,7 +364,7 @@ Rectangle {
         height: tagRow.height + (stackedWords.visible ? stackedWords.height + 2 : 0)
         readonly property real spacing: 8
         readonly property bool named: App.solver.problemLabel.length > 0
-        readonly property bool tagged: App.solver.tagText.length > 0 && !App.solver.assemblerStateShown
+        readonly property bool tagged: App.solver.tagText.length > 0
         // the width up to the toolbar, or the view's where it hides itself
         readonly property bool toolbarAside: !root.autoHide && toolbar.visible
         readonly property real besideToolbar: solverTag.toolbarAside ? toolbar.x - 8 - 14 : root.width - 28
@@ -469,16 +468,6 @@ Rectangle {
         text: App.solver.tagStackedText
         textFormat: Text.PlainText
         font.pixelSize: Theme.fontSecondary
-    }
-    Text { // ⑫
-        objectName: "solver.viewport.assembler"
-        visible: root.solver && App.solver.assemblerStateShown
-        anchors { top: toolbar.bottom; topMargin: 10; horizontalCenter: parent.horizontalCenter }
-        text: App.solver.assemblerCaption
-        textFormat: Text.PlainText
-        color: Theme.accent
-        font.pixelSize: Theme.fontSecondary
-        font.weight: Font.DemiBold
     }
 
     // --- view tag (top left) ---
