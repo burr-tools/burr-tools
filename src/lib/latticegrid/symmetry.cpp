@@ -136,6 +136,9 @@ void RotationalSymmetryGroup::init_tables()
     // Initialise once, thread-safely.
     static std::once_flag once;
     std::call_once(once, [] {
+    // The tables below multiply rotations, so ensure TRotation's tables are ready first.
+    TRotation::init_tables();
+
     // the function fills in the lookups above
     //
     // First lets see about the Groups array.
@@ -345,7 +348,8 @@ void RotationalSymmetryGroup::init_tables()
             }
 
             // check, if there is a unique best fit .. maybe there is not
-            if (bbb == 0)
+            // The invalid group stays invalid when adding any rotation.
+            if (bbb == 0 || sym1 == GRP_COUNT)
             {
                 // you can not always unify, e.g. cube and triangular transformations will not always merge
                 UnifySymmetryTransformation[sym1 * TRotation::NUM_ROTATION_MATRICES + tra] = GRP_COUNT;
@@ -363,7 +367,8 @@ void RotationalSymmetryGroup::init_tables()
             }
         }
 
-    // calculate the union and intersection tables
+    // Calculate the union and intersection tables (row stride GRP_COUNT + 1,
+    // including the invalid group; union or intersection with it is invalid).
     for (int sym1 = 0; sym1 < GRP_COUNT + 1; sym1++)
         for (int sym2 = 0; sym2 < GRP_COUNT + 1; sym2++)
         {
@@ -378,13 +383,13 @@ void RotationalSymmetryGroup::init_tables()
             for (int sym = 0; sym < GRP_COUNT; sym++)
                 if (GroupSymmetries[sym] == s)
                 {
-                    found                                              = true;
-                    IntersectSymmetrySymmetry[sym1 * GRP_COUNT + sym2] = sym;
+                    found                                                    = true;
+                    IntersectSymmetrySymmetry[sym1 * (GRP_COUNT + 1) + sym2] = sym;
                 }
 
             if (sym1 == GRP_COUNT || sym2 == GRP_COUNT)
             {
-                IntersectSymmetrySymmetry[sym1 * GRP_COUNT + sym2] = GRP_COUNT;
+                IntersectSymmetrySymmetry[sym1 * (GRP_COUNT + 1) + sym2] = GRP_COUNT;
             }
             else if (!found)
             {
@@ -401,7 +406,7 @@ void RotationalSymmetryGroup::init_tables()
                 if (!sym) break;
             }
 
-            UnifySymmetrySymmetry[sym1 * GRP_COUNT + sym2] = sym.value();
+            UnifySymmetrySymmetry[sym1 * (GRP_COUNT + 1) + sym2] = (sym1 == GRP_COUNT || sym2 == GRP_COUNT) ? GRP_COUNT : sym.value();
         }
     });
 }
@@ -429,6 +434,14 @@ std::tuple<RotationalSymmetryGroup, uint8_t> RotationalSymmetryGroup::calculateR
 
     RotationalSymmetryGroup subset;
 
+    // the complete rotation groups of cubes and of hexagons
+    RotationalSymmetryGroup cubeGroup;
+    cubeGroup.addSymmetry(TRotation(TRotation::ROT_090_X));
+    cubeGroup.addSymmetry(TRotation(TRotation::ROT_090_Y));
+    RotationalSymmetryGroup hexagonGroup;
+    hexagonGroup.addSymmetry(TRotation(TRotation::ROT_060_XYZ));
+    hexagonGroup.addSymmetry(TRotation(TRotation::ROT_180_XYzz));
+
     // now iterate over all possible rotation axis and assemble
     // the possible rotational symmetries, if we are on an axis
     for (auto & s : g->rotationalSymmetries)
@@ -446,8 +459,7 @@ std::tuple<RotationalSymmetryGroup, uint8_t> RotationalSymmetryGroup::calculateR
 
                 // once we reached a complete rotational group, e.g. all rotations of cubes or hexagons
                 // there is no need to continue, because we will never get more
-                if ((subset.value() == UnifySymmetryTransformation[TRotation::ROT_090_X * TRotation::NUM_ROTATION_MATRICES + TRotation::ROT_090_Y])
-                    || (subset.value() == UnifySymmetryTransformation[TRotation::ROT_060_XYZ * TRotation::NUM_ROTATION_MATRICES + TRotation::ROT_180_XYzz]))
+                if ((subset.value() == cubeGroup.value()) || (subset.value() == hexagonGroup.value()))
                 {
                     break;
                 }
