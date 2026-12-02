@@ -154,8 +154,7 @@ int main(int argc, char ** argv) {
 
     if (ostr)
     {
-      xmlWriter_c xml(ostr);
-      ui->getPuzzle()->save(xml);
+      ui->getPuzzle()->save(ostr);
     }
 
     return leave(-1);

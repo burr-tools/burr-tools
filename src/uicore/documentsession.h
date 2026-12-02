@@ -74,6 +74,8 @@ namespace btui {
         std::string error;              ///< why it failed, for the user; empty on success
         bool containsStartedSearch = false;  ///< a problem has an unfinished solve (legacy warns)
         bool showComment = false;       ///< the file asks for its comment to pop up on open
+        std::string newerVersionNotice; ///< the file comes from a newer BurrTools: what to tell the user, else empty
+        std::string skippedResultsNotice; ///< results in a newer format were left out: what to tell the user (instead of newerVersionNotice), else empty
       };
 
       /* Load a BurrTools file. On failure the current document is untouched. */

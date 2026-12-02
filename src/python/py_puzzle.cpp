@@ -17,8 +17,8 @@ PyPuzzle::PyPuzzle(std::shared_ptr<puzzle_c> puz) : puzzle(std::move(puz)) {
   }
 }
 
-std::shared_ptr<PyPuzzle> PyPuzzle::load(const std::string & filename) {
-  return std::make_shared<PyPuzzle>(puzzle_c::load(filename));
+std::shared_ptr<PyPuzzle> PyPuzzle::load(const std::string & filename, bool allowSkippedResults) {
+  return std::make_shared<PyPuzzle>(puzzle_c::load(filename, allowSkippedResults));
 }
 
 void PyPuzzle::save(const std::string & filename) const {
