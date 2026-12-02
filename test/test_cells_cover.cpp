@@ -1,6 +1,7 @@
 /* Tests of the Dancing Cells exact cover engine (CellsCover, selected with
  * solverSettings_t::bitParallel off, and wherever the bit-parallel engine
- * declines a matrix).
+ * declines a matrix) and of the assembler_1 range symmetry breaker
+ * (solverSettings_t::rangeSymmetryBreaker).
  *
  * The engine is compared with the default engine on real puzzles (which
  * must find the same assemblies, as multisets), through stops, donations,
@@ -221,7 +222,7 @@ TEST_CASE("the cells setting selects the Dancing Cells engine",
         Recorder cb;
         const std::string state = stopAfter(problem, threads, 1, cb);
         CHECK(remainderType(state) == (cells ? 3u : 2u));
-        CHECK(versionOf(state) == "2.2");
+        CHECK(versionOf(state).rfind("2.2:", 0) == 0);
       }
     }
   }
@@ -775,6 +776,150 @@ TEST_CASE("CellsCover::solveSubtree searches only what its prefix and hidden row
   CHECK_THROWS(subtree({100, 101}, {}));
 }
 
+/* ---- the range symmetry breaker ----------------------------------------- */
+
+namespace {
+
+/* A 3x4 board filled by an L tromino used exactly once and shapes used a
+ * range of times. The result has rotational symmetry (the half turns of
+ * its box), so the breaker has something to break.
+ */
+std::unique_ptr<puzzle_c> makeRangePuzzle() {
+  auto puzzle = std::make_unique<puzzle_c>(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  const gridType_c & gt = *puzzle->getGridType();
+  /* the shape used exactly once is the L tromino, first, and has no
+   * symmetry of its own: turning it by a symmetry of the result gives
+   * another orientation, which the breaker can leave out */
+  const unsigned int ell    = puzzle->addShape(bttest::fromLayers(gt, {{"##", "#."}}));
+  const unsigned int domino = puzzle->addShape(bttest::fromLayers(gt, {{"##"}}));
+  const unsigned int bar    = puzzle->addShape(bttest::fromLayers(gt, {{"###"}}));
+  const unsigned int dot    = puzzle->addShape(bttest::fromLayers(gt, {{"#"}}));
+  const unsigned int result = puzzle->addShape(bttest::fromLayers(gt, {{"####", "####", "####"}}));
+  problem_c * problem = puzzle->getProblem(puzzle->addProblem());
+  problem->setResultId(result);
+  problem->setShapeMinimum(ell, 1);
+  problem->setShapeMaximum(ell, 1);
+  problem->setShapeMinimum(domino, 0);
+  problem->setShapeMaximum(domino, 3);
+  problem->setShapeMinimum(bar, 0);
+  problem->setShapeMaximum(bar, 1);
+  problem->setShapeMinimum(dot, 0);
+  problem->setShapeMaximum(dot, 4);
+  return puzzle;
+}
+
+} // namespace
+
+TEST_CASE("the range symmetry breaker does not change the assemblies found",
+          "[cells][assembler][symmetry][simd][equivalence]") {
+  auto p = makeRangePuzzle();
+  problem_c & problem = *p->getProblem(0);
+
+  struct Engine { const char * name; bool bitParallel; };
+  const Engine engines[] = {
+    {"default", true}, {"cells", false},
+  };
+
+  Set reference;
+  for (const auto & e : engines) {
+    for (unsigned int threads : {1u, 4u}) {
+      INFO(e.name << ", " << threads << " threads");
+      Set on, off;
+      {
+        ScopedSettings env;
+        env->bitParallel = e.bitParallel;
+        env->rangeSymmetryBreaker = true;
+        on = solveAll(problem, threads);
+      }
+      {
+        ScopedSettings env;
+        env->bitParallel = e.bitParallel;
+        env->rangeSymmetryBreaker = false;
+        off = solveAll(problem, threads);
+      }
+      REQUIRE(on.size() > 1);
+      CHECK(on.size() == off.size());
+      CHECK(on == off);
+      if (reference.empty())
+        reference = on;
+      CHECK(on == reference);
+    }
+  }
+}
+
+TEST_CASE("the range symmetry breaker restricts the placements of a shape used exactly once",
+          "[cells][assembler][symmetry]") {
+  auto p = makeRangePuzzle();
+  problem_c & problem = *p->getProblem(0);
+
+  auto placements = [&](bool breaker) {
+    ScopedSettings env;
+    env->rangeSymmetryBreaker = breaker;
+    assembler_1_c assm(problem, bttest::settings());
+    REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+    // piece 0 is the L, the only shape with min == max == 1
+    return assm.getPiecePlacementCount(0);
+  };
+  const unsigned int on = placements(true), off = placements(false);
+  CHECK(on > 0);
+  CHECK(on < off);
+}
+
+/* The breaker changes the rows, and so the node numbers the seeds name: a
+ * shifted number can be another valid row, which a replay cannot tell.
+ */
+TEST_CASE("a saved range search continues only under the symmetry breaker setting it was started with",
+          "[cells][assembler][symmetry][save][resume]") {
+  auto p = makeRangePuzzle();
+  problem_c & problem = *p->getProblem(0);
+
+  for (bool bitParallel : {true, false})
+    for (bool breaker : {true, false}) {
+      INFO("bitParallel " << bitParallel << ", breaker " << breaker);
+      ScopedSettings env;
+      env->bitParallel = bitParallel;
+      env->rangeSymmetryBreaker = breaker;
+      const Set all = solveAll(problem, 1);
+      Recorder cb;
+      const std::string state = stopAfter(problem, 1, 1, cb);
+      REQUIRE(remainderType(state) != 0u);
+      const std::string payload = contentOf(state);
+
+      env->rangeSymmetryBreaker = !breaker;
+      {
+        assembler_1_c other(problem, bttest::settings());
+        REQUIRE(other.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+        CHECK(other.setPosition(payload.c_str(), versionOf(state).c_str()) ==
+              assembler_c::ERR_CAN_NOT_RESTORE_VERSION);
+      }
+
+      env->rangeSymmetryBreaker = breaker;
+      CHECK(unite(cb.fingerprints, resumeAll(problem, 1, state)) == all);
+    }
+}
+
+TEST_CASE("the range symmetry breaker leaves the examples' assemblies alone",
+          "[cells][assembler][symmetry][simd]") {
+  for (const char * path : {"examples/DemoMirrorParadox.xmpuzzle", "examples/PiecesOfEight.xmpuzzle"}) {
+    INFO(path);
+    auto p = loadPuzzle(path);
+    problem_c & problem = *p->getProblem(0);
+    Set on, off;
+    {
+      ScopedSettings env;
+      env->rangeSymmetryBreaker = true;
+      on = solveAll(problem, 1);
+    }
+    {
+      ScopedSettings env;
+      env->rangeSymmetryBreaker = false;
+      off = solveAll(problem, 1);
+    }
+    REQUIRE(!on.empty());
+    CHECK(on == off);
+  }
+}
+
 /* Dancing Cells is the engine wherever the bit-parallel one does not run:
  * a matrix it declines (here through its memory budget) and variable
  * voxels together with piece ranges, which it does not model; and every
@@ -828,7 +973,7 @@ TEST_CASE("restore refuses a bit-parallel remainder the bit-parallel engine cann
   auto restore = [](problem_c & problem, const char * payload) {
     assembler_1_c assm(problem, bttest::settings());
     REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
-    return assm.setPosition(payload, "2.2");
+    return assm.setPosition(payload, assm.stateVersion().c_str());
   };
 
   {

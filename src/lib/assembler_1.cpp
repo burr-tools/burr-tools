@@ -34,6 +34,7 @@
 
 #include <cerrno>
 #include <climits>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <unordered_map>
@@ -496,8 +497,6 @@ int assembler_1_c::prepare(bool hasRange, unsigned int rangeMin, unsigned int ra
       pc += problem.getPartMaximum(i);
     }
 
-    bool tmp = sym->symmetriesLeft(resultSym, problem.getPartShape(symBreakerShape)->selfSymmetries());
-
     bool pieceRanges = false;
     for (unsigned int i = 0; i < problem.getNumberOfParts(); i++)
       if (problem.getPartMinimum(i) != problem.getPartMaximum(i)) {
@@ -505,11 +504,40 @@ int assembler_1_c::prepare(bool hasRange, unsigned int rangeMin, unsigned int ra
         break;
       }
 
-    if (tmp || (problem.getPartMaximum(symBreakerShape) > 1) || pieceRanges) {
+    /* With piece ranges the shape above may be one that an assembly leaves
+     * out, and such a shape cannot break the symmetry. One that is in every
+     * assembly exactly once can, whatever ranges the other shapes have:
+     * turning an assembly by a symmetry of the result gives an assembly of
+     * the same pieces, so every assembly has a turned copy with this one
+     * piece in an orientation we keep. Take the one of those shapes with the
+     * fewest symmetries in common with the result.
+     */
+    bool rangeBreaker = false;
+    if (pieceRanges && settings.rangeSymmetryBreaker) {
+      unsigned int at = 0;
+      for (unsigned int i = 0; i < problem.getNumberOfParts(); i++) {
+        if (problem.getPartMinimum(i) == 1 && problem.getPartMaximum(i) == 1) {
+          unsigned int cnt = sym->countSymmetryIntersection(resultSym, problem.getPartShape(i)->selfSymmetries());
+          if (!rangeBreaker || cnt < bestFound) {
+            bestFound = cnt;
+            symBreakerShape = i;
+            symBreakerPiece = at;
+            rangeBreaker = true;
+          }
+        }
+        at += problem.getPartMaximum(i);
+      }
+    }
+
+    bool tmp = sym->symmetriesLeft(resultSym, problem.getPartShape(symBreakerShape)->selfSymmetries());
+
+    /* a range breaker is used exactly once: if it leaves no symmetry of the
+     * result, no assembly can have a turned copy, ranges or not */
+    if (tmp || (!rangeBreaker && (problem.getPartMaximum(symBreakerShape) > 1 || pieceRanges))) {
 
       // we can not use the symmetry breaker shape, if there is more than one piece
       // of this shape in the problem
-      if (pieceRanges || problem.getPartMaximum(symBreakerShape) > 1) {
+      if (!rangeBreaker && (pieceRanges || problem.getPartMaximum(symBreakerShape) > 1)) {
         symBreakerShape = 0xFFFFFFFF;
         symBreakerPiece = 0xFFFFFFFF;
       }
@@ -1524,8 +1552,11 @@ assembler_c::errState assembler_1_c::setPosition(const char * string, const char
    * BurrTools version is refused (the found assemblies stay, the search
    * starts over -- see the README, "Pausing a search and continuing
    * later"). That keeps a single reader and no legacy resume paths.
-   */
-  if (version == nullptr || strcmp(version, ASSEMBLER_VERSION) != 0)
+   *
+   * And only on the matrix it was saved for (the version carries its
+   * fingerprint, see matrixFingerprint()): a state of another problem, or of
+   * this one with other options, is refused like one of another version. */
+  if (version == nullptr || stateVersion() != version)
     return ERR_CAN_NOT_RESTORE_VERSION;
 
   /* the state written by save(): 0 not started, 1 stopped part way (the
@@ -1614,7 +1645,7 @@ static void vectorToStream(const std::vector<unsigned int> & v, std::ostream & s
 void assembler_1_c::save(xmlWriter_c & xml) const
 {
   xml.newTag("assembler");
-  xml.newAttrib("version", ASSEMBLER_VERSION);
+  xml.newAttrib("version", stateVersion());
 
   std::ostream & str = xml.addContent();
 
@@ -1644,6 +1675,70 @@ void assembler_1_c::save(xmlWriter_c & xml) const
   }
 
   xml.endTag("assembler");
+}
+
+/* A hash of everything the saved seeds depend on: the matrix as built and
+ * reduced (columns with their bounds, rows with their columns, weights and
+ * the placement each stands for), and the settings that filter its results
+ * (rotations kept, complete check, the symmetry breaker's piece, mirror
+ * check, holes). Seeds name matrix nodes by number, so a state saved for one
+ * matrix must not resume on another: a different problem, other options
+ * (reduce, keep rotations), or the range symmetry breaker switched. The
+ * matrix is built deterministically, so the same problem and options give
+ * the same hash in every process. The engine choice is not in it: it does
+ * not change the matrix.
+ */
+uint64_t assembler_1_c::matrixFingerprint(void) const {
+  uint64_t h = 14695981039346656037ull;
+  // no matrix yet (createMatrix() not run): nothing a state could be for
+  if (headerNodes == 0 || right.empty())
+    return 0;
+  auto mix = [&h](uint64_t v) {
+    for (int i = 0; i < 8; i++) {
+      h ^= (v >> (8 * i)) & 0xFF;
+      h *= 1099511628211ull;
+    }
+  };
+  mix(headerNodes);
+  for (unsigned int c = right[0]; c != 0; c = right[c]) {
+    mix(c);
+    mix(min[c]);
+    mix(max[c]);
+  }
+  const unsigned int numShapes = problem.getNumberOfParts();
+  for (unsigned int s = 1; s <= numShapes && s < headerNodes; s++)
+    for (unsigned int r = down[s]; r != s; r = down[r]) {
+      mix(r);
+      unsigned int piece = 0;
+      unsigned char tran = 0;
+      int x = 0, y = 0, z = 0;
+      getPieceInformation(r, &piece, &tran, &x, &y, &z);
+      mix(piece);
+      mix(tran);
+      mix((uint32_t)x);
+      mix((uint32_t)y);
+      mix((uint32_t)z);
+      unsigned int n = r;
+      do {
+        mix(colCount[n]);
+        mix(weight[n]);
+        n = right[n];
+      } while (n != r);
+    }
+  mix(avoidTransformedAssemblies);
+  mix(complete);
+  mix(avoidTransformedPivot);
+  mix(avoidTransformedMirror != nullptr);
+  mix(holes);
+  return h;
+}
+
+/* the version of the saved state, with the matrix it is for:
+ * ASSEMBLER_VERSION ":" fingerprint in hex */
+std::string assembler_1_c::stateVersion(void) const {
+  char fp[17];
+  snprintf(fp, sizeof(fp), "%016llx", (unsigned long long)matrixFingerprint());
+  return std::string(ASSEMBLER_VERSION) + ":" + fp;
 }
 
 unsigned int assembler_1_c::getPiecePlacement(unsigned int node, int delta, unsigned int piece, unsigned char *tran, int *x, int *y, int *z) const {

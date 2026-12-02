@@ -764,7 +764,7 @@ TEST_CASE("Huang-SIMD save, load and continue reproduces the full multiset",
   }
 
   // The payload must carry task data under the current version.
-  CHECK(assemblerVersionOf(state) == "2.2");
+  CHECK(assemblerVersionOf(state).rfind("2.2:", 0) == 0);
 
   // Phase 2: restore into a fresh assembler and continue.
   {
@@ -1212,7 +1212,7 @@ TEST_CASE("Dancing Cells save, load and continue reproduces the full multiset",
     state = str.str();
   }
 
-  CHECK(assemblerVersionOf(state) == "2.2");
+  CHECK(assemblerVersionOf(state).rfind("2.2:", 0) == 0);
 
   {
     assembler_1_c restored(*problem, bttest::settings());
@@ -1568,7 +1568,7 @@ TEST_CASE("SIMD assembler_1: an interrupted single-threaded search restores as r
     assm.save(xml);
     state = str.str();
   }
-  CHECK(assemblerVersionOf(state) == "2.2");
+  CHECK(assemblerVersionOf(state).rfind("2.2:", 0) == 0);
 
   assembler_1_c restored(*problem, bttest::settings());
   restored.setNumThreads(1);
@@ -1624,7 +1624,7 @@ TEST_CASE("Saved interrupted search XML size is bounded and independent of solut
     xmlWriter_c xml(str);
     assm.save(xml);
     std::string state = str.str();
-    CHECK(assemblerVersionOf(state) == "2.2");
+    CHECK(assemblerVersionOf(state).rfind("2.2:", 0) == 0);
     CHECK(state.size() < 4096);
   }
 
@@ -1649,7 +1649,7 @@ TEST_CASE("Saved interrupted search XML size is bounded and independent of solut
     xmlWriter_c xml(str);
     assm.save(xml);
     std::string state = str.str();
-    CHECK(assemblerVersionOf(state) == "2.2");
+    CHECK(assemblerVersionOf(state).rfind("2.2:", 0) == 0);
     CHECK(state.size() < 4096);
   }
 }
@@ -1684,7 +1684,7 @@ TEST_CASE("Search state saved by another version is refused on restore",
     CHECK(assm.setPosition("0 0 0 0 0 0 0 0 0", "2.1") == assembler_c::ERR_CAN_NOT_RESTORE_VERSION);
     CHECK(assm.setPosition("0 0 0 0 0 0 0", "2.0") == assembler_c::ERR_CAN_NOT_RESTORE_VERSION);
     // the current format still loads
-    CHECK(assm.setPosition("0", "2.2") == assembler_c::ERR_NONE);
+    CHECK(assm.setPosition("0", assm.stateVersion().c_str()) == assembler_c::ERR_NONE);
   }
 }
 
@@ -1788,27 +1788,31 @@ TEST_CASE("restore refuses remainders save() never writes",
   REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
   // state (0 not started, 1 stopped, 2 complete), then for 1: engine type,
   // seed count, seeds
-  CHECK(assm.setPosition("3", "2.2") == assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX);
-  CHECK(assm.setPosition("1 1 0", "2.2") == assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX);
-  CHECK(assm.setPosition("1 2 0", "2.2") == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED);
-  CHECK(assm.setPosition("1 3 0", "2.2") == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED);
-  CHECK(assm.setPosition("1", "2.2") == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED);
+  CHECK(assm.setPosition("3", assm.stateVersion().c_str()) == assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX);
+  CHECK(assm.setPosition("1 1 0", assm.stateVersion().c_str()) == assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX);
+  CHECK(assm.setPosition("1 2 0", assm.stateVersion().c_str()) == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED);
+  CHECK(assm.setPosition("1 3 0", assm.stateVersion().c_str()) == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED);
+  CHECK(assm.setPosition("1", assm.stateVersion().c_str()) == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED);
   // a seed: prefix, step kinds, rest start. A node id that is not in the
   // matrix does not replay; the empty prefix (whole search) does, and an
   // interrupted search restores as not finished, on either engine.
-  CHECK(assm.setPosition("1 2 1 1 999999 1 0 0", "2.2") == assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX);
+  CHECK(assm.setPosition("1 2 1 1 999999 1 0 0", assm.stateVersion().c_str()) == assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX);
   // (each after a complete state, which a remainder must clear)
-  REQUIRE(assm.setPosition("2", "2.2") == assembler_c::ERR_NONE);
-  CHECK(assm.setPosition("1 2 1 0 0 0", "2.2") == assembler_c::ERR_NONE);
+  REQUIRE(assm.setPosition("2", assm.stateVersion().c_str()) == assembler_c::ERR_NONE);
+  CHECK(assm.setPosition("1 2 1 0 0 0", assm.stateVersion().c_str()) == assembler_c::ERR_NONE);
   CHECK(assm.getFinished() < 1.0f);
-  REQUIRE(assm.setPosition("2", "2.2") == assembler_c::ERR_NONE);
-  CHECK(assm.setPosition("1 3 1 0 0 0", "2.2") == assembler_c::ERR_NONE);
+  REQUIRE(assm.setPosition("2", assm.stateVersion().c_str()) == assembler_c::ERR_NONE);
+  CHECK(assm.setPosition("1 3 1 0 0 0", assm.stateVersion().c_str()) == assembler_c::ERR_NONE);
   CHECK(assm.getFinished() < 1.0f);
   // not started and complete restore as such
-  CHECK(assm.setPosition("0", "2.2") == assembler_c::ERR_NONE);
+  CHECK(assm.setPosition("0", assm.stateVersion().c_str()) == assembler_c::ERR_NONE);
   CHECK(assm.getFinished() < 1.0f);
-  CHECK(assm.setPosition("2", "2.2") == assembler_c::ERR_NONE);
+  CHECK(assm.setPosition("2", assm.stateVersion().c_str()) == assembler_c::ERR_NONE);
   CHECK(assm.getFinished() == 1.0f);
+  // a version without a fingerprint: such files have another layout, whose
+  // "0 <stacks> 0" for a search stopped part way would read as not started and
+  // find everything twice
+  CHECK(assm.setPosition("0 1 0 1 0 0 0 0 0 0 0", "2.2") == assembler_c::ERR_CAN_NOT_RESTORE_VERSION);
 }
 
 TEST_CASE("Interrupted search resumes with pinned engine across environment overrides",
@@ -1850,7 +1854,7 @@ TEST_CASE("Interrupted search resumes with pinned engine across environment over
       assm.save(xml);
       state = str.str();
     }
-    CHECK(assemblerVersionOf(state) == "2.2");
+    CHECK(assemblerVersionOf(state).rfind("2.2:", 0) == 0);
 
     // Resume under BURRTOOLS_BITPARALLEL=0 and threads=1
     ScopedSettings disableSimd;
@@ -1907,7 +1911,7 @@ TEST_CASE("Interrupted search resumes with pinned engine across environment over
       assm.save(xml);
       state = str.str();
     }
-    CHECK(assemblerVersionOf(state) == "2.2");
+    CHECK(assemblerVersionOf(state).rfind("2.2:", 0) == 0);
 
     // Resume under BURRTOOLS_BITPARALLEL=0 and threads=1
     ScopedSettings disableSimd;
