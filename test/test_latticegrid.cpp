@@ -35,6 +35,7 @@
 #include <cmath>
 #include <map>
 #include <set>
+#include <string>
 #include <tuple>
 #include <vector>
 
@@ -271,6 +272,74 @@ TEST_CASE("NG's symmetry groups are closed and the full cube group has 24 rotati
     CHECK(hex.symmetries().size() == 12);
 }
 
+TEST_CASE("NG's group union and intersection: exact, and invalid with the invalid group", "[latticegrid]")
+{
+    initTables();
+
+    // no group holds the cube's rotations and a sixth of a turn
+    RotationalSymmetryGroup invalid;
+    invalid.addSymmetry(TRotation(TRotation::ROT_090_X));
+    invalid.addSymmetry(TRotation(TRotation::ROT_090_Y));
+    invalid.addSymmetry(TRotation(TRotation::ROT_060_XYZ));
+    REQUIRE_FALSE(invalid);
+
+    std::vector<RotationalSymmetryGroup> all;
+    for (auto g : RotationalSymmetryGroup::allGroups()) all.push_back(g);
+
+    for (const auto & g : all)
+    {
+        INFO("group " << static_cast<int>(g.value()));
+        auto u = g;
+        u.unify(invalid);
+        CHECK_FALSE(u);
+        auto i = g;
+        i.intersect(invalid);
+        CHECK_FALSE(i);
+        auto u2 = invalid;
+        u2.unify(g);
+        CHECK_FALSE(u2);
+        auto i2 = invalid;
+        i2.intersect(g);
+        CHECK_FALSE(i2);
+        // and adding a rotation does not make it valid again
+        for (auto r : g.symmetries())
+        {
+            auto a = invalid;
+            a.addSymmetry(r);
+            CHECK_FALSE(a);
+        }
+    }
+
+    auto subset = [](TRotationSet a, TRotationSet b) { return (a & b) == a; };
+    int bad = 0;
+    std::string first;
+    for (const auto & g1 : all)
+        for (const auto & g2 : all)
+        {
+            const TRotationSet both = g1.symmetries() | g2.symmetries();
+
+            // the intersection of two groups is a group
+            auto i = g1;
+            i.intersect(g2);
+            const bool iOk = i && i.symmetries() == (g1.symmetries() & g2.symmetries());
+
+            // the union is the smallest group holding both, invalid when there is none
+            auto u = g1;
+            u.unify(g2);
+            bool uOk = !u || subset(both, u.symmetries());
+            for (const auto & h : all)
+                if (subset(both, h.symmetries()) && (!u || !subset(u.symmetries(), h.symmetries()))) uOk = false;
+
+            if (!iOk || !uOk)
+            {
+                if (bad++ == 0)
+                    first = std::to_string(g1.value()) + " and " + std::to_string(g2.value()) + (iOk ? ": union" : ": intersection");
+            }
+        }
+    INFO("first wrong pair: " << first);
+    CHECK(bad == 0);
+}
+
 namespace {
 
 // NG: test-mpr.cpp
@@ -443,6 +512,168 @@ TEST_CASE("NG's face neighbour relation is symmetric on all six grids", "[lattic
             }
         }
     }
+}
+
+TEST_CASE("NG's corner lists hold every cell around a corner, on all six grids", "[latticegrid][grid]")
+{
+    // cells around one corner, by storage id
+    std::map<size_t, std::set<size_t>> cellsPerCorner = {
+        {NG_GRID_CUBES, {8}},
+        {NG_GRID_RHOMBIC_TETRAHEDRA, {48, 16}}, // 48 at the body-centred lattice points, 16 at the others
+        {NG_GRID_OCTAHEDRAL_TETRAHEDRA, {32, 8}}, // 32 at the vertices (8 tetrahedra, 6 octahedra in eighths), 8 at the octahedra's centres
+        {NG_GRID_HEXAGONAL_PRISMS, {6}},        // 3 columns, 2 layers
+        {NG_GRID_TRIANGULAR_PRISMS, {12}},      // 6 columns, 2 layers
+        {NG_GRID_CAIRO_PRISMS, {6, 8}},         // 3 or 4 columns, 2 layers
+    };
+
+    for (const auto & [id, sizes] : cellsPerCorner)
+    {
+        INFO("grid " << id);
+        const Grid g   = ngGrid(id);
+        const auto inf = g.getInformation();
+
+        REQUIRE_FALSE(inf->cornerList.empty());
+
+        std::set<std::pair<size_t, size_t>> referenced;
+        size_t vertices = 0;
+        for (size_t b = 0; b < inf->physicalShapes.size(); b++)
+        {
+            vertices += inf->physicalShapes[b].vertices.size();
+            for (size_t f = 0; f < inf->physicalShapes[b].faces.size(); f++)
+                for (size_t c = 0; c < inf->physicalShapes[b].faces[f].size(); c++)
+                {
+                    INFO("base " << b << " face " << f << " corner " << c);
+                    const auto ci = inf->cornerIndex[b][f][c];
+                    REQUIRE(ci.corner < inf->cornerList.size());
+                    REQUIRE(ci.index < inf->cornerList[ci.corner].size());
+                    // the entry is this cell, shifted by whole epipeds
+                    const auto & p = inf->cornerList[ci.corner][ci.index];
+                    CHECK(g.getBaseForVoxelPosition(Vector<int>(p.x(), p.y(), p.z())).first == static_cast<int>(b));
+                    referenced.insert({ci.corner, ci.index});
+                }
+        }
+
+        // each vertex of each base is one cell at one corner
+        size_t entries = 0;
+        for (const auto & list : inf->cornerList)
+        {
+            Cells cells;
+            for (const auto & p : list) cells.insert({p.x(), p.y(), p.z()});
+            CHECK(cells.size() == list.size());
+            CHECK(sizes.contains(cells.size()));
+            entries += cells.size();
+        }
+        CHECK(entries == vertices);
+        CHECK(referenced.size() == entries);
+    }
+}
+
+TEST_CASE("broken grid descriptions are refused, not crashed on", "[latticegrid][grid]")
+{
+    registerNgGrids();
+    auto cubes = [] {
+        auto g = ngGridDescriptions()[0];
+        REQUIRE(g.name == "Cubes");
+        g.storageId = Grid::StorageId{{100}}; // not one of NG's, should one register after all
+        return g;
+    };
+
+    auto singular = cubes();
+    singular.translationalSymmetry = {1, 0, 0, 0, 1, 0, 0, 0, 0};
+    CHECK(Grid::registerGrid(std::move(singular)) == "grid table error: translational Symmetry not invertible");
+    auto zero = cubes();
+    zero.translationalSymmetry = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+    CHECK(Grid::registerGrid(std::move(zero)) == "grid table error: translational Symmetry not invertible");
+
+    auto pastEnd = cubes();
+    pastEnd.physicalShapes[0].faces[0][0] = pastEnd.physicalShapes[0].vertices.size();
+    CHECK(Grid::registerGrid(std::move(pastEnd)) == "physical shape broken: face indices must point into vertex array");
+
+    auto noBase = cubes();
+    noBase.basePositions.clear();
+    noBase.physicalShapes.clear();
+    CHECK(Grid::registerGrid(std::move(noBase)) == "there needs to be at least one base");
+}
+
+namespace {
+
+// the least a shape needs for RotationalSymmetryGroup(shape, centre): a grid, its filled
+// cells as (position, value) pairs and get()
+struct TestShape
+{
+        Grid g;
+        std::vector<std::pair<Vector<int>, int>> cells;
+
+        [[nodiscard]] const Grid & grid() const { return g; }
+        [[nodiscard]] auto begin() const { return cells.begin(); }
+        [[nodiscard]] auto end() const { return cells.end(); }
+        [[nodiscard]] int get(const Vector<int> & p) const
+        {
+            for (const auto & [q, v] : cells)
+                if (q == p) return v;
+            return 0;
+        }
+};
+
+TestShape shape(size_t grid, std::vector<Vector<int>> cells)
+{
+    TestShape s{ngGrid(grid), {}};
+    for (auto & c : cells) s.cells.emplace_back(c, 1);
+    return s;
+}
+
+int symmetries(const TestShape & s, const RVector<int> & centre)
+{
+    return RotationalSymmetryGroup(s, centre).symmetries().size();
+}
+
+} // namespace
+
+TEST_CASE("the symmetry group of a shape, which starts from the symmetries its centre can have", "[latticegrid][grid]")
+{
+    // RotationalSymmetryGroup(shape, centre) checks only what calculateRotationalSubset finds for
+    // the centre, stopping early at the complete cube or hexagon group.
+    CHECK(symmetries(shape(NG_GRID_CUBES, {{0, 0, 0}}), RVector<int>(0, 0, 0)) == 48);
+    CHECK(symmetries(shape(NG_GRID_CUBES, {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}, {0, 0, 1}, {1, 0, 1}, {0, 1, 1}, {1, 1, 1}}),
+                     RVector<int>(1, 1, 1, 2)) == 48);
+    CHECK(symmetries(shape(NG_GRID_CUBES, {{0, 0, 0}, {1, 0, 0}}), RVector<int>(1, 0, 0, 2)) == 16);
+    CHECK(symmetries(shape(NG_GRID_CUBES, {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}}), RVector<int>(1, 1, 0, 2)) == 16);
+    CHECK(symmetries(shape(NG_GRID_CUBES, {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}), RVector<int>(0, 0, 0)) == 4);
+    CHECK(symmetries(shape(NG_GRID_CUBES, {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}), RVector<int>(0, 0, 0)) == 6);
+    // a cube about the middle of a face keeps only the symmetries of that axis
+    CHECK(symmetries(shape(NG_GRID_CUBES, {{0, 0, 0}}), RVector<int>(1, 0, 0, 2)) == 8);
+    CHECK(symmetries(shape(NG_GRID_HEXAGONAL_PRISMS, {{0, 0, 0}}), RVector<int>(0, 0, 0)) == 24);
+}
+
+TEST_CASE("the invalid rotation stays invalid in groups and sets", "[latticegrid]")
+{
+    initTables();
+    const TRotation invalid;
+    REQUIRE_FALSE(invalid);
+
+    // no group holds the cube's rotations and a sixth of a turn
+    RotationalSymmetryGroup invalidGroup;
+    invalidGroup.addSymmetry(TRotation(TRotation::ROT_090_X));
+    invalidGroup.addSymmetry(TRotation(TRotation::ROT_090_Y));
+    invalidGroup.addSymmetry(TRotation(TRotation::ROT_060_XYZ));
+    REQUIRE_FALSE(invalidGroup);
+
+    std::vector<RotationalSymmetryGroup> all{invalidGroup};
+    for (auto g : RotationalSymmetryGroup::allGroups()) all.push_back(g);
+
+    for (auto group : all)
+    {
+        INFO("group " << static_cast<int>(group.value()));
+        CHECK_FALSE(group.normalize(invalid));
+        CHECK_FALSE(group.getNormalizerRotation(invalid));
+        group.addSymmetry(invalid);
+        CHECK_FALSE(group);
+    }
+
+    TRotationSet set;
+    set.add(invalid);
+    CHECK(set.empty());
+    CHECK_FALSE(TRotationSet{TRotationSet::All{}}.contains(invalid));
 }
 
 TEST_CASE("NG's movement checks for cubes are the single neighbour cell", "[latticegrid][grid]")

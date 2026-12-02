@@ -297,11 +297,21 @@ class RotationalSymmetryGroup
         // get the normalized orientation for the given orientation
         // for an explanation of "normalize" look above at the comment
         // for the Normalized array
-        [[nodiscard]] TRotation normalize(const TRotation r) const { return Normalized[group * TRotation::NUM_ROTATION_MATRICES + r.value()]; }
+        // An invalid rotation stays invalid (the table has no column for it).
+        [[nodiscard]] TRotation normalize(const TRotation r) const
+        {
+            if (!r) return r;
+            return Normalized[group * TRotation::NUM_ROTATION_MATRICES + r.value()];
+        }
 
         // get the transformation to apply to a shape with the symmetry of this object
         // that is rotated by r, such that the shape will be in normalized orientation
-        [[nodiscard]] TRotation getNormalizerRotation(const TRotation r) const { return Normalizer[group * TRotation::NUM_ROTATION_MATRICES + r.value()]; }
+        // An invalid rotation returns the invalid rotation.
+        [[nodiscard]] TRotation getNormalizerRotation(const TRotation r) const
+        {
+            if (!r) return TRotation{};
+            return Normalizer[group * TRotation::NUM_ROTATION_MATRICES + r.value()];
+        }
 
         [[nodiscard]] uint8_t value() const { return group; }
 
@@ -314,12 +324,13 @@ class RotationalSymmetryGroup
 
         // take this group and add another symmetry, after this operation you might end up with an invalid
         // symmetry, make sure to check before you continue
-        void addSymmetry(TRotation r) { group = UnifySymmetryTransformation[group * TRotation::NUM_ROTATION_MATRICES + r.value()]; }
+        // Adding the invalid rotation yields the invalid group.
+        void addSymmetry(TRotation r) { group = r ? UnifySymmetryTransformation[group * TRotation::NUM_ROTATION_MATRICES + r.value()] : GRP_COUNT; }
 
         // unify or intersect this group with the given group
-        void unify(RotationalSymmetryGroup s) { group = UnifySymmetrySymmetry[group * GRP_COUNT + s.group]; }
+        void unify(RotationalSymmetryGroup s) { group = UnifySymmetrySymmetry[group * (GRP_COUNT + 1) + s.group]; }
 
-        void intersect(RotationalSymmetryGroup s) { group = IntersectSymmetrySymmetry[group * GRP_COUNT + s.group]; }
+        void intersect(RotationalSymmetryGroup s) { group = IntersectSymmetrySymmetry[group * (GRP_COUNT + 1) + s.group]; }
 
         // check, if there are mirror symmetries in the group
         [[nodiscard]] bool containsMirrorTransformations() const { return GroupSymmetries[group].containsMirrorTransformations(); }
