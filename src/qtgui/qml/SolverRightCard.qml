@@ -109,10 +109,12 @@ Card {
         }
     }
 
+    /* a slider's handle; with nothing to choose between (one solution: from
+     * is to) it stays at the start under a drag, the slider keeping its keys */
     component SliderHandle: Rectangle {
         property Slider slider
         property real size: 16
-        x: slider.leftPadding + slider.visualPosition * (slider.availableWidth - width)
+        x: slider.leftPadding + (slider.to > slider.from ? slider.visualPosition : 0) * (slider.availableWidth - width)
         y: slider.topPadding + slider.availableHeight / 2 - height / 2
         width: size
         height: size
@@ -594,7 +596,7 @@ Card {
                             radius: 2
                             color: Theme.line2
                         }
-                        handle: SliderHandle { slider: solutionSlider }
+                        handle: SliderHandle { objectName: "solver.slider.handle"; slider: solutionSlider }
                     }
                     IconButton {
                         objectName: "solver.slider.next"

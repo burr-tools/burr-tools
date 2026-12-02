@@ -77,7 +77,8 @@ Card {
         height: 1
         color: Theme.line
     }
-    // a switch row of the options: title, help, the switch at the right
+    /* a switch row of the options: title, help, the switch at the right; a
+     * click on the title or the help flips the switch as a click on it does */
     component OptionRow: Item {
         id: optionRow
         property string title
@@ -102,6 +103,14 @@ Card {
                 width: parent.width
                 text: optionRow.help
             }
+        }
+        MouseArea {
+            objectName: optionRow.objectName + ".label"
+            anchors.fill: texts
+            enabled: toggle.enabled
+            cursorShape: Qt.PointingHandCursor
+            // the switch's own click: its value, its signal, the focus on it
+            onClicked: toggle.click()
         }
         BtSwitch {
             id: toggle

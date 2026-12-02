@@ -388,6 +388,59 @@ TestCase {
         compare(findChild(win.contentItem, "solver.drawer"), null)
     }
 
+    function test_anOptionsTitleFlipsItsSwitch() {
+        // a click on a switch row's words is a click on its switch
+        mouseClick(item("solver.options.header"))
+        tryVerify(() => App.solver.optionsOpen)
+        const label = item("solver.options.keepMirror.label")
+        // the section slides open
+        tryVerify(() => label.visible)
+        wait(Theme.durCollapse + 50)
+        const toggle = item("solver.options.keepMirror.switch")
+        // the card scrolled to the row
+        const flick = item("solver.left.sections")
+        flick.contentY = Math.max(0, Math.min(label.mapToItem(flick.contentItem, 0, 0).y - 40,
+                                              flick.contentHeight - flick.height))
+        waitForRendering(win.contentItem)
+        verify(!App.solver.keepMirror)
+        mouseClick(label, 4, label.height / 2)
+        verify(App.solver.keepMirror)
+        verify(toggle.checked)
+        mouseClick(label, 4, label.height / 2)
+        verify(!App.solver.keepMirror)
+        verify(!toggle.checked)
+        App.solver.resetOptions()
+        App.solver.optionsOpen = false
+    }
+
+    function test_theSliderStaysPutWithOneSolution() {
+        // Pelikan Burr's one solution: the slider has nowhere to go
+        compare(App.solver.shownCount, 1)
+        App.solver.view = "slider"
+        waitForRendering(win.contentItem)
+        const slider = item("solver.slider")
+        const handle = item("solver.slider.handle")
+        verify(slider.visible)
+        const start = handle.x
+        mousePress(slider, handle.x + handle.width / 2, slider.height / 2)
+        for (let i = 1; i <= 5; i++)
+            mouseMove(slider, handle.x + i * slider.width / 8, slider.height / 2)
+        compare(handle.x, start)
+        mouseRelease(slider, slider.width * 0.7, slider.height / 2)
+        compare(handle.x, start)
+        compare(App.solver.selectedRow, 0)
+        // still a control, whose keys step the moves (test_theSliderAndTheSeekbarTakeTheSameKeys)
+        verify(slider.enabled)
+        // more than one: it moves
+        solveAssemblies()
+        mousePress(slider, handle.x + handle.width / 2, slider.height / 2)
+        for (let i = 1; i <= 5; i++)
+            mouseMove(slider, slider.width * 0.1 + i * slider.width / 8, slider.height / 2)
+        verify(handle.x > start)
+        mouseRelease(slider, slider.width * 0.7, slider.height / 2)
+        verify(App.solver.selectedRow > 0)
+    }
+
     function test_theSliderViewScrubsWithoutANewSlider() {
         // AC-C20-02
         solveAssemblies()
