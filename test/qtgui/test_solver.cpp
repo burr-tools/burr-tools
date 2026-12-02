@@ -524,18 +524,54 @@ void TestSolver::aChipCyclesSolidWireframeHidden() {
   s->cyclePiece(0);
   QCOMPARE(chips->value(0, QStringLiteral("pieceState")).toInt(), int(btui::PieceState::Hidden));
   QVERIFY(s->wire().empty());
-  // the view draws the wire as the ghosts' lines (X-ray), or depth-tested
+  /* the outlines are the Entities view's variable-voxel ones: drawn over
+   * the solids (X-ray), or the mesh's own edges, depth-tested */
   s->cyclePiece(1);
   SceneFrame fr = f.app->viewport()->frame(1);
-  QVERIFY(!fr.ghostLines.empty());
-  s->setXray(false);
-  fr = f.app->viewport()->frame(1);
+  QVERIFY(!fr.wireLines.empty());
   QVERIFY(fr.ghostLines.empty());
-  QVERIFY(!fr.lines.empty());
+  QVERIFY(fr.mesh->edges.empty());
+  s->setXray(false);
+  QVERIFY(s->wire().empty());
+  fr = f.app->viewport()->frame(1);
+  QVERIFY(fr.wireLines.empty());
+  QVERIFY(!fr.mesh->edges.empty());
+  for (const btui::LineSeg & e : fr.mesh->edges)
+    QVERIFY(e.dashDp > 0);
   // states stay with the piece's id while browsing; Show all resets
   s->showAllPieces();
   for (int r = 0; r < chips->count(); r++)
     QCOMPARE(chips->value(r, QStringLiteral("pieceState")).toInt(), int(btui::PieceState::Solid));
+}
+
+void TestSolver::theSceneFollowsTheVoxelColourView() {
+  // Display ▸ Voxel colour reaches the Solver's scene (C06, C21)
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  QVERIFY(app.document()->loadPath(QStringLiteral("examples/DiagonalCube.xmpuzzle")));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  s->selectRow(0);
+  QVERIFY(s->sceneMesh() && !s->sceneMesh()->empty());
+  // Diagonal Cube's one colour, on some of its voxels
+  auto coloured = [&] {
+    for (const btui::MeshVertex & v : s->sceneMesh()->opaque)
+      if (v.color.r == 128 && v.color.g == 52 && v.color.b == 59)
+        return true;
+    return false;
+  };
+  QVERIFY(!coloured());
+  app.viewport()->setColourView(QStringLiteral("voxel"));
+  QVERIFY(coloured());
+  app.viewport()->setColourView(QStringLiteral("piece"));
+  QVERIFY(!coloured());
+
+  // set while the Solver is away, it is there when it comes back
+  app.layout()->setWorkspace(LayoutController::Entities);
+  app.viewport()->setColourView(QStringLiteral("voxel"));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  QVERIFY(coloured());
 }
 
 void TestSolver::prepareThenStepShowsTheAssemblersState() {

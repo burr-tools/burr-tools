@@ -61,7 +61,6 @@ namespace {
   const char * const kSlab = "view.display.layerSlab";
   const char * const kDim = "view.display.dimOtherLayers";
   const char * const kProjection = "view.projection";
-  const char * const kColourView = "view.colourView";
 
   btui::Rgba8 rgba(const QColor & c, float alpha = 1.0f) {
     return { std::uint8_t(c.red()), std::uint8_t(c.green()), std::uint8_t(c.blue()),
@@ -217,7 +216,7 @@ void ViewportController::setProjection(const QString & p) {
 }
 
 btui::ColorMode ViewportController::colourViewValue(void) const {
-  return btui::kColourViews.parse(m_settings->stringValue(QString::fromLatin1(kColourView), QString()).toStdString());
+  return m_settings->colourViewValue();
 }
 
 QString ViewportController::colourView(void) const {
@@ -228,7 +227,7 @@ void ViewportController::setColourView(const QString & v) {
   const btui::ColorMode c = btui::kColourViews.parse(v.toStdString());
   if (c == colourViewValue())
     return;
-  m_settings->setStringValue(QString::fromLatin1(kColourView), word(btui::kColourViews.word(c)));
+  m_settings->setColourViewValue(c);     // the Solver's scene follows it too
   // the STL style draws in the shape's colour alone: nothing to rebuild (a
   // later switch of style rebuilds, and reads the colours then)
   if (m_voxelStyle != btui::VoxelStyle::Stl)
@@ -369,30 +368,12 @@ bool ViewportController::inSolver(void) const {
   return m_layout->workspace() == LayoutController::Solver;
 }
 
-/* A wireframe piece's hull edges (AC-C21-02): the back ones fainter. With
- * Show through solid pieces they are drawn as the ghosts' lines are, over
- * everything and faint where solids hide them; without, solids hide them. */
+/* The wireframe pieces' outlines with Show through solid pieces on: over
+ * everything, faint where solids hide them, elsewhere as strong as the
+ * same outlines depth-tested -- the scene mesh's own edges, as they are
+ * with the option off (btui::SolutionScene::compose) */
 void ViewportController::addWire(SceneFrame & f) const {
-  const std::vector<btui::HullEdge> & wire = m_solver->wire();
-  const std::vector<btui::Rgba8> & colours = m_solver->wireColours();
-  std::vector<btui::LineSeg> & out = m_solver->xray() ? f.ghostLines : f.lines;
-  out.reserve(out.size() + wire.size());
-  // a normal's depth component in view space: below 0 it faces away
-  auto towardsViewer = [&](btui::Vec3 n) {
-    return f.view(2, 0) * n.x + f.view(2, 1) * n.y + f.view(2, 2) * n.z > 0;
-  };
-  for (size_t i = 0; i < wire.size() && i < colours.size(); i++) {
-    const btui::HullEdge & e = wire[i];
-    btui::Rgba8 c = colours[i];
-    if (!towardsViewer(e.n1) && !towardsViewer(e.n2))
-      c.a = std::uint8_t(c.a * 45 / 100);
-    btui::LineSeg s;
-    s.a = e.a;
-    s.b = e.b;
-    s.color = c;
-    s.widthDp = 1.5f;
-    out.push_back(s);
-  }
+  f.wireLines = m_solver->wire();
 }
 
 bool ViewportController::inPuzzle(void) const {
@@ -504,7 +485,7 @@ void ViewportController::updateObjects(void) {
     // Solver's solution where it stands
     QRectF box;
     const btui::ShapeMesh * mesh = inSolver() ? m_solver->sceneMesh() : m_mesh.get();
-    if (mesh && !mesh->empty()) {
+    if (mesh && (!mesh->empty() || !mesh->edges.empty())) {
       const btui::Vec3 lo = mesh->boundsMin, hi = mesh->boundsMax;
       float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
       for (int c = 0; c < 8; c++) {
@@ -843,8 +824,9 @@ SceneFrame ViewportController::frame(float devicePixelRatio) const {
   }
 
   if (inSolver()) {
-    // nothing to draw is no mesh, as in the other workspaces
-    if (const btui::ShapeMesh * m = m_solver->sceneMesh(); m && !m->empty())
+    // nothing to draw is no mesh, as in the other workspaces; a scene of
+    // wireframes alone is its outlines
+    if (const btui::ShapeMesh * m = m_solver->sceneMesh(); m && (!m->empty() || !m->edges.empty()))
       f.mesh = m_solver->sceneMeshShared();
     // its own count, apart from the Entities and Puzzle meshes'
     f.meshRevision = (quint64(1) << 62) + m_solver->sceneRevision();

@@ -25,6 +25,7 @@ private slots:
   void thePlayerStepsPlaysAndSeeks();
   void theKeyMapMovesThroughSolutionsAndMoves();
   void aChipCyclesSolidWireframeHidden();
+  void theSceneFollowsTheVoxelColourView();
   void prepareThenStepShowsTheAssemblersState();
   void theMovementsDrawerClosesWithItsDisassembly();
   void optionsArePerProblemAndCountTheirChanges();

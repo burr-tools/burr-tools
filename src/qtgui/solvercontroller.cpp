@@ -199,19 +199,12 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
       refreshSolutions(false);     // what a solve added meanwhile
     adoptPuzzleProblem();
   });
-  // the voxel style and the shape colours make the scene anew; other settings do not
-  auto restyled = [this] {
-    if (!m_sceneBuilt || (m_settings->voxelStyleValue() == m_builtStyle && Theme::shapeColours() == m_builtColours))
-      return;
-    if (shown()) {
-      buildScene();
-      emit selectionChanged();
-    } else
-      m_stale = true;
-  };
-  connect(m_settings, &SettingsController::changed, this, restyled);
+  /* the voxel style, the voxel colour view, the shape colours and the
+   * puzzle's palette make the scene anew; other settings do not */
+  connect(m_settings, &SettingsController::changed, this, &SolverController::restyle);
+  connect(m_settings, &SettingsController::colourViewChanged, this, &SolverController::restyle);
   if (const Theme * t = Theme::instance())
-    connect(t, &Theme::shapeColoursChanged, this, restyled);
+    connect(t, &Theme::shapeColoursChanged, this, &SolverController::restyle);
 
   documentChanged();
 }
@@ -366,6 +359,8 @@ void SolverController::documentChanged(void) {
   emit problemChanged();
   refreshRun();
   refreshSolutions(true);
+  // the same solution in a new look: a palette edit or undo, a setting changed while away
+  restyle();
 }
 
 void SolverController::adoptPuzzleProblem(void) {
@@ -1325,6 +1320,33 @@ QString SolverController::rowName(int row) const {
 
 // --- the pieces and the scene ----------------------------------------------------------------
 
+SolverController::SceneLook SolverController::sceneLook(void) const {
+  SceneLook l;
+  l.style = m_settings->voxelStyleValue();
+  l.shapeColours = Theme::shapeColours();
+  l.colours = m_settings->colourViewValue();
+  // the palette only shows in the voxel colour view
+  if (l.colours == btui::ColorMode::Voxel) {
+    const puzzle_c & p = m_doc->session().puzzle();
+    for (unsigned i = 0; i < p.colorNumber(); i++) {
+      unsigned char r, g, b;
+      p.getColor(i, &r, &g, &b);
+      l.palette.push_back({ r / 255.0f, g / 255.0f, b / 255.0f });
+    }
+  }
+  return l;
+}
+
+void SolverController::restyle(void) {
+  if (!m_sceneBuilt || sceneLook() == m_built)
+    return;
+  if (shown()) {
+    buildScene();
+    emit selectionChanged();
+  } else
+    m_stale = true;
+}
+
 void SolverController::buildScene(void) {
   guarded([&] {
     const problem_c * pr = currentProblem();
@@ -1333,19 +1355,14 @@ void SolverController::buildScene(void) {
     m_total = 0;
     m_reach = 0;
     m_chips.clear();
-    m_builtStyle = m_settings->voxelStyleValue();
-    m_builtColours = Theme::shapeColours();
+    m_built = sceneLook();
     m_sceneBuilt = true;
     if (pr) {
       btui::MeshOptions opt;
-      opt.style = m_builtStyle;
-      opt.shapeColours = m_builtColours;
-      const puzzle_c & p = m_doc->session().puzzle();
-      for (unsigned i = 0; i < p.colorNumber(); i++) {
-        unsigned char r, g, b;
-        p.getColor(i, &r, &g, &b);
-        opt.palette.push_back({ r / 255.0f, g / 255.0f, b / 255.0f });
-      }
+      opt.style = m_built.style;
+      opt.shapeColours = m_built.shapeColours;
+      opt.colors = m_built.colours;
+      opt.palette = m_built.palette;
       if (m_assemblerState) {
         m_scene = btui::SolutionScene::build(*pr, m_assemblerState.get(), opt);
         m_chips = btui::pieceChips(*pr, m_assemblerState.get());
@@ -1402,7 +1419,7 @@ void SolverController::composeScene(void) {
   if (m_moves)
     m_moves->setStep(float(m_position), true, true);
   auto mesh = std::make_shared<btui::ShapeMesh>();
-  m_scene.compose(*mesh, m_wire, m_wireColours, m_moves.get(), states);
+  m_scene.compose(*mesh, m_wire, m_moves.get(), states, m_xray);
   m_sceneMesh = std::move(mesh);
   m_sceneRevision++;
   emit sceneChanged();
@@ -1437,7 +1454,8 @@ void SolverController::setXray(bool v) {
   if (v == m_xray)
     return;
   m_xray = v;
-  emit sceneChanged();
+  // the wireframes' outlines move between the mesh and the lines over it
+  composeScene();
 }
 
 QString SolverController::sceneMessage(void) const {

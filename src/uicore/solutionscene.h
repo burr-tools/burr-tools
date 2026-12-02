@@ -40,28 +40,9 @@ class voxel_c;
  */
 namespace btui {
 
-  /* A wireframe's line: an edge of a piece's hull, with the normals of the
-   * two faces meeting there, so the view can draw the back edges fainter
-   * (AC-C21-02). */
-  struct HullEdge {
-    Vec3 a, b;
-    Vec3 n1, n2;
-  };
-
-  /* The edges of a mesh's hull: where faces meet at more than `creaseDeg`,
-   * and where a face has no neighbour; not the diagonals that split a face
-   * into triangles, nor the seams between coplanar faces of two voxels. A
-   * round mesh (spheres) wants a coarse angle, or every facet is an edge. */
-  std::vector<HullEdge> hullEdges(const ShapeMesh & mesh, float creaseDeg = 2.5f);
-  /* the crease angle a voxel type's wireframe uses: 25° for spheres */
-  float wireCreaseAngle(int gridType);
-
   class SolutionScene {
 
   public:
-
-    /* the wireframe pieces' faces: tinted at about 6 % (C21) */
-    static constexpr float wireTint = 0.06f;
 
     SolutionScene(void);
     ~SolutionScene(void);
@@ -85,11 +66,18 @@ namespace btui {
 
     /* One frame: the pieces at `positions` (null: assembled; a piece whose
      * alpha there is 0 has left), in `states` by piece number (missing ones
-     * solid). Solid pieces are their faces; wireframe ones their hull's
-     * edges in `wire` (moved with the piece) and their faces at wireTint;
-     * hidden ones nothing. `mesh` and `wire` are cleared first. */
-    void compose(ShapeMesh & mesh, std::vector<HullEdge> & wire, std::vector<Rgba8> & wireColours,
-                 piecePositions_c * positions, const std::vector<PieceState> & states) const;
+     * solid). Solid pieces are their mesh in the options' voxel style;
+     * wireframe ones are only the outlines the Entities view draws round
+     * variable voxels (the flat style's dashes on every voxel face's
+     * sides) in the piece's colour, whatever the voxel style or colour
+     * view, and no faces -- spheres, which have
+     * no outline there, the variable voxels' tint instead. The outlines are
+     * in `mesh.edges`, depth-tested like the solids', or with `wireOnTop` in
+     * `wire`, for the view to draw over the solids (Show through solid
+     * pieces); hidden ones nothing. The bounds take in the outlines. `mesh`
+     * and `wire` are cleared first. */
+    void compose(ShapeMesh & mesh, std::vector<LineSeg> & wire, piecePositions_c * positions,
+                 const std::vector<PieceState> & states, bool wireOnTop) const;
 
   private:
 

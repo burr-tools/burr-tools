@@ -28,82 +28,15 @@
 #include "../lib/voxel.h"
 
 #include <algorithm>
-#include <cmath>
 #include <limits>
-#include <map>
-#include <tuple>
 
 namespace btui {
 
   namespace {
 
-    /* a vertex's place on a 1/1024 lattice: the meshes' corners are lattice
-     * points or simple fractions of them, so equal corners meet exactly */
-    using Key = std::tuple<long, long, long>;
-    Key keyOf(const float * p) {
-      return { std::lround(p[0] * 1024.0f), std::lround(p[1] * 1024.0f), std::lround(p[2] * 1024.0f) };
-    }
-
-
     std::uint8_t scaled(std::uint8_t c, float f) {
       return std::uint8_t(std::clamp(c * f + 0.5f, 0.0f, 255.0f));
     }
-  }
-
-  float wireCreaseAngle(int gridType) {
-    return gridType == gridType_c::GT_SPHERES ? 25.0f : 2.5f;
-  }
-
-  std::vector<HullEdge> hullEdges(const ShapeMesh & mesh, float creaseDeg) {
-    const float sameCos = std::cos(creaseDeg * 3.14159265f / 180.0f);
-    auto sameDirection = [sameCos](Vec3 a, Vec3 b) { return dot(a, b) > sameCos; };
-    struct Seen {
-      Vec3 a, b;
-      std::vector<Vec3> normals;
-    };
-    std::map<std::pair<Key, Key>, Seen> edges;
-    for (const auto * list : { &mesh.opaque, &mesh.translucent })
-      for (size_t t = 0; t + 2 < list->size(); t += 3) {
-        const MeshVertex * v = &(*list)[t];
-        const Vec3 p[3] = { { v[0].pos[0], v[0].pos[1], v[0].pos[2] },
-                            { v[1].pos[0], v[1].pos[1], v[1].pos[2] },
-                            { v[2].pos[0], v[2].pos[1], v[2].pos[2] } };
-        const Vec3 n = normalize(cross(p[1] - p[0], p[2] - p[0]));
-        if (length(n) == 0)
-          continue;                       // a degenerate triangle has no side
-        for (int e = 0; e < 3; e++) {
-          const int i = e, j = (e + 1) % 3;
-          Key ki = keyOf(v[i].pos), kj = keyOf(v[j].pos);
-          Vec3 a = p[i], b = p[j];
-          if (kj < ki) {
-            std::swap(ki, kj);
-            std::swap(a, b);
-          }
-          Seen & s = edges[{ ki, kj }];
-          if (s.normals.empty()) {
-            s.a = a;
-            s.b = b;
-          }
-          s.normals.push_back(n);
-        }
-      }
-
-    std::vector<HullEdge> out;
-    for (const auto & [key, s] : edges) {
-      // a crease: some face here faces another way than the first
-      const Vec3 n1 = s.normals.front();
-      Vec3 n2 = n1;
-      bool crease = s.normals.size() == 1;
-      for (const Vec3 & n : s.normals)
-        if (!sameDirection(n, n1)) {
-          n2 = n;
-          crease = true;
-          break;
-        }
-      if (crease)
-        out.push_back({ s.a, s.b, n1, n2 });
-    }
-    return out;
   }
 
   struct SolutionScene::Piece {
@@ -112,8 +45,7 @@ namespace btui {
     Vec3 hotspot{};                  ///< in drawing space
     Vec3 at{};                       ///< where the assembly puts the mesh's origin
     ShapeMesh mesh;                  ///< at its place in the assembly
-    std::vector<HullEdge> edges;     ///< the same
-    Rgba8 colour;                    ///< the wireframe's lines
+    ShapeMesh wire;                  ///< the same as a wireframe: the outlines of its voxels made variable
   };
 
   SolutionScene::SolutionScene(void) = default;
@@ -154,31 +86,47 @@ namespace btui {
         const Rgb c = opt.shapeColours.of(shape, int(q));
         opt.piece = c;
         piece->mesh = buildShapeMesh(*piece->voxel, opt);
-        // the wireframe from the plain faces, whatever the voxel style
-        MeshOptions flat = opt;
-        flat.style = VoxelStyle::Flat;
-        flat.variableAlpha = 1;
-        piece->edges = hullEdges(opt.style == VoxelStyle::Flat ? piece->mesh : buildShapeMesh(*piece->voxel, flat),
-                                 wireCreaseAngle(int(puz.getGridType()->getType())));
-        piece->colour = { scaled(255, c.r), scaled(255, c.g), scaled(255, c.b), 255 };
-
-        for (auto * list : { &piece->mesh.opaque, &piece->mesh.translucent })
-          for (MeshVertex & v : *list) {
-            v.pos[0] += at.x;
-            v.pos[1] += at.y;
-            v.pos[2] += at.z;
-            // the layer dimming must not touch an assembly
-            v.cell[0] = v.cell[1] = v.cell[2] = -1e4f;
-            lo = { std::min(lo.x, v.pos[0]), std::min(lo.y, v.pos[1]), std::min(lo.z, v.pos[2]) };
-            hi = { std::max(hi.x, v.pos[0]), std::max(hi.y, v.pos[1]), std::max(hi.z, v.pos[2]) };
+        /* the wireframe: the outlines the Entities view draws round variable
+         * voxels in the flat style, whatever the voxel style -- every voxel
+         * made variable, the faces left out -- in the piece's colour, its
+         * chip's (not the voxel colour view's), so that wireframes tell
+         * apart. Spheres have no such outline (their round mesh is not
+         * outlined): they keep the faces' tint. */
+        {
+          std::unique_ptr<voxel_c> all(puz.getGridType()->getVoxel(*piece->voxel));
+          for (unsigned i = 0; i < all->getXYZ(); i++)
+            if (all->getState(i) != voxel_c::VX_EMPTY)
+              all->setState(i, voxel_c::VX_VARIABLE);
+          MeshOptions flat = opt;
+          flat.style = VoxelStyle::Flat;
+          flat.variableAlpha = kVariableAlpha;
+          piece->wire = buildShapeMesh(*all, flat);
+          if (!piece->wire.edges.empty()) {
+            piece->wire.opaque.clear();
+            piece->wire.translucent.clear();
           }
-        for (LineSeg & e : piece->mesh.edges) {
-          e.a = e.a + at;
-          e.b = e.b + at;
+          const Rgba8 colour{ scaled(255, c.r), scaled(255, c.g), scaled(255, c.b), 255 };
+          for (LineSeg & e : piece->wire.edges)
+            e.color = colour;
         }
-        for (HullEdge & e : piece->edges) {
-          e.a = e.a + at;
-          e.b = e.b + at;
+        for (ShapeMesh * m : { &piece->mesh, &piece->wire }) {
+          const bool shown = m == &piece->mesh;     // the frame is the solids'
+          for (auto * list : { &m->opaque, &m->translucent })
+            for (MeshVertex & v : *list) {
+              v.pos[0] += at.x;
+              v.pos[1] += at.y;
+              v.pos[2] += at.z;
+              // the layer dimming must not touch an assembly
+              v.cell[0] = v.cell[1] = v.cell[2] = -1e4f;
+              if (shown) {
+                lo = { std::min(lo.x, v.pos[0]), std::min(lo.y, v.pos[1]), std::min(lo.z, v.pos[2]) };
+                hi = { std::max(hi.x, v.pos[0]), std::max(hi.y, v.pos[1]), std::max(hi.z, v.pos[2]) };
+              }
+            }
+          for (LineSeg & e : m->edges) {
+            e.a = e.a + at;
+            e.b = e.b + at;
+          }
         }
         scene.pieces.push_back(std::move(piece));
       }
@@ -190,13 +138,12 @@ namespace btui {
     return scene;
   }
 
-  void SolutionScene::compose(ShapeMesh & mesh, std::vector<HullEdge> & wire, std::vector<Rgba8> & wireColours,
-                              piecePositions_c * positions, const std::vector<PieceState> & states) const {
+  void SolutionScene::compose(ShapeMesh & mesh, std::vector<LineSeg> & wire, piecePositions_c * positions,
+                              const std::vector<PieceState> & states, bool wireOnTop) const {
     mesh.opaque.clear();
     mesh.translucent.clear();
     mesh.edges.clear();
     wire.clear();
-    wireColours.clear();
     Vec3 lo{ std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
     Vec3 hi = lo * -1.0f;
 
@@ -221,37 +168,30 @@ namespace btui {
       }
 
       const bool wireframe = state == PieceState::Wireframe;
-      for (const auto * list : { &piece->mesh.opaque, &piece->mesh.translucent }) {
-        const bool fromTranslucent = list == &piece->mesh.translucent;
+      const ShapeMesh & from = wireframe ? piece->wire : piece->mesh;
+      for (const auto * list : { &from.opaque, &from.translucent }) {
+        const bool fromTranslucent = list == &from.translucent;
         for (MeshVertex v : *list) {
           v.pos[0] += offset.x;
           v.pos[1] += offset.y;
           v.pos[2] += offset.z;
-          const float a = wireframe ? wireTint * alpha : alpha;
-          if (a < 1.0f)
-            v.color.a = scaled(v.color.a, a);
+          if (alpha < 1.0f)
+            v.color.a = scaled(v.color.a, alpha);
           lo = { std::min(lo.x, v.pos[0]), std::min(lo.y, v.pos[1]), std::min(lo.z, v.pos[2]) };
           hi = { std::max(hi.x, v.pos[0]), std::max(hi.y, v.pos[1]), std::max(hi.z, v.pos[2]) };
-          (fromTranslucent || a < 1.0f ? mesh.translucent : mesh.opaque).push_back(v);
+          (fromTranslucent || alpha < 1.0f ? mesh.translucent : mesh.opaque).push_back(v);
         }
       }
-      if (!wireframe)
-        for (LineSeg e : piece->mesh.edges) {
-          e.a = e.a + offset;
-          e.b = e.b + offset;
-          if (alpha < 1.0f)
-            e.color.a = scaled(e.color.a, alpha);
-          mesh.edges.push_back(e);
-        }
-      else {
-        Rgba8 c = piece->colour;
-        c.a = scaled(c.a, alpha);
-        for (HullEdge e : piece->edges) {
-          e.a = e.a + offset;
-          e.b = e.b + offset;
-          wire.push_back(e);
-          wireColours.push_back(c);
-        }
+      std::vector<LineSeg> & lines = wireframe && wireOnTop ? wire : mesh.edges;
+      for (LineSeg e : from.edges) {
+        e.a = e.a + offset;
+        e.b = e.b + offset;
+        if (alpha < 1.0f)
+          e.color.a = scaled(e.color.a, alpha);
+        // a wireframe has no faces: its outline is its extent
+        lo = { std::min({ lo.x, e.a.x, e.b.x }), std::min({ lo.y, e.a.y, e.b.y }), std::min({ lo.z, e.a.z, e.b.z }) };
+        hi = { std::max({ hi.x, e.a.x, e.b.x }), std::max({ hi.y, e.a.y, e.b.y }), std::max({ hi.z, e.a.z, e.b.z }) };
+        lines.push_back(e);
       }
     }
     if (lo.x <= hi.x) {

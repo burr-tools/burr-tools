@@ -289,8 +289,9 @@ public:
   const btui::ShapeMesh * sceneMesh(void) const { return m_sceneMesh.get(); }
   std::shared_ptr<const btui::ShapeMesh> sceneMeshShared(void) const { return m_sceneMesh; }
   quint64 sceneRevision(void) const { return m_sceneRevision; }
-  const std::vector<btui::HullEdge> & wire(void) const { return m_wire; }
-  const std::vector<btui::Rgba8> & wireColours(void) const { return m_wireColours; }
+  /* the wireframe pieces' outlines with Show through solid pieces on, for
+   * the view to draw over the solids; off, they are the mesh's own edges */
+  const std::vector<btui::LineSeg> & wire(void) const { return m_wire; }
   btui::Vec3 sceneCentre(void) const { return m_scene.centre; }
   float sceneRadius(void) const { return m_scene.radius; }
   /* a new solution or problem: the camera frames it (not every move) */
@@ -398,6 +399,19 @@ private:
   void stopAnalysis(void);
   void run(bool fresh, bool prepareOnly);
   void setOptions(const btui::SolverOptions & o);
+  /* how the scene's meshes look: what buildScene() builds them with, and
+   * whether they are out of date (a setting, the theme's colours or the
+   * puzzle's palette changed) */
+  struct SceneLook {
+    btui::VoxelStyle style = btui::VoxelStyle::Flat;
+    btui::ShapeColours shapeColours;
+    btui::ColorMode colours = btui::ColorMode::Piece;
+    std::vector<btui::Rgb> palette;
+    bool operator==(const SceneLook &) const = default;
+  };
+  SceneLook sceneLook(void) const;
+  /* the scene anew if it is out of date (now when shown, else when next shown) */
+  void restyle(void);
   void buildScene(void);
   void composeScene(void);
   void stopPlaying(void);
@@ -447,8 +461,7 @@ private:
   Signature m_signature;
   std::map<int, double> m_floor;                    ///< per problem: the progress shown, never going back
   float m_reach = 0;
-  btui::VoxelStyle m_builtStyle = btui::VoxelStyle::Flat;
-  btui::ShapeColours m_builtColours;
+  SceneLook m_built;
   bool m_sceneBuilt = false;
 
   btui::RunFacts m_facts;
@@ -501,8 +514,7 @@ private:
   std::shared_ptr<btui::ShapeMesh> m_sceneMesh;
   quint64 m_sceneRevision = 0;
   quint64 m_framing = 0;
-  std::vector<btui::HullEdge> m_wire;
-  std::vector<btui::Rgba8> m_wireColours;
+  std::vector<btui::LineSeg> m_wire;
   bool m_xray = true;
   RowsModel * m_pieces;
   std::vector<btui::PieceChip> m_chips;

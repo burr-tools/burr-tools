@@ -37,7 +37,7 @@ it can replace it.
 | — Entities review (2026-10-29) | The Shapes tab against the spec: every AC of C00–C14 and C22, the element ids both ways, the docs; saving after every kind of edit tested (`TestSaving`) | Done; findings in *Spec review of the Entities workspace* below |
 | — Puzzle review (2026-11-14) | The Puzzle tab against the spec: every AC of C16–C18 and those of C11, C15 and the density that name it, the element ids, the test plan's T-C16 … T-C18 | Done; findings in *Spec review of the Puzzle workspace* below |
 | P10 Puzzle (C16, C17, C18) | The problems (new, duplicate, delete, rename inline, reorder by the grip, the list's keys), the Result card, In this puzzle as tiles or a table, All pieces with add by +, double-click or drag, the summary strip and status sentence; the Piece & rules card: the selected piece's count, range and groups, Groups, the labelled colour matrix; both collapsed rails; the 3D scene: one object per copy, each turning in place; the PieceTile, LibraryChip, SummaryStrip, MatrixToggle, DashedFrame primitives | Done (third cut); decisions in *P10 decisions* |
-| P11 Solver (C19, C20, C21) | Solver card: the problem, What to check, Search options (n changed), Prepare / Start / Continue / Stop with the progress bar, activity, counters and times, Placements / Movements / Step; Solutions card: List (sortable headers, DA marks, moves bars) and Slider views, the empty states, the disassembly player (0.5×–8×, fixed height), Manage (remove with hover preview and confirmation, delete and analyse disassemblies in the background), Export Solution to STL, the piece chips; the 3D scene of the selected solution at the player's move, wireframe pieces (hull edges, Show through solid pieces), the assembler's state (the docked explorer drawer built, then taken out for #216); edits refused while a solve or an analysis runs; the PieceChipButton and DaMark primitives. Beyond the spec (2026-11-15/16): lists of tens of thousands of solutions (incremental reads, 5 / 2 Hz), a large file opening on a thread and its solutions read after with a bar, broken solutions left out, Analyse by assembly number | Done (fourth cut, draft #216): every AC of C19–C21 built; decisions in *P11 decisions*, plan and resolved open questions in `design/2026-11-13-qtgui-solver-workspace.md`; *Spec review of the Solver workspace* below lists the criteria still without a test |
+| P11 Solver (C19, C20, C21) | Solver card: the problem, What to check, Search options (n changed), Prepare / Start / Continue / Stop with the progress bar, activity, counters and times, Placements / Movements / Step; Solutions card: List (sortable headers, DA marks, moves bars) and Slider views, the empty states, the disassembly player (0.5×–8×, fixed height), Manage (remove with hover preview and confirmation, delete and analyse disassemblies in the background), Export Solution to STL, the piece chips; the 3D scene of the selected solution at the player's move, wireframe pieces (the outlines Entities draws round variable voxels, Show through solid pieces), the assembler's state (the docked explorer drawer built, then taken out for #216); edits refused while a solve or an analysis runs; the PieceChipButton and DaMark primitives. Beyond the spec (2026-11-15/16): lists of tens of thousands of solutions (incremental reads, 5 / 2 Hz), a large file opening on a thread and its solutions read after with a bar, broken solutions left out, Analyse by assembly number | Done (fourth cut, draft #216): every AC of C19–C21 built; decisions in *P11 decisions*, plan and resolved open questions in `design/2026-11-13-qtgui-solver-workspace.md`; *Spec review of the Solver workspace* below lists the criteria still without a test |
 
 ### Deferred to the next phase
 
@@ -355,6 +355,12 @@ the network.
   and it fades out while drawn content reaches its corner -- zoomed in,
   panned over it, a scene that fills the view -- and back when it leaves
   (`ViewportController::hintCovered`; user feedback 2026-11-28).
+- **Wireframe pieces** in the Solver (C21, AC-C21-02) look like the
+  Entities view's variable-voxel outlines, the flat style's, in every voxel
+  style: each voxel face's dashed sides and no faces, in the piece's
+  colour (its chip's, so several wireframes tell apart), not the hull's
+  edges (back ones fainter) over a ≈ 6 % tint (user feedback 2026-12-02:
+  one border style for "not solid" in both workspaces).
 - **Variable voxels** (Flat) are 60 % opaque and the inner ones show
   through (spec: 50 %, outer surface only). The **Classic** and **STL**
   voxel styles are additions.
@@ -1294,10 +1300,17 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
   file keeps.
 - **The scene** builds each piece's mesh once per solution and voxel style
   and only moves them for a move position (`btui::SolutionScene`), so the
-  player redraws every frame. A wireframe piece is its hull's edges
-  (`btui::hullEdges`, from the flat faces whatever the voxel style) and a
-  6 % tint; Show through solid pieces draws them as the hover ghosts' lines
-  are drawn, off draws them depth-tested; back edges are fainter either way.
+  player redraws every frame, in the voxel style and Display ▸ Voxel colour
+  of the Entities view (the scene is built anew when either, the shape
+  colours or the puzzle's palette change). A wireframe piece is only the
+  outlines the Entities view draws round variable voxels in the flat
+  style, whatever the voxel style: every voxel face's dashed sides in the
+  piece's colour, its chip's, in either colour view; no faces (spheres, which have no such outline, keep the variable voxels'
+  tint) (user feedback 2026-12-02; see *Deviations*). Show through solid
+  pieces draws them over the solids, faint where solids hide them
+  (`SceneFrame::wireLines`); off, they are the mesh's own edges,
+  depth-tested. Both take the edges' linear-light strength, so unhidden
+  they look the same either way.
   Heavier shapes stay still because the disassembler already moves the
   lighter side (`movementAnalysator_c::newNode`), AC-C21-06.
 - **The explorer drawer** (OQ-28; taken out for #216 on 2026-11-16, see the Solutions card entry below): Placements lists each piece with the
@@ -1584,7 +1597,7 @@ built and tested but the explorer drawer, which is off for this version
 | AC-C20-07 one key map, focus kept over the view and through refills | yes | `tst_solver` (the list over the view, `test_theListKeepsTheKeysWhileASolveRefillsIt`; T-C20-8: `test_theSliderAndTheSeekbarTakeTheSameKeys`, `test_theSliderChangesSolutionByTheKeysAndKeepsThem`, `test_aChipTakesEnterAndTheArrows`), `test_solver`, `test_ui_solver` |
 | AC-C20-08 heights per density | the player fixed; the piece display at least its height (2026-11-16) | `tst_solver` `test_theFixedHeightsFollowTheDensity`, `test_theSliderViewHasItsSortByItsSliderAndOnlyItsHeight` |
 | AC-C21-01 scene at the move, piece states | yes | `test_solver` |
-| AC-C21-02 wireframe edges, X-ray | yes | `test_solver` |
+| AC-C21-02 wireframe edges, X-ray | yes, as variable voxels look (*Deviations*) | `test_solver`, `test_ui_solutionscene` |
 | AC-C21-03 assembler-state mode | yes | `test_solver` |
 | AC-C21-04 read-only view, toolbar, Display menu | yes | `tst_solver` `test_theViewIsReadOnly` |
 | AC-C21-05 docked drawer (250 dp), cards unchanged | not in this version (2026-11-16): Placements and Movements disabled, the drawer removed | `tst_solver` `test_theExplorerIsNotInThisVersion`; the controller's explorer in `test_solver` |

@@ -30,6 +30,8 @@
 #include "viewcubeitem.h"
 #include "editorcontroller.h"
 #include "iconprovider.h"
+#include "layoutcontroller.h"
+#include "solvercontroller.h"
 #include "viewportcontroller.h"
 #include "voxelviewport.h"
 
@@ -1386,6 +1388,45 @@ void TestRender::orthographicDiffersFromPerspective() {
   const QImage ortho = t.render(f.app->viewport()->frame(1));
   saveForInspection(ortho, "pelikan-ortho");
   QVERIFY(persp != ortho);
+}
+
+void TestRender::theSolversWireframeLooksTheSameShownThroughOrNot() {
+  // AC-C21-02: nothing hides a wireframe, Show through solid pieces on or off
+  // draws it alike; a solid in front hides it only with the option off
+  OffscreenTarget t;
+  GPU_OR_SKIP(t.create(QSize(320, 240)));
+  AppFixture f;
+  QVERIFY(f.load("examples/PelikanBurr.xmpuzzle"));
+  f.app->layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = f.app->solver();
+  s->selectProblem(0);
+  s->selectRow(0);
+  QCOMPARE(s->pieces()->count(), 7);
+  for (int i = 0; i < 7; i++)
+    s->cyclePiece(i);
+  s->setXray(true);
+  const QImage over = t.render(f.app->viewport()->frame(1));
+  s->setXray(false);
+  const QImage depth = t.render(f.app->viewport()->frame(1));
+  saveForInspection(over, "solver-wireframes");
+  // drawn at all: dark dashes on the canvas
+  const QColor canvas = over.pixelColor(2, 2);
+  int drawn = 0;
+  for (int y = 0; y < over.height(); y += 2)
+    for (int x = 0; x < over.width(); x += 2)
+      if (over.pixelColor(x, y) != canvas)
+        drawn++;
+  QVERIFY(drawn > 100);
+  QCOMPARE(over, depth);
+
+  // one piece solid: it hides some lines with the option off, not with it on
+  s->cyclePiece(0);
+  s->cyclePiece(0);                       // wireframe -> hidden -> solid
+  s->setXray(true);
+  const QImage mixedOver = t.render(f.app->viewport()->frame(1));
+  s->setXray(false);
+  const QImage mixedDepth = t.render(f.app->viewport()->frame(1));
+  QVERIFY(mixedOver != mixedDepth);
 }
 
 void TestRender::theStlPreviewDrawsTheMeshAndItsInsides() {
