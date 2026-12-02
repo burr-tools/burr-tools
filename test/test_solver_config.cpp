@@ -13,8 +13,9 @@ namespace {
 /* every variable resolve() reads and the names 0.8 shipped, unset for the
  * scope, so that none from the shell reaches these tests */
 struct CleanEnv {
-  ScopedEnv vars[21] = {
+  ScopedEnv vars[22] = {
     { "BURRTOOLS_THREADS", nullptr }, { "BURRTOOLS_BITPARALLEL", nullptr },
+    { "BURRTOOLS_RANGE_SYMBREAK", nullptr },
     { "BURRTOOLS_VECTOR", nullptr }, { "BURRTOOLS_DISASM_VECTOR", nullptr },
     { "BURRTOOLS_DISASM_POOL", nullptr }, { "BURRTOOLS_HUANG_MEM_MB", nullptr },
     { "BURRTOOLS_DONATE", nullptr },
@@ -46,6 +47,7 @@ TEST_CASE("solver settings: defaults without a choice or an environment", "[conf
   const solverSettings_t d;
   CHECK(s.threads == 0);
   CHECK(s.bitParallel);
+  CHECK(s.rangeSymmetryBreaker);
   CHECK(s.vector == VECTOR_AUTO);
   CHECK(s.disassemblerVector);
   CHECK(s.disassemblerPool);
@@ -65,11 +67,13 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
             pool("BURRTOOLS_DISASM_POOL", "0"), mem("BURRTOOLS_HUANG_MEM_MB", "7"),
             fan("BURRTOOLS_SPLIT_FANOUT", "2"),
             donate("BURRTOOLS_DONATE", "0"), every("BURRTOOLS_DONATE_EVERY", "5"),
-            budget("BURRTOOLS_THREAD_BUDGET", "0"), mode("BURRTOOLS_ROT_MODE", "slow");
+            budget("BURRTOOLS_THREAD_BUDGET", "0"), mode("BURRTOOLS_ROT_MODE", "slow"),
+            symbreak("BURRTOOLS_RANGE_SYMBREAK", "0");
 
   const solverSettings_t s = solverConfig_t{}.resolve();
   CHECK(s.threads == 3);
   CHECK_FALSE(s.bitParallel);
+  CHECK_FALSE(s.rangeSymmetryBreaker);
   CHECK(s.vector == VECTOR_SCALAR);
   CHECK_FALSE(s.avx2());
   CHECK_FALSE(s.avx512());
@@ -95,6 +99,7 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
   chosen.donate = true;
   chosen.donateEvery = 5;
   chosen.rotation.mode = ROTATION_FAST;
+  chosen.rangeSymmetryBreaker = true;
   const solverSettings_t c = chosen.resolve();
   CHECK(c.threads == 1);
   CHECK(c.bitParallel);
@@ -104,6 +109,7 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
   CHECK(c.splitFanout == 2);
   CHECK(c.donate);
   CHECK(c.rotation.mode == ROTATION_FAST);
+  CHECK(c.rangeSymmetryBreaker);
   /* unchosen fields still come from the environment */
   CHECK_FALSE(c.disassemblerVector);
   CHECK(c.donateEvery == 5);
@@ -114,7 +120,7 @@ TEST_CASE("solver settings: a malformed or renamed variable is an error", "[conf
   for (auto [name, value] : { std::pair{ "BURRTOOLS_THREADS", "four" }, { "BURRTOOLS_THREADS", "-1" },
                               { "BURRTOOLS_BITPARALLEL", "yes" }, { "BURRTOOLS_VECTOR", "sse" },
                               { "BURRTOOLS_DONATE", "2" }, { "BURRTOOLS_HUANG_MEM_MB", "1e3" },
-                              { "BURRTOOLS_SPLIT_BREADTH_FIRST", "1" },
+                              { "BURRTOOLS_RANGE_SYMBREAK", "maybe" }, { "BURRTOOLS_SPLIT_BREADTH_FIRST", "1" },
                               { "BURRTOOLS_THREADS", " 5" }, { "BURRTOOLS_THREADS", "+5" },
                               { "BURRTOOLS_HUANG_MEM_MB", " -1" } }) {
     ScopedEnv bad(name, value);
