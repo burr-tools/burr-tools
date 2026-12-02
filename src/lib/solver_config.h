@@ -49,7 +49,9 @@ struct solverSettings_t {
   /** worker threads of the assembler and of the disassembly pool, each;
    *  0 = hardware concurrency (both clamp to their own maximum) */
   unsigned int threads = 0;
-  /** the bit-parallel exact cover engines (SIMD); false: Knuth's DLX */
+  /** the bit-parallel exact cover engine (SimdHuangCover) wherever the
+   *  matrix fits it, Dancing Cells for the rest; false: Dancing Cells for
+   *  every matrix */
   bool bitParallel = true;
   vectorIsa_e vector = VECTOR_AUTO;
   /** vector kernels in the disassembler's movement closure */
@@ -57,9 +59,9 @@ struct solverSettings_t {
   /** disassemble in a pool of worker threads; false: inline, in order */
   bool disassemblerPool = true;
   /** Memory the Huang SIMD engine's matrix may take before assembler_1
-   *  falls back to DLX (issue #92), 0 disables that engine. SIMD buys
-   *  speed, never capability, so erring toward DLX past this is always
-   *  safe. Desktop-class floor, deliberately conservative.
+   *  falls back to Dancing Cells (issue #92), 0 disables that engine. SIMD
+   *  buys speed, never capability, so erring toward Dancing Cells past this
+   *  is always safe. Desktop-class floor, deliberately conservative.
    *
    *  Scope note: the gate caps the matrix only (rows x tier bytes + nodes x
    *  per-node overhead). Per-task state is not counted: generateTasks()
@@ -71,8 +73,6 @@ struct solverSettings_t {
   /** fan-out cap when a search level is divided into tasks
    *  (src/lib/split_fanout.h) */
   unsigned int splitFanout = SplitFanout::kDefault;
-  /** assembler_0 queues split children at the back (breadth-first) */
-  bool splitBreadthFirst = false;
   /** split on demand: running tasks hand work to waiting siblings */
   bool donate = true;
   /** tests only: also donate every N nodes, 0 = only on demand */
@@ -107,7 +107,6 @@ struct solverSettings_t {
  * | disassemblerVector | BURRTOOLS_DISASM_VECTOR=0\|1                      |
  * | disassemblerPool   | BURRTOOLS_DISASM_POOL=0\|1                        |
  * | huangMemoryMB      | BURRTOOLS_HUANG_MEM_MB=N                          |
- * | splitBreadthFirst  | BURRTOOLS_SPLIT_ORDER=depth\|breadth              |
  * | donate             | BURRTOOLS_DONATE=0\|1                             |
  * | threadBudget       | BURRTOOLS_THREAD_BUDGET=0\|1                      |
  * | rotation.mode      | BURRTOOLS_ROT_MODE=off\|fast\|balanced\|slow     |
@@ -115,12 +114,6 @@ struct solverSettings_t {
  * rotation.mode only says how turns are decided when a front end turns
  * rotation moves on (burrTxt -R, the GUI, Python); off then means none.
  *
- * splitFanout and donateEvery have no variable: only tests choose them.
- *
- * An unparsable value, a BURRTOOLS_VECTOR cap this CPU doesn't have, or one
- * of the names 0.8 shipped (set at all, even empty: 0.8 only asked whether
- * they were there) is an error (std::invalid_argument), never silently the
- * default: an A/B run must not measure the same code twice.
  */
 struct solverConfig_t {
   std::optional<unsigned int> threads;
@@ -130,7 +123,6 @@ struct solverConfig_t {
   std::optional<bool> disassemblerPool;
   std::optional<uint64_t> huangMemoryMB;
   std::optional<unsigned int> splitFanout;
-  std::optional<bool> splitBreadthFirst;
   std::optional<bool> donate;
   std::optional<unsigned long> donateEvery;
   std::optional<bool> threadBudget;

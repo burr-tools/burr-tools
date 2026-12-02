@@ -18,7 +18,7 @@ A new program:
   solution list's delete buttons are in its Manage menu; the piece or constraint
   colours are in the 3D view's Display menu.
 - A puzzle file dropped anywhere on the window opens there, or in a new window.
-- Only burrtools-legacy has: the Placements browser, Step, Just Count, Keep
+- Only burrtools-legacy has: the Placements browser, Just Count, Keep
   Mirror / Keep Rotated Solutions, Add Movement, setting the maximum number of
   holes, the layer below in the 2D grid, Grid Scale, linked grid sizes, the
   red/cyan 3D modes, and editing by dragging in the 3D view. burrTxt2 has the

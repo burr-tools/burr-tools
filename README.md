@@ -44,7 +44,7 @@ replaces is still in every download, as `burrtools-legacy` (on macOS
 
 - `burrtools` does not start on your computer: it needs working graphics
   drivers (Direct3D 11, Metal, OpenGL or Vulkan);
-- you need something only it has: the Placements browser, Step, Just Count,
+- you need something only it has: the Placements browser, Just Count,
   Keep Mirror / Keep Rotated Solutions, Grid Scale, red/cyan 3D, or setting the
   maximum number of holes.
 

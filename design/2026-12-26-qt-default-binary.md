@@ -444,7 +444,7 @@ Comment, New.
 | Element | What it did in legacy | Where it still is |
 | :--- | :--- | :--- |
 | **Placements** browser | Steps through each piece's possible placements | legacy |
-| **Step** | Advances the assembler one step, for debugging | legacy |
+| **Step** | Advances the assembler one step, for debugging | gone from legacy too (PR #226): the one assembler has no single step |
 | **Just Count** | §5.1 | legacy, `burrTxt2 -c` |
 | **Keep Mirror / Keep Rotated Solutions** | §5.1 | legacy, `burrTxt2 -m`, `-r` |
 | **Add Movement**, and Shift/Ctrl+click to push or pull a piece, in Movements | Tries a move the program did not list, even an impossible one | legacy |
