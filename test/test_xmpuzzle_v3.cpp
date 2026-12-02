@@ -9,7 +9,7 @@
 #include "lib/io/xmpuzzle_v3.h"
 #include "lib/io/xmpuzzle_v3_bridge.h"
 
-#include "lib/assembler_0.h"
+#include "lib/assembler_1.h"
 #include "lib/assembly.h"
 #include "lib/disassembly.h"
 #include "lib/gridtype.h"
@@ -1491,7 +1491,7 @@ TEST_CASE("v3: a piece is placed right in every orientation and at every shift",
         problem_c * pr = p.getProblem(p.addProblem());
         pr->setResultId(sh);
         pr->setShapeMaximum(sh, 1);
-        pr->setAssembler(std::make_unique<assembler_0_c>(*pr, bttest::settings()));
+        pr->setAssembler(std::make_unique<assembler_1_c>(*pr, bttest::settings()));
         auto as = std::make_unique<assembly_c>(p.getGridType());
         as->addPlacement(t, at % 6, at / 6 % 6, at / 36);
         pr->addSolution(as.release());

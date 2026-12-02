@@ -295,7 +295,7 @@ public:
   QString statusText(void) const;
 
   // --- the 3D scene, for ViewportController ------------------------------------------
-  /* the selected solution (or the assembler's state) at the player's position */
+  /* the selected solution at the player's position */
   const btui::ShapeMesh * sceneMesh(void) const { return m_sceneMesh.get(); }
   std::shared_ptr<const btui::ShapeMesh> sceneMeshShared(void) const { return m_sceneMesh; }
   quint64 sceneRevision(void) const { return m_sceneRevision; }

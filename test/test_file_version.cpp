@@ -21,7 +21,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include "test_helpers.h"
-#include "lib/assembler_0.h"
+#include "lib/assembler_1.h"
 #include "lib/assembly.h"
 #include "lib/disassembler_0.h"
 #include "lib/disassembly.h"
@@ -64,7 +64,7 @@ std::unique_ptr<puzzle_c> barPuzzle(bool play, const std::string & comment = "")
     pr->setResultId(r);
     pr->setShapeMaximum(a, 1);
     pr->setShapeMaximum(b, 1);
-    pr->setAssembler(std::make_unique<assembler_0_c>(*pr, bttest::settings()));
+    pr->setAssembler(std::make_unique<assembler_1_c>(*pr, bttest::settings()));
     assembly_c * as = new assembly_c(&gt);
     as->addPlacement(0, 0, 0, 0);
     as->addPlacement(0, 1, 0, 0);
@@ -264,7 +264,7 @@ TEST_CASE("file version: groups edited after solving do not stop a save as v3", 
   pr->setShapeMaximum(a, 3);
   pr->setShapeMinimum(a, 3);
   pr->setPartGroup(0, 1, 2);
-  pr->setAssembler(std::make_unique<assembler_0_c>(*pr, bttest::settings()));
+  pr->setAssembler(std::make_unique<assembler_1_c>(*pr, bttest::settings()));
 
   /* a real disassembly, which stops at the two cubes of group 1 */
   auto as = std::make_unique<assembly_c>(&gt);

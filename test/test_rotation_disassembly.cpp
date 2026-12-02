@@ -4,7 +4,7 @@
 #include "test_helpers.h"
 #include "turn_helpers.h"
 #include "lib/assembler.h"
-#include "lib/assembler_0.h"
+#include "lib/assembler_1.h"
 #include "lib/assembly.h"
 #include "lib/converter.h"
 #include "lib/disasmtomoves.h"
@@ -672,7 +672,7 @@ TEST_CASE("a rotation model change resets the problem, and a tighter one drops t
                 .disassemble(assemblies[0].get());
     REQUIRE(da != nullptr);
     REQUIRE(da->sumRotations() > 0);
-    problem.setAssembler(std::make_unique<assembler_0_c>(problem, bttest::settings()));
+    problem.setAssembler(std::make_unique<assembler_1_c>(problem, bttest::settings()));
     problem.addSolution(new assembly_c(assemblies[0].get()), da.release());
     problem.incNumAssemblies();
     problem.incNumSolutions();
@@ -730,7 +730,7 @@ TEST_CASE("a rotation model change resets the problem, and a tighter one drops t
 
     /* solved again, it starts the search over (review of #247, 2026-12-25) */
     pr.removeAllSolutions();
-    pr.setAssembler(std::make_unique<assembler_0_c>(pr, bttest::settings()));
+    pr.setAssembler(std::make_unique<assembler_1_c>(pr, bttest::settings()));
     pr.finishedSolving();
     REQUIRE(pr.getSolveState() == SS_SOLVED);
     CHECK(history.lostByRedo(*p).searches == 1);
