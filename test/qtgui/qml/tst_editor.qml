@@ -306,6 +306,35 @@ TestCase {
         compare(App.editor.layer, top - 2)
     }
 
+    function test_theLayerChipsStandInOneColumn() {
+        // every chip centred in the strip, whichever way the list built it
+        // (12 Piece Separation's 25 layers: chips made, scrolled out, reused)
+        App.document.openFile(Qt.resolvedUrl("../../../examples/12PieceSeparation.xmpuzzle"))
+        for (let i = 0; i < 5; i++) {
+            wait(50)
+            const m = findChild(win, "shell.message")
+            if (m !== null && m.visible)
+                m.close()
+        }
+        App.shapes.select(0)
+        compare(App.editor.layerCount, 25)
+        const list = item("entities.editor.layers.list")
+        const strip = item("entities.editor.layers")
+        for (const l of [24, 0, 14, 19, 5, 24]) {
+            App.editor.layer = l
+            waitForRendering(win.contentItem)
+            let seen = 0
+            for (let n = 1; n <= 25; n++) {
+                const c = findChild(list, "entities.editor.layer." + n)
+                if (c === null)
+                    continue
+                seen++
+                compare(c.mapToItem(strip, 0, 0).x, (strip.width - c.width) / 2 - 0.5, "layer " + n)
+            }
+            verify(seen > 5)
+        }
+    }
+
     function test_prismsEditXyOnly() {
         // product decision 2026-10-28: every plane but for prisms
         App.document.newDocument(1)                          // triangular prisms
