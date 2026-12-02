@@ -1347,11 +1347,10 @@ TEST_CASE("movement cache: a grid without movement directions is refused when th
 }
 
 TEST_CASE("movement cache: grid types without an implementation yield no cache at all", "[disasm][movementcache]") {
-  // gridType_c::getMovementCache() only has cases for GT_BRICKS and
-  // GT_TRIANGULAR_PRISM (src/lib/gridtype.cpp); every other grid type falls
-  // through to `default: return 0`. That default branch never touches the
-  // problem_c argument, so it is safe to probe it with any already-loaded
-  // problem, even though these grid types are not the puzzle's own.
+  // the native sphere, rhombic and tetra-octa grids have none
+  // (gridType_c::getMovementCache(), src/lib/gridtype.cpp). For them the
+  // problem_c argument is never touched, so it is safe to probe with any
+  // already-loaded problem, even though these grid types are not the puzzle's own.
   problem_c & problem = cubeInCageProblem();
 
   for (gridType_c::gridType t : { gridType_c::GT_SPHERES, gridType_c::GT_RHOMBIC, gridType_c::GT_TETRA_OCTA }) {
