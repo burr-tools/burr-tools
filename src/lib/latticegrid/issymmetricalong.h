@@ -20,6 +20,8 @@
  */
 #pragma once
 
+#include <cassert>
+
 namespace BurrTools::PuzzleLibrary {
 
 // check if two given voxels-arrays/sets/... are symmetric along a certain transformation,

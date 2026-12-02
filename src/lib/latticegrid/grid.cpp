@@ -736,6 +736,12 @@ static std::string calculateEdgeNeighbourhood(const std::vector<Grid::Polyhedron
             return std::format("oops, more voxels at one vertex than expected... please increase type");
         }
 
+    // The loop index is stored in EdgeLoopIndex::edge, so check the count too.
+    if (edgeLoops.size() > size_t(std::numeric_limits<decltype(Grid::EdgeLoopIndex::edge)>::max()) + 1)
+    {
+        return "oops, more edges than expected... please inform BurrTools programmers";
+    }
+
     return {};
 }
 
@@ -819,7 +825,7 @@ static std::string calculateCornerNeighbourhood(const std::vector<Grid::Polyhedr
                 // physical position of the current corner was unknown, so it
                 // was a completely new corner
                 // add that corner to the list
-                if (!cornerKnown)
+                if (cornerKnown == std::numeric_limits<size_t>::max())
                 {
                     size_t i = cornerList.size();
                     // first add physical position to the cornerMap
@@ -844,6 +850,10 @@ static std::string calculateCornerNeighbourhood(const std::vector<Grid::Polyhedr
         if (c.size() > std::numeric_limits<decltype(Grid::CornerListIndex::corner)>::max())
             return "oops, more voxels at one vertex than expected... please inform BurrTools programmers";
 
+    // The corner index is stored in CornerListIndex::corner (and cornerMap), so check the count too.
+    if (cornerList.size() > size_t(std::numeric_limits<decltype(Grid::CornerListIndex::corner)>::max()) + 1)
+        return "oops, more corners than expected... please inform BurrTools programmers";
+
     return {};
 }
 
@@ -865,7 +875,7 @@ static std::string checkPhysicalShapes(std::vector<Grid::Polyhedron> & physicalS
             }
 
             for (const auto c : physFaces[face])
-                if (c > physVertices.size())
+                if (c >= physVertices.size())
                 {
                     return "physical shape broken: face indices must point into vertex array";
                 }
@@ -1717,7 +1727,12 @@ static void findGridSymmetries(const RMatrix<int> & g,   // inverse translationa
 
             for (auto i : symmask)
                 for (auto j : symmask)
-                    if (const auto m = i * j; !symmask.contains(m))
+                    if (const auto m = i * j; !m)
+                    {
+                        // Product is not among the 60 supported transformations.
+                        throw std::runtime_error("the grid's symmetries do not form a group");
+                    }
+                    else if (!symmask.contains(m))
                     {
                         changed = true;
                         symmask.add(m);
@@ -1733,6 +1748,9 @@ static void findGridSymmetries(const RMatrix<int> & g,   // inverse translationa
         for (const auto & t2 : validTransformationList)
         {
             const auto m = t1 * t2;
+
+            // validTrans has no column for the invalid rotation.
+            if (!m.rotation()) throw std::runtime_error("the grid's symmetries do not form a group");
 
             const auto a1 = g * m.translation();
             const auto a2 = a1.getInteger();
@@ -1775,13 +1793,17 @@ std::string Grid::registerGrid(RegisterInformation && inf2)
         return "there needs to be a physical shape for each base";
     }
 
+    if (inf.basePositions.empty())
+    {
+        return "there needs to be at least one base";
+    }
+
     // calculate the inverse translational symmetry matrix
     // also calculate the inverse of the physical matrix
-    inf.inverseTranslationalSymmetry = invert(inf.translationalSymmetry, inf.translationalSymmetry.determinant());
-    if (inf.inverseTranslationalSymmetry.denominator() == 0)
-    {
+    if (const int d = inf.translationalSymmetry.determinant(); d == 0)
         return "grid table error: translational Symmetry not invertible";
-    }
+    else
+        inf.inverseTranslationalSymmetry = invert(inf.translationalSymmetry, d);
 
     if (const float d = inf.physicalTranslations.determinant(); std::fabs(d) < 0.0001)
         return "grid table error: physical translations not invertible";
@@ -1870,7 +1892,7 @@ void Grid::removeGrid(Grid & g)
 
 void Grid::ensureInformation(ExpensiveInformation & inf)
 {
-    if (!inf.initialized)
+    std::call_once(inf.initOnce, [&inf]
     {
         findGridSymmetries(inf.inverseTranslationalSymmetry,
                            inf.translationalSymmetry,
@@ -1915,9 +1937,7 @@ void Grid::ensureInformation(ExpensiveInformation & inf)
                     inf.movementChecksExtend = std::max<int8_t>(inf.movementChecksExtend, c.z());
                     inf.movementChecksExtend = std::max<int8_t>(inf.movementChecksExtend, -c.z());
                 }
-
-        inf.initialized = true;
-    }
+    });
 }
 
 static bool pointInsidePolyhedron(const Vector<float> & p, const Grid::Polyhedron & polyhedron, const float epsilon)
@@ -2070,6 +2090,7 @@ std::vector<std::pair<Grid::Edge, Vector<int>>> Grid::calculatePolygonIntersecti
 
 std::tuple<size_t, size_t> Grid::gridStatistics()
 {
+    const std::lock_guard _(informationMutex_);
     std::erase_if(deadInformation, [](auto & p) { return p.expired(); });
     return std::make_tuple(information_.size(), deadInformation.size());
 }
