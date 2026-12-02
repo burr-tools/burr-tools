@@ -2492,10 +2492,10 @@ Four buttons in one row (34 dp, grid 1 : 1.4 : 1 : 1): **Prepare**, **Start** (p
 Assemblies/Solutions counters rise while running; **Solutions** reads "—" in Assemblies mode. *Time left* is an estimate shown after ≈ 6 % progress. Results appear in the right card **as they are found**. **Prepare** builds the search structures only; **Start** runs from the beginning (clearing earlier results); **Continue** resumes a stopped search `[OQ-29]`. Buttons have tooltips ("Build the search structures without solving", "Run the search from the start", "Resume a stopped search", "Pause the search").
 
 ## 5. Step-by-step explorer (advanced)
-Section label "Step-by-step explorer — advanced"; three equal buttons + a one-line note ("Placements browses the assembly search; Movements browses the disassembly search; Step advances the assembler one step."):
+Section label "Step-by-step explorer — advanced"; two equal buttons + a one-line note ("Placements browses the assembly search; Movements browses the disassembly search."):
 * **Placements** — enabled in *ready* or *paused*; toggles the **explorer drawer** (C21) in Placements mode.
 * **Movements** — enabled when the selected solution has a **stored disassembly**; toggles the drawer in Movements mode. It closes automatically if the selection loses its disassembly.
-* **Step** — enabled in *ready*/*paused*; advances the assembler one step; the 3D view enters **assembler-state mode** (C21) showing the pieces placed so far (cycles 0…n).
+* **Step** — *dropped:* the one assembler has no single step, so there is no Step button and no assembler-state mode (NG merge, PR #226).
 *Replaces legacy:* Placements / Movements / Step (L126), which opened separate windows.
 
 ## Acceptance criteria
@@ -2598,7 +2598,7 @@ The slider and seekbar **override their native arrow behaviour** with this map. 
 * **Motion frame follows shape weight (Shapes ▸ W+/W−):** during the disassembly animation **heavier shapes stay in place and lighter shapes move** relative to them (e.g. a tray stays still while the pieces leave it), instead of letting every piece fly back and forth. The player's move sequence is the same; only which piece is shown as stationary changes.
 * **Piece states** come from the Piece display (C20): *solid* (shaded faces), *wireframe*, *hidden* (not drawn).
 * **Wireframe rendering:** a wireframe piece draws **every edge of its hull — back edges as well as front (back edges slightly fainter)** — with a very faint (≈ 6 %) face tint. **Display ▸ "Show through solid pieces"** (menu section *Wireframe pieces*, **on by default**) draws wireframe pieces **on top** of the solids (X-ray) so a buried piece stays readable; when **off**, solid pieces in front hide the wireframe like any other geometry.
-* **Assembler-state mode** (entered by **Step** in C19): shows the pieces placed so far in their assembled positions, with the caption "Assembler state — k of n pieces placed" (accent, top centre); leaves the mode when a solution is selected.
+* **Assembler-state mode** (*dropped*, see C19 §5: the one assembler has no single step; NG merge, PR #226). It showed the pieces placed so far in their assembled positions, with the caption "Assembler state — k of n pieces placed" (accent, top centre); leaving the mode when a solution is selected.
 * **Explorer drawer** (below) may dock over the lower part of the viewport; the 3D view stays interactive above it.
 * **Empty scene messages:** "Run the solver to see solutions here" · "Searching…" · "No assembly can be taken apart — nothing to show".
 * **Read-only:** no Edit button, edit cursors, voxel modifiers, layer slab, dim, axes/bounds overlays; keys `1–4`, `E` are ignored; hover does nothing.
@@ -2612,7 +2612,7 @@ Replaces the two legacy browser windows. A **docked panel over the bottom of the
 ## Acceptance criteria
 * AC-C21-01 The scene shows the selected solution at the player's move position with the whole assembly rotating as one object; piece states (solid/wireframe/hidden) are honoured.
 * AC-C21-02 Wireframe pieces show all hull edges (back edges fainter) with a ≈ 6 % tint; the Display option "Show through solid pieces" (default on) toggles X-ray vs normal occlusion.
-* AC-C21-03 Step shows assembler-state mode with the caption and the placed pieces; selecting a solution leaves it.
+* AC-C21-03 *(dropped with Step, PR #226)* Step shows assembler-state mode with the caption and the placed pieces; selecting a solution leaves it.
 * AC-C21-06 With unequal shape weights, heavier shapes stay stationary and lighter ones move during playback.
 * AC-C21-04 The Solver viewport has no editing affordances; toolbar and Display menu are as listed; tag, hint and status text as specified.
 * AC-C21-05 The explorer drawer docks over the viewport (250 dp) with the specified header, list, controls and depth chips; opening/closing never changes the card layouts.
@@ -2858,7 +2858,7 @@ New cursors (`edit-fixed|variable|erase|paint`) have no legacy equivalent.
 | L123 | **Sort by** dropdown (Moves for Complete Disassembly …) | N73 | "Sort found solutions by": Search order (id), Number of pieces, Level, Moves | Extended (id, pieces); Level/Moves need disassembly `[OQ-27]` |
 | L124 | **Drop**, **Limit** inputs | N74 | Steppers "Drop below level", "Limit" | Kept `[OQ-26]` |
 | L125 | **Prepare / Start / Continue / Stop** | N75 | Run row with state-based enabling | Kept `[OQ-29]` |
-| L126 | **Placements / Movements / Step** (separate windows) | N76 | Step-by-step explorer buttons + **docked explorer drawer** (C21) | Kept, docked `[OQ-28]` |
+| L126 | **Placements / Movements / Step** (separate windows) | N76 | Step-by-step explorer buttons + **docked explorer drawer** (C21) | Kept, docked `[OQ-28]`; Step dropped (PR #226) |
 | L127 | Progress bar "0.0000%" | N77 | Progress bar + "0.0 %" | Kept |
 | L128 | Activity / Assemblies / Solutions / Time used / Time left | N78 | Status grid | Kept |
 | L129 | **Solution** slider | N79 | Solutions **List ⁄ Slider** (smooth scrubbing) | Kept + new List |
@@ -3019,7 +3019,7 @@ IDs map to acceptance criteria (AC) in the component specs.
 * **T-C19-1** Selecting each radio card toggles disassembly; "Don't keep the disassemblies" is enabled only with disassembly and turns disassembly on if enabled. (AC-C19-02)
 * **T-C19-2** Search options collapsed by default; change one → header shows "· 1 changed"; in Assemblies mode the Level and Moves sort options are disabled "(needs disassembly)" and the effective sort is Search order. (AC-C19-03)
 * **T-C19-3** Run states: idle → Prepare (preparing → ready) → Start (running: only Stop enabled, progress and counters rise, results appear incrementally) → finished; Stop → paused (Continue enabled) → Continue. (AC-C19-04)
-* **T-C19-4** Placements/Movements/Step enabling; Movements closes when the selected solution has no disassembly; Step shows the assembler-state caption and cycles 0…n. (AC-C19-05, AC-C21-03)
+* **T-C19-4** Placements/Movements/Step enabling; Movements closes when the selected solution has no disassembly; Step shows the assembler-state caption and cycles 0…n *(Step part dropped, PR #226)*. (AC-C19-05, AC-C21-03)
 * **T-C20-1** Fixture with 12 assemblies / 5 disassemblable: Disassembly mode lists 5, Assemblies mode lists 12; fixture with 0 disassemblable shows the empty state and the "Show the assemblies" shortcut. (AC-C20-03)
 * **T-C20-2** List: header click sorts, second click reverses (▲▼), arrows/Home/End/PageUp/PageDown move selection, double-click plays; 100 rows scroll smoothly. (AC-C20-01)
 * **T-C20-3** Slider: drag across all solutions — the slider DOM element is never replaced and the 3D/labels update at least once per frame; Prev/Next buttons disable at the ends. (AC-C20-02)
@@ -3320,7 +3320,7 @@ Build the **framework-neutral controller layer** against `overview/06-ui-contrac
 | OQ-26 Legacy Drop field | It is `solutionDrop`: keep only every n-th solution (1…10⁸, default 1), not a level. The row is "Keep every" | `lib/solvethread.h` `setSolutionLimits` | C19 deviation | 2026-11-13 / implementation |
 | OQ-27 Solver sort options / Limit | Search order and Number of pieces → `SRT_UNSORT` (pieces by the live sort), Level → `SRT_LEVEL`, Moves → `SRT_COMPLETE_MOVES` (default); at the limit the sorted ones keep the most complex. Level and Moves need disassembly. The limit is 1…10⁸ | `lib/solvethread.cpp`, `uicore/solver.cpp` | C19 note | 2026-11-13 / implementation |
 | OQ-28 Placement & Movement browsers | Placements: piece list and a placement stepper over the assembler's state; Movements: the selected disassembly's levels, driving the player. Legacy's tree of disassembler nodes is not ported (README deferred) | legacy `gui/placementbrowser.cpp`, `movementbrowser.cpp`; `qml/ExplorerDrawer.qml` | C21 note | 2026-11-13 / implementation |
-| OQ-29 Prepare/Start/Continue/Stop/Step semantics | As legacy: Start clears the results and solves, Prepare stops after the preparation, Continue runs the problem as it is, Stop pauses, Step is one assembler step on the GUI thread. Continue is enabled after Prepare (the spec's table disables it) | `gui/mainwindow.cpp` `cb_BtnStart` …; `uicore/solver.cpp` (`runButtons`) | C19 deviation | 2026-11-13 / implementation |
+| OQ-29 Prepare/Start/Continue/Stop/Step semantics | As legacy: Start clears the results and solves, Prepare stops after the preparation, Continue runs the problem as it is, Stop pauses. Step (one assembler step on the GUI thread) is dropped: the one assembler has no single step (NG merge, PR #226). Continue is enabled after Prepare (the spec's table disables it) | `gui/mainwindow.cpp` `cb_BtnStart` …; `uicore/solver.cpp` (`runButtons`) | C19 deviation | 2026-11-13 / implementation |
 | OQ-30 Move label / slider semantics | The seekbar runs 0…`sumMoves()`; the label is "Move 14.2 / 19", as the spec says | legacy `SolutionAnim`; `uicore/solver.cpp` (player arithmetic) | — | 2026-11-13 / implementation |
 | OQ-31 Groups in Solver UI | The disassembler moves a group's pieces together; nothing extra in the player | `lib/disassembler_*` | — | 2026-11-13 / implementation |
 | OQ-32 Just count UI | Moot: Just count is not offered (2026-12-10, PR #216 review); it was: nothing saved, the counters count, the list's empty state says the run only counted | `lib/solvethread.cpp` `PAR_JUST_COUNT` | — | 2026-11-13 / implementation; 2026-12-10 / product |
@@ -3366,7 +3366,7 @@ are the owner's; the rest the implementation's, measured or argued there.
 | C19 Run | Continue disabled in *ready* | enabled after Prepare | legacy's Continue runs the prepared search (OQ-29) |
 | C19 options | kept with the file | per problem for the session | the file format has no place for them; legacy keeps them per window |
 | C20 Manage | Delete the disassembly → not checked | → level only | `removeDisassembly` keeps the level (OQ-25) |
-| C19/C21 explorer | Placements, Movements and the docked drawer (AC-C21-05) | the buttons disabled, no drawer; Step kept | not meaningful yet; deferred past P8 (product decision 2026-11-16) |
+| C19/C21 explorer | Placements, Movements and the docked drawer (AC-C21-05) | the buttons disabled, no drawer; Step and the assembler-state mode dropped (the one assembler has no single step, NG merge, PR #226) | not meaningful yet; deferred past P8 (product decision 2026-11-16) |
 | C20 heights | the piece display a fixed height (AC-C20-08); the list the height left | the list ten rows, the Slider view as tall as it needs, the piece display the rest (its height a minimum) | product decision 2026-11-16 |
 | C20 Slider view | Sort by under the player | under the slider | it orders the slider (product decision 2026-11-16) |
 | C20 player | — | the five transport buttons one Tab stop, arrows among them | one stop per control group (product decision 2026-11-16) |

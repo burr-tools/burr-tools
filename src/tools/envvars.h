@@ -55,14 +55,13 @@ namespace btenv {
   inline constexpr Variable variables[] = {
     // the solver, read by every program that solves; a malformed value is an error
     { "BURRTOOLS_THREADS", Scope::Solver, "<n>", "worker threads (default: the number of cores), read by the assembler and the disassembler pool each, so up to 2n run in all; a program's own setting (-t, Settings) wins" },
-    { "BURRTOOLS_BITPARALLEL", Scope::Solver, "0|1", "0: classical DLX instead of the bit-parallel exact cover, in both assemblers (benchmarking)" },
+    { "BURRTOOLS_BITPARALLEL", Scope::Solver, "0|1", "0: the Dancing Cells exact cover engine for every problem instead of the bit-parallel engine where it fits (benchmarking)" },
     { "BURRTOOLS_VECTOR", Scope::Solver, "auto|scalar|avx2|avx512|neon", "the most of the vector instructions a run may use (default auto: what the CPU has); scalar is the portable word loop, avx2 keeps AVX2 but not AVX-512; naming one the CPU lacks is an error (benchmarking)" },
     { "BURRTOOLS_DISASM_VECTOR", Scope::Solver, "0|1", "0: the disassembler's movement analysis without vector kernels (benchmarking)" },
     { "BURRTOOLS_DISASM_POOL", Scope::Solver, "0|1", "0: disassemble on the solving thread instead of a pool of workers (benchmarking)" },
     { "BURRTOOLS_THREAD_BUDGET", Scope::Solver, "0|1", "0: no shared cap on the solver's threads: each pool takes all it asks for (benchmarking)" },
-    { "BURRTOOLS_HUANG_MEM_MB", Scope::Solver, "<MB>", "memory budget for assembler 1's SIMD path; 0 turns that path off (benchmarking)" },
-    { "BURRTOOLS_SPLIT_ORDER", Scope::Solver, "depth|breadth", "breadth: assembler 0 queues the tasks a split makes at the back of the pool instead of the front (benchmarking)" },
-    { "BURRTOOLS_DONATE", Scope::Solver, "0|1", "0: running tasks no longer hand work to idle workers on demand: assembler 0 splits eagerly at pop time, assembler 1's tasks run as seeded (benchmarking)" },
+    { "BURRTOOLS_HUANG_MEM_MB", Scope::Solver, "<MB>", "memory budget for the bit-parallel engine; past it, or at 0, Dancing Cells runs (benchmarking)" },
+    { "BURRTOOLS_DONATE", Scope::Solver, "0|1", "0: running tasks no longer hand work to idle workers on demand; the tasks run as seeded (benchmarking)" },
     { "BURRTOOLS_ROT_MODE", Scope::Solver, "off|fast|balanced|slow", "how rotation moves decide turns where a program turns them on without choosing (burrTxt -R without a mode): fast, the fixed paths only; balanced, the default, also the planner on the turns the fixed paths make with more play; slow, the planner on every turn they miss (benchmarking)" },
     { "BURRTOOLS_ROT_STATS", Scope::Solver, "0|1", "1: burrTxt prints per problem how rotation moves were decided: candidates, family, gate, planner answers and time (benchmarking)" },
 

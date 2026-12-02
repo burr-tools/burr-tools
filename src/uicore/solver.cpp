@@ -142,10 +142,8 @@ namespace btui {
         b.prepare = b.start = free && f.solvable;
         // OQ-29: Continue runs a stopped search, and a prepared one too
         b.cont = free && f.solvable && (s == RunState::Paused || s == RunState::Ready) && f.canContinue;
-        // legacy: the placement browser and Step need the assembler, no thread;
-        // Step also an unfinished search
+        // legacy: the placement browser needs the assembler, no thread
         b.placements = free && f.hasAssembler;
-        b.step = b.placements && f.solveState != SS_SOLVED;
         break;
       case RunState::Preparing:
       case RunState::Running:
