@@ -128,13 +128,10 @@ private:
   // --- the step-by-step explorer (C19 §5) ------------------------------------------
   Q_PROPERTY(bool canPlacements READ canPlacements NOTIFY runChanged FINAL)
   Q_PROPERTY(bool canMovements READ canMovements NOTIFY selectionChanged FINAL)
-  Q_PROPERTY(bool canStep READ canStep NOTIFY runChanged FINAL)
   // the docked drawer (C21): "", "placements" or "movements"
   Q_PROPERTY(QString explorer READ explorer NOTIFY explorerChanged FINAL)
   // Placements: each piece, how many places the search has for it, placed now
   Q_PROPERTY(RowsModel * placements READ placements CONSTANT FINAL)
-  Q_PROPERTY(bool assemblerStateShown READ assemblerStateShown NOTIFY sceneChanged FINAL)
-  Q_PROPERTY(QString assemblerCaption READ assemblerCaption NOTIFY sceneChanged FINAL)
 
   // --- the solutions (C20) ------------------------------------------------------------
   Q_PROPERTY(RowsModel * solutions READ solutions CONSTANT FINAL)
@@ -227,14 +224,11 @@ public:
 
   bool canPlacements(void) const { return m_buttons.placements; }
   bool canMovements(void) const;
-  bool canStep(void) const { return m_buttons.step; }
-  bool assemblerStateShown(void) const { return m_assemblerState != nullptr; }
   QString explorer(void) const { return m_explorer; }
   RowsModel * placements(void) const { return m_placements; }
   /* a Placements or Movements button: opens its drawer, or shuts it */
   Q_INVOKABLE void toggleExplorer(const QString & kind);
   Q_INVOKABLE void closeExplorer(void);
-  QString assemblerCaption(void) const { return m_assemblerCaption; }
 
   RowsModel * solutions(void) const { return m_rows; }
   int shownCount(void) const { return int(m_list.shown().size()); }
@@ -281,7 +275,7 @@ public:
   QString statusText(void) const;
 
   // --- the 3D scene, for ViewportController ------------------------------------------
-  /* the selected solution (or the assembler's state) at the player's position */
+  /* the selected solution at the player's position */
   const btui::ShapeMesh * sceneMesh(void) const { return m_sceneMesh.get(); }
   std::shared_ptr<const btui::ShapeMesh> sceneMeshShared(void) const { return m_sceneMesh; }
   quint64 sceneRevision(void) const { return m_sceneRevision; }
@@ -308,7 +302,6 @@ public:
   Q_INVOKABLE void start(void);
   Q_INVOKABLE void resume(void);
   Q_INVOKABLE void stop(void);
-  Q_INVOKABLE void step(void);
 
   Q_INVOKABLE void selectRow(int row);
   /* the solution slider's drag: the selection at once, the scene at most
@@ -499,8 +492,6 @@ private:
 
   // the scene
   btui::SolutionScene m_scene;
-  std::unique_ptr<assembly_c> m_assemblerState;
-  QString m_assemblerCaption;
   std::shared_ptr<btui::ShapeMesh> m_sceneMesh;
   quint64 m_sceneRevision = 0;
   quint64 m_framing = 0;

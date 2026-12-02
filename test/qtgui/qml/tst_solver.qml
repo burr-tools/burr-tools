@@ -460,10 +460,9 @@ TestCase {
     }
 
     function test_theExplorerIsNotInThisVersion() {
-        // Placements and Movements are off, with no drawer; Step works
+        // Placements and Movements are off, with no drawer
         verify(!item("solver.explorer.placements").enabled)
         verify(!item("solver.explorer.movements").enabled)
-        verify(item("solver.explorer.step").visible)
         compare(findChild(win.contentItem, "solver.drawer"), null)
     }
 

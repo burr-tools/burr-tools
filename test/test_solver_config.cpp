@@ -17,7 +17,7 @@ struct CleanEnv {
     { "BURRTOOLS_THREADS", nullptr }, { "BURRTOOLS_BITPARALLEL", nullptr },
     { "BURRTOOLS_VECTOR", nullptr }, { "BURRTOOLS_DISASM_VECTOR", nullptr },
     { "BURRTOOLS_DISASM_POOL", nullptr }, { "BURRTOOLS_HUANG_MEM_MB", nullptr },
-    { "BURRTOOLS_SPLIT_ORDER", nullptr }, { "BURRTOOLS_DONATE", nullptr },
+    { "BURRTOOLS_DONATE", nullptr },
     { "BURRTOOLS_THREAD_BUDGET", nullptr }, { "BURRTOOLS_ROT_MODE", nullptr },
     { "BURRTOOLS_ROT_STATS", nullptr },
     { "BURRTOOLS_NO_SIMD", nullptr }, { "BURRTOOLS_NO_VECTOR", nullptr },
@@ -25,6 +25,7 @@ struct CleanEnv {
     { "BURRTOOLS_NO_AVX512", nullptr }, { "BURRTOOLS_NO_DISASM_SIMD", nullptr },
     { "BURRTOOLS_NO_DISASM_POOL", nullptr }, { "BURRTOOLS_NO_DONATE", nullptr },
     { "BURRTOOLS_SPLIT_BREADTH_FIRST", nullptr }, { "BURRTOOLS_NO_BUDGET", nullptr },
+    { "BURRTOOLS_SPLIT_ORDER", nullptr },
   };
 };
 
@@ -50,7 +51,6 @@ TEST_CASE("solver settings: defaults without a choice or an environment", "[conf
   CHECK(s.disassemblerPool);
   CHECK(s.huangMemoryBytes == d.huangMemoryBytes);
   CHECK(s.splitFanout == SplitFanout::kDefault);
-  CHECK_FALSE(s.splitBreadthFirst);
   CHECK(s.donate);
   CHECK(s.donateEvery == 0);
   CHECK(s.threadBudget);
@@ -63,7 +63,7 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
   ScopedEnv threads("BURRTOOLS_THREADS", "3"), bits("BURRTOOLS_BITPARALLEL", "0"),
             vec("BURRTOOLS_VECTOR", "scalar"), dvec("BURRTOOLS_DISASM_VECTOR", "0"),
             pool("BURRTOOLS_DISASM_POOL", "0"), mem("BURRTOOLS_HUANG_MEM_MB", "7"),
-            fan("BURRTOOLS_SPLIT_FANOUT", "2"), order("BURRTOOLS_SPLIT_ORDER", "breadth"),
+            fan("BURRTOOLS_SPLIT_FANOUT", "2"),
             donate("BURRTOOLS_DONATE", "0"), every("BURRTOOLS_DONATE_EVERY", "5"),
             budget("BURRTOOLS_THREAD_BUDGET", "0"), mode("BURRTOOLS_ROT_MODE", "slow");
 
@@ -79,7 +79,6 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
   CHECK(s.huangMemoryBytes == (uint64_t(7) << 20));
   /* the fan-out and the donation interval have no variable */
   CHECK(s.splitFanout == SplitFanout::kDefault);
-  CHECK(s.splitBreadthFirst);
   CHECK_FALSE(s.donate);
   CHECK(s.donateEvery == 0);
   CHECK_FALSE(s.threadBudget);
@@ -108,15 +107,14 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
   /* unchosen fields still come from the environment */
   CHECK_FALSE(c.disassemblerVector);
   CHECK(c.donateEvery == 5);
-  CHECK(c.splitBreadthFirst);
 }
 
 TEST_CASE("solver settings: a malformed or renamed variable is an error", "[config]") {
   CleanEnv clean;
   for (auto [name, value] : { std::pair{ "BURRTOOLS_THREADS", "four" }, { "BURRTOOLS_THREADS", "-1" },
                               { "BURRTOOLS_BITPARALLEL", "yes" }, { "BURRTOOLS_VECTOR", "sse" },
-                              { "BURRTOOLS_SPLIT_ORDER", "random" },
                               { "BURRTOOLS_DONATE", "2" }, { "BURRTOOLS_HUANG_MEM_MB", "1e3" },
+                              { "BURRTOOLS_SPLIT_BREADTH_FIRST", "1" },
                               { "BURRTOOLS_THREADS", " 5" }, { "BURRTOOLS_THREADS", "+5" },
                               { "BURRTOOLS_HUANG_MEM_MB", " -1" } }) {
     ScopedEnv bad(name, value);
@@ -135,6 +133,20 @@ TEST_CASE("solver settings: a malformed or renamed variable is an error", "[conf
     CHECK(errorOf(t).find("thread count") != std::string::npos);
     CHECK(errorOf(t).find("BURRTOOLS_THREADS") == std::string::npos);
   }
+
+  /* a toggle of something gone says so, whatever its value */
+  for (auto [name, value] : { std::pair{ "BURRTOOLS_SPLIT_BREADTH_FIRST", "1" },
+                              { "BURRTOOLS_SPLIT_ORDER", "breadth" } }) {
+    ScopedEnv gone(name, value);
+    INFO(name << "=" << value);
+    CHECK(errorOf(solverConfig_t{}).find("was removed") != std::string::npos);
+  }
+#ifndef _WIN32
+  {
+    ScopedEnv gone("BURRTOOLS_SPLIT_BREADTH_FIRST", "");
+    CHECK(errorOf(solverConfig_t{}).find("was removed") != std::string::npos);
+  }
+#endif
 
   /* an old name says what replaced it, instead of measuring the default */
   {
