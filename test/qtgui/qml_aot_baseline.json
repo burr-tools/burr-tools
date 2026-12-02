@@ -59,11 +59,11 @@
     "SearchField.qml": 0,
     "Segmented.qml": 12,
     "SetRangeDialog.qml": 1,
-    "SettingsDialog.qml": 87,
+    "SettingsDialog.qml": 83,
     "ShapesCard.qml": 33,
     "ShortcutKeys.qml": 14,
     "SolverLeftCard.qml": 17,
-    "SolverRightCard.qml": 61,
+    "SolverRightCard.qml": 62,
     "StatusBar.qml": 1,
     "StatusDialog.qml": 37,
     "Stepper.qml": 2,
@@ -72,10 +72,10 @@
     "ToolbarButton.qml": 5,
     "UpdateDialog.qml": 2,
     "VectorExportDialog.qml": 15,
-    "ViewportCard.qml": 25,
+    "ViewportCard.qml": 23,
     "VoxelEditorCard.qml": 85,
     "WorkspaceRail.qml": 10
   },
   "qt": "6.11",
-  "total": 1027
+  "total": 1022
 }
