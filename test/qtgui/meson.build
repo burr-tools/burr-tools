@@ -84,7 +84,8 @@ if qt6_test_dep.found()
     args: ['-input', meson.current_source_dir() / 'qml'],
     suite: 'fast',
     env: qt_snapshot_env,
-    timeout: 180,
+    # some 200 s on a Windows desktop (435 cases, 2026-12-02): room to grow
+    timeout: 300,
     workdir: meson.project_source_root())
 
   # the gallery again at the spec's other dp ratios (P0: 1.0 / 1.5 / 2.0)

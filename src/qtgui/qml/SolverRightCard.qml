@@ -388,7 +388,13 @@ Card {
                 Keys.onPressed: (event) => root.solverKey("list", event)
 
                 HoverHandler { id: listHover }
-                BtToolTip { shown: Theme.minimal && (listHover.hovered || (list.activeFocus && App.keyboardCues.navigating)); text: root.keysHelp }
+                // below the list, where Standard's footer is: above, it would cover the sort headers
+                BtToolTip {
+                    objectName: "solver.list.keysTip"
+                    shown: Theme.minimal && (listHover.hovered || (list.activeFocus && App.keyboardCues.navigating))
+                    text: root.keysHelp
+                    y: list.height + 3
+                }
                 // the keyboard's ring round the whole list, besides the selected row's
                 Rectangle {
                     anchors.fill: parent
@@ -894,7 +900,11 @@ Card {
                     id: manageMenu
                     objectName: "solver.manage"
                     y: -height - 4
-                    // its longest item and its legacy abbreviation side by side
+                    /* its longest item and its legacy abbreviation side by side: wider
+                     * than the card, so it opens leftwards from the button's right edge,
+                     * over the view, and never past the window's edge */
+                    x: manageButton.width - width
+                    margins: 4
                     width: 390
                     padding: 4
                     focus: true

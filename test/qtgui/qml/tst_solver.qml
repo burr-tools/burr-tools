@@ -413,6 +413,95 @@ TestCase {
         App.solver.optionsOpen = false
     }
 
+    // a tooltip that opens: after the hover delay, with Settings ▸ Show tooltips on
+    function tipOpens(name) {
+        let tip = null
+        tryVerify(() => (tip = findChild(win, name)) !== null, 2000, "no tooltip " + name)
+        tryVerify(() => tip.opened, 2000, name + " opens")
+        return tip
+    }
+
+    function test_minimalsHiddenHelpIsATooltip() {
+        // density.md §2, AC-DEN-03: each help text Minimal hides is its control's tooltip
+        App.settings.tooltips = true
+        App.settings.density = "minimal"
+        waitForRendering(win.contentItem)
+        const flick = item("solver.left.sections")
+
+        // the radio cards' descriptions
+        const asm = item("solver.mode.asm")
+        compare(asm.description, "")
+        compare(asm.tip, "Find every way the pieces fit the result.")
+        const dis = item("solver.mode.dis")
+        compare(dis.description, "")
+        verify(dis.tip.startsWith("Also check"))
+        mouseMove(asm, asm.width / 2, asm.height / 2)
+        compare(tipOpens("solver.mode.asm.tip").text, asm.tip)
+
+        // an option's help: over its words, which flip its switch, as over the switch
+        mouseClick(item("solver.options.header"))
+        tryVerify(() => App.solver.optionsOpen)
+        const label = item("solver.options.keepMirror.label")
+        tryVerify(() => label.visible)
+        wait(Theme.durCollapse + 50)
+        flick.contentY = Math.max(0, Math.min(label.mapToItem(flick.contentItem, 0, 0).y - 40,
+                                              flick.contentHeight - flick.height))
+        waitForRendering(win.contentItem)
+        mouseMove(label, 4, label.height / 2)
+        compare(tipOpens("solver.options.keepMirror.tip").text,
+                "Do not remove solutions that are mirror images of others (useful with piece ranges).")
+
+        // the explorer's note, over the greyed-out buttons
+        flick.contentY = flick.contentHeight - flick.height
+        waitForRendering(win.contentItem)
+        const placements = item("solver.explorer.placements")
+        mouseMove(placements, placements.width / 2, placements.height / 2)
+        compare(tipOpens("solver.explorer.tip").text,
+                "Browsing the placements and the movements comes in a later version.")
+
+        // the list's keys: below the list, not over its sort headers
+        const list = item("solver.list")
+        mouseMove(list, list.width / 2, 10)
+        const keys = tipOpens("solver.list.keysTip")
+        verify(keys.background.mapToItem(list, 0, 0).y >= list.height, "below the list")
+        mouseMove(win.contentItem, 5, 5)
+        tryVerify(() => !keys.visible)
+
+        // Keep every: one text for its help and its tooltip, which the keyboard reaches too
+        const keep = item("solver.options.keepEvery")
+        compare(keep.tip, "Keep only every n-th solution found; 1 keeps them all")
+        item("solver.options.sort").forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Tab)
+        verify(item("solver.options.keepEvery.input").activeFocus)
+        verify(App.keyboardCues.navigating)
+        compare(tipOpens("solver.options.keepEvery.tip").text, keep.tip)
+        // typing hides it
+        keyClick(Qt.Key_5)
+        tryVerify(() => !findChild(win, "solver.options.keepEvery.tip").visible)
+        keyClick(Qt.Key_Escape)
+
+        App.solver.resetOptions()
+        App.solver.optionsOpen = false
+    }
+
+    function test_theManageMenuOpensInsideTheWindow() {
+        // wider than the card: it opens leftwards from the button's right edge
+        for (const density of ["standard", "minimal"]) {
+            App.settings.density = density
+            waitForRendering(win.contentItem)
+            const button = item("solver.act.manage")
+            mouseClick(button)
+            let menu = null
+            tryVerify(() => (menu = findChild(win, "solver.manage")) !== null && menu.opened, 2000)
+            const left = menu.background.mapToItem(null, 0, 0).x
+            const right = menu.background.mapToItem(null, menu.background.width, 0).x
+            verify(Math.abs(right - button.mapToItem(null, button.width, 0).x) <= 1, density + ": its right edge the button's")
+            verify(left >= 0 && right <= win.width, density + ": inside the window, " + left + " to " + right)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !menu.visible)
+        }
+    }
+
     function test_theSliderStaysPutWithOneSolution() {
         // Pelikan Burr's one solution: the slider has nowhere to go
         compare(App.solver.shownCount, 1)

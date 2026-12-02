@@ -361,6 +361,15 @@ the network.
   colour (its chip's, so several wireframes tell apart), not the hull's
   edges (back ones fainter) over a ≈ 6 % tint (user feedback 2026-12-02:
   one border style for "not solid" in both workspaces).
+- **Minimal Solver help** (density.md §2, AC-DEN-03): the help Minimal
+  hides is a tooltip on hover and keyboard focus — a radio card's, an
+  option row's (over all of the row, the words that flip the switch too),
+  a stepper's. A greyed-out control gets no hover, so a **disabled radio
+  card keeps its reason on the card** ("no disassembler": a state, not
+  help), and the explorer's "later version" note is the row's tooltip
+  over its greyed-out buttons and part of Step's. The list's key hint
+  shows **below** the list, not over its sort headers; the Manage menu,
+  wider than the card, opens leftwards from the button's right edge.
 - **Variable voxels** (Flat) are 60 % opaque and the inner ones show
   through (spec: 50 %, outer surface only). The **Classic** and **STL**
   voxel styles are additions.

@@ -7,6 +7,8 @@ import BurrTools.Ui
 AbstractButton {
     id: root
     property string description
+    // a tooltip, on hover and on keyboard focus: Minimal's place for the description
+    property string tip
     property bool selected: false
 
     checkable: false
@@ -33,6 +35,8 @@ AbstractButton {
             border.color: Theme.accent
         }
     }
+
+    BtToolTip { objectName: root.objectName + ".tip"; shown: root.hovered || root.visualFocus; text: root.tip }
 
     contentItem: Item {
         Row {

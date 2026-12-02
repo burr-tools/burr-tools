@@ -78,7 +78,9 @@ Card {
         color: Theme.line
     }
     /* a switch row of the options: title, help, the switch at the right; a
-     * click on the title or the help flips the switch as a click on it does */
+     * click on the title or the help flips the switch as a click on it does.
+     * Minimal hides the help: it is the row's tooltip, over all of the row
+     * as the click is (AC-DEN-03) */
     component OptionRow: Item {
         id: optionRow
         property string title
@@ -119,7 +121,12 @@ Card {
             Accessible.name: optionRow.title
             Accessible.description: optionRow.help
             onClicked: optionRow.toggled(checked)
-            BtToolTip { shown: Theme.minimal && (toggle.hovered || toggle.visualFocus); text: optionRow.help }
+        }
+        HoverHandler { id: rowHover }
+        BtToolTip {
+            objectName: optionRow.objectName + ".tip"
+            shown: Theme.minimal && (rowHover.hovered || toggle.visualFocus)
+            text: optionRow.help
         }
     }
     // a cell of the status grid
@@ -312,8 +319,11 @@ Card {
                     objectName: "solver.mode.asm"
                     width: parent.width - 2 * root.pad
                     text: qsTr("Assemblies")
-                    description: Theme.minimal ? "" : qsTr("Find every way the pieces fit the result.")
-                    Accessible.description: qsTr("Find every way the pieces fit the result.")
+                    readonly property string help: qsTr("Find every way the pieces fit the result.")
+                    // Minimal: the description is the card's tooltip (density.md §2)
+                    description: Theme.minimal ? "" : help
+                    tip: Theme.minimal ? help : ""
+                    Accessible.description: help
                     selected: !App.solver.disassemble
                     focusPolicy: selected || !disCard.enabled ? Qt.StrongFocus : Qt.ClickFocus
                     onClicked: App.solver.disassemble = false
@@ -329,7 +339,10 @@ Card {
                     readonly property string help: App.solver.canDisassemble
                         ? qsTr("Also check that each assembly can be taken apart, moving pieces along the voxel axes.")
                         : qsTr("This voxel type has no disassembler.")
-                    description: Theme.minimal ? "" : help
+                    /* why it is greyed out is a state, not help: it stays on the card in
+                     * Minimal too, where a disabled card would show no tooltip */
+                    description: Theme.minimal && enabled ? "" : help
+                    tip: Theme.minimal && enabled ? help : ""
                     Accessible.description: help
                     selected: App.solver.disassemble
                     focusPolicy: selected ? Qt.StrongFocus : Qt.ClickFocus
@@ -439,15 +452,16 @@ Card {
                         Column {
                             Layout.fillWidth: true
                             Text { text: qsTr("Keep every"); color: Theme.text; font.pixelSize: Theme.fontBody; textFormat: Text.PlainText }
-                            Help { width: parent.width; text: qsTr("Keep only every n-th solution found; 1 keeps them all") }
+                            Help { width: parent.width; text: keepEveryStepper.tip }
                         }
                         Stepper {
+                            id: keepEveryStepper
                             objectName: "solver.options.keepEvery"
                             Layout.preferredWidth: 112
                             from: 1
                             to: App.solver.maxCount
                             value: App.solver.keepEvery
-                            tip: qsTr("Keep only every n-th solution found")
+                            tip: qsTr("Keep only every n-th solution found; 1 keeps them all")
                             Accessible.name: qsTr("Keep every")
                             onCommitted: (v) => App.solver.keepEvery = v
                         }
@@ -458,9 +472,10 @@ Card {
                         Column {
                             Layout.fillWidth: true
                             Text { text: qsTr("Limit"); color: Theme.text; font.pixelSize: Theme.fontBody; textFormat: Text.PlainText }
-                            Help { width: parent.width; text: qsTr("Keep at most this many solutions") }
+                            Help { width: parent.width; text: limitStepper.tip }
                         }
                         Stepper {
+                            id: limitStepper
                             objectName: "solver.options.limit"
                             Layout.preferredWidth: 112
                             from: 1
@@ -627,9 +642,20 @@ Card {
                 spacing: 6
                 Label { text: qsTr("Step-by-step explorer — advanced") }
                 RowLayout { // ⑧
+                    id: explorerRow
                     objectName: "solver.explorer"
                     width: parent.width - 2 * root.pad
                     spacing: 6
+                    readonly property string laterNote: qsTr("Browsing the placements and the movements comes in a later version.")
+                    /* Minimal hides the note: over the greyed-out buttons, which get no
+                     * hover of their own, it is the row's tooltip; Step's, which the
+                     * keyboard reaches, says it all (AC-DEN-03) */
+                    HoverHandler { id: explorerHover }
+                    BtToolTip {
+                        objectName: "solver.explorer.tip"
+                        shown: Theme.minimal && explorerHover.hovered && !stepButton.hovered
+                        text: explorerRow.laterNote
+                    }
                     BtButton {
                         id: placementsButton
                         objectName: "solver.explorer.placements"
@@ -658,13 +684,17 @@ Card {
                         text: qsTr("Step")
                         enabled: App.solver.canStep
                         Accessible.description: qsTr("Advance the assembler one step")
-                        BtToolTip { shown: stepButton.hovered || stepButton.visualFocus; text: qsTr("Advance the assembler one step") }
+                        BtToolTip {
+                            shown: stepButton.hovered || stepButton.visualFocus
+                            text: Theme.minimal ? qsTr("Advance the assembler one step. %1").arg(explorerRow.laterNote)
+                                                : qsTr("Advance the assembler one step")
+                        }
                         onClicked: App.solver.step()
                     }
                 }
                 Help {
                     width: parent.width - 2 * root.pad
-                    text: qsTr("Step advances the assembler one step. Browsing the placements and the movements comes in a later version.")
+                    text: qsTr("Step advances the assembler one step. %1").arg(explorerRow.laterNote)
                 }
             }
         }
