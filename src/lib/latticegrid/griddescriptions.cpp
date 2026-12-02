@@ -26,6 +26,7 @@
 
 #include <cmath>
 #include <mutex>
+#include <stdexcept>
 
 namespace BurrTools::PuzzleLibrary {
 
