@@ -190,6 +190,7 @@ solverSettings_t solverConfig_t::resolve(void) const {
 
   s.threads = (unsigned int)number("BURRTOOLS_THREADS", "the thread count", widen(threads), s.threads, 0, maxThreads);
   s.bitParallel = flag("BURRTOOLS_BITPARALLEL", bitParallel, s.bitParallel);
+  s.rangeSymmetryBreaker = flag("BURRTOOLS_RANGE_SYMBREAK", rangeSymmetryBreaker, s.rangeSymmetryBreaker);
 
   if (vector)
     s.vector = *vector;

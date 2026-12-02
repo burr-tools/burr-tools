@@ -234,6 +234,11 @@ protected:
   void AddRangeNode(unsigned int col, unsigned int piecenode, unsigned int weight);
 
 
+  /* a hash of the matrix and of what filters its results: saved seeds name
+   * matrix nodes by number, so they resume only on the matrix they are from
+   */
+  uint64_t matrixFingerprint(void) const;
+
   /* this is in a way the inverse of the function above. You give a node number and get
    * the exact piece and placement the line this node belongs to stands for
    * this function is used in the solution function to restore the placement of the piece
@@ -290,6 +295,9 @@ public:
   unsigned int getRunThreads(void) const override;
   errState setPosition(const char * string, const char * version) override;
   void save(xmlWriter_c & xml) const override;
+  /** the version save() writes and setPosition() requires: the format
+   *  version and a fingerprint of the matrix (see matrixFingerprint()) */
+  std::string stateVersion(void) const;
   void reduce(void) override;
   unsigned int getReducePiece(void) const override { return reducePiece; }
   size_t memoryBytes(void) const override;
