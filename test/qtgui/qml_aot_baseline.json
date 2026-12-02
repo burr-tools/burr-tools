@@ -51,7 +51,7 @@
     "PlaceholderCard.qml": 0,
     "ProblemList.qml": 11,
     "PuzzleLeftCard.qml": 73,
-    "PuzzleRightCard.qml": 37,
+    "PuzzleRightCard.qml": 38,
     "RadioCard.qml": 0,
     "RailButton.qml": 0,
     "RovingFocus.qml": 16,
@@ -75,5 +75,5 @@
     "WorkspaceRail.qml": 10
   },
   "qt": "6.11",
-  "total": 917
+  "total": 918
 }
