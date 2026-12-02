@@ -64,6 +64,9 @@ Card {
         font.pixelSize: Theme.fontSecondary
     }
 
+    // the Groups section's help: under its header, Minimal's header tooltip (AC-DEN-03)
+    readonly property string groupNote: qsTr("Pieces of one group need not be taken apart from each other. A piece can be in several groups.")
+
     function sectionHeader(key: string): Item {
         for (let i = 0; i < sectionList.count; i++) {
             const it = sectionList.itemAt(i)
@@ -145,6 +148,7 @@ Card {
                     required summary
                     required open
                     objectName: "puzzle.section." + key
+                    hint: key === "groups" ? root.groupNote : ""
                     width: sections.width
                     onToggled: App.puzzle.setSectionOpen(key, !open)
                     Loader {
@@ -376,10 +380,16 @@ Card {
                         }
                     }
                     BtButton {
+                        id: newGroupButton
                         objectName: "puzzle.piece.group.new"
                         small: true
-                        text: qsTr("+ New")
+                        text: Theme.minimal ? qsTr("+") : qsTr("+ New")
                         Accessible.name: qsTr("New group")
+                        BtToolTip {
+                            objectName: "puzzle.piece.group.new.tip"
+                            shown: Theme.minimal && (newGroupButton.hovered || newGroupButton.visualFocus)
+                            text: qsTr("New group")
+                        }
                         onClicked: App.puzzle.newGroup(App.puzzle.selectedPiece)
                     }
                 }
@@ -394,7 +404,7 @@ Card {
 
             Help {
                 objectName: "puzzle.groups.help"
-                text: qsTr("Pieces of one group need not be taken apart from each other. A piece can be in several groups.")
+                text: root.groupNote
             }
             Text {
                 objectName: "puzzle.groups.empty"
@@ -529,7 +539,7 @@ Card {
                 return allowed ? qsTr("Piece %1 on result %2: allowed").arg(piece).arg(result)
                                : qsTr("Piece %1 on result %2: not allowed").arg(piece).arg(result)
             }
-            readonly property string explanation: qsTr("Each row is a colour on the piece, each column a colour on the result. A tick lets a piece voxel of the row's colour sit on a result voxel of the column's colour. Colour rules are per problem.")
+            readonly property string explanation: qsTr("Each row is a colour on the piece, each column a colour on the result. A tick lets a piece voxel of the row's colour sit on a result voxel of the column's colour. Colour rules are per problem. Default voxels fit anywhere, so they have no row or column.")
 
             Text {
                 objectName: "puzzle.rules.empty"
@@ -587,6 +597,7 @@ Card {
                     }
                 }
                 IconButton {
+                    id: rulesInfo
                     objectName: "puzzle.rules.info"
                     anchors.right: parent.right
                     y: columnsTitle.height - 2
@@ -634,7 +645,8 @@ Card {
                     objectName: "puzzle.rules.grid"
                     x: rowsTitleBox.width + rules.swatchWidth + rules.cellGap
                     y: columnsTitle.height
-                    width: parent.width - x
+                    // short of the info button: the column headers would cover it from 8 colours
+                    width: parent.width - x - rulesInfo.width - 4
                     height: parent.height - y
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Table
@@ -779,7 +791,7 @@ Card {
                 font.pixelSize: Theme.fontSecondary
             }
 
-            Help { // ⑪
+            Help { // ⑪ (Minimal: the info button's tooltip says it)
                 objectName: "puzzle.rules.default"
                 visible: rules.colourCount > 0 && !Theme.minimal
                 text: qsTr("Default voxels fit anywhere, so they have no row or column.")

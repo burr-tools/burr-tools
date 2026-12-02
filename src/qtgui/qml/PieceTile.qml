@@ -49,8 +49,42 @@ Rectangle {
     Accessible.selectable: true
     Accessible.selected: selected
     Accessible.onPressAction: root.tapped()
+    // a draggable item says what it is and what dragging does (spec, drag and drop):
+    // in Minimal the label is all but gone
+    readonly property string tip: {
+        const name = label.length > 0 ? qsTr("%1 %2").arg(idText).arg(label) : idText
+        return (groupText.length > 0 ? qsTr("%1, in %2").arg(name).arg(groupText) : name)
+               + "\n" + qsTr("Drag out of the puzzle to remove it; − and + change the count")
+    }
+    Accessible.description: tip
 
-    HoverHandler { id: hover; cursorShape: Qt.OpenHandCursor }
+    HoverHandler {
+        id: hover
+        cursorShape: Qt.OpenHandCursor
+        onHoveredChanged: if (hover.hovered) root.wantTip()
+    }
+    onFocusRingChanged: if (root.focusRing) root.wantTip()
+    // made the first time it could show, not with each tile (LibraryChip's)
+    property BtToolTip toolTip: null
+    // made hidden, then armed: one made already shown skips the tooltip's delay
+    property bool tipArmed: false
+    Component {
+        id: tipComponent
+        BtToolTip {
+            objectName: root.objectName + ".tip"
+            // not over − and +, which have their own
+            shown: root.tipArmed && !drag.active && !minus.hovered && !plus.hovered
+                   && (hover.hovered || root.focusRing)
+            text: root.tip
+        }
+    }
+    function wantTip(): void {
+        if (root.toolTip !== null)
+            return
+        root.toolTip = tipComponent.createObject(root) as BtToolTip
+        root.tipArmed = true
+    }
+    Component.onCompleted: if (root.focusRing) root.wantTip()
     TapHandler { onTapped: root.tapped() }
     TapHandler {
         acceptedButtons: Qt.RightButton

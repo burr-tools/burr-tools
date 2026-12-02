@@ -1121,6 +1121,18 @@ Product decisions of 2026-11-06, unless a line says otherwise.
   keep their border while they hold the caret.
 - **New colour tokens** `ok` and `warn`, for the summary: the spec names the
   states, not their values.
+- **Minimal Puzzle help** (density.md §2, AC-DEN-03; review 2026-12-03). What
+  Minimal hides is a tooltip on hover and keyboard focus: the group note is the
+  Groups header's (`AccordionSection.hint`, after its summary), the Default-voxel
+  note part of the colour rules' info, a result slot's detail the whole slot's
+  (Change… is disabled without shapes). Groups' "+ New" reads "+" as the others,
+  and the empty lists name the button as it reads. A control that cannot act but
+  must say why is **greyed out, not disabled** (`IconButton.refused`: Delete of
+  the only problem), since a disabled one gets no hover. A piece tile has a
+  tooltip (what it is, what a drag does); a name or group list cut short in the
+  table is the chip's or the box's tooltip. Minimal's table narrows Count and
+  Group (78, 54) so Shape keeps some 60 dp; the group list opens leftwards over
+  the table; the colour matrix stops short of its info button.
 - **Range switch.** On, a fixed N becomes 0 ... N (legacy's min=0, the mock's);
   Min and Max stay on show while the piece stays selected, though they meet.
 - **A pause commits, and the field stays in use** (product decision 2026-11-07,

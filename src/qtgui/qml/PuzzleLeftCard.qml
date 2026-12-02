@@ -230,7 +230,7 @@ Card {
         signal entryStarted()
         signal entryEnded()
         signal focusTaken()
-        implicitWidth: 40
+        implicitWidth: Theme.minimal ? 34 : 40
         implicitHeight: 24
         padding: 2
         horizontalAlignment: TextInput.AlignHCenter
@@ -632,10 +632,12 @@ Card {
                             Accessible.ignored: !row.showActions     // hidden: not read out
                             iconName: "trash"
                             dangerHover: true
-                            enabled: App.puzzle.canDeleteProblem
+                            /* greyed out, not disabled: a disabled button has no hover,
+                             * and its tooltip says why it does nothing */
+                            refused: !App.puzzle.canDeleteProblem
                             tip: App.puzzle.canDeleteProblem ? qsTr("Delete (%1)").arg(root.deleteKeys)
                                                              : qsTr("The only problem cannot be deleted")
-                            onClicked: App.puzzle.deleteProblem(row.index)
+                            onClicked: if (App.puzzle.canDeleteProblem) App.puzzle.deleteProblem(row.index)
                         }
                     }
                 }
@@ -643,7 +645,8 @@ Card {
                     objectName: "puzzle.problems.empty"
                     visible: list.count === 0
                     anchors.centerIn: parent
-                    text: qsTr("No problems yet — click + New")
+                    // as the button reads: "+" in Minimal
+                    text: Theme.minimal ? qsTr("No problems yet — click +") : qsTr("No problems yet — click + New")
                     color: Theme.muted
                     font.pixelSize: Theme.fontSecondary
                 }
@@ -676,6 +679,7 @@ Card {
                             width: parent.width
 
                             RowLayout {
+                                id: slotLine
                                 objectName: "puzzle.goal." + slotRow.role
                                 width: parent.width - 22
                                 x: 14
@@ -722,12 +726,20 @@ Card {
                                     text: slotRow.shape >= 0 ? qsTr("Change…") : qsTr("Choose…")
                                     enabled: App.shapes.count > 0
                                     Accessible.description: slotRow.detail
-                                    BtToolTip { shown: Theme.minimal && (changeButton.hovered || changeButton.visualFocus); text: slotRow.detail }
                                     onClicked: {
                                         resultMenu.current = slotRow.shape
                                         resultMenu.wanted = true
                                         resultMenu.popup(changeButton, 0, changeButton.height)
                                     }
+                                }
+                                /* Minimal has no detail line: it is the slot's tooltip, over
+                                 * the whole slot -- Change… is disabled without shapes, and a
+                                 * disabled button has no hover (AC-DEN-03) */
+                                HoverHandler { id: slotHover }
+                                BtToolTip {
+                                    objectName: "puzzle.goal." + slotRow.role + ".tip"
+                                    shown: Theme.minimal && (slotHover.hovered || changeButton.visualFocus)
+                                    text: slotRow.detail
                                 }
                             }
                         }
@@ -905,10 +917,12 @@ Card {
                         return true
                     }
 
-                    // the widths of Count, Range and Group; Shape takes the rest
-                    readonly property real countWidth: 92
+                    /* the widths of Count, Range and Group; Shape takes the rest. Minimal's
+                     * narrower card (264): narrower counts and groups, so Shape keeps some
+                     * 60 dp, not 34 (AC-DEN-02) */
+                    readonly property real countWidth: Theme.minimal ? 78 : 92
                     readonly property real rangeWidth: 40
-                    readonly property real groupWidth: 66
+                    readonly property real groupWidth: Theme.minimal ? 54 : 66
                     readonly property real rowHeight: 28
 
                     header: Item {
@@ -995,9 +1009,31 @@ Card {
                                 height: 24
                                 anchors.verticalCenter: parent.verticalCenter
                                 Rectangle {
+                                    id: tableChip
                                     objectName: "puzzle.used.row." + tableRow.shape + ".chip"
                                     // as wide as what it says, up to the column
                                     width: Math.min(parent.width, Math.max(34, chipLabel.implicitWidth + 12))
+                                    // a name cut short: in full as the tooltip, made the first time it shows
+                                    HoverHandler {
+                                        id: chipHover
+                                        onHoveredChanged: if (chipHover.hovered && chipLabel.truncated) tableChip.wantTip()
+                                    }
+                                    property BtToolTip toolTip: null
+                                    property bool tipArmed: false
+                                    Component {
+                                        id: chipTip
+                                        BtToolTip {
+                                            objectName: "puzzle.used.row." + tableRow.shape + ".chip.tip"
+                                            shown: tableChip.tipArmed && chipHover.hovered && chipLabel.truncated
+                                            text: chipLabel.text
+                                        }
+                                    }
+                                    function wantTip(): void {
+                                        if (tableChip.toolTip !== null)
+                                            return
+                                        tableChip.toolTip = chipTip.createObject(tableChip) as BtToolTip
+                                        tableChip.tipArmed = true
+                                    }
                                     height: parent.height
                                     radius: Theme.radiusChip
                                     color: tableRow.chipColor

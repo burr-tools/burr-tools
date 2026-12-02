@@ -12,6 +12,9 @@ AbstractButton {
     property bool on: false
     property bool toggle: false     // `on` is a state (a mode, a menu open): checked to assistive tech
     property bool dangerHover: false
+    /* greyed out but not disabled: it still has hover and focus, so its tooltip
+     * can say why it does nothing; the owner ignores the click */
+    property bool refused: false
     property real iconSize: 18
 
     implicitWidth: 28
@@ -54,8 +57,8 @@ AbstractButton {
             name: root.iconName
             size: root.iconSize
             color: root.on ? Theme.accent
-                 : (root.hovered ? (root.dangerHover ? Theme.danger : Theme.text) : Theme.muted)
+                 : (root.hovered && !root.refused ? (root.dangerHover ? Theme.danger : Theme.text) : Theme.muted)
         }
     }
-    opacity: enabled ? 1 : 0.4
+    opacity: enabled && !refused ? 1 : 0.4
 }

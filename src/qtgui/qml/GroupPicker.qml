@@ -59,6 +59,7 @@ AbstractButton {
         border.color: root.visualFocus ? Theme.accent : Theme.line2
     }
     contentItem: Text {
+        id: groupsLabel
         objectName: root.objectName + ".text"
         text: root.groupText.length > 0 ? root.groupText : qsTr("–")
         Accessible.ignored: true
@@ -66,6 +67,12 @@ AbstractButton {
         font.pixelSize: Theme.fontSecondary
         elide: Text.ElideRight
         verticalAlignment: Text.AlignVCenter
+    }
+    // the groups cut short: in full as the tooltip
+    BtToolTip {
+        objectName: root.objectName + ".tip"
+        shown: groupsLabel.truncated && !popup.opened && (root.hovered || root.visualFocus)
+        text: root.groupText
     }
     Icon {
         anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
@@ -87,6 +94,8 @@ AbstractButton {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         y: root.height + 2
         width: Math.max(root.width, 150)
+        // the box is the table's last column: leftwards, over the table, not past the card
+        x: root.width - width
         padding: 4
         focus: true
         margins: 6

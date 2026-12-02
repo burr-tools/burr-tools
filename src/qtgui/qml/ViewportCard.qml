@@ -678,7 +678,7 @@ Rectangle {
         objectName: "entities.viewport.empty"
         anchors.centerIn: parent
         visible: text.length > 0
-        text: root.puzzle ? (App.puzzle.problem < 0 ? qsTr("No problem yet — click + New in Problems")
+        text: root.puzzle ? (App.puzzle.problem < 0 ? (Theme.minimal ? qsTr("No problem yet — click + in Problems") : qsTr("No problem yet — click + New in Problems"))
                              : App.viewport.sceneObjects.count === 0 ? qsTr("Choose a result and add pieces") : "")
              : !root.entities ? qsTr("The Solver scene arrives with the Solver phase")
              : !App.viewport.hasShape ? qsTr("No shape — open a puzzle or add a shape")

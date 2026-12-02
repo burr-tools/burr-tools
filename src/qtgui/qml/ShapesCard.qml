@@ -495,7 +495,8 @@ Card {
             objectName: "entities.shapes.empty"
             visible: list.count === 0
             anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 14 }
-            text: qsTr("No shapes — click + New")
+            // as the button reads: "+" in Minimal
+            text: Theme.minimal ? qsTr("No shapes — click +") : qsTr("No shapes — click + New")
             color: Theme.muted
             font.pixelSize: Theme.fontSecondary
         }

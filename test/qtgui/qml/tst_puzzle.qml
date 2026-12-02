@@ -315,6 +315,130 @@ TestCase {
         verify(item("puzzle.rules.info").tip.length > 0)
     }
 
+    /* a tooltip that opens: after the hover delay, with Settings ▸ Show tooltips on.
+     * Found from the control that holds it: the cards are made by createObject,
+     * and a search from the window reaches their items, not their popups. */
+    function tipOpens(name, host) {
+        let tip = null
+        tryVerify(() => (tip = findChild(host, name)) !== null, 2000, "no tooltip " + name)
+        tryVerify(() => tip.opened, 2000, name + " opens")
+        return tip
+    }
+    function away() {
+        mouseMove(win.contentItem, 800, 5)
+    }
+
+    function test_minimalsHiddenHelpIsATooltip() {
+        // density.md section 2, AC-DEN-03: each help text Minimal hides is a tooltip
+        App.settings.tooltips = true
+        App.settings.density = "minimal"
+        App.puzzle.stepPiece(1, 1)
+        App.puzzle.selectPiece(1)
+        addColours()
+
+        // the group note: the Groups header's, with its summary
+        const groups = item("puzzle.section.groups.header")
+        mouseMove(groups, groups.width / 2, groups.height / 2)
+        verify(tipOpens("puzzle.section.groups.tip", groups).text.indexOf("need not be taken apart") >= 0)
+        verify(groups.Accessible.description.indexOf("need not be taken apart") >= 0)
+        away()
+
+        // the Default-voxel note: in the colour rules' explanation
+        verify(item("puzzle.rules.info").tip.indexOf("Default voxels fit anywhere") >= 0)
+
+        // + New is "+", its name the tooltip
+        const newGroup = item("puzzle.piece.group.new")
+        compare(newGroup.text, "+")
+        mouseMove(newGroup, newGroup.width / 2, newGroup.height / 2)
+        compare(tipOpens("puzzle.piece.group.new.tip", newGroup).text, "New group")
+        away()
+
+        // the result's detail line: over the whole slot
+        const slot = item("puzzle.goal.result")
+        mouseMove(slot, 20, slot.height / 2)
+        compare(tipOpens("puzzle.goal.result.tip", slot).text, App.puzzle.goal.value(0, "detail"))
+        away()
+
+        // a tile says what it is and what dragging it does
+        const tile = item("puzzle.used.tile.1")
+        mouseMove(tile, tile.width / 2, 8)
+        const tileTip = tipOpens("puzzle.used.tile.1.tip", tile)
+        verify(tileTip.text.startsWith("S2"), tileTip.text)
+        verify(tileTip.text.indexOf("Drag out") >= 0)
+        away()
+
+        // the empty list names the button as it reads
+        compare(textOf("puzzle.problems.empty"), "No problems yet — click +")
+    }
+
+    function test_theOnlyProblemsDeleteSaysWhyItDoesNothing() {
+        // greyed out, not disabled: a disabled button has no hover for its tooltip
+        App.settings.tooltips = true
+        compare(App.puzzle.problems.count, 1)
+        const row = item("puzzle.problems.row.0")
+        mouseMove(row, row.width / 2, row.height / 2)
+        const del = item("puzzle.problems.row.0.delete")
+        tryVerify(() => del.opacity < 1 && del.refused)
+        verify(del.enabled)
+        mouseMove(del, del.width / 2, del.height / 2)
+        tryVerify(() => del.toolTip !== null && del.toolTip.opened, 2000)
+        compare(del.toolTip.text, "The only problem cannot be deleted")
+        mouseClick(del)
+        compare(App.puzzle.problems.count, 1)
+        // with two, it deletes
+        App.puzzle.newProblem()
+        tryVerify(() => !del.refused)
+        compare(del.opacity, 1)
+        away()
+    }
+
+    function test_theMinimalTableKeepsTheShapeColumn() {
+        // AC-DEN-02: at 264 dp the Shape column keeps the id, a cut name is the chip's tooltip
+        App.settings.tooltips = true
+        App.shapes.renameShape(1, "A rather long shape name")
+        App.puzzle.stepPiece(1, 1)
+        App.puzzle.selectPiece(1)
+        App.puzzle.piecesView = "table"
+        for (const density of ["standard", "minimal"]) {
+            App.settings.density = density
+            tryCompare(item("puzzle.left"), "width", density === "minimal" ? 264 : 320, 1000)
+            waitForRendering(win.contentItem)
+            const heading = item("puzzle.used.table.shape")
+            verify(heading.width >= 56, density + ": the Shape column is " + heading.width)
+            const group = item("puzzle.used.row.1.group")
+            const table = item("puzzle.used.table")
+            verify(group.mapToItem(table, group.width, 0).x <= table.width + 0.5, density + ": the row fits")
+        }
+        const chip = item("puzzle.used.row.1.chip")
+        mouseMove(chip, chip.width / 2, chip.height / 2)
+        compare(tipOpens("puzzle.used.row.1.chip.tip", chip).text, "S2 – A rather long shape name")
+        away()
+
+        // the group list opens over the table, its right edge the box's
+        mouseClick(item("puzzle.piece.group.new"))
+        tryCompare(App.puzzle.groups, "count", 1)
+        const picker = item("puzzle.used.row.1.group")
+        mouseClick(picker)
+        tryVerify(() => picker.list.opened)
+        const right = picker.list.background.mapToItem(null, picker.list.background.width, 0).x
+        verify(Math.abs(right - picker.mapToItem(null, picker.width, 0).x) <= 1, "right edge " + right)
+        keyClick(Qt.Key_Escape)
+        tryVerify(() => !picker.list.visible)
+    }
+
+    function test_theColumnHeadersLeaveTheInfoButtonFree() {
+        // from 8 colours the headers reached under the info button and hid it
+        for (let i = 0; i < 9; i++)
+            App.colours.addColour()
+        for (const density of ["standard", "minimal"]) {
+            App.settings.density = density
+            waitForRendering(win.contentItem)
+            const info = item("puzzle.rules.info")
+            const grid = item("puzzle.rules.grid")
+            verify(grid.mapToItem(info.parent, grid.width, 0).x <= info.x, density + ": the grid stops short of it")
+        }
+    }
+
     function solved() {
         App.document.openFile(Qt.resolvedUrl("../../../examples/PelikanBurr.xmpuzzle"))
         for (let i = 0; i < 5; i++) {
@@ -605,6 +729,9 @@ TestCase {
         verify(item("puzzle.problems.empty").visible)
         verify(!item("puzzle.result").visible)
         compare(item("entities.viewport.empty").text, "No problem yet — click + New in Problems")
+        App.settings.density = "minimal"
+        compare(item("entities.viewport.empty").text, "No problem yet — click + in Problems")
+        App.settings.density = "standard"
         mouseClick(item("puzzle.problems.new"))
         compare(App.puzzle.problem, 0)
     }
