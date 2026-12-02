@@ -43,6 +43,7 @@
 #include "../maths/algebra.h"
 
 #include <array>
+#include <cassert>
 #include <limits>
 #include <type_traits>
 
