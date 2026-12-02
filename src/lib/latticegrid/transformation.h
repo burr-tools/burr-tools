@@ -322,7 +322,8 @@ class TRotationSet
         [[nodiscard]] static EndIterator end() noexcept { return EndIterator{}; }
 
         // check, if a rotation is in the set
-        [[nodiscard]] bool contains(const TRotation r) const noexcept { return ((set >> r.value()) & 1) != 0; }
+        // BurrTools: the invalid rotation is never in the set (NG tested bit 60)
+        [[nodiscard]] bool contains(const TRotation r) const noexcept { return r && ((set >> r.value()) & 1) != 0; }
 
         // set operations on two sets
         [[nodiscard]] friend TRotationSet operator&(const TRotationSet a, const TRotationSet b) noexcept { return TRotationSet(a.set & b.set); }
@@ -332,7 +333,11 @@ class TRotationSet
         [[nodiscard]] friend TRotationSet operator|(const TRotationSet a, const TRotationSet b) noexcept { return TRotationSet(a.set | b.set); }
 
         // add a single rotation to the set
-        void add(const TRotation r) noexcept { set |= (UINT64_C(1) << r.value()); }
+        // BurrTools: the invalid rotation is not added (NG set bit 60, outside the 60 rotations)
+        void add(const TRotation r) noexcept
+        {
+            if (r) set |= (UINT64_C(1) << r.value());
+        }
 
         // compare 2 sets
         [[nodiscard]] bool operator==(const TRotationSet & s) const noexcept = default;

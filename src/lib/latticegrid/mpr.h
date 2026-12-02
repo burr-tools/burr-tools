@@ -34,6 +34,7 @@
 #include "../maths/algebra.h"
 
 #include <array>
+#include <cassert> // BurrTools: NG relied on a transitive include
 #include <limits>
 #include <type_traits>
 

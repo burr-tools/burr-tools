@@ -400,8 +400,10 @@ class Grid
         // and only calculated on demand
         struct ExpensiveInformation : public Information
         {
-                // has this information been calculated?
-                bool initialized = false;
+                // calculates the information below exactly once (ensureInformation); BurrTools: replaces
+                // NG's plain bool, which raced when two threads asked for the same grid. Fine as a
+                // member because ExpensiveInformation only lives in a shared_ptr and is never copied
+                std::once_flag initOnce;
 
                 // this vector contains a list of all rotation axes of the grid that go through the base-epiped.
                 // the initial definitions in this vector will be replaced by a normalized and extended list
@@ -461,8 +463,11 @@ class Grid
         // mutex for information_ vector
         static std::mutex informationMutex_;
 
-        // make sure the expensive part of the information is filled in
-        // before calling this make sure you got the mutex
+        // make sure the expensive part of the information is filled in;
+        // thread safe (std::call_once), call it without holding informationMutex_.
+        // Throws std::runtime_error when the grid's symmetries are broken (and
+        // std::call_once may throw std::system_error), so its callers are not
+        // noexcept (BurrTools: NG's were, which turned these into std::terminate)
         static void ensureInformation(ExpensiveInformation & info);
 
     public:
@@ -496,7 +501,7 @@ class Grid
             return nullptr;
         }
 
-        static std::shared_ptr<const ExpensiveInformation> getExpensiveInformation(const size_t i) noexcept
+        static std::shared_ptr<const ExpensiveInformation> getExpensiveInformation(const size_t i)
         {
             std::shared_ptr<ExpensiveInformation> s;
 
@@ -512,7 +517,7 @@ class Grid
 
         // return the expensive information for a given "normal" information handle
         // ATTENTION, when the grid is no longer known, a null-pointer will be returned
-        static std::shared_ptr<const ExpensiveInformation> getExpensiveInformation(const std::shared_ptr<const Information> & info) noexcept
+        static std::shared_ptr<const ExpensiveInformation> getExpensiveInformation(const std::shared_ptr<const Information> & info)
         {
             std::shared_ptr<ExpensiveInformation> s;
 
@@ -534,7 +539,7 @@ class Grid
             return s;
         }
 
-        [[nodiscard]] std::shared_ptr<const ExpensiveInformation> getExpensiveInformation() const noexcept
+        [[nodiscard]] std::shared_ptr<const ExpensiveInformation> getExpensiveInformation() const
         {
             ensureInformation(*grid_);
             return grid_;
@@ -568,7 +573,7 @@ class Grid
 
         // check if a given Transformation is valid for the grid
         template <class D>
-        bool isValidTransformation(const TMatrix<D> & t) const noexcept
+        bool isValidTransformation(const TMatrix<D> & t) const
         {
             if (!t.rotation()) return false;
 
