@@ -2,6 +2,7 @@
  * 360 ms snaps of spec C06 / C13. Time only moves through tick(), so every
  * animation is checked frame by frame.
  */
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -54,6 +55,32 @@ TEST_CASE("the sphere is framed in what the text around it leaves of the view", 
   c.setScene({ 0, 0, 0 }, 3, 0, 5000, 5000);
   CHECK(std::isfinite(c.fitDistance()));
   CHECK(c.fitDistance() < 5 * plain.fitDistance());
+}
+
+TEST_CASE("an extent frames a rectangle facing the view, each half in its own direction's room", "[ui][camera]") {
+  // the Puzzle scene stays facing the view: a wide one takes a wide view's room
+  Camera c;
+  c.setViewport(1600, 400);
+  c.setOrientation(Quat{});      // looking at it straight: it is laid out in view space
+  c.setScene({ 0, 0, 0 }, 8, 0, 200, 100);
+  const float sphere = c.fitDistance();
+  c.setSceneExtent(8, 2);
+  CHECK(c.fitDistance() < sphere);
+  // its corners land inside what the text leaves of the view
+  for (const float sx : { -1.0f, 1.0f })
+    for (const float sy : { -1.0f, 1.0f }) {
+      const Vec3 p = c.project({ 8 * sx, 2 * sy, 0 });
+      CHECK(p.x >= 100 - 1e-2f);
+      CHECK(p.x <= 1500 + 1e-2f);
+      CHECK(p.y >= 50 - 1e-2f);
+      CHECK(p.y <= 350 + 1e-2f);
+    }
+  // one side touches its room's edge, less the 10 % margin
+  const float right = c.project({ 8, 0, 0 }).x, bottom = c.project({ 0, 2, 0 }).y;
+  CHECK(std::max((right - 800) / 700, std::abs(bottom - 200) / 150) == Catch::Approx(1 / 1.1f).epsilon(1e-3));
+  // setScene goes back to the sphere
+  c.setScene({ 0, 0, 0 }, 8, 0, 200, 100);
+  CHECK(c.fitDistance() == sphere);
 }
 
 TEST_CASE("a scene that reaches further than it is framed keeps it inside the clip planes", "[ui][camera]") {

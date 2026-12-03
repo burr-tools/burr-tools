@@ -76,6 +76,12 @@ namespace btui {
        * left of the view.
        */
       void setScene(Vec3 centre, float radius, float reach = 0, float reserveWidth = 0, float reserveHeight = 0);
+      /* After setScene, for a scene laid out facing the view whatever its
+       * orientation (the Puzzle scene: only its objects turn, each in place):
+       * frame this rectangle at the target's depth, half as wide and half as
+       * high as given, instead of the sphere -- a scene wider than tall
+       * takes a wide view's room. setScene clears it. */
+      void setSceneExtent(float halfWidth, float halfHeight);
       Vec3 sceneCentre(void) const { return centre; }
       float sceneRadius(void) const { return radius; }
 
@@ -184,6 +190,7 @@ namespace btui {
       float radius = 1;
       float reach = 1;            ///< for the clip planes, at least the radius
       float reserveW = 0, reserveH = 0;
+      float extentW = 0, extentH = 0;   ///< setSceneExtent; 0: the sphere
       Projection proj = Projection::Perspective;
       RotationMethod method = RotationMethod::Drag;
 

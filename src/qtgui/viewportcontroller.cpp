@@ -380,15 +380,26 @@ void ViewportController::buildPuzzleMesh(void) {
       if (btui::pieceCount(p, m_puzzle->problem(), s).inPuzzle())
         for (const QString & line : { shapeName(s), countWords(s) })
           layout.stackTextDp = std::max(layout.stackTextDp, float(std::ceil(metrics.horizontalAdvance(line))) + kSpare);
+    layout.viewWidthDp = m_camera.viewportWidth();
+    layout.viewHeightDp = m_camera.viewportHeight();
+    layout.topInsetDp = float(m_topInset);
     m_scene = btui::buildPuzzleScene(p, m_puzzle->problem(), m_puzzle->selectedPiece(), opt, layout);
     m_puzzleMesh = std::make_shared<btui::ShapeMesh>(std::move(m_scene.mesh));
     m_camera.setScene({ 0, 0, 0 }, m_scene.radius, m_scene.reach, m_scene.reserveWidth, m_scene.reserveHeight);
+    m_camera.setSceneExtent(m_scene.halfWidth, m_scene.halfHeight);
     return true;
   });
   m_meshStyle = m_voxelStyle;
   m_meshRevision++;
   emit sceneChanged();
   emit frameChanged();
+}
+
+void ViewportController::setViewportSize(float w, float h) {
+  SceneController::setViewportSize(w, h);
+  if (inPuzzle() && m_scene.columns > 0 && !m_meshDirty
+      && btui::stackColumns(m_scene, m_camera.viewportWidth(), m_camera.viewportHeight()) != m_scene.columns)
+    buildPuzzleMesh();
 }
 
 /* Each object's frame on screen: a square about its anchor, as wide as the
@@ -398,6 +409,16 @@ void ViewportController::buildPuzzleMesh(void) {
 void ViewportController::setContent(std::vector<QRectF> rects) {
   m_content = std::move(rects);
   updateHintCovered();
+}
+
+void ViewportController::setTopInset(qreal dp) {
+  dp = std::max<qreal>(0, dp);
+  if (qFuzzyCompare(dp + 1, m_topInset + 1))
+    return;
+  m_topInset = dp;
+  emit topInsetChanged();
+  if (inPuzzle() && !m_meshDirty)
+    buildPuzzleMesh();
 }
 
 void ViewportController::setHintRect(const QRectF & r) {

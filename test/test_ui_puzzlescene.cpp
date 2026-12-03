@@ -432,6 +432,54 @@ TEST_CASE("a stack's column is its text's width wider on the view", "[ui][puzzle
     CHECK(r.columnDp == 0);
 }
 
+namespace {
+  /* the dp a scene unit gets when the camera frames it in a view this
+   * size (Camera::fitDistance with the extent, the margin aside) */
+  float framedScale(const PuzzleScene & s, float vw, float vh) {
+    const float across = std::max(0.25f * vw, vw - s.reserveWidth);
+    const float down = std::max(0.25f * vh, vh - s.reserveHeight);
+    return std::min(across / (2 * s.halfWidth), down / (2 * s.halfHeight));
+  }
+}
+
+TEST_CASE("stacks stand in the columns that frame them largest in the view", "[ui][puzzlescene]") {
+  // 25 stacks (SolidSixPieceBurrs): 5 columns, unless the view's size says otherwise
+  auto p = puzzle(26);
+  for (int s = 1; s < 26; s++)
+    setPieceCount(*p, 0, s, 0, 6);
+  PuzzleLayout l;
+  l.stackTextDp = 105;
+  CHECK(buildPuzzleScene(*p, 0, -1, MeshOptions{}, l).columns == 5);
+
+  // a view narrow for its text (1080p, both side cards), a wide one, one of a toolbar's room
+  struct View { float w, h, top; };
+  for (const View v : { View{ 650, 800, 0 }, View{ 2400, 700, 0 }, View{ 650, 800, 80 } }) {
+    CAPTURE(v.w, v.h, v.top);
+    l.viewWidthDp = v.w;
+    l.viewHeightDp = v.h;
+    l.topInsetDp = v.top;
+    l.columns = 0;
+    const PuzzleScene chosen = buildPuzzleScene(*p, 0, -1, MeshOptions{}, l);
+    CHECK(stackColumns(chosen, v.w, v.h) == chosen.columns);
+    if (v.w < v.h)
+      CHECK(chosen.columns < 5);
+    else
+      CHECK(chosen.columns > 5);
+    // as large as any other count frames them, laid out for real
+    const float best = framedScale(chosen, v.w, v.h);
+    for (int c = 1; c <= 25; c++) {
+      l.columns = c;
+      const PuzzleScene forced = buildPuzzleScene(*p, 0, -1, MeshOptions{}, l);
+      CAPTURE(c);
+      CHECK(forced.columns == c);
+      CHECK(framedScale(forced, v.w, v.h) <= best * 1.001f);
+    }
+  }
+  // a scene of runs has none to choose
+  auto q = puzzle(3);
+  CHECK(buildPuzzleScene(*q, 0, -1, MeshOptions{}, l).columns == 0);
+}
+
 TEST_CASE("two groups side by side stand a gap of dp apart", "[ui][puzzlescene]") {
   auto p = puzzle(4);
   for (int s = 1; s < 4; s++)

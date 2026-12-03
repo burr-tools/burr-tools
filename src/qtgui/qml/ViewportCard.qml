@@ -392,6 +392,13 @@ Rectangle {
         }
         Behavior on opacity { NumberAnimation { duration: Theme.toolbarFade; easing.type: Easing.OutCubic } }
         HoverHandler { id: toolbarHover }
+        /* the view's top it covers, kept free by the Puzzle scene; none
+         * where it hides itself (Minimal) */
+        Binding {
+            target: App.viewport
+            property: "topInset"
+            value: root.autoHide || !toolbar.visible ? 0 : toolbar.y + toolbar.height + 4
+        }
         // Esc lets go of it (Minimal), before the window's Esc ladder
         Keys.onShortcutOverride: (event) => { if (root.autoHide && event.key === Qt.Key_Escape) event.accepted = true }
         Keys.onEscapePressed: (event) => {

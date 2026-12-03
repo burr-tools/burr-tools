@@ -48,6 +48,12 @@ namespace btui {
     reach = std::max(radius, depth);
     reserveW = std::max(0.0f, reserveWidth);
     reserveH = std::max(0.0f, reserveHeight);
+    extentW = extentH = 0;
+  }
+
+  void Camera::setSceneExtent(float halfWidth, float halfHeight) {
+    extentW = std::max(0.0f, halfWidth);
+    extentH = std::max(0.0f, halfHeight);
   }
 
   void Camera::setZoom(float v) {
@@ -62,6 +68,9 @@ namespace btui {
      * than a quarter of it: in a window too small for both, the scene
      * keeps a size to look at. */
     const float h = std::max(0.25f, (vh - reserveH) / vh), w = std::max(0.25f, (vw - reserveW) / vw);
+    if (extentW > 0 && extentH > 0)
+      // a rectangle at the target's depth: each half in its own direction's room
+      return 1.1f * std::max(extentH / (t * h), extentW / (t * aspect * w));
     const float halfV = std::atan(t * h);
     const float halfH = std::atan(t * aspect * w);
     const float half = std::min(halfV, halfH);

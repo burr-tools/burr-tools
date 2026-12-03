@@ -1075,11 +1075,20 @@ Product decisions of 2026-11-06, unless a line says otherwise.
   them (the shaders move an object on the view as at the target's depth), so
   the first copy stays in front however they turn and the layout lands as
   laid out. Every copy is drawn; more copies share the spread three would
-  have. The stacks stand in equal columns, about as many across as down,
-  each named in two lines, "S2" over "Range from 0 to 6" or "Fixed 1 copy",
-  each column as much wider in dp as its widest line. The camera frames
-  what the scene shows across the view, not a stack's depth, which goes to
-  the clip planes only (PR 213 review: 25 copies made the scene a dot). The
+  have. The stacks stand in equal columns, each named in two lines, "S2"
+  over "Range from 0 to 6" or "Fixed 1 copy", each column as much wider in
+  dp as its widest line. How many columns follows the view's shape
+  (`btui::stackColumns`): of one to all of them, the count that frames the
+  stacks largest once the text has its room -- 4 of SolidSixPieceBurrs' 25 in
+  a 1080p window with both side cards, where 5 left the pieces a quarter of
+  the width, more in a wide one; a resize rebuilds the scene only when the
+  count changes. The camera frames what the scene shows across the view,
+  not a stack's depth, which goes to the clip planes only (PR 213 review: 25
+  copies made the scene a dot); since the scene stays facing the view, it
+  frames it as a rectangle, its width and its height each in its own
+  direction's room (`Camera::setSceneExtent`), and keeps the floating
+  toolbar's band free at the top (`ViewportController::topInset`; none in
+  Minimal, whose toolbar hides itself). The
   room for the text -- the zones' headings, the goal's name, the names under
   each row, the gap between two groups side by side -- is kept in dp, not in
   the scene's units: each object carries a shift the shaders add after the

@@ -106,6 +106,63 @@ namespace btui {
         dst.edges.push_back(s);
       }
     }
+
+    /* A stack grid of `columns` columns as buildPuzzleScene lays it out:
+     * its size in the scene's units, and the dp its text adds around it
+     * (the same sums as there) */
+    struct GridFit {
+      float width = 0, height = 0;
+      float reserveWidth = 0, reserveHeight = 0;
+    };
+
+    GridFit gridFit(const StackGrid & g, const PuzzleLayout & l, int columns) {
+      GridFit f;
+      const int n = int(g.halfHeight.size());
+      const int c = std::clamp(columns, 1, std::max(1, n));
+      const int rows = (n + c - 1) / c;
+      const bool goal = g.goalWidth > 0;
+      f.width = std::max(float(std::min(c, n)) * g.column, g.goalWidth);
+      f.height = g.goalHeight - g.rowGap / 2;
+      float across = 0;
+      for (int r = 0; r < rows; r++) {
+        float half = 0.5f, dp = 0;
+        for (int i = r * c; i < std::min(n, (r + 1) * c); i++) {
+          half = std::max(half, g.halfHeight[size_t(i)]);
+          dp += std::max(0.0f, l.stackTextDp)
+                + (i > r * c && g.group[size_t(i)] != g.group[size_t(i - 1)] ? l.groupGapDp : 0.0f);
+        }
+        f.height += 2 * half + g.rowGap;
+        across = std::max(across, dp);
+      }
+      const float between = l.captionDp + l.padDp / 2 + l.zoneGapDp + l.headingDp;
+      f.reserveWidth = 2 * l.padDp + across;
+      f.reserveHeight = l.topInsetDp + l.headingDp + (goal && rows > 0 ? between : 0.0f) + float(std::max(0, rows - 1)) * (l.stackNameDp + l.rowGapDp)
+                        + l.stackNameDp + l.padDp / 2;
+      return f;
+    }
+  }
+
+  int stackColumns(const PuzzleScene & scene, float viewWidthDp, float viewHeightDp) {
+    const int n = int(scene.grid.halfHeight.size());
+    if (n == 0)
+      return 0;
+    if (viewWidthDp <= 0 || viewHeightDp <= 0)
+      return int(std::ceil(std::sqrt(double(n))));
+    // the scale the camera frames the grid at (Camera::fitDistance: the
+    // view less the text, never less than a quarter of it), in dp a unit
+    int best = 1;
+    float bestScale = -1;
+    for (int c = 1; c <= n; c++) {
+      const GridFit f = gridFit(scene.grid, scene.layout, c);
+      const float across = std::max(0.25f * viewWidthDp, viewWidthDp - f.reserveWidth);
+      const float down = std::max(0.25f * viewHeightDp, viewHeightDp - f.reserveHeight);
+      const float scale = std::min(across / f.width, down / f.height);
+      if (scale > bestScale * 1.0001f) {
+        best = c;
+        bestScale = scale;
+      }
+    }
+    return best;
   }
 
   PuzzleScene buildPuzzleScene(const puzzle_c & p, int problem, int selected, const MeshOptions & options,
@@ -195,12 +252,26 @@ namespace btui {
     const auto per = [&](int copies) { return copies > 1 ? spread(copies) / float(copies - 1) : 0.0f; };
     float widest = 0;             // a stack's column: the widest stack's
     if (stack && !entries.empty()) {
-      // the stacks in a grid of equal columns, about as wide as it is tall: ceil(sqrt(n)) a row
+      // the stacks in a grid of equal columns, as many as give them the most room in the view
+      StackGrid & g = scene.grid;
       for (const Entry & e : entries) {
-        const float d = 2 * prepared(e.shape).radius;
+        const float r = prepared(e.shape).radius, d = 2 * r;
         widest = std::max({ widest, d * (kSlot + kStackGap) + spread(e.count.max) * layout.step * d, runMin });
+        g.halfHeight.push_back(r + spread(e.count.max) / 2 * layout.rise * d);
+        g.group.push_back(e.group);
       }
-      maxWidth = float(std::ceil(std::sqrt(double(entries.size())))) * widest;
+      g.column = widest;
+      g.rowGap = kRowGap * pieceRadius;
+      if (!top.empty()) {
+        float topRadius = 0.5f;
+        for (const SceneObject & o : top)
+          topRadius = std::max(topRadius, o.radius);
+        g.goalWidth = float(top.size()) * 2 * topRadius * kSlot;
+        g.goalHeight = 2 * topRadius + kZoneGap * std::max(topRadius, pieceRadius);
+      }
+      scene.columns = layout.columns > 0 ? std::min(layout.columns, int(entries.size()))
+                                         : stackColumns(scene, layout.viewWidthDp, layout.viewHeightDp);
+      maxWidth = float(scene.columns) * widest;
     }
     for (const Entry & e : entries) {
       const int n = e.count.max;
@@ -357,6 +428,8 @@ namespace btui {
      * copies made the framing sphere a dozen diameters deep). The depth goes
      * to the clip planes only. */
     scene.radius = std::max({ 0.5f, width / 2, height / 2 });
+    scene.halfWidth = std::max(0.5f, width / 2);
+    scene.halfHeight = std::max(0.5f, height / 2);
     scene.reach = scene.radius;
     for (const SceneObject & o : pieces)
       scene.reach = std::max(scene.reach, std::abs(o.anchor.z) + o.radius);
@@ -371,7 +444,7 @@ namespace btui {
       const float between = l.captionDp + l.padDp / 2 + l.zoneGapDp + l.headingDp;
       const float perRow = nameRoom + l.rowGapDp;
       const float inner = (!top.empty() && rows > 0 ? between : 0.0f) + float(std::max(0, rows - 1)) * perRow;
-      const float above = l.headingDp;
+      const float above = std::max(0.0f, l.topInsetDp) + l.headingDp;
       const float below = (rows > 0 ? nameRoom : l.captionDp) + l.padDp / 2;
       const float first = (above - below - inner) / 2;
       for (SceneObject & o : top)

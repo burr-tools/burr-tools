@@ -97,6 +97,9 @@ class ViewportController : public SceneController {
    * bracket and its name, a zone's or a group's outline or heading. The hint
    * steps aside while it does (user feedback 2026-11-28). */
   Q_PROPERTY(QRectF hintRect READ hintRect WRITE setHintRect NOTIFY hintCoveredChanged FINAL)
+  /* dp of the view's top that its toolbar covers: the Puzzle scene keeps it
+   * free (btui::PuzzleLayout::topInsetDp); 0 where the toolbar hides itself */
+  Q_PROPERTY(qreal topInset READ topInset WRITE setTopInset NOTIFY topInsetChanged FINAL)
   Q_PROPERTY(bool hintCovered READ hintCovered NOTIFY hintCoveredChanged FINAL)
 
 public:
@@ -138,6 +141,8 @@ public:
   RowsModel * sceneLabels(void) const { return m_labels; }
   int sceneHidden(void) const { return m_scene.hidden; }
   QRectF hintRect(void) const { return m_hintRect; }
+  qreal topInset(void) const { return m_topInset; }
+  void setTopInset(qreal dp);
   void setHintRect(const QRectF & r);
   bool hintCovered(void) const { return m_hintCovered; }
 
@@ -156,6 +161,9 @@ public:
   // --- 3D editing (C06) ------------------------------------------------------
 
   void pointerHover(float x, float y, Qt::KeyboardModifiers mods) override;
+  /* the Puzzle scene's stacks take the columns that suit the new size
+   * (btui::stackColumns): rebuilt when that changes */
+  void setViewportSize(float w, float h) override;
   void pointerLeave(void) override;
   int editCursorTool(void) const override;
   QColor editCursorColour(void) const override;
@@ -187,6 +195,7 @@ signals:
   void optionsChanged(void);
   void sceneChanged(void);
   void hintCoveredChanged(void);
+  void topInsetChanged(void);
 
 private:
 
@@ -236,6 +245,7 @@ private:
   std::shared_ptr<const btui::ShapeMesh> m_mesh;
   std::vector<QRectF> m_content;   ///< what is drawn on the view, in dp (hintCovered)
   QRectF m_hintRect;
+  qreal m_topInset = 0;
   bool m_hintCovered = false;
   quint64 m_meshRevision = 0;
   btui::VoxelStyle m_meshStyle = btui::VoxelStyle::Flat;   ///< the voxel style m_mesh was built in

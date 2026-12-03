@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <memory>
 
 namespace {
@@ -866,6 +867,59 @@ void TestPuzzle::stacksSideBySideKeepTheirLinesApartAtEveryZoom() {
                                 .arg(zoom).arg(centres[i] - centres[i - 1]).arg(line)));
     }
   }
+}
+
+void TestPuzzle::stacksTakeTheColumnsTheViewsShapeSuits() {
+  // 25 shapes of 0 to 6 copies (SolidSixPieceBurrs' problem): 25 stacks
+  PuzzleFixture f;
+  const QString file = f.dir.filePath(QStringLiteral("Stacks25.xmpuzzle"));
+  {
+    QFile out(file);
+    QVERIFY(out.open(QIODevice::WriteOnly));
+    QByteArray shapes, counts;
+    for (int s = 0; s < 25; s++) {
+      shapes += R"(<voxel x="3" y="1" z="2" type="0">######</voxel>)";
+      counts += QStringLiteral(R"(<shape id="%1" min="0" max="6"/>)").arg(s).toUtf8();
+    }
+    out.write(R"(<?xml version="1.0"?><puzzle version="2"><gridType type="0"/><colors/><shapes>)" + shapes
+              + R"(<voxel x="3" y="3" z="3" type="0">###########################</voxel></shapes>)"
+              + R"(<problems><problem state="0"><shapes>)" + counts
+              + R"(</shapes><result id="25"/><bitmap/></problem></problems></puzzle>)");
+  }
+  QVERIFY(f.app->document()->loadPath(file));
+  ViewportController * v = f.viewport();
+  const auto rows = [&] {
+    std::set<qint64> ys;
+    for (int i = 0; i < v->sceneLabels()->count(); i++)
+      if (f.label(i, "kind").toString() == QLatin1String("stack"))
+        ys.insert(qRound64(f.label(i, "labelY").toDouble()));
+    return int(ys.size());
+  };
+  // a 1080p screen at 100 % with both side cards: narrow for 25 columns of text
+  v->setViewportSize(650, 800);
+  f.puzzle()->refresh();
+  f.flush();
+  QCOMPARE(f.labels("stack").size(), 25);
+  const int narrow = rows();
+  QVERIFY2(narrow > 5, qPrintable(QString::number(narrow)));
+
+  // a wide view: fewer rows, the scene rebuilt for it
+  QSignalSpy rebuilt(v, &ViewportController::sceneChanged);
+  v->setViewportSize(2400, 700);
+  f.flush();
+  QVERIFY(rebuilt.count() > 0);
+  const int wide = rows();
+  QVERIFY2(wide < 5, qPrintable(QString::number(wide)));
+  // a size that keeps the columns rebuilds nothing
+  rebuilt.clear();
+  v->setViewportSize(2410, 702);
+  f.flush();
+  QCOMPARE(rebuilt.count(), 0);
+  QCOMPARE(rows(), wide);
+  // and the toolbar's room counts: the scene is rebuilt for it once
+  v->setTopInset(80);
+  f.flush();
+  QVERIFY(rebuilt.count() > 0);
 }
 
 void TestPuzzle::aSelectedPieceStepsTheOthersBack() {

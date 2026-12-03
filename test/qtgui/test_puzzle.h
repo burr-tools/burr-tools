@@ -39,6 +39,7 @@ private slots:
   void theSceneNamesItsZonesRunsAndGroups();
   void manyCopiesKeepTheZonesApartAtEveryZoom();
   void stacksSideBySideKeepTheirLinesApartAtEveryZoom();
+  void stacksTakeTheColumnsTheViewsShapeSuits();
   void aSelectedPieceStepsTheOthersBack();
   void aSelectionMovesNoFrameOrLabel();
   void aCrowdedPuzzleStacksEachShapeAndSaysItsCount();

@@ -125,6 +125,24 @@ namespace btui {
      * (measured there): every stack's column is that much wider on the view,
      * so that both lines fit at every zoom */
     float stackTextDp = 0;
+    /* The view's size, in dp: stacks stand in as many columns as give them
+     * the most room in it, with the text's (stackColumns). 0: unknown, about
+     * as many columns as rows. `columns`, when above 0, is used instead. */
+    float viewWidthDp = 0, viewHeightDp = 0;
+    int columns = 0;
+    /* the view's top that its own controls cover (the floating toolbar),
+     * in dp: kept free above the scene, at every zoom */
+    float topInsetDp = 0;
+  };
+
+  /* What choosing a stack grid's columns needs (stackColumns), in the
+   * scene's units: the stacks in their order, each column as wide. */
+  struct StackGrid {
+    std::vector<float> halfHeight;   ///< each stack's: its shape's radius and half its rise
+    std::vector<int> group;          ///< each stack's lowest group, 0 for none
+    float column = 0;                ///< a stack's column
+    float rowGap = 0;                ///< between two rows
+    float goalWidth = 0, goalHeight = 0;  ///< the goal's zone and the gap under it; 0 without
   };
 
   struct PuzzleScene {
@@ -137,6 +155,11 @@ namespace btui {
     /* dp the text adds across and down the view, around what `radius`
      * frames: the camera frames the scene in what is left (Camera::setScene) */
     float reserveWidth = 0, reserveHeight = 0;
+    /* half its width and height across the view: the Puzzle scene stays
+     * facing the view, so the camera frames this rectangle (Camera::setSceneExtent) */
+    float halfWidth = 0.5f, halfHeight = 0.5f;
+    int columns = 0;           ///< the stacks' columns, 0 when the copies stand in runs
+    StackGrid grid;            ///< what chose them
     int hidden = 0;            ///< copies left out (maxSceneObjects, maxSceneVertices)
     int shapes = 0;            ///< pieces of the problem, shown or not
     int copies = 0;            ///< their copies, shown or not
@@ -152,6 +175,14 @@ namespace btui {
    * last), so that a group's members stand together. */
   PuzzleScene buildPuzzleScene(const puzzle_c & p, int problem, int selected, const MeshOptions & options,
                                const PuzzleLayout & layout = {});
+
+  /* How many columns a stacked scene's stacks stand in for a view of this
+   * size, in dp: of 1 to all of them, the one that frames them largest
+   * (each column its text wider, each row its names lower), the fewest
+   * when two tie. Without a size, about as many columns as rows. 0 for a
+   * scene of runs. A view that changes size rebuilds the scene only when
+   * this changes. */
+  int stackColumns(const PuzzleScene & scene, float viewWidthDp, float viewHeightDp);
 }
 
 #endif
