@@ -365,16 +365,24 @@ void ViewportController::buildPuzzleMesh(void) {
   const btui::MeshOptions opt = meshOptions(p, m_voxelStyle, colourViewValue());
   guarded([&] {
     /* a stack's two lines as ViewportCard draws them, bold as when lit: its
-     * column is that much wider on the view, so they fit at every zoom */
+     * column is that much wider on the view, so they fit at every zoom.
+     * The size is what `font.pixelSize: Theme.fontMicro` gives: a Text keeps
+     * the application font's size where that is not above 0. Qt Quick lays
+     * text out unhinted, and its widths differ from these by a pixel or two
+     * from platform to platform (CI: Linux, macOS): measured unhinted, with
+     * room to spare */
     btui::PuzzleLayout layout;
     QFont font = QGuiApplication::font();
-    font.setPixelSize(std::max(1, qRound(Theme::instance() ? Theme::instance()->fontMicro() : 11.0)));
+    if (const qreal micro = Theme::instance() ? Theme::instance()->fontMicro() : 0; micro > 0)
+      font.setPixelSize(int(micro));
     font.setWeight(QFont::Bold);
+    font.setHintingPreference(QFont::PreferNoHinting);
     const QFontMetricsF metrics(font);
+    constexpr float kSpare = 8;
     for (int s = 0; s < int(p.getNumberOfShapes()); s++)
       if (btui::pieceCount(p, m_puzzle->problem(), s).inPuzzle())
-        layout.stackTextDp = std::max({ layout.stackTextDp, float(std::ceil(metrics.horizontalAdvance(shapeName(s)))) + 2,
-                                        float(std::ceil(metrics.horizontalAdvance(countWords(s)))) + 2 });
+        for (const QString & line : { shapeName(s), countWords(s) })
+          layout.stackTextDp = std::max(layout.stackTextDp, float(std::ceil(metrics.horizontalAdvance(line))) + kSpare);
     m_scene = btui::buildPuzzleScene(p, m_puzzle->problem(), m_puzzle->selectedPiece(), opt, layout);
     m_puzzleMesh = std::make_shared<btui::ShapeMesh>(std::move(m_scene.mesh));
     m_camera.setScene({ 0, 0, 0 }, m_scene.radius, m_scene.reach, m_scene.reserveWidth, m_scene.reserveHeight);

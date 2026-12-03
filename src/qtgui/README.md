@@ -1077,7 +1077,7 @@ Product decisions of 2026-11-06, unless a line says otherwise.
   laid out. Every copy is drawn; more copies share the spread three would
   have. The stacks stand in equal columns, about as many across as down,
   each named in two lines, "S2" over "Range from 0 to 6" or "Fixed 1 copy",
-  each cut short with "…" where its column is narrower. The camera frames
+  each column as much wider in dp as its widest line. The camera frames
   what the scene shows across the view, not a stack's depth, which goes to
   the clip planes only (PR 213 review: 25 copies made the scene a dot). The
   room for the text -- the zones' headings, the goal's name, the names under

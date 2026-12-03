@@ -223,10 +223,9 @@ Rectangle {
                     visible: label.kind === "run" || label.kind === "stack"
                     anchors { horizontalCenter: parent.horizontalCenter; top: parent.bottom; topMargin: 3 }
                     /* a stack's name and, under it, its count: a line each,
-                     * within its column, in the two lines of room the scene
-                     * keeps under its row at every zoom (PuzzleLayout::stackNameDp) */
-                    width: label.kind === "stack" ? Math.min(implicitWidth, label.width + 16) : implicitWidth
-                    elide: label.kind === "stack" ? Text.ElideRight : Text.ElideNone
+                     * in the two lines of room the scene keeps under its row
+                     * and the width it keeps in its column, at every zoom
+                     * (PuzzleLayout::stackNameDp, stackTextDp) */
                     horizontalAlignment: Text.AlignHCenter
                     text: label.text
                     textFormat: Text.PlainText
@@ -240,8 +239,6 @@ Rectangle {
                     objectName: "puzzle.scene.label." + label.index + ".count"
                     visible: label.kind === "stack"
                     anchors { horizontalCenter: parent.horizontalCenter; top: runName.bottom }
-                    width: Math.min(implicitWidth, label.width + 16)
-                    elide: Text.ElideRight
                     horizontalAlignment: Text.AlignHCenter
                     text: label.detail
                     textFormat: Text.PlainText

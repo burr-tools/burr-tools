@@ -26,12 +26,15 @@
 #include "../../src/uicore/vectorexport.h"
 
 #include <QFile>
+#include <QFontMetricsF>
+#include <QGuiApplication>
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <algorithm>
+#include <map>
 #include <memory>
 
 namespace {
@@ -812,6 +815,56 @@ void TestPuzzle::manyCopiesKeepTheZonesApartAtEveryZoom() {
       QVERIFY2(result.top() >= 0 && pieces.bottom() <= 760, qPrintable(at));
       QVERIFY2(pieces.bottom() - result.top() > 0.6 * 760, qPrintable(at));
       QVERIFY2(goal.height() > 80, qPrintable(at));
+    }
+  }
+}
+
+void TestPuzzle::stacksSideBySideKeepTheirLinesApartAtEveryZoom() {
+  // five shapes of 0 to 6 copies each: stacks, their counts in words
+  PuzzleFixture f;
+  const QString file = f.dir.filePath(QStringLiteral("Stacks.xmpuzzle"));
+  {
+    QFile out(file);
+    QVERIFY(out.open(QIODevice::WriteOnly));
+    QByteArray shapes, counts;
+    for (int s = 0; s < 5; s++) {
+      shapes += R"(<voxel x="2" y="1" z="1" type="0">##</voxel>)";
+      counts += QStringLiteral(R"(<shape id="%1" min="0" max="6"/>)").arg(s).toUtf8();
+    }
+    out.write(R"(<?xml version="1.0"?><puzzle version="2"><gridType type="0"/><colors/><shapes>)" + shapes
+              + R"(<voxel x="3" y="3" z="3" type="0">###########################</voxel></shapes>)"
+              + R"(<problems><problem state="0"><shapes>)" + counts
+              + R"(</shapes><result id="5"/><bitmap/></problem></problems></puzzle>)");
+  }
+  QVERIFY(f.app->document()->loadPath(file));
+  f.viewport()->setViewportSize(1000, 760);
+  f.puzzle()->refresh();
+  f.flush();
+  ViewportController * v = f.viewport();
+  QCOMPARE(f.labels("stack").size(), 5);
+
+  // the count's font as ViewportCard sets it (a pixel size not above 0 leaves the application font's)
+  QFont font = QGuiApplication::font();
+  if (Theme::instance()->fontMicro() > 0)
+    font.setPixelSize(int(Theme::instance()->fontMicro()));
+  font.setWeight(QFont::Bold);
+  const qreal line = QFontMetricsF(font).horizontalAdvance(QStringLiteral("Range from 0 to 6"));
+  for (const float zoom : { btui::Camera::kMinZoom, 0.5f, 1.0f, 2.0f, btui::Camera::kMaxZoom }) {
+    v->camera().setZoom(zoom);
+    emit v->frameChanged();
+    // a row's stacks, by their names' height: left to right
+    std::map<qint64, std::vector<qreal>> rows;
+    for (int i = 0; i < v->sceneLabels()->count(); i++)
+      if (f.label(i, "kind").toString() == QLatin1String("stack"))
+        rows[qRound64(f.label(i, "labelY").toDouble())].push_back(f.label(i, "labelX").toDouble()
+                                                                 + f.label(i, "labelWidth").toDouble() / 2);
+    QVERIFY(rows.size() < 5);
+    for (auto & [y, centres] : rows) {
+      std::sort(centres.begin(), centres.end());
+      for (size_t i = 1; i < centres.size(); i++)
+        QVERIFY2(centres[i] - centres[i - 1] >= line,
+                 qPrintable(QStringLiteral("zoom %1: stacks %2 apart, a line %3 wide")
+                                .arg(zoom).arg(centres[i] - centres[i - 1]).arg(line)));
     }
   }
 }
