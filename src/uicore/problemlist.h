@@ -159,6 +159,14 @@ namespace btui {
    * follow it. Returns whether anything changed. */
   bool setPieceCount(puzzle_c & p, int i, int shape, int min, int max);
 
+  /* Whether stepPiece / setPieceCount / setPieceGroupCount would change
+   * anything, without changing it: a held stepper asks this on every
+   * repeat, where trying the edit on a copy of the puzzle would cost a
+   * copy each time (PR 213 review). */
+  bool stepPieceChanges(const puzzle_c & p, int i, int shape, int delta);
+  bool pieceCountChanges(const puzzle_c & p, int i, int shape, int min, int max);
+  bool pieceGroupCountChanges(const puzzle_c & p, int i, int shape, int group, int count);
+
   /* Range on or off (C17): off is min = max = max; on leaves the numbers,
    * which the two steppers then set apart. Returns whether anything changed. */
   bool collapseRange(puzzle_c & p, int i, int shape);

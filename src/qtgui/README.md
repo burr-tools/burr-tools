@@ -1161,9 +1161,11 @@ Product decisions of 2026-11-06, unless a line says otherwise.
 - **Undoing a shape move keeps the problems' solutions**
   (`puzzleHistory_c::matchShapes`): the shapes go back by the library's own
   exchange, the problems following.
-- **A change that changes nothing never warns**: it is tried on a copy of the
-  puzzle (which holds no solutions) before the warning, and two edits of one
-  gesture share one warning.
+- **A change that changes nothing never warns**: a count's edit asks
+  `btui::stepPieceChanges` and its kin, which change nothing; another edit is
+  tried on a copy of the puzzle (which holds no solutions), only when the
+  warning could come at all (PR 213 review: a held stepper copied the puzzle
+  on every repeat). Two edits of one gesture share one warning.
 - **Files are checked as they load** (`problem_c`, `puzzle_c`, so legacy too): one
   `<shapes>` per problem, before its solutions; a shape once per problem; at most
   63 colours. Each could corrupt memory or the lists further on. A hole limit

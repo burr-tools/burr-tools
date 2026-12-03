@@ -450,11 +450,18 @@ bool PuzzleController::apply(const Edit & f, puzzleHistory_c::actionKind_e kind)
   });
 }
 
-/* The edit tried on a copy, which holds no solutions: nothing to warn of
- * for a change that changes nothing. */
-bool PuzzleController::wouldCostSolutions(int problem, const Edit & f) const {
+/* Nothing to warn of for a change that changes nothing. `changes` answers
+ * that where it can; otherwise the edit is tried on a copy of the puzzle,
+ * and only when the warning could come at all: the problem has solutions
+ * and the history has no room to keep them (a held stepper asks on every
+ * repeat, PR 213 review). */
+bool PuzzleController::wouldCostSolutions(int problem, const Edit & f, const Check & changes) const {
   const puzzle_c & p = m_doc->session().puzzle();
   if (!btui::problemHasSolutions(p, problem))
+    return false;
+  if (changes)
+    return changes(p);
+  if (m_doc->session().keepsSolutionsOfProblems({ unsigned(problem) }))
     return false;
   puzzle_c copy(&p);
   return f(copy);
@@ -463,7 +470,8 @@ bool PuzzleController::wouldCostSolutions(int problem, const Edit & f) const {
 /* A change to what a problem asks for removes its solutions, into the undo
  * step (DocumentController::editProblems): undo brings them back. It warns
  * only when they are too big for the history to keep. */
-void PuzzleController::changeAs(const Edit & f, puzzleHistory_c::actionKind_e kind, unsigned int coalesceKey) {
+void PuzzleController::changeAs(const Edit & f, puzzleHistory_c::actionKind_e kind, unsigned int coalesceKey,
+                                const Check & changes) {
   flushTyping();
   guarded([&] {
     const int problem = m_problem;
@@ -483,7 +491,7 @@ void PuzzleController::changeAs(const Edit & f, puzzleHistory_c::actionKind_e ki
       guarded([&] { m_doc->editProblems(kind, m_shapes->selected(), { unsigned(problem) }, change); });
     };
     const std::vector<unsigned int> problems = problem < 0 ? std::vector<unsigned int>() : std::vector<unsigned int>{ unsigned(problem) };
-    if (m_doc->mayDropProblemSolutions(wouldCostSolutions(problem, f), problems, clearing))
+    if (m_doc->mayDropProblemSolutions(wouldCostSolutions(problem, f, changes), problems, clearing))
       clearing();
   });
 }
@@ -492,9 +500,9 @@ void PuzzleController::change(const Edit & f) {
   changeAs(f, puzzleHistory_c::AK_PROBLEM_STRUCTURAL, 0);
 }
 
-void PuzzleController::changeCount(int shape, const Edit & f) {
+void PuzzleController::changeCount(int shape, const Edit & f, const Check & changes) {
   const btui::PieceCount before = counts(shape);
-  changeAs(f, puzzleHistory_c::AK_PROBLEM_COUNT, unsigned(shape));
+  changeAs(f, puzzleHistory_c::AK_PROBLEM_COUNT, unsigned(shape), changes);
   const btui::PieceCount now = counts(shape);
   if (now.min != before.min || now.max != before.max)
     emit announceRequested(tr("%1: %2").arg(idOfShape(shape), now.inPuzzle() ? rangeText(now.min, now.max) : tr("not in this puzzle")));
@@ -598,14 +606,16 @@ void PuzzleController::setResult(int shape) {
 
 void PuzzleController::stepPiece(int shape, int delta) {
   const int problem = m_problem;
-  changeCount(shape, [=](puzzle_c & p) { return btui::stepPiece(p, problem, shape, delta); });
+  changeCount(shape, [=](puzzle_c & p) { return btui::stepPiece(p, problem, shape, delta); },
+              [=](const puzzle_c & p) { return btui::stepPieceChanges(p, problem, shape, delta); });
 }
 
 void PuzzleController::setCount(int shape, int count) {
   if (m_rangeHeld == shape)
     m_rangeHeld = -1;
   const int problem = m_problem;
-  changeCount(shape, [=](puzzle_c & p) { return btui::setPieceCount(p, problem, shape, count, count); });
+  changeCount(shape, [=](puzzle_c & p) { return btui::setPieceCount(p, problem, shape, count, count); },
+              [=](const puzzle_c & p) { return btui::pieceCountChanges(p, problem, shape, count, count); });
 }
 
 /* A range on show stays on show when its two ends meet: they are being
@@ -614,7 +624,8 @@ void PuzzleController::setRange(int shape, int min, int max) {
   if (counts(shape).isRange())
     m_rangeHeld = shape;
   const int problem = m_problem;
-  changeCount(shape, [=](puzzle_c & p) { return btui::setPieceCount(p, problem, shape, min, max); });
+  changeCount(shape, [=](puzzle_c & p) { return btui::setPieceCount(p, problem, shape, min, max); },
+              [=](const puzzle_c & p) { return btui::pieceCountChanges(p, problem, shape, min, max); });
 }
 
 void PuzzleController::holdCounts(int shape) {
@@ -677,7 +688,8 @@ void PuzzleController::removeAllPieces(void) {
 
 void PuzzleController::setGroupCount(int shape, int group, int count) {
   const int problem = m_problem;
-  changeCount(shape, [=](puzzle_c & p) { return btui::setPieceGroupCount(p, problem, shape, group, count); });
+  changeCount(shape, [=](puzzle_c & p) { return btui::setPieceGroupCount(p, problem, shape, group, count); },
+              [=](const puzzle_c & p) { return btui::pieceGroupCountChanges(p, problem, shape, group, count); });
 }
 
 void PuzzleController::newGroup(int shape) {

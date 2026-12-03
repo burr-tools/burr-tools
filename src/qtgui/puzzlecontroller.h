@@ -281,10 +281,12 @@ private:
    * solutions go with it. A warning comes first only for a change that would
    * do something. */
   void change(const Edit & f);
-  /* ... of one piece's count: a burst of them is one undo step */
-  void changeCount(int shape, const Edit & f);
-  void changeAs(const Edit & f, puzzleHistory_c::actionKind_e kind, unsigned int coalesceKey);
-  bool wouldCostSolutions(int problem, const Edit & f) const;
+  /* ... of one piece's count: a burst of them is one undo step. `changes`
+   * says, without changing anything, whether f would. */
+  using Check = std::function<bool(const puzzle_c &)>;
+  void changeCount(int shape, const Edit & f, const Check & changes);
+  void changeAs(const Edit & f, puzzleHistory_c::actionKind_e kind, unsigned int coalesceKey, const Check & changes = {});
+  bool wouldCostSolutions(int problem, const Edit & f, const Check & changes) const;
   btui::PieceCount counts(int shape) const;
   void followShapes(int from, int to);
   void stale(void);

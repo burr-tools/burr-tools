@@ -218,14 +218,45 @@ namespace btui {
     return { int(pr->getShapeMinimum(unsigned(shape))), int(pr->getShapeMaximum(unsigned(shape))) };
   }
 
-  bool setPieceCount(puzzle_c & p, int i, int shape, int min, int max) {
+  namespace {
+    /* setPieceCount's count, its two ends in order and in range */
+    PieceCount clampedCount(int min, int max) {
+      min = std::clamp(min, 0, maxPieceCount);
+      return { min, std::clamp(std::max(min, max), 0, maxPieceCount) };
+    }
+
+    /* what stepPiece sets */
+    PieceCount stepped(const PieceCount & c, int delta) {
+      const int max = std::max(0, c.max + delta);
+      return { c.isRange() ? std::min(c.min, max) : max, max };
+    }
+  }
+
+  bool pieceCountChanges(const puzzle_c & p, int i, int shape, int min, int max) {
     if (!canBePiece(p, i, shape))
       return false;
-    min = std::clamp(min, 0, maxPieceCount);
-    max = std::clamp(std::max(min, max), 0, maxPieceCount);
-    const PieceCount was = pieceCount(p, i, shape);
-    if (was.min == min && was.max == max)
+    const PieceCount to = clampedCount(min, max), was = pieceCount(p, i, shape);
+    return was.min != to.min || was.max != to.max;
+  }
+
+  bool stepPieceChanges(const puzzle_c & p, int i, int shape, int delta) {
+    const PieceCount to = stepped(pieceCount(p, i, shape), delta);
+    return pieceCountChanges(p, i, shape, to.min, to.max);
+  }
+
+  bool pieceGroupCountChanges(const puzzle_c & p, int i, int shape, int group, int count) {
+    const PieceCount c = pieceCount(p, i, shape);
+    if (!c.inPuzzle() || group <= 0 || group > maxGroupId)
       return false;
+    return pieceGroupCount(p, i, shape, group) != std::clamp(count, 0, c.max);
+  }
+
+  bool setPieceCount(puzzle_c & p, int i, int shape, int min, int max) {
+    if (!pieceCountChanges(p, i, shape, min, max))
+      return false;
+    const PieceCount was = pieceCount(p, i, shape), to = clampedCount(min, max);
+    min = to.min;
+    max = to.max;
     problem_c * pr = p.getProblem(unsigned(i));
     pr->setShapeMaximum(unsigned(shape), unsigned(max));
     if (max > 0) {
@@ -236,10 +267,8 @@ namespace btui {
   }
 
   bool stepPiece(puzzle_c & p, int i, int shape, int delta) {
-    const PieceCount c = pieceCount(p, i, shape);
-    const int max = std::max(0, c.max + delta);
-    const int min = c.isRange() ? std::min(c.min, max) : max;
-    return setPieceCount(p, i, shape, min, max);
+    const PieceCount to = stepped(pieceCount(p, i, shape), delta);
+    return setPieceCount(p, i, shape, to.min, to.max);
   }
 
   bool collapseRange(puzzle_c & p, int i, int shape) {
@@ -330,12 +359,9 @@ namespace btui {
   }
 
   bool setPieceGroupCount(puzzle_c & p, int i, int shape, int group, int count) {
-    const PieceCount c = pieceCount(p, i, shape);
-    if (!c.inPuzzle() || group <= 0 || group > maxGroupId)
+    if (!pieceGroupCountChanges(p, i, shape, group, count))
       return false;
-    count = std::clamp(count, 0, c.max);
-    if (pieceGroupCount(p, i, shape, group) == count)
-      return false;
+    count = std::clamp(count, 0, pieceCount(p, i, shape).max);
     problem_c * pr = p.getProblem(unsigned(i));
     pr->setPartGroup(pr->getPartIdForShape(unsigned(shape)), (unsigned short)group, (unsigned short)count);
     return true;

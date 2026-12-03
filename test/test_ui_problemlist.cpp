@@ -272,6 +272,32 @@ TEST_CASE("a group count stays within the piece's copies and 0 leaves the group"
   CHECK_FALSE(setPieceGroupCount(*p, 0, 1, 0, 1));   // not a group
 }
 
+TEST_CASE("the count checks say what the count edits would do, and change nothing", "[ui][problemlist]") {
+  /* a held stepper asks them on every repeat instead of trying the edit on
+   * a copy of the puzzle (PR 213 review) */
+  auto p = withProblem(3);
+  setPieceCount(*p, 0, 1, 1, 3);
+  setPieceCount(*p, 0, 2, 2, 2);
+  setPieceGroupCount(*p, 0, 2, 1, 1);
+  const auto tried = [&](auto && edit) {
+    puzzle_c copy(p.get());
+    return edit(copy);
+  };
+  for (int shape = -1; shape <= 3; shape++) {
+    INFO("shape " << shape);
+    for (int delta : { -9, -3, -1, 0, 1, 2, maxPieceCount + 1 })
+      CHECK(stepPieceChanges(*p, 0, shape, delta) == tried([&](puzzle_c & q) { return stepPiece(q, 0, shape, delta); }));
+    for (auto [min, max] : { std::pair{ 0, 0 }, { 1, 3 }, { 3, 1 }, { 2, 2 }, { -1, 5 }, { 1, maxPieceCount + 9 } })
+      CHECK(pieceCountChanges(*p, 0, shape, min, max) == tried([&](puzzle_c & q) { return setPieceCount(q, 0, shape, min, max); }));
+    for (int group : { 0, 1, 2, maxGroupId + 1 })
+      for (int count : { -1, 0, 1, 2, 9 })
+        CHECK(pieceGroupCountChanges(*p, 0, shape, group, count)
+              == tried([&](puzzle_c & q) { return setPieceGroupCount(q, 0, shape, group, count); }));
+  }
+  CHECK(pieceCount(*p, 0, 1).max == 3);   // the checks left it as it was
+  CHECK(pieceGroupCount(*p, 0, 2, 1) == 1);
+}
+
 TEST_CASE("a whole piece's group follows its count; a part of it is capped", "[ui][problemlist]") {
   auto p = withProblem(3);
   setPieceCount(*p, 0, 1, 2, 2);
