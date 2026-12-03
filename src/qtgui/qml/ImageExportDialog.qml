@@ -183,8 +183,10 @@ BtDialog {
 
         // --- how, and the page ---
         ColumnLayout {
-            Layout.preferredWidth: 300
-            Layout.maximumWidth: 300
+            // 300, or as wide as its widest row (Supersampling's five choices
+            // beside its label) where the font makes that wider
+            Layout.preferredWidth: Math.max(300, implicitWidth)
+            Layout.maximumWidth: Math.max(300, implicitWidth)
             Layout.alignment: Qt.AlignTop
             spacing: 6
 

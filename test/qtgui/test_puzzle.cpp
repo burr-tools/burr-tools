@@ -843,10 +843,9 @@ void TestPuzzle::stacksSideBySideKeepTheirLinesApartAtEveryZoom() {
   ViewportController * v = f.viewport();
   QCOMPARE(f.labels("stack").size(), 5);
 
-  // the count's font as ViewportCard sets it (a pixel size not above 0 leaves the application font's)
+  // the count's font as ViewportCard sets it
   QFont font = QGuiApplication::font();
-  if (Theme::instance()->fontMicro() > 0)
-    font.setPixelSize(int(Theme::instance()->fontMicro()));
+  font.setPixelSize(int(Theme::instance()->fontMicro()));
   font.setWeight(QFont::Bold);
   const qreal line = QFontMetricsF(font).horizontalAdvance(QStringLiteral("Range from 0 to 6"));
   for (const float zoom : { btui::Camera::kMinZoom, 0.5f, 1.0f, 2.0f, btui::Camera::kMaxZoom }) {

@@ -366,15 +366,12 @@ void ViewportController::buildPuzzleMesh(void) {
   guarded([&] {
     /* a stack's two lines as ViewportCard draws them, bold as when lit: its
      * column is that much wider on the view, so they fit at every zoom.
-     * The size is what `font.pixelSize: Theme.fontMicro` gives: a Text keeps
-     * the application font's size where that is not above 0. Qt Quick lays
-     * text out unhinted, and its widths differ from these by a pixel or two
-     * from platform to platform (CI: Linux, macOS): measured unhinted, with
-     * room to spare */
+     * Qt Quick lays text out unhinted, and its widths differ from these by
+     * a pixel or two from platform to platform (CI: Linux, macOS): measured
+     * unhinted, with room to spare */
     btui::PuzzleLayout layout;
     QFont font = QGuiApplication::font();
-    if (const qreal micro = Theme::instance() ? Theme::instance()->fontMicro() : 0; micro > 0)
-      font.setPixelSize(int(micro));
+    font.setPixelSize(int(Theme::instance() ? Theme::instance()->fontMicro() : 11.0));
     font.setWeight(QFont::Bold);
     font.setHintingPreference(QFont::PreferNoHinting);
     const QFontMetricsF metrics(font);

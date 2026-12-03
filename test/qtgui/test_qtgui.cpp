@@ -235,6 +235,20 @@ private slots:
     QVERIFY(!Theme::parseColor(QStringLiteral("nonsense")).isValid());
   }
 
+  /* design-tokens §2's sizes, as the token file has them (font.size.*).
+   * They read 0 until 2026-12: a Text's font.pixelSize of 0 is ignored, and
+   * every one of them showed in the application font's size instead. */
+  void theFontSizesAreTheTokens() {
+    Theme t(nullptr);
+    QCOMPARE(t.fontDialogTitle(), 15.0);
+    QCOMPARE(t.fontBody(), 13.0);
+    QCOMPARE(t.fontActionTitle(), 12.5);
+    QCOMPARE(t.fontSecondary(), 12.0);
+    QCOMPARE(t.fontMicro(), 11.0);
+    QCOMPARE(t.fontCaption(), 10.5);
+    QCOMPARE(t.fontKeyBadge(), 9.5);
+  }
+
   void theAppFontIsTheTokensStack() {
     // design-tokens §2: -apple-system, Segoe UI, Inter, Roboto, Helvetica
     // Neue, Arial -- the system UI font only on macOS, no generic family

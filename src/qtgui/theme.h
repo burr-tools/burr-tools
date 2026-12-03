@@ -209,13 +209,13 @@ public:
   QColor warn(void) const { return col("warn"); }
   QColor scrim(void) const { return col("scrim"); }
 
-  qreal fontDialogTitle(void) const { return num("font.dialogTitle"); }
-  qreal fontBody(void) const { return num("font.body"); }
-  qreal fontActionTitle(void) const { return num("font.actionTitle"); }
-  qreal fontSecondary(void) const { return num("font.secondary"); }
-  qreal fontMicro(void) const { return num("font.micro"); }
-  qreal fontCaption(void) const { return num("font.glyphCaption"); }
-  qreal fontKeyBadge(void) const { return num("font.keyBadge"); }
+  qreal fontDialogTitle(void) const { return num("font.size.dialogTitle"); }
+  qreal fontBody(void) const { return num("font.size.body"); }
+  qreal fontActionTitle(void) const { return num("font.size.actionTitle"); }
+  qreal fontSecondary(void) const { return num("font.size.secondary"); }
+  qreal fontMicro(void) const { return num("font.size.micro"); }
+  qreal fontCaption(void) const { return num("font.size.glyphCaption"); }
+  qreal fontKeyBadge(void) const { return num("font.size.keyBadge"); }
   /* The monospace family of design-tokens' font.mono stack (key badges). */
   QString monoFamily(void) const;
   /* The body font stack of design-tokens §2 as Qt family names, in order:
