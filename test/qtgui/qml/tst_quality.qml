@@ -225,8 +225,16 @@ TestCase {
         const d = findChild(win, "help.shortcuts.dialog")
         tryVerify(() => d.opened, 2000)
         waitForRendering(d.contentItem)
-        const img = grabImage(d.background)
-        const px = img.pixel(Math.floor(img.width / 2), img.height - 8)
+        /* once it has settled: CI's macOS once grabbed it 3 % short of the
+         * panel colour, still blending with what was under it */
+        let px = null
+        for (let i = 0; i < 20; i++) {
+            const img = grabImage(d.background)
+            px = img.pixel(Math.floor(img.width / 2), img.height - 8)
+            if (Qt.colorEqual(px, Theme.panel))
+                break
+            wait(100)
+        }
         verify(Qt.colorEqual(px, Theme.panel), "background " + px + ", panel " + Theme.panel)
     }
 

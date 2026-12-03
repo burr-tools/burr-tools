@@ -2201,11 +2201,11 @@ TestCase {
     function test_aLongCountWidensTheChip() {
         const chip = item("puzzle.library.chip.1")
         const narrow = chip.width
-        for (let i = 0; i < 10; i++)
-            App.puzzle.stepPiece(1, 1)
+        // three digits: two fit the count's least width at the micro size (macOS)
+        App.puzzle.setCount(1, 100)
         waitForRendering(win.contentItem)
         const count = item("puzzle.library.chip.1.count")
-        compare(count.text, "×10")
+        compare(count.text, "×100")
         verify(!count.truncated)
         verify(count.width >= count.implicitWidth, count.width + " < " + count.implicitWidth)
         verify(chip.width > narrow, "the chip widened")
