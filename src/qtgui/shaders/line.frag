@@ -13,6 +13,8 @@ layout(std140, binding = 0) uniform Buf {
     vec4 viewport;   // xy: target size in pixels, z: 1 when drawing in linear light,
                      // w: the least coverage drawn (0.5: the solid core's depth alone)
     mat4 proj;
+    mat4 modelView;  // unused here; the block must match line.vert's to link
+                     // (GLSL; Mesa refuses the program otherwise)
 } ubuf;
 
 vec3 toLinear(vec3 c)

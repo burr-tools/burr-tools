@@ -2003,3 +2003,33 @@ void TestRender::theShadersCarryEveryGraphicsApi() {
 #endif
   }
 }
+
+/* The two stages of a program declare their uniform block alike: GLSL wants
+ * a block of one name to match across a program's stages, and Mesa's OpenGL
+ * (the default on Linux) refuses to link it otherwise, while Vulkan and most
+ * other drivers accept the mismatch (PR 213 review: line.frag lacked
+ * line.vert's modelView). */
+void TestRender::theShaderStagesShareTheirUniformBlock() {
+  for (const char * program : { "mesh", "line" }) {
+    const QShader vs = burrtoolsShader(qPrintable(QStringLiteral("%1.vert.qsb").arg(QLatin1String(program))));
+    const QShader fs = burrtoolsShader(qPrintable(QStringLiteral("%1.frag.qsb").arg(QLatin1String(program))));
+    QVERIFY2(vs.isValid() && fs.isValid(), program);
+    const auto block = [](const QShader & s) {
+      for (const QShaderDescription::UniformBlock & b : s.description().uniformBlocks())
+        if (b.blockName == "Buf")
+          return b;
+      return QShaderDescription::UniformBlock();
+    };
+    const QShaderDescription::UniformBlock v = block(vs), f = block(fs);
+    QVERIFY2(!v.members.isEmpty() && !f.members.isEmpty(), program);
+    const auto layout = [](const QShaderDescription::UniformBlock & b) {
+      QStringList out;
+      for (const QShaderDescription::BlockVariable & m : b.members)
+        out << QStringLiteral("%1:%2@%3+%4").arg(QString::fromLatin1(m.name)).arg(int(m.type)).arg(m.offset).arg(m.size);
+      return out.join(QLatin1Char(' '));
+    };
+    QCOMPARE(layout(f), layout(v));
+    QCOMPARE(f.size, v.size);
+    QCOMPARE(f.binding, v.binding);
+  }
+}
