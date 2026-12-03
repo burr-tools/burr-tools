@@ -225,16 +225,17 @@ TestCase {
         const d = findChild(win, "help.shortcuts.dialog")
         tryVerify(() => d.opened, 2000)
         waitForRendering(d.contentItem)
-        /* once it has settled: CI's macOS once grabbed it 3 % short of the
-         * panel colour, still blending with what was under it */
-        let px = null
-        for (let i = 0; i < 20; i++) {
-            const img = grabImage(d.background)
-            px = img.pixel(Math.floor(img.width / 2), img.height - 8)
-            if (Qt.colorEqual(px, Theme.panel))
-                break
-            wait(100)
-        }
+        /* grabImage(item) takes the window's pixels at the item's own x and
+         * y, not where the scene has it: a popup's background is grabbed
+         * through the overlay that holds it (the whole window), at the point
+         * mapped there -- the left padding halfway down, where nothing but
+         * the background draws. (Grabbed at the window's corner, the old
+         * test read the shortcut list on CI's macOS once its text changed.) */
+        const overlay = d.parent
+        const img = grabImage(overlay)
+        const k = img.width / overlay.width
+        const at = d.background.mapToItem(overlay, d.leftPadding / 2, d.background.height / 2)
+        const px = img.pixel(Math.floor(at.x * k), Math.floor(at.y * k))
         verify(Qt.colorEqual(px, Theme.panel), "background " + px + ", panel " + Theme.panel)
     }
 
