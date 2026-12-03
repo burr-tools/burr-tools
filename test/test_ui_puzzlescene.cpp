@@ -339,9 +339,114 @@ TEST_CASE("past 16 copies a shape's copies stand in one stack, every copy drawn"
     if (s.runs[i].row == s.runs[i - 1].row)
       CHECK(s.runs[i].slotLeft >= s.runs[i - 1].slotRight - 1e-4f);
   }
-  // the camera's sphere holds the stacks' depth
+  // the clip planes hold the stacks' depth
   for (const SceneObject & o : s.objects)
-    CHECK(std::abs(o.anchor.z) + o.radius <= s.radius + 1e-4f);
+    CHECK(std::abs(o.anchor.z) + o.radius <= s.reach + 1e-4f);
+}
+
+TEST_CASE("a stack's depth sizes the clip planes, not the framing", "[ui][puzzlescene]") {
+  /* PR 213 review: 25 copies of one shape made the framing sphere a dozen
+   * diameters deep and the scene a dot in the middle of the view. A copy
+   * further back is drawn as at the target's depth: it takes no room. */
+  auto p = puzzle(2);
+  setPieceCount(*p, 0, 1, 25, 25);
+  const PuzzleScene s = buildPuzzleScene(*p, 0, -1, MeshOptions{});
+  REQUIRE(s.runs.size() == 1);
+  REQUIRE(s.runs[0].stacked);
+  float across = 0, deep = 0;
+  for (const SceneObject & o : s.objects) {
+    across = std::max({ across, std::abs(o.anchor.x) + o.radius, std::abs(o.anchor.y) + o.radius });
+    deep = std::max(deep, std::abs(o.anchor.z) + o.radius);
+  }
+  CHECK(deep > 5 * across);                  // the stack is deep ...
+  CHECK(s.radius < 1.5f * across);           // ... and framed by what shows across the view
+  CHECK(s.reach >= deep - 1e-4f);
+  CHECK(s.mesh.boundsMax.z >= deep - 1e-4f);
+}
+
+TEST_CASE("the room for the text is in dp: zones and rows stand apart by their names at any zoom", "[ui][puzzlescene]") {
+  /* the headings, captions and names are drawn at a fixed size: the room
+   * for them is a shift on the view in dp, not scene units that shrink
+   * when the view zooms out (PR 213 review) */
+  for (const bool stacked : { false, true }) {
+    INFO((stacked ? "stacks" : "runs"));
+    auto p = puzzle(8);
+    for (int s = 1; s < 8; s++)
+      setPieceCount(*p, 0, s, stacked ? 3 : 1, stacked ? 3 : 1);
+    const PuzzleLayout l;
+    const PuzzleScene s = buildPuzzleScene(*p, 0, -1, MeshOptions{}, l);
+    REQUIRE(s.runs.size() == 7);
+    REQUIRE(s.runs.front().stacked == stacked);
+    const float nameRoom = stacked ? l.stackNameDp : l.nameDp;
+    const SceneObject & goal = s.objects[0];
+    REQUIRE(goal.role == SceneRole::Goal);
+    // between the goal and the first row: the goal's name, the zone's edge, a gap, the pieces' heading
+    CHECK(s.objects[1].shift[1] - goal.shift[1] == Catch::Approx(l.captionDp + l.padDp / 2 + l.zoneGapDp + l.headingDp));
+    int rows = 0;
+    for (const SceneRun & r : s.runs) {
+      rows = std::max(rows, r.row + 1);
+      for (int k = r.first; k < r.first + r.count; k++) {
+        CHECK(s.objects[size_t(k)].shift[1] == r.shift[1]);
+        CHECK(s.objects[size_t(k)].shift[0] == r.shift[0]);
+      }
+      if (r.row > 0)
+        CHECK(r.shift[1] - s.runs[0].shift[1] == Catch::Approx(float(r.row) * (nameRoom + l.rowGapDp)));
+    }
+    REQUIRE(rows > 1);
+    // the vertices carry it, as the anchor
+    for (const MeshVertex & v : s.mesh.opaque)
+      CHECK((v.shift[1] == goal.shift[1] || std::any_of(s.runs.begin(), s.runs.end(), [&](const SceneRun & r) { return r.shift[1] == v.shift[1]; })));
+    for (const LineSeg & e : s.mesh.edges)
+      CHECK((e.shift[1] == goal.shift[1] || std::any_of(s.runs.begin(), s.runs.end(), [&](const SceneRun & r) { return r.shift[1] == e.shift[1]; })));
+    // centred: as much room above the goal as below the last row's names
+    const float top = goal.shift[1] - l.headingDp;
+    const float bottom = s.runs.back().shift[1] + nameRoom + l.padDp / 2;
+    CHECK(top == Catch::Approx(-bottom));
+    CHECK(s.reserveHeight == Catch::Approx(bottom - top));
+  }
+}
+
+TEST_CASE("a stack's column is its text's width wider on the view", "[ui][puzzlescene]") {
+  /* its two lines, name and count, fit at every zoom: the view measures
+   * them (stackTextDp), the column gets that much in dp */
+  auto p = puzzle(5);
+  for (int s = 1; s < 5; s++)
+    setPieceCount(*p, 0, s, 5, 5);
+  PuzzleLayout l;
+  l.stackTextDp = 120;
+  const PuzzleScene s = buildPuzzleScene(*p, 0, -1, MeshOptions{}, l);
+  REQUIRE(s.runs.size() == 4);
+  REQUIRE(s.runs[0].stacked);
+  REQUIRE(s.runs[0].row == s.runs[1].row);
+  for (const SceneRun & r : s.runs)
+    CHECK(r.columnDp == 120);
+  CHECK(s.runs[1].shift[0] - s.runs[0].shift[0] == Catch::Approx(120));
+  CHECK(s.runs[0].shift[0] == Catch::Approx(-60));                // two columns a row, centred
+  CHECK(s.reserveWidth == Catch::Approx(2 * l.padDp + 2 * 120));
+  // side by side, the copies keep no dp apart
+  auto q = puzzle(3);
+  setPieceCount(*q, 0, 1, 2, 2);
+  const PuzzleScene runs = buildPuzzleScene(*q, 0, -1, MeshOptions{}, l);
+  REQUIRE_FALSE(runs.runs.empty());
+  for (const SceneRun & r : runs.runs)
+    CHECK(r.columnDp == 0);
+}
+
+TEST_CASE("two groups side by side stand a gap of dp apart", "[ui][puzzlescene]") {
+  auto p = puzzle(4);
+  for (int s = 1; s < 4; s++)
+    setPieceCount(*p, 0, s, 1, 1);
+  setPieceGroupCount(*p, 0, 1, 1, 1);
+  setPieceGroupCount(*p, 0, 2, 2, 1);
+  const PuzzleLayout l;
+  const PuzzleScene s = buildPuzzleScene(*p, 0, -1, MeshOptions{}, l);
+  REQUIRE(s.runs.size() == 3);
+  REQUIRE(s.runs[0].row == s.runs[2].row);
+  // G1, G2, ungrouped: a gap before each group that changes
+  CHECK(s.runs[1].shift[0] - s.runs[0].shift[0] == Catch::Approx(l.groupGapDp));
+  CHECK(s.runs[2].shift[0] - s.runs[1].shift[0] == Catch::Approx(l.groupGapDp));
+  CHECK(s.runs[0].shift[0] == Catch::Approx(-l.groupGapDp));   // centred
+  CHECK(s.reserveWidth == Catch::Approx(2 * l.padDp + 2 * l.groupGapDp));
 }
 
 TEST_CASE("a stack of few copies keeps option B's step", "[ui][puzzlescene]") {

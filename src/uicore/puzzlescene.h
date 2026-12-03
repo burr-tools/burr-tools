@@ -71,6 +71,7 @@ namespace btui {
     bool optional = false;     ///< a range's copy beyond the minimum (C18)
     int run = -1;              ///< its run in PuzzleScene::runs, -1 for a goal
     Vec3 anchor;               ///< its centre on the view plane
+    float shift[2]{};          ///< dp on the view, x right, y down: the room for text above it (PuzzleLayout)
     float radius = 0.5f;       ///< what it can reach, however it turns
     float shade = 1.0f;        ///< its colour's brightness: a stacked copy further back is darker
   };
@@ -85,6 +86,8 @@ namespace btui {
     int group = 0;             ///< the lowest group the piece is in, 0 for none
     bool stacked = false;      ///< the copies stand one behind the other (PuzzleLayout)
     float slotLeft = 0, slotRight = 0;  ///< a stack's column on the view plane: every stack's as wide
+    float shift[2]{};          ///< its copies' SceneObject::shift
+    float columnDp = 0;        ///< a stack's column is this much wider on the view, half on each side: its text
   };
 
   /* How a shape's copies stand in the pieces' zone. Up to `threshold`
@@ -94,20 +97,46 @@ namespace btui {
    * copies turn, the first stays in front. Every copy is drawn; a stack
    * spreads at most `steps` steps of `step` and `rise` (of the shape's
    * diameter) and darkens by at most `steps` times `shade`, its copies
-   * closer together the more there are. (Product decision 2026-11-28.) */
+   * closer together the more there are. (Product decision 2026-11-28.)
+   *
+   * The view's text -- the zones' headings, the goal's name, the runs' and
+   * stacks' names, the groups' outlines -- is drawn at a fixed size in dp,
+   * so the room it takes is kept in dp too, not in the scene's units: each
+   * object's `shift` moves it on the view after the projection. However far
+   * the view is zoomed out, a caption never reaches the next zone's heading
+   * nor a name the row under it (PR 213 review). The sizes are the view's
+   * (ViewportController's labels read them from here). */
   struct PuzzleLayout {
     int threshold = 16;
     float step = 0.28f;
     float rise = 0.14f;
     float shade = 0.12f;
     int steps = 3;
+
+    float headingDp = 28;      ///< a zone's heading, inside its outline above the objects
+    float captionDp = 20;      ///< a goal's name, under its frame
+    float padDp = 10;          ///< a zone's outline beside the objects, half of it below the names
+    float nameDp = 30;         ///< a run's bracket and its one-line name, under the row
+    float stackNameDp = 44;    ///< a stack's bracket and its two lines: the shape, the count
+    float zoneGapDp = 12;      ///< between the two zones' outlines
+    float rowGapDp = 10;       ///< between a row's names and the next row's group outlines
+    float groupGapDp = 16;     ///< between the outlines of two groups side by side
+    /* the widest line of a stack's name or count, as the view draws it
+     * (measured there): every stack's column is that much wider on the view,
+     * so that both lines fit at every zoom */
+    float stackTextDp = 0;
   };
 
   struct PuzzleScene {
     ShapeMesh mesh;
     std::vector<SceneObject> objects;    ///< the goal first, then the pieces run by run
     std::vector<SceneRun> runs;
-    float radius = 0.5f;       ///< how much the camera must show around the origin
+    PuzzleLayout layout;       ///< what it was laid out with: the view's labels take their sizes from it
+    float radius = 0.5f;       ///< how much the camera must show around the origin, across the view
+    float reach = 0.5f;        ///< how far it reaches from the origin, in depth too: a stack's copies stand back
+    /* dp the text adds across and down the view, around what `radius`
+     * frames: the camera frames the scene in what is left (Camera::setScene) */
+    float reserveWidth = 0, reserveHeight = 0;
     int hidden = 0;            ///< copies left out (maxSceneObjects, maxSceneVertices)
     int shapes = 0;            ///< pieces of the problem, shown or not
     int copies = 0;            ///< their copies, shown or not

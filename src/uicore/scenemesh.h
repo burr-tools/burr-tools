@@ -68,7 +68,12 @@ namespace btui {
    * barycentric coordinates in its triangle -- each is the distance to the
    * opposite edge -- plus kNoOutline where that edge is not part of a face's
    * outline (the diagonals of a fanned face); w is 1 for a dashed outline.
-   * The default is no outline at all. */
+   * The default is no outline at all.
+   *
+   * `shift` moves the vertex on the view by that many dp (x right, y down)
+   * after the projection, in a scene whose `cell` is the object's place
+   * (SceneFrame::anchored): the room the Puzzle scene keeps for its text,
+   * which does not grow or shrink with the zoom (PuzzleLayout). */
   inline constexpr float kNoOutline = 2.0f;
   struct MeshVertex {
     float pos[3]{};
@@ -76,8 +81,9 @@ namespace btui {
     Rgba8 color;
     float cell[3]{};
     float edge[4]{ kNoOutline, kNoOutline, kNoOutline, 0.0f };
+    float shift[2]{};
   };
-  static_assert(sizeof(MeshVertex) == 56, "the renderer's vertex layout assumes 56 bytes");
+  static_assert(sizeof(MeshVertex) == 64, "the renderer's vertex layout assumes 64 bytes");
 
   enum class ColorMode { Piece, Voxel };
 
@@ -119,6 +125,7 @@ namespace btui {
     float widthDp = 1;
     float dashDp = 0, gapDp = 0;
     Vec3 offset{};                ///< added after the view's rotation (SceneFrame::anchored); else none
+    float shift[2]{};             ///< dp on the view after the projection, as MeshVertex::shift
   };
 
   struct ShapeMesh {

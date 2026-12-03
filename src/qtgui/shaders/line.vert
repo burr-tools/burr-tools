@@ -11,6 +11,7 @@ layout(location = 2) in vec2 corner;
 layout(location = 3) in vec4 color;
 layout(location = 4) in vec4 style;     // x: width px, y: dash px, z: gap px
 layout(location = 5) in vec3 offset;    // added after the view's rotation (SceneFrame::anchored)
+layout(location = 6) in vec2 shift;     // pixels on the view (x right, y down) after the projection
 
 layout(location = 0) out vec4 vColor;
 layout(location = 1) out float vDist;
@@ -34,6 +35,8 @@ vec4 place(vec3 p)
     c.xy += (ubuf.proj * vec4(offset.xy, 0.0, 0.0)).xy;
     vec4 d = ubuf.proj * vec4(0.0, 0.0, (ubuf.modelView * vec4(p, 1.0)).z + offset.z, 1.0);
     c.z = d.z / d.w * c.w;
+    // as mesh.vert: the room for the text, which does not scale with the zoom
+    c.xy += shift * 2.0 / ubuf.viewport.xy * vec2(1.0, -sign(ubuf.proj[1][1])) * c.w;
     return c;
 }
 

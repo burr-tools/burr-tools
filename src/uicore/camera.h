@@ -67,8 +67,15 @@ namespace btui {
 
       /* The bounding sphere to frame. Orientation, zoom and pan are kept, so
        * switching shapes does not throw the view around (legacy behaviour).
+       *
+       * `reach`, when larger, is how far the scene reaches from the centre
+       * all the same, for the clip planes only: the Puzzle scene's stacked
+       * copies stand back without taking room on the view. `reserveWidth`
+       * and `reserveHeight` are dp of the view that text around the scene
+       * takes at every zoom (PuzzleScene): the sphere is framed in what is
+       * left of the view.
        */
-      void setScene(Vec3 centre, float radius);
+      void setScene(Vec3 centre, float radius, float reach = 0, float reserveWidth = 0, float reserveHeight = 0);
       Vec3 sceneCentre(void) const { return centre; }
       float sceneRadius(void) const { return radius; }
 
@@ -175,6 +182,8 @@ namespace btui {
       float vw = 800, vh = 600;
       Vec3 centre;
       float radius = 1;
+      float reach = 1;            ///< for the clip planes, at least the radius
+      float reserveW = 0, reserveH = 0;
       Projection proj = Projection::Perspective;
       RotationMethod method = RotationMethod::Drag;
 

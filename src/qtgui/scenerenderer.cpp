@@ -98,8 +98,9 @@ namespace {
     btui::Rgba8 color;
     float style[4] {};
     float offset[3] {};
+    float shift[2] {};            // pixels on the view after the projection (LineSeg::shift, in dp there)
   };
-  static_assert(sizeof(LineVertex) == 64);
+  static_assert(sizeof(LineVertex) == 72);
 
   constexpr int kMeshStride = sizeof(btui::MeshVertex);
 
@@ -441,6 +442,7 @@ void SceneRenderer::Impl::createScenePipelines(void) {
     { 0, 2, QRhiVertexInputAttribute::UNormByte4, offsetof(btui::MeshVertex, color) },
     { 0, 3, QRhiVertexInputAttribute::Float3, offsetof(btui::MeshVertex, cell) },
     { 0, 4, QRhiVertexInputAttribute::Float4, offsetof(btui::MeshVertex, edge) },
+    { 0, 5, QRhiVertexInputAttribute::Float2, offsetof(btui::MeshVertex, shift) },
   });
 
   QRhiVertexInputLayout lineLayout;
@@ -452,6 +454,7 @@ void SceneRenderer::Impl::createScenePipelines(void) {
     { 0, 3, QRhiVertexInputAttribute::UNormByte4, offsetof(LineVertex, color) },
     { 0, 4, QRhiVertexInputAttribute::Float4, offsetof(LineVertex, style) },
     { 0, 5, QRhiVertexInputAttribute::Float3, offsetof(LineVertex, offset) },
+    { 0, 6, QRhiVertexInputAttribute::Float2, offsetof(LineVertex, shift) },
   });
 
   const QShader meshVs = burrtoolsShader("mesh.vert.qsb");
@@ -636,6 +639,9 @@ bool SceneRenderer::render(QRhiCommandBuffer * cb, QRhiRenderTarget * rt, const 
   mu.outline[2] = kOutlineDashDp * f.devicePixelRatio;
   mu.misc[0] = lin;
   mu.misc[1] = f.anchored ? 1.0f : 0.0f;
+  // a vertex's shift, dp, in normalized device units (mesh.vert)
+  mu.misc[2] = 2.0f * float(f.devicePixelRatio) / float(std::max(1, px.width()));
+  mu.misc[3] = 2.0f * float(f.devicePixelRatio) / float(std::max(1, px.height()));
   copyMat(mu.proj, proj);
   u->updateDynamicBuffer(d->meshUbo.get(), 0, sizeof(mu), &mu);
 
@@ -705,6 +711,8 @@ bool SceneRenderer::render(QRhiCommandBuffer * cb, QRhiRenderTarget * rt, const 
       v.style[2] = s.gapDp * f.devicePixelRatio;
       v.style[3] = 0;
       v.offset[0] = s.offset.x; v.offset[1] = s.offset.y; v.offset[2] = s.offset.z;
+      v.shift[0] = s.shift[0] * f.devicePixelRatio;
+      v.shift[1] = s.shift[1] * f.devicePixelRatio;
       to.push_back(v);
     }
   };

@@ -1076,7 +1076,17 @@ Product decisions of 2026-11-06, unless a line says otherwise.
   the first copy stays in front however they turn and the layout lands as
   laid out. Every copy is drawn; more copies share the spread three would
   have. The stacks stand in equal columns, about as many across as down,
-  each named on one line, "S2 · Range from 0 to 6" or "S3 · Fixed 1 copy". The selected piece's copies keep
+  each named in two lines, "S2" over "Range from 0 to 6" or "Fixed 1 copy",
+  each cut short with "…" where its column is narrower. The camera frames
+  what the scene shows across the view, not a stack's depth, which goes to
+  the clip planes only (PR 213 review: 25 copies made the scene a dot). The
+  room for the text -- the zones' headings, the goal's name, the names under
+  each row, the gap between two groups side by side -- is kept in dp, not in
+  the scene's units: each object carries a shift the shaders add after the
+  projection (`SceneObject::shift`, `MeshVertex::shift`), and the camera
+  frames the scene in what that leaves of the view. Text does not scale with
+  the zoom, so neither does its room: zoomed out as far as it goes, the zones
+  and rows still stand apart (PR 213 review). The selected piece's copies keep
   their size and get a solid frame, the other pieces drop to 55 % (their faces
   go to the translucent ones; `btui::othersAlpha`), so a selection moves no
   frame, bracket or label (2026-11-28: the 7 % lift moved them); the piece itself

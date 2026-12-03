@@ -218,17 +218,34 @@ Rectangle {
                     Rectangle { y: bracket.height - 1.5; width: bracket.width; height: 1.5; color: bracket.ink }
                 }
                 Text {
+                    id: runName
                     objectName: "puzzle.scene.label." + label.index + ".name"
                     visible: label.kind === "run" || label.kind === "stack"
                     anchors { horizontalCenter: parent.horizontalCenter; top: parent.bottom; topMargin: 3 }
-                    // a stack's name and count, one line where its column has room for it
+                    /* a stack's name and, under it, its count: a line each,
+                     * within its column, in the two lines of room the scene
+                     * keeps under its row at every zoom (PuzzleLayout::stackNameDp) */
                     width: label.kind === "stack" ? Math.min(implicitWidth, label.width + 16) : implicitWidth
-                    wrapMode: label.kind === "stack" ? Text.WordWrap : Text.NoWrap
+                    elide: label.kind === "stack" ? Text.ElideRight : Text.ElideNone
                     horizontalAlignment: Text.AlignHCenter
                     text: label.text
                     textFormat: Text.PlainText
                     Accessible.ignored: true
                     // WCAG 1.4.3: names in the text colour; the bracket carries the accent
+                    color: Theme.text
+                    font.pixelSize: Theme.fontMicro
+                    font.weight: label.lit ? Font.Bold : Font.DemiBold
+                }
+                Text {
+                    objectName: "puzzle.scene.label." + label.index + ".count"
+                    visible: label.kind === "stack"
+                    anchors { horizontalCenter: parent.horizontalCenter; top: runName.bottom }
+                    width: Math.min(implicitWidth, label.width + 16)
+                    elide: Text.ElideRight
+                    horizontalAlignment: Text.AlignHCenter
+                    text: label.detail
+                    textFormat: Text.PlainText
+                    Accessible.ignored: true
                     color: Theme.text
                     font.pixelSize: Theme.fontMicro
                     font.weight: label.lit ? Font.Bold : Font.DemiBold

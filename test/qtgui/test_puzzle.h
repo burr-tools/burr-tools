@@ -37,6 +37,7 @@ private slots:
   void listsOnlyFollowWhileTheWorkspaceShows();
   void theSceneHasAnObjectPerCopy();
   void theSceneNamesItsZonesRunsAndGroups();
+  void manyCopiesKeepTheZonesApartAtEveryZoom();
   void aSelectedPieceStepsTheOthersBack();
   void aSelectionMovesNoFrameOrLabel();
   void aCrowdedPuzzleStacksEachShapeAndSaysItsCount();

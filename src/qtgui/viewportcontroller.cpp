@@ -44,10 +44,12 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QThread>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 
 namespace {
@@ -342,14 +344,40 @@ bool ViewportController::inPuzzle(void) const {
   return m_layout->workspace() == LayoutController::Puzzle;
 }
 
+QString ViewportController::shapeName(int shape) const {
+  const puzzle_c & p = m_doc->session().puzzle();
+  QString n = QString::fromStdString(btui::shapeId(shape));
+  if (shape >= 0 && unsigned(shape) < p.getNumberOfShapes() && !p.getShape(unsigned(shape))->getName().empty())
+    n += QStringLiteral(" · ") + QString::fromStdString(p.getShape(unsigned(shape))->getName());
+  return n;
+}
+
+QString ViewportController::countWords(int shape) const {
+  const btui::PieceCount c = btui::pieceCount(m_doc->session().puzzle(), m_puzzle->problem(), shape);
+  return c.min != c.max ? tr("Range from %1 to %2").arg(c.min).arg(c.max)
+         : c.max == 1    ? tr("Fixed 1 copy")
+                         : tr("Fixed %1 copies").arg(c.max);
+}
+
 void ViewportController::buildPuzzleMesh(void) {
   const puzzle_c & p = m_doc->session().puzzle();
   m_puzzle->refresh();
   const btui::MeshOptions opt = meshOptions(p, m_voxelStyle, colourViewValue());
   guarded([&] {
-    m_scene = btui::buildPuzzleScene(p, m_puzzle->problem(), m_puzzle->selectedPiece(), opt);
+    /* a stack's two lines as ViewportCard draws them, bold as when lit: its
+     * column is that much wider on the view, so they fit at every zoom */
+    btui::PuzzleLayout layout;
+    QFont font = QGuiApplication::font();
+    font.setPixelSize(std::max(1, qRound(Theme::instance() ? Theme::instance()->fontMicro() : 11.0)));
+    font.setWeight(QFont::Bold);
+    const QFontMetricsF metrics(font);
+    for (int s = 0; s < int(p.getNumberOfShapes()); s++)
+      if (btui::pieceCount(p, m_puzzle->problem(), s).inPuzzle())
+        layout.stackTextDp = std::max({ layout.stackTextDp, float(std::ceil(metrics.horizontalAdvance(shapeName(s)))) + 2,
+                                        float(std::ceil(metrics.horizontalAdvance(countWords(s)))) + 2 });
+    m_scene = btui::buildPuzzleScene(p, m_puzzle->problem(), m_puzzle->selectedPiece(), opt, layout);
     m_puzzleMesh = std::make_shared<btui::ShapeMesh>(std::move(m_scene.mesh));
-    m_camera.setScene({ 0, 0, 0 }, m_scene.radius);
+    m_camera.setScene({ 0, 0, 0 }, m_scene.radius, m_scene.reach, m_scene.reserveWidth, m_scene.reserveHeight);
     return true;
   });
   m_meshStyle = m_voxelStyle;
@@ -416,12 +444,7 @@ void ViewportController::updateObjects(void) {
   };
 
   const puzzle_c & p = m_doc->session().puzzle();
-  const auto name = [&](int shape) {
-    QString n = QString::fromStdString(btui::shapeId(shape));
-    if (shape >= 0 && unsigned(shape) < p.getNumberOfShapes() && !p.getShape(unsigned(shape))->getName().empty())
-      n += QStringLiteral(" · ") + QString::fromStdString(p.getShape(unsigned(shape))->getName());
-    return n;
-  };
+  const auto name = [this](int shape) { return shapeName(shape); };
 
   std::vector<RowsModel::Row> rows;
   m_frames.clear();
@@ -429,10 +452,11 @@ void ViewportController::updateObjects(void) {
   const int hovered = m_puzzle->hoveredPiece();
   for (size_t i = 0; i < m_scene.objects.size(); i++) {
     const btui::SceneObject & o = m_scene.objects[i];
-    // at the target's depth, as the shader places it: a stacked copy's depth only orders it
+    /* at the target's depth, as the shader places it: a stacked copy's
+     * depth only orders it; then the room for the text, in dp */
     const btui::Vec3 at = target + btui::Vec3{ o.anchor.x, o.anchor.y, 0 };
-    const QPointF centre = toScreen(at);
-    const float half = float(toScreen(at + btui::Vec3{ o.radius, 0, 0 }).x() - centre.x());
+    const QPointF centre = toScreen(at) + QPointF(o.shift[0], o.shift[1]);
+    const float half = float(toScreen(at + btui::Vec3{ o.radius, 0, 0 }).x() - toScreen(at).x());
     m_frames.push_back({ float(centre.x()) - half, float(centre.y()) - half, 2 * half });
     const bool piece = o.role == btui::SceneRole::Piece;
     // a goal is named under it; a piece's copies once, under their run
@@ -464,8 +488,15 @@ void ViewportController::updateObjects(void) {
   m_objects->setRows(std::move(rows));
 
   // --- the labels ---
-  // kBracket: below the frames, a run's bracket and its name
-  constexpr float kPad = 10, kHeading = 28, kCaption = 20, kBracket = 30;
+  // in the room the scene keeps for them in dp (btui::PuzzleLayout); bracketDp: below the frames, a run's bracket and its name
+  const btui::PuzzleLayout & room = m_scene.layout;
+  const bool stacked = std::any_of(m_scene.runs.begin(), m_scene.runs.end(), [](const btui::SceneRun & r) { return r.stacked; });
+  const float padDp = room.padDp, headingDp = room.headingDp, captionDp = room.captionDp;
+  const float bracketDp = stacked ? room.stackNameDp : room.nameDp;
+  // a stack's column edge on the view (side -1 left, +1 right), with its run's room for the text
+  const auto columnX = [&](const btui::SceneRun & r, float x, float side) {
+    return float(toScreen({ target.x + x, target.y, target.z }).x()) + r.shift[0] + side * r.columnDp / 2;
+  };
   struct Box {
     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
     void add(const ObjectFrame & f) {
@@ -488,12 +519,12 @@ void ViewportController::updateObjects(void) {
   // a stack's column, whose bracket spans it, is in the zone too
   for (const btui::SceneRun & r : m_scene.runs)
     if (r.stacked && !pieces.empty()) {
-      pieces.x0 = std::min(pieces.x0, float(toScreen({ target.x + r.slotLeft, target.y, target.z }).x()));
-      pieces.x1 = std::max(pieces.x1, float(toScreen({ target.x + r.slotRight, target.y, target.z }).x()));
+      pieces.x0 = std::min(pieces.x0, columnX(r, r.slotLeft, -1));
+      pieces.x1 = std::max(pieces.x1, columnX(r, r.slotRight, +1));
     }
   if (!goal.empty())
     label(QStringLiteral("zone"), tr("RESULT"), tr("what the pieces must fill"),
-          goal.x0 - kPad, goal.y0 - kHeading, goal.x1 + kPad, goal.y1 + kCaption + kPad / 2, false, false);
+          goal.x0 - padDp, goal.y0 - headingDp, goal.x1 + padDp, goal.y1 + captionDp + padDp / 2, false, false);
   if (!pieces.empty()) {
     const int n = m_scene.shapes, c = m_scene.copies, opt = m_scene.optional;
     QString detail = (n == 1 ? tr("1 shape") : tr("%1 shapes").arg(n)) + QStringLiteral(" · ")
@@ -501,7 +532,7 @@ void ViewportController::updateObjects(void) {
     if (opt > 0)
       detail += QLatin1Char(' ') + tr("(%1 optional)").arg(opt);
     label(QStringLiteral("zone"), tr("IN THIS PUZZLE"), detail,
-          pieces.x0 - kPad, pieces.y0 - kHeading, pieces.x1 + kPad, pieces.y1 + kBracket + kPad / 2, false, false);
+          pieces.x0 - padDp, pieces.y0 - headingDp, pieces.x1 + padDp, pieces.y1 + bracketDp + padDp / 2, false, false);
   }
 
   // a group's members, row by row: one outline each
@@ -512,7 +543,7 @@ void ViewportController::updateObjects(void) {
         groups[{ r.group, r.row }].add(m_frames[size_t(i)]);
   for (const auto & [key, b] : groups)
     label(QStringLiteral("group"), tr("Group %1").arg(key.first), QString(),
-          b.x0 - 3, b.y0 - 3, b.x1 + 3, b.y1 + kBracket + 4, false, false);
+          b.x0 - 3, b.y0 - 3, b.x1 + 3, b.y1 + bracketDp + 4, false, false);
 
   // the runs: a bracket under a shape's copies, and its name
   for (const btui::SceneRun & r : m_scene.runs) {
@@ -522,18 +553,16 @@ void ViewportController::updateObjects(void) {
     for (int i = r.first; i < r.first + r.count; i++)
       b.add(m_frames[size_t(i)]);
     if (r.stacked) {
-      // a stack's bracket spans its column, every stack's as wide, room for its name on one line
-      b.x0 = float(toScreen({ target.x + r.slotLeft, target.y, target.z }).x());
-      b.x1 = float(toScreen({ target.x + r.slotRight, target.y, target.z }).x());
+      // a stack's bracket spans its column, every stack's as wide
+      b.x0 = columnX(r, r.slotLeft, -1);
+      b.x1 = columnX(r, r.slotRight, +1);
     }
-    QString text;
+    QString text, detail;
     if (r.stacked) {
-      // a stack shows its copies one behind the other: its count in words
-      const btui::PieceCount c = btui::pieceCount(p, m_puzzle->problem(), r.shape);
-      text = name(r.shape) + QStringLiteral(" · ")
-             + (c.min != c.max ? tr("Range from %1 to %2").arg(c.min).arg(c.max)
-                : c.max == 1    ? tr("Fixed 1 copy")
-                                : tr("Fixed %1 copies").arg(c.max));
+      /* a stack shows its copies one behind the other: its count in words,
+       * on a line of its own under its name (the room is stackNameDp) */
+      text = shapeName(r.shape);
+      detail = countWords(r.shape);
     } else if (r.continued)
       text = tr("%1 (continued)").arg(QString::fromStdString(btui::shapeId(r.shape)));
     else {
@@ -541,7 +570,7 @@ void ViewportController::updateObjects(void) {
       text = name(r.shape) + QStringLiteral("  ")
              + (c.min == c.max ? tr("×%1").arg(c.max) : tr("×%1–%2").arg(c.min).arg(c.max));
     }
-    label(r.stacked ? QStringLiteral("stack") : QStringLiteral("run"), text, QString(), b.x0 + 8, b.y1 + 2, b.x1 - 8, b.y1 + 8,
+    label(r.stacked ? QStringLiteral("stack") : QStringLiteral("run"), text, detail, b.x0 + 8, b.y1 + 2, b.x1 - 8, b.y1 + 8,
           r.shape == selected, r.shape == hovered);
   }
   // what is drawn: the frames; a bracket with its name under it; a zone's or a
@@ -550,17 +579,17 @@ void ViewportController::updateObjects(void) {
   for (size_t i = 0; i < m_frames.size(); i++) {
     const ObjectFrame & fr = m_frames[i];
     // a goal's name is under its frame
-    const qreal caption = m_scene.objects[i].role == btui::SceneRole::Goal ? kCaption + 4 : 0;
+    const qreal caption = m_scene.objects[i].role == btui::SceneRole::Goal ? captionDp + 4 : 0;
     content.emplace_back(fr.x, fr.y, fr.size, fr.size + caption);
   }
   for (const RowsModel::Row & l : labels) {
     const QString kind = l[0].toString();
     const QRectF r(l[3].toReal(), l[4].toReal(), l[5].toReal(), l[6].toReal());
     if (kind == QLatin1String("run") || kind == QLatin1String("stack"))
-      content.push_back(r.adjusted(-12, 0, 12, 24));
+      content.push_back(r.adjusted(-12, 0, 12, bracketDp - 6));
     else {
       constexpr qreal edge = 2;
-      content.emplace_back(r.left(), r.top(), r.width(), kHeading);
+      content.emplace_back(r.left(), r.top(), r.width(), headingDp);
       content.emplace_back(r.left(), r.bottom() - edge, r.width(), edge);
       content.emplace_back(r.left(), r.top(), edge, r.height());
       content.emplace_back(r.right() - edge, r.top(), edge, r.height());

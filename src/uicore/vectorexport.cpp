@@ -56,8 +56,9 @@ namespace btui {
       const VectorInput & in;
       Mat4 mvp;
 
-      /* `offset`, in view space, goes after the rotation: the shaders' proj * (offset, 0) */
-      Projected project(const float * p, Vec3 offset = {}) const {
+      /* `offset`, in view space, goes after the rotation: the shaders' proj
+       * * (offset, 0); `shift`, in dp (points here), after the projection */
+      Projected project(const float * p, Vec3 offset = {}, const float * shift = nullptr) const {
         const Vec3 v{ p[0], p[1], p[2] };
         const Mat4 & m = mvp;
         const Mat4 & q = in.projection;
@@ -72,6 +73,10 @@ namespace btui {
         if (r.ok) {
           r.x = (cx / cw + 1.0f) * 0.5f * in.width;
           r.y = (1.0f - cy / cw) * 0.5f * in.height;
+          if (shift) {
+            r.x += shift[0];
+            r.y += shift[1];
+          }
         }
         return r;
       }
@@ -106,7 +111,7 @@ namespace btui {
       void triangles(const std::vector<MeshVertex> & tris, bool cull, bool lit, bool dim, VectorPage & page) const {
         for (size_t i = 0; i + 2 < tris.size(); i += 3) {
           const auto at = [&](const MeshVertex & v) {
-            return project(v.pos, in.anchored ? Vec3{ v.cell[0], v.cell[1], v.cell[2] } : Vec3{});
+            return in.anchored ? project(v.pos, Vec3{ v.cell[0], v.cell[1], v.cell[2] }, v.shift) : project(v.pos);
           };
           const Projected a = at(tris[i]), b = at(tris[i + 1]), c = at(tris[i + 2]);
           if (!a.ok || !b.ok || !c.ok)
@@ -364,7 +369,7 @@ namespace btui {
     if (in.lines) {
       for (const auto & l : *in.lines) {
         const float a3[3] = { l.a.x, l.a.y, l.a.z }, b3[3] = { l.b.x, l.b.y, l.b.z };
-        const Projected a = pr.project(a3, l.offset), b = pr.project(b3, l.offset);
+        const Projected a = pr.project(a3, l.offset, l.shift), b = pr.project(b3, l.offset, l.shift);
         if (!a.ok || !b.ok)
           continue;
         VectorPrimitive p;

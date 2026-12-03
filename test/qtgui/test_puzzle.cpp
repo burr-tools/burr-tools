@@ -746,6 +746,76 @@ void TestPuzzle::theSceneNamesItsZonesRunsAndGroups() {
   QVERIFY(l->count() > 0);
 }
 
+/* PR 213 review: 25 Y pentominoes into a 5x5x5 cube. The stack's depth
+ * made the framing sphere a dozen diameters deep, the scene a dot, and the
+ * zones' outlines overlapped; the room for the text was in scene units,
+ * which zooming out shrinks under text of a fixed size. Now the scene is
+ * framed by what it shows across the view, and the text's room is in dp. */
+void TestPuzzle::manyCopiesKeepTheZonesApartAtEveryZoom() {
+  PuzzleFixture f;
+  const QString file = f.dir.filePath(QStringLiteral("Y25.xmpuzzle"));
+  {
+    QFile out(file);
+    QVERIFY(out.open(QIODevice::WriteOnly));
+    out.write(R"(<?xml version="1.0"?>
+<puzzle version="2">
+  <gridType type="0"/>
+  <colors/>
+  <shapes>
+    <voxel x="4" y="2" z="1" name="Y" type="0">####_#__</voxel>
+    <voxel x="5" y="5" z="5" name="Cube" type="0">#############################################################################################################################</voxel>
+  </shapes>
+  <problems>
+    <problem name="Y25" state="0">
+      <shapes>
+        <shape id="0" count="25"/>
+      </shapes>
+      <result id="1"/>
+      <bitmap/>
+    </problem>
+  </problems>
+</puzzle>
+)");
+  }
+  QVERIFY(f.app->document()->loadPath(file));
+  // a 1080p screen at 100 %, less the side cards
+  f.viewport()->setViewportSize(1000, 760);
+  f.puzzle()->refresh();
+  f.flush();
+  ViewportController * v = f.viewport();
+  QCOMPARE(f.labels("zone").size(), 2);
+  QCOMPARE(f.labels("stack"), QStringList{ QStringLiteral("S1 · Y|Fixed 25 copies") });
+
+  const auto rect = [&](const char * kind, int nth = 0) {
+    for (int i = 0; i < v->sceneLabels()->count(); i++)
+      if (f.label(i, "kind").toString() == QLatin1String(kind) && nth-- == 0)
+        return QRectF(f.label(i, "labelX").toDouble(), f.label(i, "labelY").toDouble(),
+                      f.label(i, "labelWidth").toDouble(), f.label(i, "labelHeight").toDouble());
+    return QRectF();
+  };
+  for (const float zoom : { btui::Camera::kMinZoom, 0.5f, 1.0f, 2.0f, btui::Camera::kMaxZoom }) {
+    v->camera().setZoom(zoom);
+    emit v->frameChanged();
+    const QRectF result = rect("zone", 0), pieces = rect("zone", 1), stack = rect("stack");
+    const QString at = QStringLiteral("zoom %1: result %2,%3 %4x%5, pieces %6,%7 %8x%9").arg(zoom)
+                           .arg(result.x()).arg(result.y()).arg(result.width()).arg(result.height())
+                           .arg(pieces.x()).arg(pieces.y()).arg(pieces.width()).arg(pieces.height());
+    // the result's zone ends, its caption in it, before the pieces' begins
+    QVERIFY2(result.bottom() + 8 <= pieces.top(), qPrintable(at));
+    const QRectF goal(f.object(0, "frameX").toDouble(), f.object(0, "frameY").toDouble(),
+                      f.object(0, "frameSize").toDouble(), f.object(0, "frameSize").toDouble());
+    QVERIFY2(goal.bottom() + 4 + 14 <= result.bottom(), qPrintable(at));
+    // the stack's two lines of name, under its bracket, in the pieces' zone
+    QVERIFY2(stack.bottom() + 3 + 2 * 14 <= pieces.bottom(), qPrintable(at));
+    if (zoom == 1.0f) {
+      // framed by what shows: the zones fill the view, the scene is no dot
+      QVERIFY2(result.top() >= 0 && pieces.bottom() <= 760, qPrintable(at));
+      QVERIFY2(pieces.bottom() - result.top() > 0.6 * 760, qPrintable(at));
+      QVERIFY2(goal.height() > 80, qPrintable(at));
+    }
+  }
+}
+
 void TestPuzzle::aSelectedPieceStepsTheOthersBack() {
   // the selected piece's copies as they were, the others translucent (btui::othersAlpha)
   PuzzleFixture f;
@@ -812,12 +882,12 @@ void TestPuzzle::aCrowdedPuzzleStacksEachShapeAndSaysItsCount() {
   z->setRange(1, 0, 9);
   z->setCount(2, 8);
   f.flush();
-  QCOMPARE(f.labels("stack"), (QStringList{ QStringLiteral("S2 · Range from 0 to 9|"), QStringLiteral("S3 · Fixed 8 copies|") }));
+  QCOMPARE(f.labels("stack"), (QStringList{ QStringLiteral("S2|Range from 0 to 9"), QStringLiteral("S3|Fixed 8 copies") }));
   QVERIFY(f.labels("run").isEmpty());
   z->setRange(1, 0, 16);
   z->setCount(2, 1);
   f.flush();
-  QCOMPARE(f.labels("stack").last(), QStringLiteral("S3 · Fixed 1 copy|"));
+  QCOMPARE(f.labels("stack").last(), QStringLiteral("S3|Fixed 1 copy"));
 
   // one frame around a whole stack, on its front copy; the copies behind have none
   z->setCount(2, 3);

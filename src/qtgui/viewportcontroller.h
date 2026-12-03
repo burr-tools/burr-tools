@@ -196,6 +196,10 @@ private:
   void buildMesh(void);
   /* the Puzzle scene (C18): its mesh, and the objects' frames on screen */
   void buildPuzzleMesh(void);
+  /* a shape's name ("S2 · Label") and its count in words ("Fixed 3 copies"):
+   * a stack's two lines */
+  QString shapeName(int shape) const;
+  QString countWords(int shape) const;
   void updateObjects(void);
   void setContent(std::vector<QRectF> rects);
   void updateHintCovered(void);

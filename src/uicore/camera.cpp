@@ -42,9 +42,12 @@ namespace btui {
     vh = std::max(1.0f, heightDp);
   }
 
-  void Camera::setScene(Vec3 c, float r) {
+  void Camera::setScene(Vec3 c, float r, float depth, float reserveWidth, float reserveHeight) {
     centre = c;
     radius = std::max(0.5f, r);
+    reach = std::max(radius, depth);
+    reserveW = std::max(0.0f, reserveWidth);
+    reserveH = std::max(0.0f, reserveHeight);
   }
 
   void Camera::setZoom(float v) {
@@ -54,9 +57,13 @@ namespace btui {
   float Camera::fitDistance(void) const {
     const float t = tanHalfFov();
     const float aspect = vw / vh;
-    // the sphere must fit the narrower of the two half angles; 10 % margin
-    const float halfV = std::atan(t);
-    const float halfH = std::atan(t * aspect);
+    /* the sphere must fit the narrower of the two half angles; 10 % margin.
+     * The view less what the text around the scene takes, but never less
+     * than a quarter of it: in a window too small for both, the scene
+     * keeps a size to look at. */
+    const float h = std::max(0.25f, (vh - reserveH) / vh), w = std::max(0.25f, (vw - reserveW) / vw);
+    const float halfV = std::atan(t * h);
+    const float halfH = std::atan(t * aspect * w);
     const float half = std::min(halfV, halfH);
     return 1.1f * radius / std::sin(half);
   }
@@ -71,7 +78,7 @@ namespace btui {
 
   void Camera::clipPlanes(float * zNear, float * zFar) const {
     const float d = distance();
-    const float r = radius * 1.2f + std::sqrt(px * px + py * py);
+    const float r = reach * 1.2f + std::sqrt(px * px + py * py);
     *zNear = std::max(d - r, d * 0.01f);
     *zFar = d + r + 1.0f;
   }

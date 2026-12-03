@@ -37,9 +37,11 @@ namespace btui {
     constexpr int kColumns = 5;           // C18: a row holds five of the largest pieces
     constexpr float kSlot = 1.2f;         // an object's slot: its width over the object's diameter
     constexpr float kRunMin = 0.65f;      // a run spans this much of a large slot at least: room for its name
-    constexpr float kRowGap = 0.9f;       // between rows, of the largest radius: a run's bracket and name
-    constexpr float kStackGap = 0.4f;     // between stacks, of a diameter: room for a stack's one-line name
-    constexpr float kZoneGap = 1.5f;      // between the zones, of the largest radius: a caption and a heading
+    /* between rows and between the zones, of the largest radius: the
+     * objects' own room; the text's is in dp (PuzzleLayout) */
+    constexpr float kRowGap = 0.25f;
+    constexpr float kStackGap = 0.1f;     // between stacks, of a diameter; their names' room is in dp (stackTextDp)
+    constexpr float kZoneGap = 0.25f;
 
     /* a shape's mesh around its own centre */
     struct Prepared {
@@ -86,6 +88,8 @@ namespace btui {
           v.cell[0] = o.anchor.x;
           v.cell[1] = o.anchor.y;
           v.cell[2] = o.anchor.z;
+          v.shift[0] = o.shift[0];
+          v.shift[1] = o.shift[1];
           // an optional copy is drawn as the others (product decision
           // 2026-11-14, not C18's translucent dashed copy): its run's name says it
           if (alpha < 1) {
@@ -97,6 +101,8 @@ namespace btui {
       for (LineSeg s : src.edges) {
         s.color.a = faded(s.color.a, alpha);
         s.offset = o.anchor;
+        s.shift[0] = o.shift[0];
+        s.shift[1] = o.shift[1];
         dst.edges.push_back(s);
       }
     }
@@ -105,6 +111,7 @@ namespace btui {
   PuzzleScene buildPuzzleScene(const puzzle_c & p, int problem, int selected, const MeshOptions & options,
                                const PuzzleLayout & layout) {
     PuzzleScene scene;
+    scene.layout = layout;
     const std::vector<GoalSlot> goal = goalSlots(p, problem);
     if (problem < 0 || unsigned(problem) >= p.getNumberOfProblems())
       return scene;
@@ -297,7 +304,7 @@ namespace btui {
     }
 
     // rows top down, each as tall as its largest piece (a stack with its rise); the goal above them
-    const float rowGap = stack ? 1.4f * kRowGap : kRowGap;
+    const float rowGap = kRowGap;
     const int rows = pieces.empty() ? 0 : rowOf.back() + 1;
     std::vector<float> rowRadius(size_t(rows), 0.5f);
     float width = 0;
@@ -344,10 +351,57 @@ namespace btui {
       o.anchor.y += height / 2;
     for (SceneObject & o : pieces)
       o.anchor.y += height / 2;
+    /* The camera frames what the view shows, across it: a stack's depth
+     * only orders its copies, the shaders draw a copy further back as at
+     * the target's depth, so it costs no room on the view (PR 213 review: 25
+     * copies made the framing sphere a dozen diameters deep). The depth goes
+     * to the clip planes only. */
     scene.radius = std::max({ 0.5f, width / 2, height / 2 });
-    // a stack reaches back and forth in depth: the camera's sphere holds it
+    scene.reach = scene.radius;
     for (const SceneObject & o : pieces)
-      scene.radius = std::max(scene.radius, std::abs(o.anchor.z) + o.radius);
+      scene.reach = std::max(scene.reach, std::abs(o.anchor.z) + o.radius);
+
+    /* the text's room, in dp: down the view, the goal's names and the
+     * pieces' heading between the zones, each row's names under it; across
+     * it, a gap between two groups' outlines side by side. Centred, so the
+     * camera frames the scene in what is left around it. */
+    {
+      const PuzzleLayout & l = layout;
+      const float nameRoom = stack ? l.stackNameDp : l.nameDp;
+      const float between = l.captionDp + l.padDp / 2 + l.zoneGapDp + l.headingDp;
+      const float perRow = nameRoom + l.rowGapDp;
+      const float inner = (!top.empty() && rows > 0 ? between : 0.0f) + float(std::max(0, rows - 1)) * perRow;
+      const float above = l.headingDp;
+      const float below = (rows > 0 ? nameRoom : l.captionDp) + l.padDp / 2;
+      const float first = (above - below - inner) / 2;
+      for (SceneObject & o : top)
+        o.shift[1] = first;
+      const float firstRow = first + (top.empty() ? 0.0f : between);
+      /* across: runs in the order laid out, row by row; a stack's column
+       * its text's width wider, its copies in the middle of that */
+      const float column = stack ? std::max(0.0f, l.stackTextDp) : 0.0f;
+      std::vector<float> across(scene.runs.size(), 0.0f);
+      float widest = 0;
+      for (size_t i = 0; i < scene.runs.size(); i++) {
+        float at = column / 2;
+        if (i > 0 && scene.runs[i].row == scene.runs[i - 1].row)
+          at = across[i - 1] + column + (scene.runs[i].group != scene.runs[i - 1].group ? l.groupGapDp : 0.0f);
+        across[i] = at;
+        widest = std::max(widest, at + column / 2);
+      }
+      for (size_t i = 0; i < scene.runs.size(); i++) {
+        SceneRun & r = scene.runs[i];
+        r.columnDp = column;
+        r.shift[0] = across[i] - widest / 2;
+        r.shift[1] = firstRow + float(r.row) * perRow;
+        for (int k = r.first; k < r.first + r.count; k++) {
+          pieces[size_t(k)].shift[0] = r.shift[0];
+          pieces[size_t(k)].shift[1] = r.shift[1];
+        }
+      }
+      scene.reserveWidth = 2 * l.padDp + widest;
+      scene.reserveHeight = above + inner + below;
+    }
 
     for (SceneRun & r : scene.runs)
       r.first += int(top.size());
@@ -370,8 +424,8 @@ namespace btui {
       // frame (drawn by the view) marks it, the others step back
       place(scene.mesh, prepared(o.shape).mesh, o, piece && scene.emphasis && !mine ? othersAlpha : 1.0f);
     }
-    scene.mesh.boundsMin = Vec3{ -scene.radius, -scene.radius, -scene.radius };
-    scene.mesh.boundsMax = Vec3{ scene.radius, scene.radius, scene.radius };
+    scene.mesh.boundsMin = Vec3{ -scene.radius, -scene.radius, -scene.reach };
+    scene.mesh.boundsMax = Vec3{ scene.radius, scene.radius, scene.reach };
     return scene;
   }
 }
