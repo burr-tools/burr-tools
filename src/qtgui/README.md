@@ -1166,8 +1166,10 @@ Product decisions of 2026-11-06, unless a line says otherwise.
   gesture share one warning.
 - **Files are checked as they load** (`problem_c`, `puzzle_c`, so legacy too): one
   `<shapes>` per problem, before its solutions; a shape once per problem; at most
-  63 colours; no negative hole limit. Each could corrupt memory or the lists
-  further on. A result that a hand-edited file also lists as a piece shows as a
+  63 colours. Each could corrupt memory or the lists further on. A hole limit
+  out of `[0, INT_MAX]` or not a number loads as no limit: legacy's free-text
+  field saved a typed -5 as 4294967291, which loaded as no limit before
+  (PR 213 review). A result that a hand-edited file also lists as a piece shows as a
   piece, so that it can be taken out.
 - **Names are plain text** everywhere: `textFormat: Text.PlainText` on every Text
   showing a label, a tooltip or a file's words. `Text`'s default would render

@@ -31,6 +31,9 @@
 #include "../tools/xml.h"
 
 #include <algorithm>
+#include <cerrno>
+#include <climits>
+#include <cstdlib>
 
 #include <stdio.h>
 
@@ -235,11 +238,17 @@ problem_c::problem_c(puzzle_c & puz, xmlParser_c & pars) : puzzle(puz), result(0
   maxHoles = 0xFFFFFFFF;
 
   std::string str = pars.getAttributeValue("maxHoles");
+  /* Legacy's holes field is free text read with atoi, so a typed -5 is
+   * saved as the unsigned 4294967291, which atoi read back as negative on
+   * some platforms and as INT_MAX on others: a limit of none, in effect. A
+   * value out of [0, INT_MAX], or not a number, loads as no limit instead
+   * of failing the whole file. */
   if (str.length()) {
-    const int holes = atoi(str.c_str());
-    if (holes < 0)
-      pars.exception("the maximal number of holes can not be negative");
-    maxHoles = holes;
+    errno = 0;
+    char * end = nullptr;
+    const long long holes = strtoll(str.c_str(), &end, 10);
+    if (errno == 0 && end != str.c_str() && *end == '\0' && holes >= 0 && holes <= INT_MAX)
+      maxHoles = static_cast<unsigned int>(holes);
   }
 
   /* A hand-edited or corrupt file can claim any integer here, including

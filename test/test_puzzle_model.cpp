@@ -1852,7 +1852,19 @@ TEST_CASE("a file holds at most 63 colours", "[puzzle][file]") {
   CHECK_THROWS(read(head + colours + "<color red=\"1\" green=\"2\" blue=\"3\"/>" + tail));
 }
 
-TEST_CASE("a file cannot ask for fewer than no holes", "[puzzle][file]") {
-  CHECK_THROWS(read(replaced(solvedFile(), "<problem ", "<problem maxHoles=\"-2\" ")));
+/* Legacy's holes field is free text read with atoi: a typed -5 is saved as
+ * the unsigned 4294967291. Such a file loads, its limit read as none, as it
+ * did before the load checks (PR 213 review); so does any other value out of
+ * [0, INT_MAX] or not a number, the same on every platform. */
+TEST_CASE("a hole limit out of range loads as no limit", "[puzzle][file]") {
+  for (const char * value : { "-2", "4294967291", "4294967295", "2147483648", "99999999999999999999", "x", "3x" }) {
+    INFO(value);
+    const auto p = read(replaced(solvedFile(), "<problem ", std::string("<problem maxHoles=\"") + value + "\" "));
+    REQUIRE(p);
+    CHECK_FALSE(p->getProblem(0)->maxHolesDefined());
+  }
   CHECK(read(replaced(solvedFile(), "<problem ", "<problem maxHoles=\"2\" "))->getProblem(0)->getMaxHoles() == 2);
+  CHECK(read(replaced(solvedFile(), "<problem ", "<problem maxHoles=\"0\" "))->getProblem(0)->getMaxHoles() == 0);
+  CHECK(read(replaced(solvedFile(), "<problem ", "<problem maxHoles=\"2147483647\" "))->getProblem(0)->getMaxHoles()
+        == 2147483647u);
 }
