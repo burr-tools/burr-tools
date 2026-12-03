@@ -382,10 +382,12 @@ namespace btui {
         uses = uses || pr->usesShape(s);
       if (!uses)
         continue;
+      /* an empty record too: it holds the place of what the problem had,
+       * so that undo swaps out the solutions found after this edit and redo
+       * brings them back (PR 213 review) */
       problem_c::solveRecord_t r;
       pr->swapSolveRecord(r);
-      if (!r.empty())
-        lost.emplace_back(k, std::move(r));
+      lost.emplace_back(k, std::move(r));
     }
     return lost;
   }
@@ -395,10 +397,9 @@ namespace btui {
     for (unsigned int k : problems) {
       if (k >= puz->getNumberOfProblems())
         continue;
-      problem_c::solveRecord_t r;
+      problem_c::solveRecord_t r;   // an empty one too, as discardUsing()
       puz->getProblem(k)->swapSolveRecord(r);
-      if (!r.empty())
-        taken.emplace_back(k, std::move(r));
+      taken.emplace_back(k, std::move(r));
     }
     return taken;
   }
@@ -412,8 +413,9 @@ namespace btui {
           return;
         case puzzleHistory_c::NO_ROOM:
           // too big for the history: gone, and the file still has them
+          if (std::any_of(lost.begin(), lost.end(), [](const auto & l) { return !l.second.empty(); }))
+            hist->markModified();
           lost.clear();
-          hist->markModified();
           return;
         case puzzleHistory_c::NO_STEP:
           break;

@@ -890,6 +890,31 @@ TEST_CASE("undoing a reorder of the problems brings each its solutions", "[gui][
   CHECK(puzzle->getProblem(other)->getNumberOfSavedSolutions() == solutions);
 }
 
+TEST_CASE("undoing a reorder of a problem and its duplicate brings each its solutions", "[gui][history]") {
+  /* the two alike in name and structure, apart only in their solutions,
+   * which the snapshots do not hold: each step records which problem stood
+   * where (PR 213 review) */
+  auto puzzle = solvedPuzzle();
+  const unsigned int solutions = puzzle->getProblem(0)->getNumberOfSavedSolutions();
+  const unsigned int copy = puzzle->addProblem(puzzle->getProblem(0));
+  puzzle->getProblem(copy)->setName(puzzle->getProblem(0)->getName());
+  REQUIRE(puzzle->getProblem(copy)->getNumberOfSavedSolutions() == 0);
+  puzzle->exchangeProblems(0, copy);           // the duplicate first, the solved one after it
+  puzzleHistory_c h;
+  h.reset(puzzle.get());
+
+  puzzle->exchangeProblems(0, copy);
+  h.record(puzzle.get(), puzzleHistory_c::AK_PROBLEM_STRUCTURAL);
+  h.undo(puzzle.get());
+  CHECK(puzzle->getProblem(0)->getNumberOfSavedSolutions() == 0);
+  CHECK(puzzle->getProblem(copy)->getNumberOfSavedSolutions() == solutions);
+  h.redo(puzzle.get());
+  CHECK(puzzle->getProblem(0)->getNumberOfSavedSolutions() == solutions);
+  CHECK(puzzle->getProblem(copy)->getNumberOfSavedSolutions() == 0);
+  h.undo(puzzle.get());
+  CHECK(puzzle->getProblem(copy)->getNumberOfSavedSolutions() == solutions);
+}
+
 TEST_CASE("undoing the delete of one problem leaves the others their solutions", "[gui][history]") {
   auto puzzle = solvedPuzzle();
   const unsigned int solutions = puzzle->getProblem(0)->getNumberOfSavedSolutions();

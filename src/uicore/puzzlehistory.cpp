@@ -99,6 +99,13 @@ void puzzleHistory_c::setMaxUndo(unsigned int depth) {
 
 void puzzleHistory_c::evictOldest(void) {
   snapshots.pop_front(); // O(1) with deque
+  /* the new front's records are what the evicted edit took from the
+   * problems: only undoing that edit brings them back, and it is gone. They
+   * must not keep holding memory and the budget. */
+  if (!snapshots.empty() && (!snapshots.front()->discarded.empty() || snapshots.front()->keptBytes > 0)) {
+    discarded_t().swap(snapshots.front()->discarded);
+    recount(*snapshots.front());
+  }
   if (cursor > 0) cursor--;
   if (savedCursorValid) {
     if (savedCursor > 0) savedCursor--;
@@ -188,6 +195,7 @@ puzzleHistory_c::capture(const puzzle_c * puzzle,
 
 puzzleHistory_c::problemSnap_t puzzleHistory_c::snapProblem(const problem_c * pr) {
   problemSnap_t ps;
+  ps.identity = pr;
   ps.name = pr->getName();
   ps.resultValid = pr->resultValid();
   ps.resultId = ps.resultValid ? pr->getResultId() : 0;
@@ -241,15 +249,17 @@ void puzzleHistory_c::matchProblems(puzzle_c * puzzle, const snapshot_t * snap) 
   std::vector<unsigned int> from(count, unset);
   std::vector<bool> taken(count, false);
 
-  /* the same name and structure first, in place before elsewhere: two
-   * problems alike but for their solutions keep their places */
-  const auto assign = [&](bool withName, bool inPlace) {
+  /* the same name and structure first, the problem object that stood there
+   * before all (a reorder of a problem and its duplicate, which differ only
+   * in their solutions, is undone: PR 213 review), then in place before
+   * elsewhere: two problems alike but for their solutions keep their places */
+  const auto assign = [&](bool withName, bool inPlace, bool sameObject = false) {
     for (unsigned int p = 0; p < wanted; p++) {
       if (from[p] != unset)
         continue;
       for (unsigned int j = inPlace ? p : 0; j < (inPlace ? p + 1 : count); j++) {
         const problem_c & pr = *puzzle->getProblem(j);
-        if (!taken[j] && sameStructure(pr, snap->problems[p]) &&
+        if (!taken[j] && (!sameObject || &pr == snap->problems[p].identity) && sameStructure(pr, snap->problems[p]) &&
             (!withName || pr.getName() == snap->problems[p].name)) {
           from[p] = j;
           taken[j] = true;
@@ -258,6 +268,7 @@ void puzzleHistory_c::matchProblems(puzzle_c * puzzle, const snapshot_t * snap) 
       }
     }
   };
+  assign(true, false, true);
   assign(true, true);
   assign(true, false);
   assign(false, true);

@@ -642,6 +642,52 @@ TEST_CASE("a step that drops solutions keeps them only while it is in the histor
   CHECK(unsolved(d, 0));
 }
 
+TEST_CASE("solutions found after an edit of an unsolved problem survive its undo and redo", "[ui][document]") {
+  /* the step keeps an empty record in the problem's place: undo swaps the
+   * new solutions into it, redo brings them back (PR 213 review) */
+  Pelikan f;
+  DocumentSession & d = f.d;
+  problem_c::solveRecord_t found;
+  d.editWithoutUndo([&](puzzle_c & p) { p.getProblem(0)->swapSolveRecord(found); });   // unsolved at the edit
+  REQUIRE(unsolved(d, 0));
+  d.editVoxels(puzzleHistory_c::AK_ENTITIES_CLICK_3D, f.used, { f.used }, flip(f.used));
+  d.editWithoutUndo([&](puzzle_c & p) { p.getProblem(0)->swapSolveRecord(found); });   // then solved
+  REQUIRE(solved(d, 0) == f.before);
+  d.undo();
+  CHECK(unsolved(d, 0));
+  d.redo();
+  CHECK(solved(d, 0) == f.before);
+
+  // the same through a change to what the problem asks for
+  d.editWithoutUndo([&](puzzle_c & p) { p.getProblem(0)->swapSolveRecord(found); });
+  REQUIRE(unsolved(d, 0));
+  d.editProblems(puzzleHistory_c::AK_PROBLEM_COUNT, puzzleHistory_c::NO_SHAPE, { 0 }, [&](puzzle_c & p) {
+    problem_c * pr = p.getProblem(0);
+    pr->setShapeMaximum(f.used, pr->getShapeMaximum(f.used) + 1);
+    return true;
+  });
+  d.editWithoutUndo([&](puzzle_c & p) { p.getProblem(0)->swapSolveRecord(found); });
+  REQUIRE(solved(d, 0) == f.before);
+  d.undo();
+  CHECK(unsolved(d, 0));
+  d.redo();
+  CHECK(solved(d, 0) == f.before);
+}
+
+TEST_CASE("the records of a step pushed out of the history no longer count against the budget", "[ui][document]") {
+  /* the new first step's records only its own undo could bring back, and
+   * that edit is gone (PR 213 review) */
+  Pelikan f;
+  DocumentSession & d = f.d;
+  const unsigned int other = f.unusedShape();
+  const size_t base = puzzleHistory_c::solutionBytesKept();
+  d.setUndoDepth(1);
+  d.editVoxels(puzzleHistory_c::AK_ENTITIES_CLICK_3D, f.used, { f.used }, flip(f.used));
+  REQUIRE(puzzleHistory_c::solutionBytesKept() > base);
+  d.editVoxels(puzzleHistory_c::AK_ENTITIES_CLICK_3D, other, { other }, flip(other));
+  CHECK(puzzleHistory_c::solutionBytesKept() == base);
+}
+
 TEST_CASE("an undo leaves the solutions of the problems the step did not change", "[ui][document]") {
   // every undo used to rebuild every problem through setters that drop
   // solutions: a rename's undo lost them all, in both GUIs

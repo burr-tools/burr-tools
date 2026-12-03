@@ -219,6 +219,12 @@ private:
     std::set<uint32_t> colorConstraints;
     std::vector<partSnap_t> parts;
     unsigned int maxHoles = 0xFFFFFFFF;  ///< as problem_c stores it: this value is "no limit"
+    /* the problem object that stood here when the snapshot was taken, never
+     * dereferenced: the library moves a problem by moving its pointer, so a
+     * reorder keeps it, and restore tells twins alike in name and structure
+     * apart by it (matchProblems). An address freed and used again can only
+     * pair problems that are alike anyway. */
+    const void * identity = nullptr;
   };
 
   struct snapshot_t {
