@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <vector>
 #include <tuple>
 
 using BurrTools::Maths::RVector;
@@ -155,6 +156,9 @@ void RotationalSymmetryGroup::init_tables()
     size_t numGroups = 0;
     GroupSymmetries[numGroups++].add(TRotation(TRotation::ROT_IDENTITY));
 
+    // The generating rotations each group was built from (its parent's plus one more).
+    std::vector<std::vector<TRotation>> generators(GRP_COUNT + 1);
+
     // we check all found groups for possible new additions, in the Groups vector
     // we have the checked ones in the beginning followed by groups found but not
     // checked, yet.
@@ -173,40 +177,47 @@ void RotationalSymmetryGroup::init_tables()
                 auto g = GroupSymmetries[checked];
                 g.add(TRotation(r));
 
-                // now we need to recombine all included rotations until none other can be added
-                bool changed;
+                // Every element of the closure is a product of the generators, so
+                // multiplying each element by the generators finds the full closure
+                // and detects invalid products without testing all element pairs.
+                auto gens = generators[checked];
+                gens.push_back(TRotation(r));
+
+                g = TRotationSet{};
+                g.add(TRotation(TRotation::ROT_IDENTITY));
+                std::vector<TRotation> todo{TRotation(TRotation::ROT_IDENTITY)};
                 bool valid = true;
 
-                do
+                while (!todo.empty() && valid)
                 {
-                    changed = false;
+                    const auto i = todo.back();
+                    todo.pop_back();
 
-                    for (auto i : g)
-                        for (auto j : g)
+                    for (auto j : gens)
+                    {
+                        auto m = i * j;
+
+                        // if this happens it means that the group
+                        // requires that we add a transformation that we don't have in
+                        // our available set of transformations... this is the above
+                        // mentioned criterion to throw away this trial
+                        if (!m)
                         {
-                            auto m = i * j;
-
-                            // if this happens it means that the group
-                            // requires that we add a transformation that we don't have in
-                            // our available set of transformations... this is the above
-                            // mentioned criterion to throw away this trial
-                            if (!m)
-                            {
-                                valid = false;
-                            }
-                            else if (!g.contains(m))
-                            {
-                                changed = true;
-                                g.add(m);
-                            }
+                            valid = false;
                         }
-
-                } while (changed && valid);
+                        else if (!g.contains(m))
+                        {
+                            g.add(m);
+                            todo.push_back(m);
+                        }
+                    }
+                }
 
                 // if the new group is valid and as yet unknown, we add it
                 if (valid)
                     if (std::find(&GroupSymmetries[0], &GroupSymmetries[numGroups], g) == &GroupSymmetries[numGroups])
                     {
+                        generators[numGroups]        = std::move(gens);
                         GroupSymmetries[numGroups++] = g;
                     }
             }
