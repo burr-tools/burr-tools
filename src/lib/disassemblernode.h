@@ -23,10 +23,58 @@
 
 #include "bt_assert.h"
 
+#include <cstddef>
 #include <stdlib.h>
 #include <stdint.h>
+#include <utility>
 
 class assembly_c;
+class disassemblerNode_c;
+
+/**
+ * Small intrusive reference-counted smart pointer for disassemblerNode_c.
+ *
+ * Uses the 4-byte non-atomic refcount embedded in disassemblerNode_c: pointer-sized
+ * (sizeof == sizeof(void*)), no separate control block, no atomic overhead on the
+ * single-threaded disassembler hot path.
+ */
+class disassemblerNodePtr {
+  disassemblerNode_c * ptr = nullptr;
+
+public:
+  constexpr disassemblerNodePtr() noexcept = default;
+  constexpr disassemblerNodePtr(std::nullptr_t) noexcept {}
+  explicit disassemblerNodePtr(disassemblerNode_c * p) noexcept;
+  disassemblerNodePtr(const disassemblerNodePtr & other) noexcept;
+  disassemblerNodePtr(disassemblerNodePtr && other) noexcept : ptr(other.ptr) {
+    other.ptr = nullptr;
+  }
+  ~disassemblerNodePtr();
+
+  disassemblerNodePtr & operator=(const disassemblerNodePtr & other) noexcept;
+  disassemblerNodePtr & operator=(disassemblerNodePtr && other) noexcept;
+  disassemblerNodePtr & operator=(std::nullptr_t) noexcept {
+    reset();
+    return *this;
+  }
+
+  void reset(disassemblerNode_c * p = nullptr) noexcept;
+
+  disassemblerNode_c * get() const noexcept { return ptr; }
+  disassemblerNode_c & operator*() const noexcept { return *ptr; }
+  disassemblerNode_c * operator->() const noexcept { return ptr; }
+  explicit operator bool() const noexcept { return ptr != nullptr; }
+
+  bool operator==(const disassemblerNodePtr & other) const noexcept { return ptr == other.ptr; }
+  bool operator!=(const disassemblerNodePtr & other) const noexcept { return ptr != other.ptr; }
+  bool operator==(const disassemblerNode_c * other) const noexcept { return ptr == other; }
+  bool operator!=(const disassemblerNode_c * other) const noexcept { return ptr != other; }
+  bool operator==(std::nullptr_t) const noexcept { return ptr == nullptr; }
+  bool operator!=(std::nullptr_t) const noexcept { return ptr != nullptr; }
+};
+
+static_assert(sizeof(disassemblerNodePtr) == sizeof(disassemblerNode_c *),
+              "disassemblerNodePtr must remain pointer-sized");
 
 /**
  * The node structure used by the disassembler.
@@ -63,7 +111,7 @@ private:
    * node. So each node saves where the way to the start is. The root
    * node obviously has a NULL pointer here.
    */
-  disassemblerNode_c * comefrom;
+  disassemblerNodePtr comefrom;
 
   /**
    * Number of pieces this node is handling
@@ -148,7 +196,10 @@ private:
    */
   uint32_t rotGroup = 0;
 
-public:
+  friend class disassemblerNodePtr;
+
+  template <typename... Args>
+  friend disassemblerNodePtr makeDisassemblerNode(Args &&... args);
 
   /**
    * Create a new node.
@@ -158,15 +209,27 @@ public:
    * Stepsize is added to the waylength of the come-from pointer and the result will be
    * saved in our waylength value
    */
-  disassemblerNode_c(unsigned int pn, disassemblerNode_c * comf, int _dir, int _amount, int step = 1);
+  disassemblerNode_c(unsigned int pn, disassemblerNodePtr comf, int _dir, int _amount, int step = 1);
 
   /** creates a root node from an assembly */
-  disassemblerNode_c(const assembly_c * assm);
+  explicit disassemblerNode_c(const assembly_c * assm);
 
   /** create a new root node with pn pieces */
-  disassemblerNode_c(unsigned int pn);
+  explicit disassemblerNode_c(unsigned int pn);
 
   ~disassemblerNode_c();
+
+  bool decRefCount(void) noexcept {
+    bt_assert(refcount > 0);
+    refcount--;
+    return refcount == 0;
+  }
+
+  void incRefCount(void) noexcept {
+    refcount++;
+  }
+
+public:
 
   /**
    * Replace this node with the information from another node
@@ -181,25 +244,6 @@ public:
    * when compiled with debug
    */
   void replaceNode(const disassemblerNode_c *n);
-
-  /**
-   * this function is used by outsiders to free
-   * their own pointers to this node.
-   *
-   * if the function returns true, delete the node
-   */
-  bool decRefCount(void) {
-    bt_assert(refcount > 0);
-    refcount--;
-    return refcount == 0;
-  }
-
-  /**
-   * Tell this node that you now have a pointer to it
-   */
-  void incRefCount(void) {
-    refcount++;
-  }
 
   /**
    * Return the hash value for this node.
@@ -313,7 +357,7 @@ public:
 
   /** get the come-from node */
   const disassemblerNode_c * getComefrom(void) const {
-    return comefrom;
+    return comefrom.get();
   }
 
   /** get the amount of movement for this node */
@@ -367,8 +411,62 @@ public:
  private:
 
   // no copying and assigning
-  disassemblerNode_c(const disassemblerNode_c&);
-  void operator=(const disassemblerNode_c&);
+  disassemblerNode_c(const disassemblerNode_c&) = delete;
+  void operator=(const disassemblerNode_c&) = delete;
 };
+
+inline disassemblerNodePtr::disassemblerNodePtr(disassemblerNode_c * p) noexcept : ptr(p) {
+  if (ptr)
+    ptr->incRefCount();
+}
+
+inline disassemblerNodePtr::disassemblerNodePtr(const disassemblerNodePtr & other) noexcept : ptr(other.ptr) {
+  if (ptr)
+    ptr->incRefCount();
+}
+
+inline disassemblerNodePtr::~disassemblerNodePtr() {
+  if (ptr && ptr->decRefCount())
+    delete ptr;
+}
+
+inline disassemblerNodePtr & disassemblerNodePtr::operator=(const disassemblerNodePtr & other) noexcept {
+  if (ptr != other.ptr) {
+    if (other.ptr)
+      other.ptr->incRefCount();
+    disassemblerNode_c * old = ptr;
+    ptr = other.ptr;
+    if (old && old->decRefCount())
+      delete old;
+  }
+  return *this;
+}
+
+inline disassemblerNodePtr & disassemblerNodePtr::operator=(disassemblerNodePtr && other) noexcept {
+  if (this != &other) {
+    disassemblerNode_c * old = ptr;
+    ptr = other.ptr;
+    other.ptr = nullptr;
+    if (old && old->decRefCount())
+      delete old;
+  }
+  return *this;
+}
+
+inline void disassemblerNodePtr::reset(disassemblerNode_c * p) noexcept {
+  if (ptr != p) {
+    if (p)
+      p->incRefCount();
+    disassemblerNode_c * old = ptr;
+    ptr = p;
+    if (old && old->decRefCount())
+      delete old;
+  }
+}
+
+template <typename... Args>
+inline disassemblerNodePtr makeDisassemblerNode(Args &&... args) {
+  return disassemblerNodePtr(new disassemblerNode_c(std::forward<Args>(args)...));
+}
 
 #endif
