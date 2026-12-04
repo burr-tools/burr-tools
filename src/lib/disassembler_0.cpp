@@ -41,11 +41,11 @@
  * A lot of stuff happens automatically, e.g the disassemblerNode_c class is reference counted
  * and the nodeHashs will automatically decrease that count and free the nodes
  */
-separation_c * disassembler_0_c::disassemble_rec(const std::vector<unsigned int> &pieces, disassemblerNode_c * start) {
+separation_c * disassembler_0_c::disassemble_rec(const std::vector<unsigned int> &pieces, const disassemblerNodePtr & start) {
 
   // openlist is a list of nodes that need to be analysed. They are found
   // as neighbours of nodes that were analysed and not yet known
-  std::queue<disassemblerNode_c *> openlist[2];
+  std::queue<disassemblerNodePtr> openlist[2];
   // closed nodes are nodes that were analysed. We don't want to keep all
   // those nodes around because we only need to keep them, when they could
   // be on a shortest path. That means we only keep the nodes, when they
@@ -94,30 +94,19 @@ separation_c * disassembler_0_c::disassemble_rec(const std::vector<unsigned int>
   while (!openlist[curListFront].empty()) {
 
     /* remove the node from the open list and start examining */
-    disassemblerNode_c * node = openlist[curListFront].front();
+    disassemblerNodePtr node = std::move(openlist[curListFront].front());
     openlist[curListFront].pop();
 
     // Initialise a movement analysis for the current node
     init_find(node, pieces);
 
-    disassemblerNode_c * st;
-
-    while ((st = find())) {
+    while (disassemblerNodePtr st = find()) {
 
       /* check the different fronts and also try to insert into the new
        * front, if it is known in either front, ...
        */
       if (closed[oldFront].contains(st) || closed[curFront].contains(st) || closed[newFront].insert(st)) {
-
-        /* the new node is already here. We have found a new longer or equal long way to that
-         * node, so we can safely delete the new node and continue to the next
-         *
-         * we use the reference count mechanism of the node class, so if the node
-         * isn't use anywhere else, we can delete it here
-         */
-        if (st->decRefCount())
-          delete st;
-
+        // already known via a shorter or equal path; st is released automatically
         continue;
       }
 
@@ -128,14 +117,7 @@ separation_c * disassembler_0_c::disassemble_rec(const std::vector<unsigned int>
         /* the new node is no solution so insert the node into
          * the open list for later examination and go on to the next node
          */
-        openlist[newListFront].push(st);
-
-        // we need to dec-ref-count because we will overwrite st in the next step
-        // and st hold one count of the node, once we get to use boost smart
-        // pointers this here will become simpler
-        if (st->decRefCount())
-          delete st;
-
+        openlist[newListFront].push(std::move(st));
         continue;
       }
 
@@ -144,20 +126,12 @@ separation_c * disassembler_0_c::disassemble_rec(const std::vector<unsigned int>
       /* the search of this level is over: free its fronts before the
        * subproblems search, otherwise every recursion level keeps its whole
        * search alive while the deeper ones run. The path to st survives,
-       * st holds a reference to its comefrom chain. The open lists only
-       * point into the fronts, empty them too, so nothing dangles */
+       * st holds a reference to its comefrom chain. */
       for (auto & c : closed) c.clear();
       for (auto & o : openlist) o = {};
 
       /* check the possible sub problems, this function call disassemble_rec recursively */
-      separation_c * res = checkSubproblems(st, pieces);
-
-      if (st->decRefCount())
-        delete st;
-
-      return res;
-
-      /* nodes inside the closed hashtables are freed automagically */
+      return checkSubproblems(st.get(), pieces);
     }
 
     // if the current front is completely checked, open up the new front

@@ -32,22 +32,9 @@
 
 namespace {
 
-/* DECLARATION-ORDER RULE, referenced by several fixture groups below (the
-   come-from node tests and the nodeHash/countingNodeHash tests): a number of
-   fixtures here are disassemblerNode_c objects with a manual, raw-pointer
-   refcount (see decRefCount() in lib/disassemblernode.h), and other
-   fixtures -- a come-from child node, or a hash table -- hold raw pointers
-   into them and read/decrement that refcount at their own destruction. C++
-   destroys automatic (stack) variables in the reverse of their declaration
-   order, so anything that still references a fixture at scope exit must be
-   declared AFTER that fixture, so it is destroyed BEFORE it. Getting this
-   backwards does not fail an assertion -- it aborts the whole test binary,
-   via decRefCount()'s bt_assert(refcount > 0) firing on already-freed (or
-   otherwise corrupted) memory. */
-
 /* a root node with three pieces at the given offsets */
-std::unique_ptr<disassemblerNode_c> node3(int dx, int dy, int dz) {
-  std::unique_ptr<disassemblerNode_c> n(new disassemblerNode_c(3));
+disassemblerNodePtr node3(int dx, int dy, int dz) {
+  disassemblerNodePtr n = makeDisassemblerNode(3);
   n->set(0, 0 + dx, 0 + dy, 0 + dz, 0);
   n->set(1, 2 + dx, 0 + dy, 0 + dz, 0);
   n->set(2, 0 + dx, 3 + dy, 1 + dz, 0);
@@ -59,8 +46,8 @@ std::unique_ptr<disassemblerNode_c> node3(int dx, int dy, int dz) {
    given idx together with any (dx, dy, dz) shift produces equal nodes -- the
    same shift trick as node3(), just parameterised so we can mint many
    distinct arrangements for growth/scan tests. */
-std::unique_ptr<disassemblerNode_c> nodeDistinct(int idx, int dx = 0, int dy = 0, int dz = 0) {
-  std::unique_ptr<disassemblerNode_c> n(new disassemblerNode_c(3));
+disassemblerNodePtr nodeDistinct(int idx, int dx = 0, int dy = 0, int dz = 0) {
+  disassemblerNodePtr n = makeDisassemblerNode(3);
   n->set(0, 0 + dx, 0 + dy, 0 + dz, 0);
   n->set(1, 2 + idx + dx, 0 + dy, 0 + dz, 0);
   n->set(2, 0 + dx, 3 + dy, 1 + dz, 0);
@@ -70,7 +57,7 @@ std::unique_ptr<disassemblerNode_c> nodeDistinct(int idx, int dx = 0, int dy = 0
 } // namespace
 
 TEST_CASE("disassembler node: positions and orientation are stored per piece", "[disasm][node]") {
-  std::unique_ptr<disassemblerNode_c> n(new disassemblerNode_c(2));
+  disassemblerNodePtr n = makeDisassemblerNode(2);
   n->set(0, 1, 2, 3, 0);
   n->set(1, -4, 5, -6, 7);
 
@@ -90,8 +77,8 @@ TEST_CASE("disassembler node: positions and orientation are stored per piece", "
 TEST_CASE("disassembler node: equality ignores a shift applied to every piece", "[disasm][node]") {
   /* operator== normalises so piece 0 sits at the origin, so displacing the
      whole assembly must not change which node this is */
-  std::unique_ptr<disassemblerNode_c> a = node3(0, 0, 0);
-  std::unique_ptr<disassemblerNode_c> b = node3(5, -3, 2);
+  disassemblerNodePtr a = node3(0, 0, 0);
+  disassemblerNodePtr b = node3(5, -3, 2);
 
   REQUIRE(*a == *b);
 }
@@ -99,9 +86,9 @@ TEST_CASE("disassembler node: equality ignores a shift applied to every piece", 
 TEST_CASE("disassembler node: equality notices a shift applied to one piece", "[disasm][node]") {
   /* the counterpart to the case above: moving a single piece changes the
      relative arrangement, which is what the node identifies */
-  std::unique_ptr<disassemblerNode_c> a = node3(0, 0, 0);
+  disassemblerNodePtr a = node3(0, 0, 0);
 
-  std::unique_ptr<disassemblerNode_c> b(new disassemblerNode_c(3));
+  disassemblerNodePtr b = makeDisassemblerNode(3);
   b->set(0, 0, 0, 0, 0);
   b->set(1, 2, 0, 0, 0);
   b->set(2, 0, 3, 2, 0);   /* z differs by one */
@@ -110,9 +97,9 @@ TEST_CASE("disassembler node: equality notices a shift applied to one piece", "[
 }
 
 TEST_CASE("disassembler node: equality notices a changed orientation", "[disasm][node]") {
-  std::unique_ptr<disassemblerNode_c> a = node3(0, 0, 0);
+  disassemblerNodePtr a = node3(0, 0, 0);
 
-  std::unique_ptr<disassemblerNode_c> b = node3(0, 0, 0);
+  disassemblerNodePtr b = node3(0, 0, 0);
   b->set(1, 2, 0, 0, 1);   /* same place, different transformation */
 
   REQUIRE_FALSE(*a == *b);
@@ -122,15 +109,15 @@ TEST_CASE("disassembler node: equal nodes hash equal", "[disasm][node][hash]") {
   /* the header states this contract explicitly: nodes equal under operator==
      return the same hash. A hash table built on the pair breaks silently if
      the two ever disagree. */
-  std::unique_ptr<disassemblerNode_c> a = node3(0, 0, 0);
-  std::unique_ptr<disassemblerNode_c> b = node3(5, -3, 2);
+  disassemblerNodePtr a = node3(0, 0, 0);
+  disassemblerNodePtr b = node3(5, -3, 2);
 
   REQUIRE(*a == *b);
   REQUIRE(a->hash() == b->hash());
 }
 
 TEST_CASE("disassembler node: a removed piece is marked and detected", "[disasm][node]") {
-  std::unique_ptr<disassemblerNode_c> n(new disassemblerNode_c(2));
+  disassemblerNodePtr n = makeDisassemblerNode(2);
   n->set(0, 0, 0, 0, 0);
   n->set(1, 1, 0, 0, 0);
 
@@ -146,19 +133,15 @@ TEST_CASE("disassembler node: a removed piece is marked and detected", "[disasm]
 }
 
 TEST_CASE("disassembler node: come-from constructor accumulates relative moves", "[disasm][node]") {
-  /* the come-from constructor increments the parent's reference count, and
+  /* the come-from constructor retains a reference to the parent, and
      the 4-argument set() overload offsets from the come-from node's stored
-     position rather than taking an absolute coordinate. `root` is declared
-     before `child` per the declaration-order rule above: `child` holds a raw
-     comefrom pointer to `root`, so it must be destroyed first, dropping
-     root's count from 2 back to 1 without freeing it, before root's own
-     unique_ptr deletes it. */
-  std::unique_ptr<disassemblerNode_c> root(new disassemblerNode_c(2));
+     position rather than taking an absolute coordinate. */
+  disassemblerNodePtr root = makeDisassemblerNode(2);
   root->set(0, 0, 0, 0, 0);
   root->set(1, 5, 0, 0, 0);
 
-  std::unique_ptr<disassemblerNode_c> child(
-      new disassemblerNode_c(2, root.get(), /* dir */ 0, /* amount */ 3, /* step */ 1));
+  disassemblerNodePtr child =
+      makeDisassemblerNode(2, root, /* dir */ 0, /* amount */ 3, /* step */ 1);
   child->set(0, 3, 0, 0);   /* relative: root's (0,0,0) + (3,0,0) */
   child->set(1, 0, 4, 0);   /* relative: root's (5,0,0) + (0,4,0) */
 
@@ -184,8 +167,8 @@ TEST_CASE("disassembler node: come-from constructor accumulates relative moves",
      It matters because nodeHash::insert re-parents a duplicate node on
      exactly this quantity: with every node at waylength 0 or 1 that branch
      is never taken either. */
-  std::unique_ptr<disassemblerNode_c> grandchild(
-      new disassemblerNode_c(2, child.get(), /* dir */ 1, /* amount */ 2, /* step */ 4));
+  disassemblerNodePtr grandchild =
+      makeDisassemblerNode(2, child, /* dir */ 1, /* amount */ 2, /* step */ 4);
   grandchild->set(0, 0, 0, 0);
   grandchild->set(1, 0, 0, 0);
 
@@ -198,74 +181,86 @@ TEST_CASE("disassembler node: come-from constructor accumulates relative moves",
   REQUIRE(grandchild->getDirection() != child->getDirection());
 }
 
-/* nodeHash and countingNodeHash do not take ownership of inserted nodes in
-   the unique_ptr sense: the header for nodeHash says so explicitly ("The
-   nodes will not become owned by the hashtable, but the table will use the
-   reference counting system of the node"), and both tables' clear() only
-   calls decRefCount() on nodes they themselves incRefCount()'d at insertion
-   time, deleting a node only if that brings its count to zero. Every fixture
-   below is a freshly constructed root node, which starts at refcount 1 (see
-   the node tests above) representing this test's own ownership via
-   unique_ptr. A successful insert takes that to 2; clear()/the table's own
-   destructor takes it back to 1 and stops -- the table never reaches zero on
-   a node this test also owns, so it is safe to keep these in unique_ptr and
-   let the table run clear() or go out of scope. Inserting an already-present
-   duplicate never touches the duplicate's refcount at all: the table
-   discards it without storing it.
+TEST_CASE("disassemblerNodePtr: intrusive refcount survives out-of-order destruction and self-assignment", "[disasm][node]") {
+  /* Dropping the parent handle while a child (or hash table) still references
+     it must keep the parent alive until the last reference goes away. */
+  nodeHash table;
+  disassemblerNodePtr child;
+  const disassemblerNode_c * rootRaw = nullptr;
+  {
+    disassemblerNodePtr root = makeDisassemblerNode(2);
+    root->set(0, 0, 0, 0, 0);
+    root->set(1, 5, 0, 0, 0);
+    rootRaw = root.get();
 
-   Ownership being shared this way means the declaration-order rule stated
-   above (near the top of the file) applies: in every case below, the table
-   is declared LAST, after every fixture it might still be holding at scope
-   exit, so it is destroyed FIRST. (A test that calls table.clear() itself
-   before the fixture it just removed goes out of scope does not need this
-   care for that fixture, since the table no longer references it either
-   way.) */
+    REQUIRE(table.insert(root) == nullptr);
+    child = makeDisassemblerNode(2, root, 0, 1, 1);
+    child->set(0, 1, 0, 0);
+    child->set(1, 0, 0, 0);
+
+    // copy, move, and self-assignment
+    disassemblerNodePtr copy(root);
+    copy = copy;
+    REQUIRE(copy == root);
+    disassemblerNodePtr moved(std::move(copy));
+    REQUIRE(copy == nullptr);
+    REQUIRE(moved == root);
+  }
+  // root handle is gone, but child and table still keep it alive
+  REQUIRE(child->getComefrom() == rootRaw);
+  REQUIRE(child->getComefrom()->getX(1) == 5);
+  table.clear();
+  // table is cleared, child still keeps root alive
+  REQUIRE(child->getComefrom()->getX(1) == 5);
+  child.reset();
+  REQUIRE(child == nullptr);
+}
 
 TEST_CASE("nodeHash: an inserted node is found by contains", "[disasm][hash]") {
-  std::unique_ptr<disassemblerNode_c> a = node3(1, 2, 3);
+  disassemblerNodePtr a = node3(1, 2, 3);
   nodeHash table;
 
-  REQUIRE(table.insert(a.get()) == nullptr);
-  REQUIRE(table.contains(a.get()));
+  REQUIRE(table.insert(a) == nullptr);
+  REQUIRE(table.contains(a));
 }
 
 TEST_CASE("nodeHash: contains is false for a node that was never inserted", "[disasm][hash]") {
-  std::unique_ptr<disassemblerNode_c> a = node3(0, 0, 0);
-  std::unique_ptr<disassemblerNode_c> b = nodeDistinct(1);
+  disassemblerNodePtr a = node3(0, 0, 0);
+  disassemblerNodePtr b = nodeDistinct(1);
   nodeHash table;
 
-  REQUIRE(table.insert(a.get()) == nullptr);
-  REQUIRE_FALSE(table.contains(b.get()));
+  REQUIRE(table.insert(a) == nullptr);
+  REQUIRE_FALSE(table.contains(b));
 }
 
 TEST_CASE("nodeHash: inserting a node equal to one already present returns the existing node", "[disasm][hash]") {
   /* this is the case the table exists for: dedup nodes that represent the
      same state reached at different absolute offsets. */
-  std::unique_ptr<disassemblerNode_c> a = node3(0, 0, 0);
-  std::unique_ptr<disassemblerNode_c> b = node3(5, -3, 2);   // same arrangement, shifted
+  disassemblerNodePtr a = node3(0, 0, 0);
+  disassemblerNodePtr b = node3(5, -3, 2);   // same arrangement, shifted
   nodeHash table;
 
   REQUIRE(*a == *b);
 
-  REQUIRE(table.insert(a.get()) == nullptr);        // a is new, gets added
+  REQUIRE(table.insert(a) == nullptr);        // a is new, gets added
 
-  const disassemblerNode_c * found = table.insert(b.get());
+  const disassemblerNode_c * found = table.insert(b);
 
   REQUIRE(found != nullptr);
   REQUIRE(found == a.get());          // the table hands back the ORIGINAL node, not b
-  REQUIRE(table.contains(b.get()));   // b's arrangement is present in the table (as a)
+  REQUIRE(table.contains(b));         // b's arrangement is present in the table (as a)
 }
 
 TEST_CASE("nodeHash: clear empties the table", "[disasm][hash]") {
-  std::unique_ptr<disassemblerNode_c> a = node3(0, 0, 0);
+  disassemblerNodePtr a = node3(0, 0, 0);
   nodeHash table;
 
-  REQUIRE(table.insert(a.get()) == nullptr);
-  REQUIRE(table.contains(a.get()));
+  REQUIRE(table.insert(a) == nullptr);
+  REQUIRE(table.contains(a));
 
   table.clear();   // table no longer references a from this point on
 
-  REQUIRE_FALSE(table.contains(a.get()));
+  REQUIRE_FALSE(table.contains(a));
 }
 
 TEST_CASE("nodeHash: growth rehashes without losing or duplicating entries", "[disasm][hash]") {
@@ -274,51 +269,51 @@ TEST_CASE("nodeHash: growth rehashes without losing or duplicating entries", "[d
      distinct entries force exactly one rehash partway through the loop, so
      this exercises both pre- and post-rehash lookups. */
   const int count = 30;
-  std::vector<std::unique_ptr<disassemblerNode_c>> nodes;
+  std::vector<disassemblerNodePtr> nodes;
   nodes.reserve(count);
-  std::unique_ptr<disassemblerNode_c> absent = nodeDistinct(count);
-  std::unique_ptr<disassemblerNode_c> dup = nodeDistinct(0, 100, -100, 50);
+  disassemblerNodePtr absent = nodeDistinct(count);
+  disassemblerNodePtr dup = nodeDistinct(0, 100, -100, 50);
   nodeHash table;
 
   for (int i = 0; i < count; i++) {
     nodes.push_back(nodeDistinct(i));
-    REQUIRE(table.insert(nodes.back().get()) == nullptr);
+    REQUIRE(table.insert(nodes.back()) == nullptr);
   }
 
   for (int i = 0; i < count; i++)
-    REQUIRE(table.contains(nodes[i].get()));
+    REQUIRE(table.contains(nodes[i]));
 
   // a node with an arrangement that was never inserted must still be absent
-  REQUIRE_FALSE(table.contains(absent.get()));
+  REQUIRE_FALSE(table.contains(absent));
 
   // and a shifted duplicate of an entry inserted before the rehash must
   // still be found afterwards
-  REQUIRE(table.contains(dup.get()));
+  REQUIRE(table.contains(dup));
 }
 
 TEST_CASE("countingNodeHash: insert reports new vs. already-present nodes", "[disasm][hash][counting]") {
-  std::unique_ptr<disassemblerNode_c> a = node3(0, 0, 0);
-  std::unique_ptr<disassemblerNode_c> b = node3(5, -3, 2);   // equal to a, shifted
-  std::unique_ptr<disassemblerNode_c> c = nodeDistinct(1);   // genuinely different
+  disassemblerNodePtr a = node3(0, 0, 0);
+  disassemblerNodePtr b = node3(5, -3, 2);   // equal to a, shifted
+  disassemblerNodePtr c = nodeDistinct(1);   // genuinely different
   countingNodeHash table;
 
-  REQUIRE_FALSE(table.insert(a.get()));   // new node -> false
-  REQUIRE(table.insert(b.get()));          // equal to a, already present -> true
-  REQUIRE_FALSE(table.insert(c.get()));    // new node -> false
+  REQUIRE_FALSE(table.insert(a));   // new node -> false
+  REQUIRE(table.insert(b));          // equal to a, already present -> true
+  REQUIRE_FALSE(table.insert(c));    // new node -> false
 }
 
 TEST_CASE("countingNodeHash: clear empties the table", "[disasm][hash][counting]") {
-  std::unique_ptr<disassemblerNode_c> a = node3(0, 0, 0);
-  std::unique_ptr<disassemblerNode_c> b = node3(5, -3, 2);
+  disassemblerNodePtr a = node3(0, 0, 0);
+  disassemblerNodePtr b = node3(5, -3, 2);
   countingNodeHash table;
 
-  REQUIRE_FALSE(table.insert(a.get()));
+  REQUIRE_FALSE(table.insert(a));
 
   table.clear();   // table no longer references a from this point on
 
   // after clear(), an arrangement equal to the old entry must be reported
   // as new again, not as already present
-  REQUIRE_FALSE(table.insert(b.get()));
+  REQUIRE_FALSE(table.insert(b));
 }
 
 TEST_CASE("countingNodeHash: initScan/nextScan visits every inserted node exactly once", "[disasm][hash][counting]") {
@@ -328,22 +323,19 @@ TEST_CASE("countingNodeHash: initScan/nextScan visits every inserted node exactl
   // this case to exercise that growth path at all, the way the nodeHash
   // growth test above already exercises it for the other table.
   const int count = 110;
-  std::vector<std::unique_ptr<disassemblerNode_c>> nodes;
+  std::vector<disassemblerNodePtr> nodes;
   nodes.reserve(count);
-  // a duplicate of an already-inserted arrangement, tried below -- it is
-  // never actually stored, so its position relative to `table` is moot, but
-  // it is declared here for locality with the other fixtures
-  std::unique_ptr<disassemblerNode_c> dup = nodeDistinct(0, 9, 9, 9);
+  disassemblerNodePtr dup = nodeDistinct(0, 9, 9, 9);
   countingNodeHash table;
 
   for (int i = 0; i < count; i++) {
     nodes.push_back(nodeDistinct(i));
-    REQUIRE_FALSE(table.insert(nodes.back().get()));
+    REQUIRE_FALSE(table.insert(nodes.back()));
   }
 
   // a duplicate of an already-inserted arrangement must not add a second
   // scan entry
-  REQUIRE(table.insert(dup.get()));
+  REQUIRE(table.insert(dup));
 
   table.initScan();
 
@@ -1362,7 +1354,7 @@ TEST_CASE("movement analysator: stats count the move search", "[disasm][movement
   const assembly_c * assm = problem.getSavedSolution(0)->getAssembly();
   REQUIRE(assm != nullptr);
 
-  disassemblerNode_c root(assm);
+  disassemblerNodePtr root = makeDisassemblerNode(assm);
 
   std::vector<unsigned int> pieces;
   for (unsigned int j = 0; j < assm->placementCount(); j++)
@@ -1376,15 +1368,11 @@ TEST_CASE("movement analysator: stats count the move search", "[disasm][movement
   CHECK(analys.getStats().checkSuccess == 0);
   CHECK(analys.getStats().nodesReturned == 0);
 
-  analys.init_find(&root, pieces);
+  analys.init_find(root, pieces);
 
   unsigned int returned = 0;
-  while (disassemblerNode_c * n = analys.find()) {
+  while (disassemblerNodePtr n = analys.find()) {
     returned++;
-    /* find() hands out a refcounted reference (the analysator's table
-       holds one too): release ours the same way disassemble_rec does */
-    if (n->decRefCount())
-      delete n;
   }
   REQUIRE(returned > 0);
 
@@ -1411,7 +1399,7 @@ TEST_CASE("movement analysator: incremental prepare matches full prepare", "[dis
   const assembly_c * assm = problem.getSavedSolution(0)->getAssembly();
   REQUIRE(assm != nullptr);
 
-  disassemblerNode_c root(assm);
+  disassemblerNodePtr root = makeDisassemblerNode(assm);
 
   std::vector<unsigned int> pieces;
   for (unsigned int j = 0; j < assm->placementCount(); j++)
@@ -1420,33 +1408,29 @@ TEST_CASE("movement analysator: incremental prepare matches full prepare", "[dis
   REQUIRE(pieces.size() > 1);
 
   movementAnalysator_c analysA(problem, bttest::settings());
-  analysA.init_find(&root, pieces);
+  analysA.init_find(root, pieces);
 
-  disassemblerNode_c * child = nullptr;
-  while (disassemblerNode_c * n = analysA.find()) {
-    if (!child) {
-      child = n; // keep refcount incremented
-    } else {
-      if (n->decRefCount())
-        delete n;
-    }
+  disassemblerNodePtr child;
+  while (disassemblerNodePtr n = analysA.find()) {
+    if (!child)
+      child = std::move(n);
   }
   REQUIRE(child != nullptr);
-  REQUIRE(child->getComefrom() == &root);
+  REQUIRE(child->getComefrom() == root.get());
 
   // Now run child on analysA (incremental path)
   analysA.init_find(child, pieces);
-  std::vector<disassemblerNode_c *> successorsA;
-  while (disassemblerNode_c * n = analysA.find()) {
-    successorsA.push_back(n);
+  std::vector<disassemblerNodePtr> successorsA;
+  while (disassemblerNodePtr n = analysA.find()) {
+    successorsA.push_back(std::move(n));
   }
 
   // Now run child on fresh analysB (full path from scratch)
   movementAnalysator_c analysB(problem, bttest::settings());
   analysB.init_find(child, pieces);
-  std::vector<disassemblerNode_c *> successorsB;
-  while (disassemblerNode_c * n = analysB.find()) {
-    successorsB.push_back(n);
+  std::vector<disassemblerNodePtr> successorsB;
+  while (disassemblerNodePtr n = analysB.find()) {
+    successorsB.push_back(std::move(n));
   }
 
   CHECK(successorsA.size() == successorsB.size());
@@ -1462,17 +1446,6 @@ TEST_CASE("movement analysator: incremental prepare matches full prepare", "[dis
     }
     CHECK(found);
   }
-
-  for (auto * n : successorsA) {
-    if (n->decRefCount())
-      delete n;
-  }
-  for (auto * n : successorsB) {
-    if (n->decRefCount())
-      delete n;
-  }
-  if (child->decRefCount())
-    delete child;
 }
 
 TEST_CASE("movement analysator: differential comparison with and without BURRTOOLS_DISASM_VECTOR on 9-piece Prisgon", "[disasm][movement][simd]") {
@@ -1485,7 +1458,7 @@ TEST_CASE("movement analysator: differential comparison with and without BURRTOO
   const assembly_c * assm = problem.getSavedSolution(0)->getAssembly();
   REQUIRE(assm != nullptr);
 
-  disassemblerNode_c root(assm);
+  disassemblerNodePtr root = makeDisassemblerNode(assm);
 
   std::vector<unsigned int> pieces;
   for (unsigned int j = 0; j < assm->placementCount(); j++)
@@ -1493,25 +1466,25 @@ TEST_CASE("movement analysator: differential comparison with and without BURRTOO
       pieces.push_back(j);
   REQUIRE(pieces.size() >= 8);
 
-  std::vector<disassemblerNode_c *> simdNodes;
+  std::vector<disassemblerNodePtr> simdNodes;
   {
     ScopedSettings env;
     env->disassemblerVector = true;
     movementAnalysator_c analysSimd(problem, bttest::settings());
-    analysSimd.init_find(&root, pieces);
-    while (disassemblerNode_c * n = analysSimd.find()) {
-      simdNodes.push_back(n);
+    analysSimd.init_find(root, pieces);
+    while (disassemblerNodePtr n = analysSimd.find()) {
+      simdNodes.push_back(std::move(n));
     }
   }
 
-  std::vector<disassemblerNode_c *> scalarNodes;
+  std::vector<disassemblerNodePtr> scalarNodes;
   {
     ScopedSettings env;
     env->disassemblerVector = false;
     movementAnalysator_c analysScalar(problem, bttest::settings());
-    analysScalar.init_find(&root, pieces);
-    while (disassemblerNode_c * n = analysScalar.find()) {
-      scalarNodes.push_back(n);
+    analysScalar.init_find(root, pieces);
+    while (disassemblerNodePtr n = analysScalar.find()) {
+      scalarNodes.push_back(std::move(n));
     }
   }
 
@@ -1527,15 +1500,6 @@ TEST_CASE("movement analysator: differential comparison with and without BURRTOO
       }
     }
     CHECK(found);
-  }
-
-  for (auto * n : simdNodes) {
-    if (n->decRefCount())
-      delete n;
-  }
-  for (auto * n : scalarNodes) {
-    if (n->decRefCount())
-      delete n;
   }
 }
 

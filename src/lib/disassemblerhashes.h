@@ -21,18 +21,24 @@
 #ifndef __DISASSEMBLER_HASHES_H__
 #define __DISASSEMBLER_HASHES_H__
 
+#include "disassemblernode.h"
+
 #include <unordered_set>
 #include <vector>
 
-class disassemblerNode_c;
-
-/** hash/equality for node pointers: hash and compare by node value */
+/** transparent hash/equality for node pointers: hash and compare by node value */
 struct disassemblerNodePtrHash {
+  using is_transparent = void;
   size_t operator()(const disassemblerNode_c * n) const noexcept;
+  size_t operator()(const disassemblerNodePtr & n) const noexcept { return (*this)(n.get()); }
 };
 
 struct disassemblerNodePtrEqual {
+  using is_transparent = void;
   bool operator()(const disassemblerNode_c * a, const disassemblerNode_c * b) const noexcept;
+  bool operator()(const disassemblerNodePtr & a, const disassemblerNodePtr & b) const noexcept { return (*this)(a.get(), b.get()); }
+  bool operator()(const disassemblerNodePtr & a, const disassemblerNode_c * b) const noexcept { return (*this)(a.get(), b); }
+  bool operator()(const disassemblerNode_c * a, const disassemblerNodePtr & b) const noexcept { return (*this)(a, b.get()); }
 };
 
 
@@ -47,7 +53,7 @@ class nodeHash {
   private:
 
     /** the hashtable: node pointers hashed/compared by node value */
-    std::unordered_set<disassemblerNode_c*, disassemblerNodePtrHash, disassemblerNodePtrEqual> tab;
+    std::unordered_set<disassemblerNodePtr, disassemblerNodePtrHash, disassemblerNodePtrEqual> tab;
 
   public:
 
@@ -64,10 +70,11 @@ class nodeHash {
      * Returns
      * the node pointer of the identical node found or 0
      */
-    const disassemblerNode_c * insert(disassemblerNode_c * n);
+    const disassemblerNode_c * insert(const disassemblerNodePtr & n);
 
     /** check, if a node is in the hashtable */
     bool contains(const disassemblerNode_c * n) const;
+    bool contains(const disassemblerNodePtr & n) const { return contains(n.get()); }
 
   private:
 
@@ -92,10 +99,10 @@ class countingNodeHash {
 
   private:
 
-    /** the hashtable: node pointers hashed/compared by node value */
+    /** the hashtable: non-owning pointers into order, hashed/compared by node value */
     std::unordered_set<disassemblerNode_c*, disassemblerNodePtrHash, disassemblerNodePtrEqual> tab;
-    /** insertion order (oldest first); backing for the reverse-order scan */
-    std::vector<disassemblerNode_c*> order;
+    /** insertion order (oldest first); owns the references and backs the reverse-order scan */
+    std::vector<disassemblerNodePtr> order;
 
     /** current scan position: index of the next element of order to return */
     size_t scanPos = 0;
@@ -117,7 +124,7 @@ class countingNodeHash {
      * true, if the given node has already been in the table and nothing has changed
      * false if the node is inserted
      */
-    bool insert(disassemblerNode_c * n);
+    bool insert(const disassemblerNodePtr & n);
 
     /** Initialise a new scan.
      *
