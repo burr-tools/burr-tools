@@ -18,11 +18,13 @@
 #include "mpr.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <format>
 #include <limits>
+#include <set>
 #include <tuple>
 #include <utility>
 
@@ -425,6 +427,13 @@ static std::string calculateFaceNeighbourhood(const std::vector<Grid::Polyhedron
 {
     faceNeighbours.resize(ps.size());
 
+    // BurrTools: the 27 neighbour offsets and the face buffer are made once, not per face pair:
+    // NG allocated them inside the loops, a quarter of a million times for rhombic tetrahedra
+    const auto around = BurrTools::Maths::iterate3d<Vector<int>>(1);
+    std::vector<Vector<float>> offsets;
+    for (const auto & d : around) offsets.push_back(pht * d);
+    std::vector<Vector<float>> f2;
+
     for (size_t base = 0; base < ps.size(); base++)
     {
         for (size_t face = 0; face < ps[base].faces.size(); face++)
@@ -444,16 +453,18 @@ static std::string calculateFaceNeighbourhood(const std::vector<Grid::Polyhedron
 
             for (size_t base2 = 0; base2 < ps.size(); base2++)
                 for (size_t face2 = 0; face2 < ps[base2].faces.size(); face2++)
-                    for (auto & d : BurrTools::Maths::iterate3d<Vector<int>>(1))
+                    for (size_t k = 0; k < around.size(); k++)
                     {
+                        const auto & d = around[k];
+
                         // skip our own place
                         if (d.isZero() && base2 == base) continue;
 
                         // offset of the 2nd face
-                        Vector<float> o = pht * d;
+                        const Vector<float> & o = offsets[k];
 
                         // assemble the 2nd face
-                        std::vector<Vector<float>> f2;
+                        f2.clear();
                         for (const auto v : ps[base2].faces[face2])
                         {
                             f2.push_back(ps[base2].vertices[v] + o);
@@ -1462,7 +1473,15 @@ static void findGridSymmetries(const RMatrix<int> & g,   // inverse translationa
     // due to the rational numbers, we need to multiply by the denominator
     maxc *= startmax;
 
-    std::vector<RVector<int>> epipedpoints;
+    // BurrTools: the axis lines already checked, as (direction, cross(direction, point)), which is the
+    // same for every point of one line. NG compared each new point with every earlier one in float,
+    // which made this function quadratic in the points of the epiped (100 ms for rhombic tetrahedra)
+    std::set<std::array<int, 6>> knownAxes;
+    auto axisKey = [](const Vector<int8_t> & d, const Vector<int> & p) {
+        const Vector<int> dir(d.x(), d.y(), d.z());
+        const auto c = cross(dir, p);
+        return std::array<int, 6>{dir.x(), dir.y(), dir.z(), c.x(), c.y(), c.z()};
+    };
 
     std::vector<TMatrix<int>> validTransformationList;
 
@@ -1487,20 +1506,7 @@ static void findGridSymmetries(const RMatrix<int> & g,   // inverse translationa
             {
                 // when the direction and an other point already checked are on the same
                 // direction, we skip this direction
-                bool known = false;
-
-                for (const auto & ep : epipedpoints)
-                {
-                    float dot = static_cast<float>(TRotation(r).matrixInfo().direction * (ep - p0));
-
-                    dot /= (length<float>(ep - p0) * length<float>(TRotation(r).matrixInfo().direction));
-
-                    if (dot > 0.9999 || dot < -0.9999)
-                    {
-                        known = true;
-                        break;
-                    }
-                }
+                const bool known = knownAxes.contains(axisKey(TRotation(r).matrixInfo().direction, p0int));
 
                 const auto m = TMatrix(p0) * TMatrix<int>(TRotation(r)) * TMatrix(-p0);
 
@@ -1708,7 +1714,8 @@ static void findGridSymmetries(const RMatrix<int> & g,   // inverse translationa
                 r++;
             }
 
-            epipedpoints.push_back(p0);
+            for (unsigned int ra = 1; ra < TRotation::NUM_ROTATION_MATRICES / 2; ra++)
+                knownAxes.insert(axisKey(TRotation(ra).matrixInfo().direction, p0int));
         }
     }
 
