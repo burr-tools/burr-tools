@@ -200,7 +200,8 @@ TEST_CASE("disassemblerNodePtr: intrusive refcount survives out-of-order destruc
 
     // copy, move, and self-assignment
     disassemblerNodePtr copy(root);
-    copy = copy;
+    disassemblerNodePtr & alias = copy;
+    copy = alias;
     REQUIRE(copy == root);
     disassemblerNodePtr moved(std::move(copy));
     REQUIRE(copy == nullptr);
