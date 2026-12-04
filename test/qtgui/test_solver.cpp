@@ -544,6 +544,32 @@ void TestSolver::aChipCyclesSolidWireframeHidden() {
     QCOMPARE(chips->value(r, QStringLiteral("pieceState")).toInt(), int(btui::PieceState::Solid));
 }
 
+void TestSolver::theSceneIsFramedUnderTheToolbarAndClipsNoMovingPiece() {
+  /* the toolbar's band is left free at the fitted view, as in the Puzzle
+   * scene, and the clip planes reach as far as the pieces leave the
+   * assembly (C21): one setScene for both */
+  SolverFixture f(false);
+  ViewportController * v = f.app->viewport();
+  v->setViewportSize(800, 600);
+  v->setTopInset(60);
+  QCoreApplication::processEvents();
+  QVERIFY(v->frame(1).mesh);
+  const btui::Camera & c = v->camera();
+  QCOMPARE(c.sceneShift(), 30.0f);
+  const float r = f.solver()->sceneRadius();
+  for (const btui::Vec3 dir : { btui::Vec3{ 0, 1, 0 }, btui::Vec3{ 0, -1, 0 }, btui::Vec3{ 1, 0, 0 } }) {
+    const btui::Vec3 p = c.project(c.sceneCentre() + btui::rotate(btui::conjugate(c.orientation()), dir) * r);
+    QVERIFY2(p.y >= 60 - 1e-2f && p.y <= 600 + 1e-2f, qPrintable(QString::number(p.y)));
+  }
+  float n, far;
+  c.clipPlanes(&n, &far);
+  QVERIFY(f.solver()->sceneReach() > 0);
+  QVERIFY(far >= c.distance() + r + f.solver()->sceneReach());
+  // the toolbar hidden: the whole view again
+  v->setTopInset(0);
+  QCOMPARE(v->camera().sceneShift(), 0.0f);
+}
+
 void TestSolver::theSceneFollowsTheVoxelColourView() {
   // Display ▸ Voxel colour reaches the Solver's scene (C06, C21)
   QTemporaryDir dir;

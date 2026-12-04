@@ -49,6 +49,7 @@ namespace btui {
     reserveW = std::max(0.0f, reserveWidth);
     reserveH = std::max(0.0f, reserveHeight);
     extentW = extentH = 0;
+    shiftDp = 0;
   }
 
   void Camera::setSceneExtent(float halfWidth, float halfHeight) {
@@ -81,13 +82,18 @@ namespace btui {
     return 2 * distance() * tanHalfFov() / vh;
   }
 
+  float Camera::viewPanY(void) const {
+    return shiftDp != 0 ? py - shiftDp * worldPerDp() : py;
+  }
+
   Mat4 Camera::viewMatrix(void) const {
-    return Mat4::translation({ px, py, -distance() }) * Mat4::rotation(orient) * Mat4::translation(-centre);
+    return Mat4::translation({ px, viewPanY(), -distance() }) * Mat4::rotation(orient) * Mat4::translation(-centre);
   }
 
   void Camera::clipPlanes(float * zNear, float * zFar) const {
     const float d = distance();
-    const float r = reach * 1.2f + depthReach + std::sqrt(px * px + py * py);
+    const float y = viewPanY();
+    const float r = reach * 1.2f + std::sqrt(px * px + y * y);
     *zNear = std::max(d - r, d * 0.01f);
     *zFar = d + r + 1.0f;
   }
@@ -292,7 +298,7 @@ namespace btui {
     // view = T(pan, -d) R T(-centre)  =>  world = centre + R^T (view - (pan, -d))
     const Quat inv = conjugate(orient);
     Ray r;
-    r.origin = centre + rotate(inv, o - Vec3{ px, py, -d });
+    r.origin = centre + rotate(inv, o - Vec3{ px, viewPanY(), -d });
     r.dir = rotate(inv, dir);
     return r;
   }

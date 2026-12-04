@@ -128,12 +128,8 @@ ViewportController::ViewportController(SettingsController * settings, DocumentCo
   connect(m_solver, &SolverController::sceneChanged, this, [this] {
     if (!inSolver())
       return;
-    if (m_solver->framingRevision() != m_solverFraming) {
-      m_solverFraming = m_solver->framingRevision();
-      m_camera.setScene(m_solver->sceneCentre(), m_solver->sceneRadius());
-      // pieces leave the assembly this far: the clip planes reach them (C21)
-      m_camera.setDepthReach(m_solver->sceneReach());
-    }
+    if (m_solver->framingRevision() != m_solverFraming)
+      frameSolver();
     emit frameChanged();
   });
   // pan, zoom and the card's size move the frames; a turn does not, but costs little
@@ -307,21 +303,17 @@ void ViewportController::buildMesh(void) {
     return;
   m_meshDirty = false;
   if (inPuzzle()) {
-    m_camera.setDepthReach(0);
     buildPuzzleMesh();
     return;
   }
   if (inSolver()) {
-    m_solverFraming = m_solver->framingRevision();
-    m_camera.setScene(m_solver->sceneCentre(), m_solver->sceneRadius());
-    m_camera.setDepthReach(m_solver->sceneReach());
+    frameSolver();
     m_meshStyle = m_voxelStyle;
     emit sceneChanged();
     emit frameChanged();
     return;
   }
   const puzzle_c & p = m_doc->session().puzzle();
-  m_camera.setDepthReach(0);
 
   if (m_shape) {
     btui::MeshOptions opt = meshOptions(p, m_voxelStyle, colourViewValue());
@@ -455,6 +447,21 @@ void ViewportController::setTopInset(qreal dp) {
   emit topInsetChanged();
   if (inPuzzle() && !m_meshDirty)
     buildPuzzleMesh();
+  else if (inSolver() && !m_meshDirty) {
+    frameSolver();
+    emit frameChanged();
+  }
+}
+
+/* The Solver's scene framed: pieces leave the assembly as far as its reach,
+ * which the clip planes take in (C21); the toolbar's band across the top is
+ * left free at the fitted view, the sphere framed and centred in the rest,
+ * as the Puzzle scene does. Zoom and pan may take the scene under it. */
+void ViewportController::frameSolver(void) {
+  m_solverFraming = m_solver->framingRevision();
+  const float r = m_solver->sceneRadius(), top = float(m_topInset);
+  m_camera.setScene(m_solver->sceneCentre(), r, r + m_solver->sceneReach(), 0, top);
+  m_camera.setSceneShift(top / 2);
 }
 
 void ViewportController::setHintRect(const QRectF & r) {

@@ -26,6 +26,7 @@ private slots:
   void theKeyMapMovesThroughSolutionsAndMoves();
   void aChipCyclesSolidWireframeHidden();
   void theSceneFollowsTheVoxelColourView();
+  void theSceneIsFramedUnderTheToolbarAndClipsNoMovingPiece();
   void prepareThenStepShowsTheAssemblersState();
   void theMovementsDrawerClosesWithItsDisassembly();
   void optionsArePerProblemAndCountTheirChanges();

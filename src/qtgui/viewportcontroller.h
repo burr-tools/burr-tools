@@ -98,8 +98,9 @@ class ViewportController : public SceneController {
    * bracket and its name, a zone's or a group's outline or heading. The hint
    * steps aside while it does (user feedback 2026-11-28). */
   Q_PROPERTY(QRectF hintRect READ hintRect WRITE setHintRect NOTIFY hintCoveredChanged FINAL)
-  /* dp of the view's top that its toolbar covers: the Puzzle scene keeps it
-   * free (btui::PuzzleLayout::topInsetDp); 0 where the toolbar hides itself */
+  /* dp of the view's top that its toolbar covers: the Puzzle scene
+   * (btui::PuzzleLayout::topInsetDp) and the Solver's keep it free at the
+   * fitted view; 0 where the toolbar hides itself */
   Q_PROPERTY(qreal topInset READ topInset WRITE setTopInset NOTIFY topInsetChanged FINAL)
   Q_PROPERTY(bool hintCovered READ hintCovered NOTIFY hintCoveredChanged FINAL)
 
@@ -206,6 +207,7 @@ private:
   void buildMesh(void);
   /* the Puzzle scene (C18): its mesh, and the objects' frames on screen */
   void buildPuzzleMesh(void);
+  void frameSolver(void);
   /* a shape's name ("S2 · Label") and its count in words ("Fixed 3 copies"):
    * a stack's two lines */
   QString shapeName(int shape) const;
