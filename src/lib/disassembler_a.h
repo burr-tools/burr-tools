@@ -81,12 +81,12 @@ class disassembler_a_c : public disassembler_c {
   protected:
 
     /** start analysing the position given in the disassemblerNode */
-    void init_find(disassemblerNode_c * nd, const std::vector<unsigned int> & pieces) {
+    void init_find(const disassemblerNodePtr & nd, const std::vector<unsigned int> & pieces) {
       analyse->init_find(nd, pieces);
     }
 
     /** get one possible next position for the currently running analysis */
-    disassemblerNode_c * find(void) { return analyse->find(); }
+    disassemblerNodePtr find(void) { return analyse->find(); }
 
     /**
      * Analyse a sub-problem.
@@ -97,7 +97,7 @@ class disassembler_a_c : public disassembler_c {
     separation_c * checkSubproblems(const disassemblerNode_c * st, const std::vector<unsigned int> &pieces);
 
     /** this function must be implemented by the real disassemblers */
-    virtual separation_c * disassemble_rec(const std::vector<unsigned int> & pieces, disassemblerNode_c * start) = 0;
+    virtual separation_c * disassemble_rec(const std::vector<unsigned int> & pieces, const disassemblerNodePtr & start) = 0;
 
   public:
 

@@ -54,9 +54,9 @@ disassembler_a_c::~disassembler_a_c() = default;
 /* create all the necessary parameters for one of the two possible subproblems
  * our current problems divides into
  */
-static void create_new_params(const disassemblerNode_c * st, disassemblerNode_c ** n, std::vector<unsigned int> & pn, const std::vector<unsigned int> & pieces, int part, bool cond) {
+static disassemblerNodePtr create_new_params(const disassemblerNode_c * st, std::vector<unsigned int> & pn, const std::vector<unsigned int> & pieces, int part, bool cond) {
 
-  *n = new disassemblerNode_c(part);
+  disassemblerNodePtr n = makeDisassemblerNode(part);
 
   int num = 0;
 
@@ -65,16 +65,17 @@ static void create_new_params(const disassemblerNode_c * st, disassemblerNode_c 
       // we take the data from the node before the current, because the current node contains
       // the disassembled positions, which are not interesting, we want to have the position
       // before the puzzle falls apart but just take the halve of the pieces that matter
-      (*n)->set(num,
-                st->getComefrom()->getX(i),
-                st->getComefrom()->getY(i),
-                st->getComefrom()->getZ(i),
-                st->getComefrom()->getTrans(i));
+      n->set(num,
+             st->getComefrom()->getX(i),
+             st->getComefrom()->getY(i),
+             st->getComefrom()->getZ(i),
+             st->getComefrom()->getTrans(i));
       pn.push_back(pieces[i]);
       num++;
     }
 
   bt_assert(num == part);
+  return n;
 }
 
 separation_c * disassembler_a_c::checkSubproblem(int pieceCount, const std::vector<unsigned int> & pieces, const disassemblerNode_c * st, bool left, bool * ok) {
@@ -87,13 +88,9 @@ separation_c * disassembler_a_c::checkSubproblem(int pieceCount, const std::vect
     *ok = true;
   } else {
 
-    disassemblerNode_c *n;
     std::vector<unsigned int> pn;
-    create_new_params(st, &n, pn, pieces, pieceCount, left);
+    disassemblerNodePtr n = create_new_params(st, pn, pieces, pieceCount, left);
     res = disassemble_rec(pn, n);
-
-    if (n->decRefCount())
-      delete n;
 
     *ok = res || subProbGrouping(pn);
   }
@@ -247,12 +244,10 @@ std::unique_ptr<separation_c> disassembler_a_c::disassemble(const assembly_c * a
   bt_assert(puzzle.getNumberOfPieces() == assembly->placementCount());
   groups->reSet();
 
-  disassemblerNode_c * start = new disassemblerNode_c(assembly);
+  disassemblerNodePtr start = makeDisassemblerNode(assembly);
 
-  if (start->getPiecenumber() < 2) {
-    delete start;
+  if (start->getPiecenumber() < 2)
     return nullptr;
-  }
 
   /* create pieces field. This field contains the
    * names of all present pieces. Because at the start
@@ -267,12 +262,9 @@ std::unique_ptr<separation_c> disassembler_a_c::disassemble(const assembly_c * a
   /* with rotation moves, search states hold every piece in its canonical
    * orientation, so that symmetric pieces do not double the states */
   rotationContext_c * rotation = analyse->getRotationContext();
-  const bool reoriented = rotation && rotation->canonicalize(start, pieces);
+  const bool reoriented = rotation && rotation->canonicalize(start.get(), pieces);
 
   separation_c * s = disassemble_rec(pieces, start);
-
-  if (start->decRefCount())
-    delete start;
 
   /* States record orientations because pieces may turn. When none did,
    * move the reoriented pieces back to the assembly's orientations and drop

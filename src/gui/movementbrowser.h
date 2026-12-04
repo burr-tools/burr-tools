@@ -22,6 +22,7 @@
 #define __MOVEMENT_BROWSER_H__
 
 #include "Layouter.h"
+#include "../lib/disassemblernode.h"
 #include "../lib/solver_config.h"
 
 #include <FL/Fl_Tree.H>
@@ -31,7 +32,6 @@ class LFlatButton_c;
 
 class assembly_c;
 class problem_c;
-class disassemblerNode_c;
 
 struct nodeData_s;
 
@@ -72,7 +72,7 @@ class movementBrowser_c : public LFl_Double_Window {
      */
     std::vector<nodeData_s*> nodes;
 
-    Fl_Tree_Item * addNode(Fl_Tree_Item *nd, disassemblerNode_c *mv);
+    Fl_Tree_Item * addNode(Fl_Tree_Item *nd, disassemblerNodePtr mv);
 
   public:
 
