@@ -1000,7 +1000,11 @@ void movementAnalysator_c::completeFind(const disassemblerNodePtr & searchnode, 
   } guard { maxstep };
   maxstep = 1;
 
-  while (disassemblerNodePtr nd = find()) {
+  for (;;) {
+    disassemblerNodePtr nd = find();
+    if (!nd)
+      break;
+
     bool duplicate = false;
     for (unsigned int i = 0; i < result->size(); i++) {
       if (*(*result)[i] == *nd) {
