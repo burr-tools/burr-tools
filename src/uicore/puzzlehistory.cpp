@@ -244,7 +244,8 @@ bool puzzleHistory_c::sameStructure(const problem_c & pr, const problemSnap_t & 
  * problem that matches it, so that a problem's solutions -- which the
  * snapshot does not hold -- stay with it through a reorder or a delete. The
  * problems the snapshot does not have end up last. */
-void puzzleHistory_c::matchProblems(puzzle_c * puzzle, const snapshot_t * snap) const {
+void puzzleHistory_c::matchProblems(puzzle_c * puzzle, const snapshot_t * snap,
+                                    const std::vector<const void *> * identities) const {
   const unsigned int count = puzzle->getNumberOfProblems();
   const unsigned int wanted = (unsigned int)snap->problems.size();
   const unsigned int unset = (unsigned int)-1;
@@ -261,7 +262,8 @@ void puzzleHistory_c::matchProblems(puzzle_c * puzzle, const snapshot_t * snap) 
         continue;
       for (unsigned int j = inPlace ? p : 0; j < (inPlace ? p + 1 : count); j++) {
         const problem_c & pr = *puzzle->getProblem(j);
-        if (!taken[j] && (!sameObject || &pr == snap->problems[p].identity) && sameStructure(pr, snap->problems[p]) &&
+        const void * identity = identities && j < identities->size() ? (*identities)[j] : &pr;
+        if (!taken[j] && (!sameObject || identity == snap->problems[p].identity) && sameStructure(pr, snap->problems[p]) &&
             (!withName || pr.getName() == snap->problems[p].name)) {
           from[p] = j;
           taken[j] = true;
@@ -358,7 +360,8 @@ void puzzleHistory_c::matchShapes(puzzle_c * puzzle, const snapshot_t * snap) co
 }
 
 puzzleHistory_c::restored_t puzzleHistory_c::restore(puzzle_c * puzzle, const snapshot_t * snap,
-                                                    std::vector<const problem_c *> * removed) const {
+                                                    std::vector<const problem_c *> * removed,
+                                                    const std::vector<const void *> * identities) const {
   matchShapes(puzzle, snap);
 
   // --- which shapes this restore changes: their problems' solutions no longer fit (settleSolutions) ---
@@ -372,7 +375,7 @@ puzzleHistory_c::restored_t puzzleHistory_c::restore(puzzle_c * puzzle, const sn
   // --- problems --- the right number, each where the snapshot has it ---
   while (puzzle->getNumberOfProblems() < snap->problems.size())
     puzzle->addProblem();
-  matchProblems(puzzle, snap);
+  matchProblems(puzzle, snap, identities);
   while (puzzle->getNumberOfProblems() > snap->problems.size()) {
     if (removed)
       removed->push_back(puzzle->getProblem(puzzle->getNumberOfProblems() - 1));
@@ -622,8 +625,10 @@ puzzleHistory_c::undoResult_t puzzleHistory_c::undo(puzzle_c * puzzle) {
  * answer cannot drift from what an undo does): run the restore on a copy,
  * which leaves the solutions behind, and see whether a problem it removes,
  * or one droppedBy() names, held any. The copy's problems stand in for the
- * puzzle's by position; one removed is collected before it goes, and no
- * problem is made after that, so a pointer is never reused. */
+ * puzzle's by position, in the matching too: they carry the puzzle's names
+ * and objects, so that a problem and its twin pair as the puzzle's own
+ * would (PR 213's identities). One removed is collected before it goes,
+ * and no problem is made after that, so a pointer is never reused. */
 bool puzzleHistory_c::costsSolutions(const puzzle_c * puzzle, const snapshot_t * snap,
                                      const snapshot_t & step) const {
   std::vector<bool> holds(puzzle->getNumberOfProblems());
@@ -639,10 +644,15 @@ bool puzzleHistory_c::costsSolutions(const puzzle_c * puzzle, const snapshot_t *
 
   puzzle_c trial(puzzle);
   std::vector<const problem_c *> was(holds.size());
-  for (unsigned int i = 0; i < was.size(); i++)
+  std::vector<const void *> identities(holds.size());
+  for (unsigned int i = 0; i < was.size(); i++) {
     was[i] = trial.getProblem(i);
+    identities[i] = puzzle->getProblem(i);
+    // a problem's copy is left unnamed (legacy's duplicate); the matching pairs by name
+    trial.getProblem(i)->setName(puzzle->getProblem(i)->getName());
+  }
   std::vector<const problem_c *> lost;
-  const restored_t restored = restore(&trial, snap, &lost);
+  const restored_t restored = restore(&trial, snap, &lost, &identities);
   for (unsigned int k : droppedBy(trial, restored, step))
     lost.push_back(trial.getProblem(k));
   for (unsigned int i = 0; i < was.size(); i++)

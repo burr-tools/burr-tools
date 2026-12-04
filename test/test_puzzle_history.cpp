@@ -940,6 +940,41 @@ TEST_CASE("undoing the delete of one problem leaves the others their solutions",
   CHECK(puzzle->getProblem(added)->getNumberOfSavedSolutions() == solutions);
 }
 
+TEST_CASE("whether a redo costs solutions pairs a problem and its twin as the redo does", "[gui][history]") {
+  /* the dry run restores a copy, whose problems are other objects: it pairs
+   * them by the puzzle's own, as the redo does, or it would remove the
+   * twin that holds solutions where the redo removes the one that holds
+   * none */
+  auto puzzle = solvedPuzzle();
+  const unsigned int copy = puzzle->addProblem(puzzle->getProblem(0));
+  puzzle->getProblem(copy)->setName(puzzle->getProblem(0)->getName());
+  problem_c * twin = puzzle->getProblem(copy);
+  REQUIRE(twin->getNumberOfSavedSolutions() == 0);
+  puzzleHistory_c h;
+  h.reset(puzzle.get());
+
+  puzzle->removeProblem(0);                      // the solved one goes, its twin moves up
+  h.record(puzzle.get(), puzzleHistory_c::AK_PROBLEM_STRUCTURAL);
+  h.undo(puzzle.get());                          // back, rebuilt: alike in name and structure
+  REQUIRE(puzzle->getNumberOfProblems() == 2);
+  REQUIRE(puzzle->getProblem(1) == twin);
+  REQUIRE(puzzle->getProblem(0)->getNumberOfSavedSolutions() == 0);
+
+  // the twin solved since
+  auto solved = solvedPuzzle();
+  const unsigned int solutions = solved->getProblem(0)->getNumberOfSavedSolutions();
+  problem_c::solveRecord_t record;
+  solved->getProblem(0)->swapSolveRecord(record);
+  twin->swapSolveRecord(record);
+  REQUIRE(twin->getNumberOfSavedSolutions() == solutions);
+
+  CHECK_FALSE(h.redoCostsSolutions(puzzle.get()));
+  h.redo(puzzle.get());
+  REQUIRE(puzzle->getNumberOfProblems() == 1);
+  CHECK(puzzle->getProblem(0) == twin);
+  CHECK(twin->getNumberOfSavedSolutions() == solutions);
+}
+
 TEST_CASE("a restore that changes a problem drops its solutions", "[gui][history]") {
   auto puzzle = solvedPuzzle();
   problem_c * pr = puzzle->getProblem(0);

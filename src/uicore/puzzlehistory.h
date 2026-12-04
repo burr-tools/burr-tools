@@ -294,13 +294,20 @@ private:
   };
   /* A problem whose structure the snapshot leaves as it is keeps its
    * solutions; one it rebuilds keeps them until settleSolutions. `removed`,
-   * when given, collects the problems it removes, before they go. */
+   * when given, collects the problems it removes, before they go;
+   * `identities`, when given, is the problem object each of the puzzle's
+   * problems stands in for (matchProblems). */
   restored_t restore(puzzle_c * puzzle, const snapshot_t * snap,
-                     std::vector<const problem_c *> * removed = nullptr) const;
+                     std::vector<const problem_c *> * removed = nullptr,
+                     const std::vector<const void *> * identities = nullptr) const;
   /** the disassemblies restoring snap's rotation model drops */
   static unsigned int droppedByRestore(const puzzle_c & puzzle, const snapshot_t & snap);
   static problemSnap_t snapProblem(const problem_c * pr);
-  void matchProblems(puzzle_c * puzzle, const snapshot_t * snap) const;
+  /* `identities[j]`, when given, is the problem object the puzzle's problem
+   * j stands for, as the snapshots know it: a copy's problems are other
+   * objects (costsSolutions) */
+  void matchProblems(puzzle_c * puzzle, const snapshot_t * snap,
+                     const std::vector<const void *> * identities = nullptr) const;
   void matchShapes(puzzle_c * puzzle, const snapshot_t * snap) const;
   /* the same parts, result, groups, colour constraints (unless `rules` is
    * false) and holes, the name aside */
