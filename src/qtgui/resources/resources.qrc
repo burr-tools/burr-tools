@@ -2,6 +2,9 @@
 <RCC version="1.0">
 <qresource prefix="/burrtools">
   <file>design-tokens.json</file>
+  <file>fonts/selawk.ttf</file>
+  <file>fonts/selawksb.ttf</file>
+  <file>fonts/selawkb.ttf</file>
   <file>icons/alert-triangle.svg</file>
   <file>icons/check-circle.svg</file>
   <file>icons/check.svg</file>

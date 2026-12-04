@@ -36,6 +36,8 @@ TestCase {
                 d.close()
         }
         App.settings.theme = "system"
+        App.settings.density = "standard"
+        App.layout.workspace = LayoutController.Entities
         App.settings.tooltips = true
         App.viewport.navMode = "orbit"
     }
@@ -66,12 +68,25 @@ TestCase {
             // a menu's Delete, highlighted (panel2) or not (panel)
             verify(contrast(Theme.dangerText, Theme[fill]) >= 4.5,
                    "dangerText on " + fill + ": " + contrast(Theme.dangerText, Theme[fill]).toFixed(2))
+            // the Puzzle summary's fit, in the title and the icon
+            verify(contrast(Theme.warn, Theme[fill]) >= 4.5,
+                   "warn on " + fill + ": " + contrast(Theme.warn, Theme[fill]).toFixed(2))
+            verify(contrast(Theme.ok, Theme[fill]) >= 3,
+                   "ok on " + fill + ": " + contrast(Theme.ok, Theme[fill]).toFixed(2))
         }
-        // primary buttons: white text on the accent
-        if (data.theme === "dark")
-            expectFail("dark", "the dark accent #5b9bff gives white button text 2.77:1 -- a design-token decision is pending")
-        verify(contrast(Qt.color("white"), Theme.accent) >= 4.5,
-               "white on accent: " + contrast(Qt.color("white"), Theme.accent).toFixed(2))
+        // primary buttons, chips and ticks: their text and marks on the accent
+        verify(contrast(Theme.onAccent, Theme.accent) >= 4.5,
+               "onAccent on accent: " + contrast(Theme.onAccent, Theme.accent).toFixed(2))
+        // the accent as text
+        for (const fill of ["panel", "panel2"])
+            verify(contrast(Theme.accent, Theme[fill]) >= (data.theme === "dark" ? 4.5 : 3),
+                   "accent on " + fill + ": " + contrast(Theme.accent, Theme[fill]).toFixed(2))
+        // an unticked matrix cell, a switch that is off
+        for (const fill of ["panel", "panel2"])
+            verify(contrast(Theme.controlLine, Theme[fill]) >= 3,
+                   "controlLine on " + fill + ": " + contrast(Theme.controlLine, Theme[fill]).toFixed(2))
+        // the scene's captions
+        verify(contrast(Theme.text, Theme.canvas) >= 4.5, "text on canvas")
     }
 
     // --- menus fit their text ----------------------------------------------------
@@ -145,6 +160,62 @@ TestCase {
         }
     }
 
+    // --- no label is cut off ------------------------------------------------------
+
+    /* The cards are measured against Segoe UI, and Linux draws them in Selawik,
+     * a font with its metrics (App::registerBundledFonts): text that fits on one
+     * fits on all three. A label is cut when it is elided, or laid out wider than
+     * its own box with nothing to wrap or elide it (user feedback 2026-11-28:
+     * "Result: Please choose a sha…" in Linux's DejaVu Sans). In the window as a
+     * user first sees it, both densities. */
+    function cutTexts(item, out) {
+        for (const child of item.children) {
+            if (!child.visible || child.opacity === 0)
+                continue
+            if (child.text !== undefined && typeof child.text === "string" && child.text.length > 0
+                    && child.hasOwnProperty("truncated") && child.width > 0) {
+                const overflows = child.elide === Text.ElideNone && child.wrapMode === Text.NoWrap
+                                  && child.implicitWidth > child.width + 1
+                if (child.truncated || overflows)
+                    out.push(child)
+            }
+            cutTexts(child, out)
+        }
+        return out
+    }
+    function test_noLabelIsCutOff_data() {
+        const rows = []
+        for (const density of ["standard", "minimal"])
+            for (const view of ["entities", "puzzle", "new problem", "stacks"])
+                rows.push({ tag: view + " " + density, density: density, view: view })
+        return rows
+    }
+    function test_noLabelIsCutOff(data) {
+        App.settings.density = data.density
+        if (data.view === "stacks") {
+            App.document.openFile(Qt.resolvedUrl("../../../examples/SolidSixPieceBurrs.xmpuzzle"))
+        }
+        // the program's own words: a name from the file is any length, and a
+        // fixed tile elides a long one by design (macOS's font: "Cage" by 1 px)
+        for (let i = 0; i < App.shapes.count; i++)
+            App.shapes.renameShape(i, "")
+        App.layout.workspace = data.view === "entities" ? LayoutController.Entities : LayoutController.Puzzle
+        if (data.view === "new problem")
+            App.puzzle.newProblem()
+        if (data.view === "stacks")
+            tryVerify(() => App.viewport.sceneObjects.count > 100, 5000)     // 150 copies in 25 stacks
+        if (data.view === "new problem")       // its result row asks for one (the label of the report)
+            tryVerify(() => findChild(win.contentItem, "puzzle.goal.result.name")
+                            && findChild(win.contentItem, "puzzle.goal.result.name").text.indexOf("Please choose") >= 0, 5000)
+        // what is built after start-up, a step at a time (App.builds), is there
+        tryVerify(() => App.builds.idle, 5000)
+        waitForRendering(win.contentItem)
+        const cut = cutTexts(win.contentItem, [])
+        const names = cut.map(t => (t.objectName || "?") + " \"" + t.text.substring(0, 40) + "\" "
+                                   + Math.round(t.implicitWidth) + " > " + Math.round(t.width))
+        verify(cut.length === 0, "cut off: " + names.join("; "))
+    }
+
     function test_dialogBackgroundIsTheThemesPanel_data() {
         return [ { tag: "light", theme: "light" }, { tag: "dark", theme: "dark" } ]
     }
@@ -154,8 +225,17 @@ TestCase {
         const d = findChild(win, "help.shortcuts.dialog")
         tryVerify(() => d.opened, 2000)
         waitForRendering(d.contentItem)
-        const img = grabImage(d.background)
-        const px = img.pixel(Math.floor(img.width / 2), img.height - 8)
+        /* grabImage(item) takes the window's pixels at the item's own x and
+         * y, not where the scene has it: a popup's background is grabbed
+         * through the overlay that holds it (the whole window), at the point
+         * mapped there -- the left padding halfway down, where nothing but
+         * the background draws. (Grabbed at the window's corner, the old
+         * test read the shortcut list on CI's macOS once its text changed.) */
+        const overlay = d.parent
+        const img = grabImage(overlay)
+        const k = img.width / overlay.width
+        const at = d.background.mapToItem(overlay, d.leftPadding / 2, d.background.height / 2)
+        const px = img.pixel(Math.floor(at.x * k), Math.floor(at.y * k))
         verify(Qt.colorEqual(px, Theme.panel), "background " + px + ", panel " + Theme.panel)
     }
 

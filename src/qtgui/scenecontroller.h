@@ -68,10 +68,13 @@ public:
 
   Q_INVOKABLE void home(void);
   Q_INVOKABLE void fit(void);
+  /* take this orientation at once, when it differs: another view's, which
+   * this one follows (the Selected piece card's view, PieceViewController) */
+  void followOrientation(btui::Quat q);
 
   // --- input from the view item, in dp ------------------------------------
 
-  void setViewportSize(float w, float h);
+  virtual void setViewportSize(float w, float h);
   void pointerPress(Qt::MouseButton b, float x, float y, Qt::KeyboardModifiers mods);
   void pointerMove(float x, float y);
   void pointerRelease(Qt::MouseButton b, float x, float y);

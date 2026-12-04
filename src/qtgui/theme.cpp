@@ -200,11 +200,23 @@ bool Theme::updateDark(void) {
   if (d == m_dark)
     return false;
   m_dark = d;
-  // the piece colours come in a set for each background; whoever shows
-  // them redraws on changed()
+  // the piece colours come in a set for each background: the FLTK-shared
+  // palette's switch, and whoever shows Theme::shapeColours() redraws
   btui::setPieceColorsForDarkBackground(d);
   emit changed();
+  emit shapeColoursChanged();
   return true;
+}
+
+void Theme::setShapePalette(btui::ShapePalette p) {
+  if (p == m_shapePalette)
+    return;
+  m_shapePalette = p;
+  emit shapeColoursChanged();
+}
+
+btui::ShapeColours Theme::shapeColours(void) {
+  return s_instance ? btui::ShapeColours{ s_instance->m_shapePalette, s_instance->m_dark } : btui::ShapeColours{};
 }
 
 QColor Theme::col(const QString & name) const {

@@ -59,7 +59,7 @@ private slots:
   void everyGridTypeRenders();
   void orthographicDiffersFromPerspective();
   void theStlPreviewDrawsTheMeshAndItsInsides();
-  void theFlatStyleOutlinesTheShapesEdges();
+  void theFlatStyleOutlinesEveryVoxelFace();
   void translucencyBlendsInLinearLight();
   void variableVoxelsAreOneBodyShowingTheirNearestSurface();
   void variableVoxelEdgesAreEvenDashes();
@@ -69,6 +69,7 @@ private slots:
   void framesDoNotAllocatePerTriangle();
   void classicSeamsShowTheFarSide();
   void theShadersCarryEveryGraphicsApi();
+  void theShaderStagesShareTheirUniformBlock();
 };
 
 /* The real 3D view item (VoxelViewport, a QQuickRhiItem) drawn by Qt Quick

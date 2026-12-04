@@ -22,18 +22,24 @@
 #define BTQT_VIEWPORTCONTROLLER_H
 
 #include "documentcontroller.h"
+#include "rowsmodel.h"
 #include "scenecontroller.h"
+
+#include "../uicore/puzzlescene.h"
 
 #include "../uicore/scenemesh.h"
 #include "../uicore/voxeledit.h"
 
 #include <QColor>
+#include <QRectF>
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
 
 #include <memory>
 #include <optional>
 #include <vector>
+
+class PuzzleController;
 
 class DocumentController;
 class EditorController;
@@ -78,11 +84,29 @@ class ViewportController : public SceneController {
   Q_PROPERTY(QColor shapeColor READ shapeColor NOTIFY sceneChanged FINAL)
   // the text on that colour (the view tag): the shape list's choice, one rule
   Q_PROPERTY(QColor shapeTextColor READ shapeTextColor NOTIFY sceneChanged FINAL)
+  // the Puzzle scene's objects, for their frames and captions (C18)
+  Q_PROPERTY(RowsModel * sceneObjects READ sceneObjects CONSTANT FINAL)
+  /* what the Puzzle scene names on screen, each a rectangle in dp: its two
+   * zones with their headings, a bracket under each run of a shape's copies
+   * with its name, an outline around each group's members */
+  Q_PROPERTY(RowsModel * sceneLabels READ sceneLabels CONSTANT FINAL)
+  // copies too many to draw (btui::maxSceneObjects)
+  Q_PROPERTY(int sceneHidden READ sceneHidden NOTIFY sceneChanged FINAL)
+  /* The hint's place on the view (dp, set by the card), and whether drawn
+   * content reaches it: the shape's box in Entities; in Puzzle a frame, a
+   * bracket and its name, a zone's or a group's outline or heading. The hint
+   * steps aside while it does (user feedback 2026-11-28). */
+  Q_PROPERTY(QRectF hintRect READ hintRect WRITE setHintRect NOTIFY hintCoveredChanged FINAL)
+  /* dp of the view's top that its toolbar covers: the Puzzle scene keeps it
+   * free (btui::PuzzleLayout::topInsetDp); 0 where the toolbar hides itself */
+  Q_PROPERTY(qreal topInset READ topInset WRITE setTopInset NOTIFY topInsetChanged FINAL)
+  Q_PROPERTY(bool hintCovered READ hintCovered NOTIFY hintCoveredChanged FINAL)
 
 public:
 
   ViewportController(SettingsController * settings, DocumentController * doc, ShapesModel * shapes,
-                     LayoutController * layout, EditorController * editor, QObject * parent = nullptr);
+                     LayoutController * layout, EditorController * editor, PuzzleController * puzzle,
+                     QObject * parent = nullptr);
 
   /* the modes and options as words (btui/vocabulary.h), for QML */
   QString navMode(void) const;
@@ -100,6 +124,9 @@ public:
   QString colourView(void) const;
   void setColourView(const QString & v);
   btui::ColorMode colourViewValue(void) const;
+  /* how the 3D views draw a shape of `p`: the style, the colour view, the
+   * shapes' colours (Theme) and the puzzle's palette; `piece` is the caller's */
+  static btui::MeshOptions meshOptions(const puzzle_c & p, btui::VoxelStyle style, btui::ColorMode colours);
   bool editorVisible(void) const;
   bool showViewCube(void) const;
   bool hasShape(void) const { return m_shape != nullptr; }
@@ -110,6 +137,14 @@ public:
   QString shapeLabel(void) const;
   QColor shapeColor(void) const;
   QColor shapeTextColor(void) const;
+  RowsModel * sceneObjects(void) const { return m_objects; }
+  RowsModel * sceneLabels(void) const { return m_labels; }
+  int sceneHidden(void) const { return m_scene.hidden; }
+  QRectF hintRect(void) const { return m_hintRect; }
+  qreal topInset(void) const { return m_topInset; }
+  void setTopInset(qreal dp);
+  void setHintRect(const QRectF & r);
+  bool hintCovered(void) const { return m_hintCovered; }
 
   /* Export ▸ Vector Image: write the view as it is now to file in the
    * format btui::VectorFormat names (0 PS, 1 EPS, 2 TeX, 3 PDF, 4 SVG,
@@ -126,6 +161,9 @@ public:
   // --- 3D editing (C06) ------------------------------------------------------
 
   void pointerHover(float x, float y, Qt::KeyboardModifiers mods) override;
+  /* the Puzzle scene's stacks take the columns that suit the new size
+   * (btui::stackColumns): rebuilt when that changes */
+  void setViewportSize(float w, float h) override;
   void pointerLeave(void) override;
   int editCursorTool(void) const override;
   QColor editCursorColour(void) const override;
@@ -156,6 +194,8 @@ signals:
 
   void optionsChanged(void);
   void sceneChanged(void);
+  void hintCoveredChanged(void);
+  void topInsetChanged(void);
 
 private:
 
@@ -163,6 +203,18 @@ private:
   void edited(DocumentController::Change change);
   void scheduleMesh(void);
   void buildMesh(void);
+  /* the Puzzle scene (C18): its mesh, and the objects' frames on screen */
+  void buildPuzzleMesh(void);
+  /* a shape's name ("S2 · Label") and its count in words ("Fixed 3 copies"):
+   * a stack's two lines */
+  QString shapeName(int shape) const;
+  QString countWords(int shape) const;
+  void updateObjects(void);
+  void setContent(std::vector<QRectF> rects);
+  void updateHintCovered(void);
+  bool inPuzzle(void) const;
+  /* the object whose frame holds the point, -1 for none */
+  int objectAt(float x, float y) const;
   void readDisplay(void);
   void setDisplay(const char * key, bool & option, bool v);
   void addGhosts(SceneFrame & f) const;
@@ -177,13 +229,26 @@ private:
   ShapesModel * m_shapes;
   LayoutController * m_layout;
   EditorController * m_editor;
+  PuzzleController * m_puzzle;
+
+  btui::PuzzleScene m_scene;       ///< without its mesh, which is m_puzzleMesh
+  std::shared_ptr<const btui::ShapeMesh> m_puzzleMesh;
+  RowsModel * m_objects;
+  RowsModel * m_labels;
+  struct ObjectFrame { float x, y, size; };
+  std::vector<ObjectFrame> m_frames;   ///< on screen, an object's each
+  bool m_hovering = false;         ///< the pointer over the scene set PuzzleController::hoveredPiece
+  int m_workspace = -1;            ///< the workspace the mesh is for
 
   const voxel_c * m_shape = nullptr;
   int m_shapeIndex = -1;
   std::shared_ptr<const btui::ShapeMesh> m_mesh;
+  std::vector<QRectF> m_content;   ///< what is drawn on the view, in dp (hintCovered)
+  QRectF m_hintRect;
+  qreal m_topInset = 0;
+  bool m_hintCovered = false;
   quint64 m_meshRevision = 0;
   btui::VoxelStyle m_meshStyle = btui::VoxelStyle::Flat;   ///< the voxel style m_mesh was built in
-  bool m_meshDark = false;         ///< m_mesh was built with the dark-background piece colours
   bool m_meshDirty = false;        ///< m_mesh is not the selected shape's as it is now
   bool m_meshQueued = false;       ///< a buildMesh() is posted
   /* the layer slab of the shape as m_mesh shows it, the editor's plane and

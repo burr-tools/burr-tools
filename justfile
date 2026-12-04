@@ -303,13 +303,15 @@ test-asan: build-asan
 
 # The Qt GUI's suites under ASan + UBSan (needs Qt >= 6.8). Leaks are not
 # checked: Qt and the Mesa driver are not instrumented and keep memory to the end.
+# Instrumented, the suites run several times slower, and the runners vary by a
+# third: qtgui_qml took 137-146 s of its 180 and timed out on a slow one (2026-11-15).
 test-asan-qt:
     @if [ ! -d "build-asan" ]; then meson setup build-asan -Db_sanitize=address,undefined -Db_lundef=false -Dpython=disabled; fi
     meson configure build-asan -Dqt_gui=enabled
     ninja -C build-asan
     ASAN_OPTIONS="halt_on_error=1:detect_leaks=0" \
     UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" \
-    meson test -C build-asan --print-errorlogs qtgui qtgui_qml qtgui_gallery_150 qtgui_gallery_200 qtgui_smoke
+    meson test -C build-asan --print-errorlogs --timeout-multiplier 2 qtgui qtgui_qml qtgui_gallery_150 qtgui_gallery_200 qtgui_smoke
 
 # Build with ThreadSanitizer (detect concurrency data races)
 build-tsan:

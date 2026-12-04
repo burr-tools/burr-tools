@@ -53,9 +53,12 @@ BtDialog {
             { key: "theme", prop: "theme", type: "seg", title: qsTr("Theme"),
               desc: qsTr("Light (the default), Dark, or System. System follows the operating system’s light/dark choice when the OS provides one, otherwise Light."),
               opts: [{ value: "light", label: qsTr("Light") }, { value: "dark", label: qsTr("Dark") }, { value: "system", label: qsTr("System") }] },
+            { key: "shapeColours", prop: "shapeColours", type: "dropdown", title: qsTr("Shape colours"),
+              desc: qsTr("Okhsl (the default) draws every hue at the same apparent brightness, lighter on the dark theme. Muted is softer: BurrTools’ own hues at half their strength, every shape clear of its panel in either theme. Legacy is the bright set BurrTools has always used. Exported images use the Okhsl colours whatever is chosen here."),
+              opts: [{ value: "okhsl", label: qsTr("Okhsl") }, { value: "muted", label: qsTr("Muted") }, { value: "legacy", label: qsTr("Legacy") }] },
             { key: "undoDepth", prop: "undoDepth", type: "dropdown", title: qsTr("Undo history depth"),
               desc: qsTr("Number of undo steps kept in memory. Higher values use more RAM for large puzzles."),
-              opts: [25, 50, 100, 200, 500] },
+              opts: [{ value: 25, label: "25" }, { value: 50, label: "50" }, { value: 100, label: "100" }, { value: 200, label: "200" }, { value: 500, label: "500" }] },
             { key: "tooltips", prop: "tooltips", type: "switch", title: qsTr("Show tooltips"),
               desc: qsTr("Show short help text when the mouse rests on buttons and other controls.") },
             { key: "singleKeyShortcuts", prop: "singleKeyShortcuts", type: "switch", title: qsTr("Single-key shortcuts"),
@@ -201,8 +204,11 @@ BtDialog {
             objectName: "settings." + parent.row.key
             Accessible.name: parent.row.title
             model: parent.row.opts
-            currentIndex: parent.row.opts.indexOf(App.settings[parent.row.prop])
-            onActivated: (i) => App.settings[parent.row.prop] = parent.row.opts[i]
+            textRole: "label"
+            valueRole: "value"
+            // once the options are in: indexOfValue() finds nothing before
+            currentIndex: count > 0 ? indexOfValue(App.settings[parent.row.prop]) : -1
+            onActivated: (i) => App.settings[parent.row.prop] = valueAt(i)
         }
     }
     Component {

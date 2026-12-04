@@ -10,6 +10,8 @@ layout(location = 1) in vec3 p1;
 layout(location = 2) in vec2 corner;
 layout(location = 3) in vec4 color;
 layout(location = 4) in vec4 style;     // x: width px, y: dash px, z: gap px
+layout(location = 5) in vec3 offset;    // added after the view's rotation (SceneFrame::anchored)
+layout(location = 6) in vec2 shift;     // pixels on the view (x right, y down) after the projection
 
 layout(location = 0) out vec4 vColor;
 layout(location = 1) out float vDist;
@@ -21,12 +23,27 @@ layout(std140, binding = 0) uniform Buf {
     mat4 mvp;
     vec4 viewport;   // xy: target size in pixels, z: 1 when drawing in linear light,
                      // w: the least coverage drawn (line.frag)
+    mat4 proj;
+    mat4 modelView;
 } ubuf;
+
+/* a point with the offset added as mesh.vert adds an object's place: x and y
+ * on the view at the target's depth, z only in the depth */
+vec4 place(vec3 p)
+{
+    vec4 c = ubuf.mvp * vec4(p, 1.0);
+    c.xy += (ubuf.proj * vec4(offset.xy, 0.0, 0.0)).xy;
+    vec4 d = ubuf.proj * vec4(0.0, 0.0, (ubuf.modelView * vec4(p, 1.0)).z + offset.z, 1.0);
+    c.z = d.z / d.w * c.w;
+    // as mesh.vert: the room for the text, which does not scale with the zoom
+    c.xy += shift * 2.0 / ubuf.viewport.xy * vec2(1.0, -sign(ubuf.proj[1][1])) * c.w;
+    return c;
+}
 
 void main()
 {
-    vec4 a = ubuf.mvp * vec4(p0, 1.0);
-    vec4 b = ubuf.mvp * vec4(p1, 1.0);
+    vec4 a = place(p0);
+    vec4 b = place(p1);
     vec2 half_ = 0.5 * ubuf.viewport.xy;
     vec2 sa = a.xy / a.w * half_;
     vec2 sb = b.xy / b.w * half_;

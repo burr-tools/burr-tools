@@ -170,7 +170,7 @@ void TestViewportController::displayOptionsPersist() {
 void TestViewportController::onlyEntitiesShowsTheShape() {
   AppFixture f;
   QVERIFY(f.load("examples/PelikanBurr.xmpuzzle"));
-  f.app->layout()->setWorkspace(LayoutController::Puzzle);
+  f.app->layout()->setWorkspace(LayoutController::Solver);
   SceneFrame fr = f.app->viewport()->frame(1);
   QVERIFY(!fr.mesh);
   QVERIFY(fr.lines.empty());
@@ -1137,12 +1137,11 @@ void TestRender::variableVoxelsAreOneBodyShowingTheirNearestSurface() {
   }
 }
 
-void TestRender::theFlatStyleOutlinesTheShapesEdges() {
-  // the flat style strokes the shape's edges darker -- a full line where
-  // faces meet at an angle or the colour changes, a thin faint one between
-  // the voxels of a flat region; Classic (legacy's bevels and checker) has
-  // no such lines. Rendered with and without the outline, only the outline
-  // pixels change -- and they get darker.
+void TestRender::theFlatStyleOutlinesEveryVoxelFace() {
+  // C06 / the mock: each voxel face stroked darker, the boundaries between
+  // the voxels of a flat region as strongly as the shape's edges; Classic
+  // (legacy's bevels and checker) has no such lines. Rendered with and
+  // without the outline, only the outline pixels change -- and they get darker.
   OffscreenTarget t;
   GPU_OR_SKIP(t.create(QSize(320, 240)));
   AppFixture f;
@@ -1176,13 +1175,11 @@ void TestRender::theFlatStyleOutlinesTheShapesEdges() {
   int darker = 0, lighter = 0;
   const QImage flat = compareOutline(&darker, &lighter);
   saveForInspection(flat, "pelikan-flat");
-  // an 8x8x8 cube shows three faces with nine edges between them, drawn in
-  // full: a few hundred strong pixels, nothing like the 1500 and more that
-  // 64 full-stroked voxel faces per face would give; and the voxel grid
-  // across the faces in thin faint lines: many more pixels, none strong
-  QVERIFY2(strong > 300, qPrintable(QStringLiteral("%1 strong outline pixels").arg(strong)));
-  QVERIFY2(strong < 1500, qPrintable(QStringLiteral("%1 strong outline pixels").arg(strong)));
-  QVERIFY2(darker > strong + 1500, qPrintable(QStringLiteral("%1 outline pixels, %2 strong").arg(darker).arg(strong)));
+  // an 8x8x8 cube shows three faces of 64 voxel faces each, every one
+  // stroked in full: well over the few hundred strong pixels its nine edges
+  // alone would give
+  QVERIFY2(darker > 1500, qPrintable(QStringLiteral("%1 outline pixels").arg(darker)));
+  QVERIFY2(strong > 1500, qPrintable(QStringLiteral("%1 strong outline pixels").arg(strong)));
   QCOMPARE(lighter, 0);
 
   f.app->settings()->setVoxelStyle(QStringLiteral("legacy"));
@@ -1606,6 +1603,7 @@ void TestViewportItem::theCardShowsItsCanvas() {
   AppFixture f;
   QVERIFY(f.load("examples/PelikanBurr.xmpuzzle"));
   Theme::instance()->setMode(QStringLiteral("light"));
+  f.app->settings()->setShapeColours(QStringLiteral("legacy"));
   QTRY_VERIFY_WITH_TIMEOUT(!f.app->viewport()->animating(), 3000);
   QuickTarget t;
   GPU_OR_SKIP(t.create(QSize(480, 360)));
@@ -2003,5 +2001,35 @@ void TestRender::theShadersCarryEveryGraphicsApi() {
 #else
     QVERIFY2(has(QShader::HlslShader, QShaderVersion(50)), name);
 #endif
+  }
+}
+
+/* The two stages of a program declare their uniform block alike: GLSL wants
+ * a block of one name to match across a program's stages, and Mesa's OpenGL
+ * (the default on Linux) refuses to link it otherwise, while Vulkan and most
+ * other drivers accept the mismatch (PR 213 review: line.frag lacked
+ * line.vert's modelView). */
+void TestRender::theShaderStagesShareTheirUniformBlock() {
+  for (const char * program : { "mesh", "line" }) {
+    const QShader vs = burrtoolsShader(qPrintable(QStringLiteral("%1.vert.qsb").arg(QLatin1String(program))));
+    const QShader fs = burrtoolsShader(qPrintable(QStringLiteral("%1.frag.qsb").arg(QLatin1String(program))));
+    QVERIFY2(vs.isValid() && fs.isValid(), program);
+    const auto block = [](const QShader & s) {
+      for (const QShaderDescription::UniformBlock & b : s.description().uniformBlocks())
+        if (b.blockName == "Buf")
+          return b;
+      return QShaderDescription::UniformBlock();
+    };
+    const QShaderDescription::UniformBlock v = block(vs), f = block(fs);
+    QVERIFY2(!v.members.isEmpty() && !f.members.isEmpty(), program);
+    const auto layout = [](const QShaderDescription::UniformBlock & b) {
+      QStringList out;
+      for (const QShaderDescription::BlockVariable & m : b.members)
+        out << QStringLiteral("%1:%2@%3+%4").arg(QString::fromLatin1(m.name)).arg(int(m.type)).arg(m.offset).arg(m.size);
+      return out.join(QLatin1Char(' '));
+    };
+    QCOMPARE(layout(f), layout(v));
+    QCOMPARE(f.size, v.size);
+    QCOMPARE(f.binding, v.binding);
   }
 }

@@ -29,6 +29,8 @@
 #include "test_editor.h"
 #include "test_inspector.h"
 #include "test_voxeltypes.h"
+#include "test_puzzle.h"
+#include "test_builds.h"
 #include "test_saving.h"
 #include "test_viewport.h"
 
@@ -233,6 +235,20 @@ private slots:
     QVERIFY(!Theme::parseColor(QStringLiteral("nonsense")).isValid());
   }
 
+  /* design-tokens §2's sizes, as the token file has them (font.size.*).
+   * They read 0 until 2026-12: a Text's font.pixelSize of 0 is ignored, and
+   * every one of them showed in the application font's size instead. */
+  void theFontSizesAreTheTokens() {
+    Theme t(nullptr);
+    QCOMPARE(t.fontDialogTitle(), 15.0);
+    QCOMPARE(t.fontBody(), 13.0);
+    QCOMPARE(t.fontActionTitle(), 12.5);
+    QCOMPARE(t.fontSecondary(), 12.0);
+    QCOMPARE(t.fontMicro(), 11.0);
+    QCOMPARE(t.fontCaption(), 10.5);
+    QCOMPARE(t.fontKeyBadge(), 9.5);
+  }
+
   void theAppFontIsTheTokensStack() {
     // design-tokens §2: -apple-system, Segoe UI, Inter, Roboto, Helvetica
     // Neue, Arial -- the system UI font only on macOS, no generic family
@@ -246,12 +262,15 @@ private slots:
 #endif
     QTemporaryDir dir;
     App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN)
     // one family: fallback families would make Qt read every installed font
     // at the first text (App's constructor)
     QCOMPARE(QGuiApplication::font().families(), QStringList{ stack.first() });
-#else
+#elif defined(Q_OS_MACOS)
     QCOMPARE(QGuiApplication::font().families(), stack);
+#else
+    // Selawik first, which comes with the program: Segoe UI's metrics
+    QCOMPARE(QGuiApplication::font().families(), QStringList{ QStringLiteral("Selawik") } + stack);
 #endif
   }
 
@@ -261,24 +280,20 @@ private slots:
    * font: 0.3-0.8 s at every start. String literals of the QML (but the
    * gallery, a developer's page) and of the command table are checked;
    * comments may say what they like. */
-  void uiTextNeedsNoFallbackFont() {
-#ifndef Q_OS_WIN
-    QSKIP("Segoe UI is Windows' font");
-#else
-    const QRawFont font = QRawFont::fromFont(QFont(QStringLiteral("Segoe UI")));
-    QVERIFY(font.isValid());
+  // the characters above ASCII in the UI's own string literals (the QML but
+  // the gallery, the command table), outside // and /* */ comments
+  static QMap<char32_t, QString> uiCharacters(void) {
     QStringList files;
     for (const QString & f : QDir(QStringLiteral("src/qtgui/qml")).entryList({ QStringLiteral("*.qml") }))
       if (f != QLatin1String("Gallery.qml"))
         files << QStringLiteral("src/qtgui/qml/") + f;
     files << QStringLiteral("src/uicore/commands.cpp");
-    QVERIFY(files.size() > 20);
-    QStringList missing;
+    QMap<char32_t, QString> used;     // a character, a file that has it
     for (const QString & path : files) {
       QFile f(path);
-      QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(path));
+      if (!f.open(QIODevice::ReadOnly))
+        continue;
       const QString text = QString::fromUtf8(f.readAll());
-      // the characters inside string literals, outside // and /* */ comments
       enum { Code, Line, Block, Str } state = Code;
       QChar quote;
       for (qsizetype i = 0; i < text.size(); i++) {
@@ -300,15 +315,40 @@ private slots:
             else if (c == quote || c == u'\n') state = Code;
             else if (c.unicode() > 127) {
               const char32_t u = c.isHighSurrogate() && next.isLowSurrogate() ? QChar::surrogateToUcs4(c, next) : c.unicode();
-              if (!font.supportsCharacter(u))
-                missing << QStringLiteral("%1: U+%2").arg(path).arg(uint(u), 4, 16, QLatin1Char('0'));
+              used.insert(u, path);
               if (u > 0xFFFF) i++;
             }
             break;
         }
       }
     }
-    QVERIFY2(missing.isEmpty(), qPrintable(missing.join(QStringLiteral(", "))));
+    return used;
+  }
+
+  void uiTextNeedsNoFallbackFont() {
+    const QMap<char32_t, QString> used = uiCharacters();
+    QVERIFY(used.size() > 5);
+    const auto missingIn = [&](const QRawFont & font, std::initializer_list<char32_t> allowed) {
+      QStringList missing;
+      for (auto it = used.begin(); it != used.end(); ++it)
+        if (!font.supportsCharacter(it.key()) && std::find(allowed.begin(), allowed.end(), it.key()) == allowed.end())
+          missing << QStringLiteral("%1: U+%2").arg(it.value()).arg(uint(it.key()), 4, 16, QLatin1Char('0'));
+      return missing;
+    };
+    // Selawik, which Linux and the other Unix desktops draw the UI in: all but
+    // the arrow and the minus sign, which come from the next family there
+    QVERIFY(App::registerBundledFonts());
+    const QRawFont selawik = QRawFont::fromFont(QFont(QStringLiteral("Selawik")));
+    QVERIFY(selawik.isValid());
+    QCOMPARE(selawik.familyName(), QStringLiteral("Selawik"));
+    const QStringList selawikMissing = missingIn(selawik, { U'→', U'−' });   // → −
+    QVERIFY2(selawikMissing.isEmpty(), qPrintable(selawikMissing.join(QStringLiteral(", "))));
+#ifdef Q_OS_WIN
+    // Segoe UI, alone on Windows: a fallback there costs the start-up a font scan
+    const QRawFont segoe = QRawFont::fromFont(QFont(QStringLiteral("Segoe UI")));
+    QVERIFY(segoe.isValid());
+    const QStringList segoeMissing = missingIn(segoe, {});
+    QVERIFY2(segoeMissing.isEmpty(), qPrintable(segoeMissing.join(QStringLiteral(", "))));
 #endif
   }
 
@@ -319,6 +359,7 @@ private slots:
   void everyPanelAndDialogHasAWireframeNumberedToItsCode() {
     const QDir dir(QStringLiteral("src/qtgui/qml"));
     QStringList files = { "Main.qml", "WorkspaceRail.qml", "CollapsedRail.qml", "CollapsedShapes.qml", "ShapesCard.qml",
+                          "CollapsedProblems.qml", "CollapsedSections.qml", "PuzzleLeftCard.qml", "PuzzleRightCard.qml",
                           "ViewportCard.qml", "VoxelEditorCard.qml", "ColourFooter.qml", "Inspector.qml", "StatusBar.qml",
                           "AppMenuBar.qml", "DisplayMenu.qml" };
     for (const QString & f : dir.entryList({ QStringLiteral("*Dialog.qml") }))
@@ -1734,7 +1775,7 @@ private slots:
     auto restore = qScopeGuard([] { QDesktopServices::unsetUrlHandler(QStringLiteral("https")); });
 
     std::vector<std::unique_ptr<AnySignal>> spies;
-    for (QObject * o : std::initializer_list<QObject *>{ c, d, layout, a->viewport(), a->editor(), a->settings(), a->shapes() })
+    for (QObject * o : std::initializer_list<QObject *>{ c, d, layout, a->viewport(), a->editor(), a->settings(), a->shapes(), a->puzzle() })
       spies.push_back(std::make_unique<AnySignal>(o));
     auto happened = [&] {
       int n = int(links.urls.size());
@@ -1760,6 +1801,18 @@ private slots:
       // a shape with one before it
       if (key.startsWith(QLatin1String("shapes.")))
         a->shapes()->select(1);
+      // a problem with one before it, and a piece of it
+      if (key.startsWith(QLatin1String("problems.")) || key.startsWith(QLatin1String("pieces."))) {
+        layout->setWorkspace(LayoutController::Puzzle);
+        PuzzleController * z = a->puzzle();
+        while (z->problems()->count() < 2)
+          z->newProblem();
+        z->selectProblem(key == QLatin1String("problems.moveLater") ? 0 : 1);
+        d->resolveSolutionsWarning(false);
+        z->selectPiece(1);
+        if (z->pieceMax() == 0)
+          z->stepPiece(1, 1);
+      }
       for (auto & s : spies)
         s->clear();
       links.urls.clear();
@@ -1846,6 +1899,35 @@ class TestKeyboardCues : public QObject {
   }
 
 private slots:
+
+  void theKeyboardMovingTheFocusIsToldFromTheMouse() {
+    // a click focuses without a ring; Tab or an arrow starts them, a click ends them
+    KeyboardCues cues;
+    QSignalSpy changed(&cues, &KeyboardCues::navigatingChanged);
+    QVERIFY(!cues.navigating());
+    QWindow w;
+    const auto key = [&](int k) {
+      QKeyEvent e(QEvent::KeyPress, k, Qt::NoModifier);
+      QCoreApplication::sendEvent(&w, &e);
+    };
+    const auto press = [&] {
+      QMouseEvent e(QEvent::MouseButtonPress, QPointF(1, 1), QPointF(1, 1), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+      QCoreApplication::sendEvent(&w, &e);
+    };
+    key(Qt::Key_A);
+    QVERIFY(!cues.navigating());
+    key(Qt::Key_Tab);
+    QVERIFY(cues.navigating());
+    press();
+    QVERIFY(!cues.navigating());
+    key(Qt::Key_Backtab);
+    QVERIFY(cues.navigating());
+    press();
+    key(Qt::Key_Down);
+    QVERIFY(cues.navigating());
+    QCOMPARE(changed.count(), 5);
+  }
+
 
   void altShowsTheAccessKeysUntilTheKeyboardIsDone() {
     // Windows convention: underlines appear from an Alt press until a click,
@@ -2319,7 +2401,8 @@ private slots:
     QCOMPARE(m->count(), n);
     QCOMPARE(m->selected(), 0);
     QCOMPARE(m->data(m->index(1), ShapesModel::IdTextRole).toString(), QStringLiteral("S2"));
-    QCOMPARE(m->data(m->index(0), ShapesModel::ColorRole).value<QColor>(), ShapesModel::chipColor(0));
+    f.app->settings()->setShapeColours(QStringLiteral("legacy"));
+    QCOMPARE(m->data(m->index(0), ShapesModel::ColorRole).value<QColor>(), QColor(0, 0, 255));
 
     m->select(n + 10);
     QCOMPARE(m->selected(), n - 1);
@@ -2597,13 +2680,11 @@ private slots:
     QVERIFY(used >= 0);
     const int n = m->count();
 
-    QSignalSpy ask(m, &ShapesModel::deleteConfirmRequested);
+    QSignalSpy ask(d, &DocumentController::solutionsWarningRequested);
     m->requestDelete(used);
     QCOMPARE(ask.count(), 1);
-    QCOMPARE(ask.first().at(0).toInt(), used);
-    QCOMPARE(ask.first().at(1).toString(), QStringLiteral("S%1").arg(used + 1));
-    QCOMPARE(m->count(), n);                            // nothing yet: QML asks
-    m->deleteShape(used);                               // the answer
+    QCOMPARE(m->count(), n);                            // nothing yet: QML warns
+    d->resolveSolutionsWarning(true);                   // the answer
     QCOMPARE(m->count(), n - 1);
 
     // a shape no problem uses goes at once
@@ -2830,7 +2911,7 @@ private slots:
       return true;
     });
 
-    QSignalSpy ask(c, &ColoursModel::removeConfirmRequested);
+    QSignalSpy ask(f.app->document(), &DocumentController::solutionsWarningRequested);
     c->select(unused);
     c->requestRemove(unused);                         // goes at once
     QCOMPARE(ask.count(), 0);
@@ -2839,10 +2920,8 @@ private slots:
 
     c->requestRemove(used);
     QCOMPARE(ask.count(), 1);
-    QCOMPARE(ask.first().at(0).toInt(), used);
-    QCOMPARE(ask.first().at(1).toString(), QStringLiteral("C%1").arg(used));
-    QCOMPARE(c->count(), before + 1);                 // nothing yet: QML asks
-    c->removeColour(used);                            // the answer
+    QCOMPARE(c->count(), before + 1);                 // nothing yet: QML warns
+    f.app->document()->resolveSolutionsWarning(true); // the answer
     QCOMPARE(c->count(), before);
 
     c->requestRemove(0);                              // Default cannot go
@@ -2860,8 +2939,8 @@ private slots:
     QCOMPARE(f.app->status()->text(),
              QStringLiteral("Shape <b>S2</b> has <b>%1</b> voxels (%2 fixed, %3 variable)").arg(fx + vr).arg(fx).arg(vr));
 
-    // Puzzle and Solver have their own sentences (later phases)
-    f.app->layout()->setWorkspace(LayoutController::Puzzle);
+    // the Solver has its own sentence (a later phase); Puzzle's is TestPuzzle's
+    f.app->layout()->setWorkspace(LayoutController::Solver);
     QCOMPARE(f.app->status()->text(), QString());
   }
 
@@ -3872,6 +3951,8 @@ int main(int argc, char ** argv) {
   run(TestInspector());
   run(TestVoxelTypes());
   run(TestSaving());
+  run(TestPuzzle());
+  run(TestBuilds());
   run(TestViewCubePaint());
   run(TestViewInput());
   run(TestRender());

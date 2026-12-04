@@ -18,9 +18,12 @@ qtgui_qml_files = files(
   'BtSwitch.qml',
   'BtToolTip.qml',
   'Card.qml',
+  'CardSlot.qml',
   'CheckRow.qml',
   'Chip.qml',
+  'CollapsedProblems.qml',
   'CollapsedRail.qml',
+  'CollapsedSections.qml',
   'CollapsedShapes.qml',
   'ColourFooter.qml',
   'CommandMenu.qml',
@@ -29,22 +32,29 @@ qtgui_qml_files = files(
   'ConvertDialog.qml',
   'DecimalField.qml',
   'DisplayMenu.qml',
+  'DashedFrame.qml',
   'Dropdown.qml',
   'Gallery.qml',
   'Glyph.qml',
   'GlyphButton.qml',
+  'GroupPicker.qml',
   'Icon.qml',
   'IconButton.qml',
   'ImageExportDialog.qml',
   'ImportAssembliesDialog.qml',
   'Inspector.qml',
   'KeyBadge.qml',
+  'LibraryChip.qml',
   'KeyboardShortcutsDialog.qml',
   'Main.qml',
+  'MatrixToggle.qml',
   'NewFileDialog.qml',
   'NumberField.qml',
   'PlaceholderCard.qml',
+  'PieceTile.qml',
   'ProblemList.qml',
+  'PuzzleLeftCard.qml',
+  'PuzzleRightCard.qml',
   'RadioCard.qml',
   'RailButton.qml',
   'RovingFocus.qml',
@@ -55,8 +65,12 @@ qtgui_qml_files = files(
   'ShortcutKeys.qml',
   'StatusBar.qml',
   'StatusDialog.qml',
+  'SetRangeDialog.qml',
+  'NumberEntry.qml',
+  'ScrollToFocus.qml',
   'Stepper.qml',
   'StlExportDialog.qml',
+  'SummaryStrip.qml',
   'ToolbarButton.qml',
   'UpdateDialog.qml',
   'VectorExportDialog.qml',
@@ -77,6 +91,18 @@ qtgui_qmlmod = qt6.qml_module('BurrTools.Ui',
   rcc_extra_arguments: qt_rcc_args,
   dependencies: qt6_dep,
 )
+
+# On Windows meson may write the module's resource prefix with backslashes
+# (its os.path.join, under a Python outside an MSYS2 shell: a reconfigure
+# that ninja starts from PowerShell), and Qt then finds none of its types.
+# qml_module has just written the files; this puts forward slashes in them.
+if host_machine.system() == 'windows'
+  run_command(python3, meson.project_source_root() / 'scripts' / 'fix_qml_module_paths.py',
+    meson.current_build_dir() / 'BurrTools_Ui_qml.qrc',
+    meson.current_build_dir() / 'BurrTools_Ui_qmldir.qrc',
+    meson.current_build_dir() / 'BurrTools_Ui_qmldir',
+    check: true)
+endif
 
 # The QML compiled ahead of time (qmlcachegen), as qml_module would, but
 # with the module importable: meson writes its qmldir and .qmltypes flat

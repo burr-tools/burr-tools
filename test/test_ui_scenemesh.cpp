@@ -183,19 +183,6 @@ namespace {
     }
     return n;
   }
-
-  // the sides drawn with a thin line (edge offset kThinOutline)
-  int thinSides(const std::vector<MeshVertex> & v, size_t tri) {
-    int n = 0;
-    for (int side = 0; side < 3; side++) {
-      bool thin = true;
-      for (size_t k = 0; k < 3; k++)
-        if (v[3 * tri + k].edge[side] < kThinOutline - 0.5f)
-          thin = false;
-      n += thin ? 1 : 0;
-    }
-    return n;
-  }
 }
 
 TEST_CASE("flat style: each exposed face in the shape's own colour, no checker or bevels", "[ui][scenemesh]") {
@@ -245,24 +232,20 @@ TEST_CASE("flat style: the outline follows each face's sides, not the fan's diag
   CHECK(full == 2);
 }
 
-TEST_CASE("flat style: a thin line where a face continues in the same plane and colour", "[ui][scenemesh]") {
-  // two cubes side by side: the sides the two top faces (front, back,
-  // bottom) share lie inside one flat region and get a thin line; the
-  // box's own edges a full one. The box has 12 edges, the four along x
-  // split in two where the cubes meet: 16 edge segments, each on two
-  // faces; and 4 shared sides, each on two faces.
+TEST_CASE("flat style: every voxel face is outlined, inside a flat region too", "[ui][scenemesh]") {
+  // two cubes side by side: ten exposed faces, twenty triangles, each with
+  // two of its square's sides outlined -- the sides the two top faces
+  // (front, back, bottom) share as well as the box's own edges
   gridType_c gt(gridType_c::GT_BRICKS);
   auto v = bttest::makeVoxel(gt, 2, 1, 1);
   v->setState(0, 0, 0, voxel_c::VX_FILLED);
   v->setState(1, 0, 0, voxel_c::VX_FILLED);
   const ShapeMesh m = buildShapeMesh(*v, blue());
-  int outlined = 0, thin = 0;
-  for (size_t t = 0; t < m.opaque.size() / 3; t++) {
+  REQUIRE(m.opaque.size() == 10 * 2 * 3);
+  int outlined = 0;
+  for (size_t t = 0; t < m.opaque.size() / 3; t++)
     outlined += outlinedSides(m.opaque, t);
-    thin += thinSides(m.opaque, t);
-  }
-  CHECK(outlined == 32);
-  CHECK(thin == 8);
+  CHECK(outlined == 40);
 
   // a fixed voxel next to a variable one: the colour changes at the
   // boundary, so the boundary is outlined like an edge (the fixed cube
@@ -271,15 +254,12 @@ TEST_CASE("flat style: a thin line where a face continues in the same plane and 
   // lines rather than by the face shader)
   v->setState(1, 0, 0, voxel_c::VX_VARIABLE);
   const ShapeMesh b = buildShapeMesh(*v, blue());
-  outlined = 0; thin = 0;
+  outlined = 0;
   for (const auto * list : { &b.opaque, &b.translucent })
-    for (size_t t = 0; t < list->size() / 3; t++) {
+    for (size_t t = 0; t < list->size() / 3; t++)
       outlined += outlinedSides(*list, t);
-      thin += thinSides(*list, t);
-    }
   CHECK(outlined == 6 * 4);
   CHECK(b.edges.size() == 12);
-  CHECK(thin == 0);
 
   // a concave corner is an edge too: an L of three cubes
   auto l = bttest::makeVoxel(gt, 2, 2, 1);
@@ -374,6 +354,82 @@ TEST_CASE("flat style: spheres stay round and draw no facet lines", "[ui][scenem
     CHECK(vert.edge[1] >= 1.5f);
     CHECK(vert.edge[2] >= 1.5f);
     CHECK(vert.color.b == 255);                      // one colour, no checker
+  }
+}
+
+namespace {
+  /* a ball through points with their outward normals: p = c + r n, the centre
+   * and radius by least squares. A ball of a packing is drawn only in part
+   * (where it touches another there is nothing to draw), so the points' mean is
+   * no centre; the normals still point away from it. */
+  struct Ball { Vec3 centre; float radius; };
+  Ball fitBall(const std::vector<std::pair<Vec3, Vec3>> & pointsAndNormals) {
+    double a[4][5] = {};
+    for (const auto & [p, n] : pointsAndNormals) {
+      // three equations a row: p_k = c_k + r n_k
+      const double pk[3] = { p.x, p.y, p.z }, nk[3] = { n.x, n.y, n.z };
+      for (int k = 0; k < 3; k++) {
+        double row[4] = { 0, 0, 0, nk[k] };
+        row[k] = 1;
+        for (int i = 0; i < 4; i++) {
+          for (int j = 0; j < 4; j++)
+            a[i][j] += row[i] * row[j];
+          a[i][4] += row[i] * pk[k];
+        }
+      }
+    }
+    for (int i = 0; i < 4; i++) {
+      int pivot = i;
+      for (int r = i + 1; r < 4; r++)
+        if (std::fabs(a[r][i]) > std::fabs(a[pivot][i]))
+          pivot = r;
+      for (int j = 0; j < 5; j++)
+        std::swap(a[i][j], a[pivot][j]);
+      for (int r = 0; r < 4; r++)
+        if (r != i) {
+          const double f = a[r][i] / a[i][i];
+          for (int j = i; j < 5; j++)
+            a[r][j] -= f * a[i][j];
+        }
+    }
+    return { Vec3(float(a[0][4] / a[0][0]), float(a[1][4] / a[1][1]), float(a[2][4] / a[2][2])),
+             float(a[3][4] / a[3][3]) };
+  }
+}
+
+TEST_CASE("spheres side by side touch, in every style", "[ui][scenemesh]") {
+  // AC-C18-05 ("spheres touching"), C14: closely packed, as the 3D views draw them
+  gridType_c gt(gridType_c::GT_SPHERES);
+  auto v = bttest::makeVoxel(gt, 3, 3, 3);
+  for (unsigned x = 0; x < 3; x++)
+    for (unsigned y = 0; y < 3; y++)
+      for (unsigned z = 0; z < 3; z++)
+        if (v->validCoordinate(x, y, z))
+          v->setState(x, y, z, voxel_c::VX_FILLED);
+  for (const VoxelStyle style : { VoxelStyle::Flat, VoxelStyle::Legacy }) {
+    MeshOptions o = blue();
+    o.style = style;
+    const ShapeMesh m = buildShapeMesh(*v, o);
+    // each ball's vertices by the cell they carry
+    std::map<std::array<float, 3>, std::vector<std::pair<Vec3, Vec3>>> cells;
+    for (const MeshVertex & mv : m.opaque)
+      cells[{ mv.cell[0], mv.cell[1], mv.cell[2] }].push_back(
+          { Vec3(mv.pos[0], mv.pos[1], mv.pos[2]), Vec3(mv.normal[0], mv.normal[1], mv.normal[2]) });
+    REQUIRE(cells.size() >= 2);
+    std::vector<Ball> balls;
+    for (const auto & [cell, points] : cells)
+      balls.push_back(fitBall(points));
+    float nearest = 1e9f, radius = 0;
+    for (size_t i = 0; i < balls.size(); i++) {
+      radius = std::max(radius, balls[i].radius);
+      for (size_t j = i + 1; j < balls.size(); j++)
+        nearest = std::min(nearest, length(balls[i].centre - balls[j].centre));
+    }
+    INFO("style " << int(style) << ": " << balls.size() << " balls, nearest centres " << nearest
+                  << " apart, radius " << radius);
+    // touching: two radii apart, within the tessellation's few percent -- not apart, not merged
+    CHECK(nearest <= 2 * radius * 1.05f);
+    CHECK(nearest >= 2 * radius * 0.95f);
   }
 }
 
@@ -910,15 +966,13 @@ TEST_CASE("flat style: a variable voxel's edges are dashed lines, each edge once
   o.style = VoxelStyle::Flat;
   ShapeMesh m = buildShapeMesh(*v, o);
   // two unit cubes side by side, one body: 8 edges along X, 4 across at
-  // each of x = 0 and 2; the boundary at x = 1 is the thin line between
-  // two voxels, drawn by the face shader
-  REQUIRE(m.edges.size() == 16);
+  // each of x = 0, 1 and 2 -- the boundary between the two voxels is
+  // outlined as every voxel face is
+  REQUIRE(m.edges.size() == 20);
+  int across = 0;
   for (const LineSeg & e : m.edges)
-    CHECK(!(std::abs(e.a.x - 1.0f) < 1e-4f && std::abs(e.b.x - 1.0f) < 1e-4f));
-  int thin = 0;
-  for (size_t t = 0; t < m.translucent.size() / 3; t++)
-    thin += thinSides(m.translucent, t);
-  CHECK(thin == 8);
+    across += std::abs(e.a.x - 1.0f) < 1e-4f && std::abs(e.b.x - 1.0f) < 1e-4f ? 1 : 0;
+  CHECK(across == 4);
   std::set<std::array<float, 6>> seen;
   for (const LineSeg & e : m.edges) {
     CHECK(e.dashDp > 0);

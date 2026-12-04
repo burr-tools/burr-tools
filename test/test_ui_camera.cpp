@@ -2,11 +2,14 @@
  * 360 ms snaps of spec C06 / C13. Time only moves through tick(), so every
  * animation is checked frame by frame.
  */
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "../src/uicore/camera.h"
 
+#include <algorithm>
+#include <cmath>
 #include <set>
 
 using namespace btui;
@@ -27,6 +30,72 @@ namespace {
     for (float t = 0; t < ms; t += 16)
       c.tick(16);
   }
+}
+
+TEST_CASE("the sphere is framed in what the text around it leaves of the view", "[ui][camera]") {
+  /* the Puzzle scene's headings and names take dp at every zoom
+   * (PuzzleScene::reserveWidth, reserveHeight): the sphere fits the rest */
+  Camera c;
+  c.setViewport(800, 600);
+  c.setScene({ 0, 0, 0 }, 3, 0, 100, 200);
+  for (Vec3 dir : { Vec3{ 1, 0, 0 }, Vec3{ 0, 1, 0 }, Vec3{ -1, 0, 0 }, Vec3{ 0, -1, 0 } }) {
+    const Vec3 p = c.project(normalize(dir) * c.sceneRadius());
+    CHECK(p.x >= 50 - 1e-3f);
+    CHECK(p.x <= 750 + 1e-3f);
+    CHECK(p.y >= 100 - 1e-3f);
+    CHECK(p.y <= 500 + 1e-3f);
+  }
+  // no reserve, the framing as before; and never less than a quarter of the view
+  Camera plain;
+  plain.setViewport(800, 600);
+  plain.setScene({ 0, 0, 0 }, 3);
+  CHECK(c.fitDistance() > plain.fitDistance());
+  c.setScene({ 0, 0, 0 }, 3, 0, 0, 0);
+  CHECK(c.fitDistance() == plain.fitDistance());
+  c.setScene({ 0, 0, 0 }, 3, 0, 5000, 5000);
+  CHECK(std::isfinite(c.fitDistance()));
+  CHECK(c.fitDistance() < 5 * plain.fitDistance());
+}
+
+TEST_CASE("an extent frames a rectangle facing the view, each half in its own direction's room", "[ui][camera]") {
+  // the Puzzle scene stays facing the view: a wide one takes a wide view's room
+  Camera c;
+  c.setViewport(1600, 400);
+  c.setOrientation(Quat{});      // looking at it straight: it is laid out in view space
+  c.setScene({ 0, 0, 0 }, 8, 0, 200, 100);
+  const float sphere = c.fitDistance();
+  c.setSceneExtent(8, 2);
+  CHECK(c.fitDistance() < sphere);
+  // its corners land inside what the text leaves of the view
+  for (const float sx : { -1.0f, 1.0f })
+    for (const float sy : { -1.0f, 1.0f }) {
+      const Vec3 p = c.project({ 8 * sx, 2 * sy, 0 });
+      CHECK(p.x >= 100 - 1e-2f);
+      CHECK(p.x <= 1500 + 1e-2f);
+      CHECK(p.y >= 50 - 1e-2f);
+      CHECK(p.y <= 350 + 1e-2f);
+    }
+  // one side touches its room's edge, less the 10 % margin
+  const float right = c.project({ 8, 0, 0 }).x, bottom = c.project({ 0, 2, 0 }).y;
+  CHECK(std::max((right - 800) / 700, std::abs(bottom - 200) / 150) == Catch::Approx(1 / 1.1f).epsilon(1e-3));
+  // setScene goes back to the sphere
+  c.setScene({ 0, 0, 0 }, 8, 0, 200, 100);
+  CHECK(c.fitDistance() == sphere);
+}
+
+TEST_CASE("a scene that reaches further than it is framed keeps it inside the clip planes", "[ui][camera]") {
+  // a stack of copies stands back in depth without taking room on the view
+  Camera c;
+  c.setViewport(800, 600);
+  c.setScene({ 0, 0, 0 }, 3, 30);
+  Camera plain;
+  plain.setViewport(800, 600);
+  plain.setScene({ 0, 0, 0 }, 3);
+  CHECK(c.fitDistance() == plain.fitDistance());
+  float n, f;
+  c.clipPlanes(&n, &f);
+  CHECK(f >= c.distance() + 30);
+  CHECK(n <= std::max(c.distance() - 30, c.distance() * 0.01f) + 1e-4f);
 }
 
 TEST_CASE("the scene sphere fits the view at zoom 1", "[ui][camera]") {

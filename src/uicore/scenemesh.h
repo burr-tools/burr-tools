@@ -22,6 +22,7 @@
 #define BTUI_SCENEMESH_H
 
 #include "palette.h"
+#include "shapecolours.h"
 #include "vecmath.h"
 
 #include "../lib/rotationgeometry.h"
@@ -66,19 +67,23 @@ namespace btui {
    * `edge` draws the face outlines in the shader: xyz are the vertex's
    * barycentric coordinates in its triangle -- each is the distance to the
    * opposite edge -- plus kNoOutline where that edge is not part of a face's
-   * outline (the diagonals of a fanned face), or plus kThinOutline where it
-   * is drawn thin and faint (the boundary between two voxels across a flat
-   * face); w is 1 for a dashed outline. The default is no outline at all. */
+   * outline (the diagonals of a fanned face); w is 1 for a dashed outline.
+   * The default is no outline at all.
+   *
+   * `shift` moves the vertex on the view by that many dp (x right, y down)
+   * after the projection, in a scene whose `cell` is the object's place
+   * (SceneFrame::anchored): the room the Puzzle scene keeps for its text,
+   * which does not grow or shrink with the zoom (PuzzleLayout). */
   inline constexpr float kNoOutline = 2.0f;
-  inline constexpr float kThinOutline = 4.0f;
   struct MeshVertex {
     float pos[3]{};
     float normal[3]{};
     Rgba8 color;
     float cell[3]{};
     float edge[4]{ kNoOutline, kNoOutline, kNoOutline, 0.0f };
+    float shift[2]{};
   };
-  static_assert(sizeof(MeshVertex) == 56, "the renderer's vertex layout assumes 56 bytes");
+  static_assert(sizeof(MeshVertex) == 64, "the renderer's vertex layout assumes 64 bytes");
 
   enum class ColorMode { Piece, Voxel };
 
@@ -88,9 +93,8 @@ namespace btui {
    * surface rule (SceneFrame::translucentLayers off): variable voxels hide
    * each other, the fixed voxels and the background show through them, and
    * the fixed voxels in front hide them -- as the FLTK GUI draws them.
-   *   Flat    the redesign's: plain faces in the voxel's colour; the shape's
-   *           edges outlined in full, the boundaries between voxels across a
-   *           flat face in a thin, fainter line
+   *   Flat    the redesign's: plain faces in the voxel's colour, a thin
+   *           outline round every voxel face
    *   Legacy  legacy BurrTools': bevelled voxels in alternating light and
    *           dark shades, variable voxels opaque with a black marker
    *   Stl     the shape as Export ▸ STL makes it (voxel_c::getSTLMeshFor with
@@ -103,6 +107,7 @@ namespace btui {
     VoxelStyle style = VoxelStyle::Flat;
     ColorMode colors = ColorMode::Piece;
     Rgb piece{ 0.5f, 0.5f, 0.5f };   ///< the shape's colour
+    ShapeColours shapeColours;       ///< for a scene of many shapes: which colours they take
     std::vector<Rgb> palette;        ///< the puzzle's colours; voxel colour i uses palette[i-1]
     /* the alpha of the variable voxels in the flat and STL styles; 1 draws
      * them opaque, a solid like the fixed voxels */
@@ -119,14 +124,15 @@ namespace btui {
     Rgba8 color;
     float widthDp = 1;
     float dashDp = 0, gapDp = 0;
+    Vec3 offset{};                ///< added after the view's rotation (SceneFrame::anchored); else none
+    float shift[2]{};             ///< dp on the view after the projection, as MeshVertex::shift
   };
 
   struct ShapeMesh {
     std::vector<MeshVertex> opaque;       ///< fixed voxels, triangles
     std::vector<MeshVertex> translucent;  ///< variable voxels, triangles, alpha from MeshOptions
     /* The flat style's variable voxels: the variable region's edges as
-     * dashed lines, each once (the thin lines between its voxels stay in
-     * the face shader). Dashes drawn as lines run evenly along an edge, the same
+     * dashed lines, each once. Dashes drawn as lines run evenly along an edge, the same
      * on both faces that meet there; the face shader's outline dashes
      * could not (they restart in every triangle). */
     std::vector<LineSeg> edges;

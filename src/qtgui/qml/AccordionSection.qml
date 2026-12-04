@@ -7,7 +7,8 @@ import BurrTools.Ui
 // Enter or Space on the header toggles it (`toggled`; the owner keeps
 // `open`, persisted). Header Theme.accordionHeader high, body padding
 // 2 10 10 (Minimal 2 8 8); a 1 dp line under the section. Minimal hides
-// the summary: the header's tooltip says it then (density.md section 2).
+// the summary: the header's tooltip says it then (density.md section 2),
+// with `hint`, the help its body hides in Minimal.
 // Focusing the section focuses its header. A toggle slides the body open or
 // shut (Theme.durCollapse); a change of its content, or of `open` from
 // elsewhere (a restored setting), does not animate.
@@ -15,6 +16,10 @@ FocusScope {
     id: root
     property string title
     property string summary
+    // the help that Minimal hides in the body: the header's tooltip there (AC-DEN-03)
+    property string hint
+    readonly property string minimalTip: summary.length > 0 && hint.length > 0
+                                         ? qsTr("%1. %2").arg(summary).arg(hint) : summary + hint
     property bool open: true
     default property alias content: body.data
     readonly property alias header: headerButton
@@ -47,8 +52,13 @@ FocusScope {
         Accessible.name: root.title
         // the state in words: Accessible.expandable and .expanded are Qt
         // 6.12's (we build with 6.8)
-        Accessible.description: (root.open ? qsTr("Expanded. ") : qsTr("Collapsed. ")) + root.summary
-        BtToolTip { shown: Theme.minimal && (headerButton.hovered || headerButton.visualFocus); text: root.summary }
+        Accessible.description: (root.open ? qsTr("Expanded. ") : qsTr("Collapsed. "))
+                                + (Theme.minimal ? root.minimalTip : root.summary)
+        BtToolTip {
+            objectName: root.objectName.length > 0 ? root.objectName + ".tip" : ""
+            shown: Theme.minimal && (headerButton.hovered || headerButton.visualFocus)
+            text: root.minimalTip
+        }
 
         background: Rectangle {
             color: headerButton.hovered ? Theme.panel2 : "transparent"
@@ -77,6 +87,7 @@ FocusScope {
                 anchors { left: titleText.right; leftMargin: 8; right: parent.right; verticalCenter: parent.verticalCenter }
                 visible: !Theme.minimal
                 text: root.summary
+                textFormat: Text.PlainText
                 horizontalAlignment: Text.AlignRight
                 color: Theme.muted
                 font.pixelSize: Theme.fontSecondary

@@ -41,8 +41,9 @@ namespace {
     float dim[4];
     float outline[4];
     float misc[4];
+    float proj[16];
   };
-  static_assert(sizeof(MeshUniforms) == 192);
+  static_assert(sizeof(MeshUniforms) == 256);
 
   /* the face outline of the flat voxel style (C06, the mock: a 1 dp stroke
    * centred on each side). Each face draws its own half, so a side shared by
@@ -80,8 +81,10 @@ namespace {
   struct LineUniforms {
     float mvp[16];
     float viewport[4];
+    float proj[16];
+    float modelView[16];
   };
-  static_assert(sizeof(LineUniforms) == 80);
+  static_assert(sizeof(LineUniforms) == 208);
 
   struct CompositeUniforms {
     float target[4];
@@ -94,8 +97,10 @@ namespace {
     float corner[2] {};
     btui::Rgba8 color;
     float style[4] {};
+    float offset[3] {};
+    float shift[2] {};            // pixels on the view after the projection (LineSeg::shift, in dp there)
   };
-  static_assert(sizeof(LineVertex) == 52);
+  static_assert(sizeof(LineVertex) == 72);
 
   constexpr int kMeshStride = sizeof(btui::MeshVertex);
 
@@ -437,6 +442,7 @@ void SceneRenderer::Impl::createScenePipelines(void) {
     { 0, 2, QRhiVertexInputAttribute::UNormByte4, offsetof(btui::MeshVertex, color) },
     { 0, 3, QRhiVertexInputAttribute::Float3, offsetof(btui::MeshVertex, cell) },
     { 0, 4, QRhiVertexInputAttribute::Float4, offsetof(btui::MeshVertex, edge) },
+    { 0, 5, QRhiVertexInputAttribute::Float2, offsetof(btui::MeshVertex, shift) },
   });
 
   QRhiVertexInputLayout lineLayout;
@@ -447,6 +453,8 @@ void SceneRenderer::Impl::createScenePipelines(void) {
     { 0, 2, QRhiVertexInputAttribute::Float2, offsetof(LineVertex, corner) },
     { 0, 3, QRhiVertexInputAttribute::UNormByte4, offsetof(LineVertex, color) },
     { 0, 4, QRhiVertexInputAttribute::Float4, offsetof(LineVertex, style) },
+    { 0, 5, QRhiVertexInputAttribute::Float3, offsetof(LineVertex, offset) },
+    { 0, 6, QRhiVertexInputAttribute::Float2, offsetof(LineVertex, shift) },
   });
 
   const QShader meshVs = burrtoolsShader("mesh.vert.qsb");
@@ -630,6 +638,11 @@ bool SceneRenderer::render(QRhiCommandBuffer * cb, QRhiRenderTarget * rt, const 
   mu.outline[1] = d->linear ? 1.0f - std::pow(1.0f - f.outlineStrength, 2.2f) : f.outlineStrength;
   mu.outline[2] = kOutlineDashDp * f.devicePixelRatio;
   mu.misc[0] = lin;
+  mu.misc[1] = f.anchored ? 1.0f : 0.0f;
+  // a vertex's shift, dp, in normalized device units (mesh.vert)
+  mu.misc[2] = 2.0f * float(f.devicePixelRatio) / float(std::max(1, px.width()));
+  mu.misc[3] = 2.0f * float(f.devicePixelRatio) / float(std::max(1, px.height()));
+  copyMat(mu.proj, proj);
   u->updateDynamicBuffer(d->meshUbo.get(), 0, sizeof(mu), &mu);
 
   MeshUniforms tu = mu;
@@ -659,6 +672,8 @@ bool SceneRenderer::render(QRhiCommandBuffer * cb, QRhiRenderTarget * rt, const 
   lu.viewport[0] = float(px.width());
   lu.viewport[1] = float(px.height());
   lu.viewport[2] = lin;
+  copyMat(lu.proj, proj);
+  copyMat(lu.modelView, f.view);
   u->updateDynamicBuffer(d->lineUbo.get(), 0, sizeof(lu), &lu);
   // the depth of the lines' solid core alone (linesFirst)
   lu.viewport[3] = 0.5f;
@@ -695,6 +710,9 @@ bool SceneRenderer::render(QRhiCommandBuffer * cb, QRhiRenderTarget * rt, const 
       v.style[1] = s.dashDp * f.devicePixelRatio;
       v.style[2] = s.gapDp * f.devicePixelRatio;
       v.style[3] = 0;
+      v.offset[0] = s.offset.x; v.offset[1] = s.offset.y; v.offset[2] = s.offset.z;
+      v.shift[0] = s.shift[0] * f.devicePixelRatio;
+      v.shift[1] = s.shift[1] * f.devicePixelRatio;
       to.push_back(v);
     }
   };
