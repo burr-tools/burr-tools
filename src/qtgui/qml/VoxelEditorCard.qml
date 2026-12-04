@@ -399,8 +399,13 @@ Card {
                 ListView {
                     id: layers
                     objectName: "entities.editor.layers.list"
+                    /* one chip wide, centred in the strip: the list places each
+                     * chip at x 0, overwriting an x binding on it (one centring
+                     * the chip itself left most chips flush left and the odd
+                     * one centred) */
                     anchors { top: stripHeader.bottom; topMargin: 6; bottom: parent.bottom; bottomMargin: 6
-                              left: parent.left; right: parent.right }
+                              horizontalCenter: parent.horizontalCenter; horizontalCenterOffset: -0.5 }
+                    width: Theme.layerChipWidth
                     clip: true
                     spacing: 4
                     boundsBehavior: Flickable.StopAtBounds
@@ -420,7 +425,6 @@ Card {
                         readonly property int layerNo: root.editor.layerCount - 1 - index
                         readonly property bool current: layerNo === root.editor.layer
                         objectName: "entities.editor.layer." + (layerNo + 1)
-                        x: (layers.width - width) / 2 - 0.5
                         width: Theme.layerChipWidth
                         height: Theme.layerChipHeight
                         radius: 6

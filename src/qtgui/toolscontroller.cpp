@@ -296,7 +296,11 @@ QVariantList ToolsController::problems(void) const {
     e.insert(QStringLiteral("index"), int(i));
     e.insert(QStringLiteral("label"), name.empty() ? QStringLiteral("P%1").arg(i + 1)
                                                    : QStringLiteral("P%1 - %2").arg(i + 1).arg(QString::fromStdString(name)));
-    e.insert(QStringLiteral("solutions"), int(p.getProblem(i)->getNumberOfSavedSolutions()));
+    {
+      // under the list's lock: a solve or a staged reading may change it meanwhile
+      auto lock = p.getProblem(i)->lockSolutions();
+      e.insert(QStringLiteral("solutions"), int(p.getProblem(i)->getNumberOfSavedSolutions()));
+    }
     // legacy ProblemSelector colours problems like shapes, by position
     e.insert(QStringLiteral("color"), ShapeStatusModel::chipColor(int(i)));
     e.insert(QStringLiteral("textColor"), ShapeStatusModel::chipTextColor(int(i)));

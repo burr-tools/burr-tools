@@ -20,6 +20,7 @@
  */
 #include "viewportcontroller.h"
 #include "puzzlecontroller.h"
+#include "solvercontroller.h"
 #include "rowsmodel.h"
 
 #include "../uicore/shapelist.h"
@@ -60,7 +61,6 @@ namespace {
   const char * const kSlab = "view.display.layerSlab";
   const char * const kDim = "view.display.dimOtherLayers";
   const char * const kProjection = "view.projection";
-  const char * const kColourView = "view.colourView";
 
   btui::Rgba8 rgba(const QColor & c, float alpha = 1.0f) {
     return { std::uint8_t(c.red()), std::uint8_t(c.green()), std::uint8_t(c.blue()),
@@ -81,8 +81,9 @@ namespace {
 
 ViewportController::ViewportController(SettingsController * settings, DocumentController * doc, ShapesModel * shapes,
                                        LayoutController * layout, EditorController * editor, PuzzleController * puzzle,
-                                       QObject * parent) :
-  SceneController(settings, parent), m_doc(doc), m_shapes(shapes), m_layout(layout), m_editor(editor), m_puzzle(puzzle)
+                                       SolverController * solver, QObject * parent) :
+  SceneController(settings, parent), m_doc(doc), m_shapes(shapes), m_layout(layout), m_editor(editor), m_puzzle(puzzle),
+  m_solver(solver)
 {
   m_objects = new RowsModel({ "role", "shape", "caption", "frameX", "frameY", "frameSize", "selected", "hovered",
                               "frameWidth", "frameHeight" }, this);
@@ -123,6 +124,14 @@ ViewportController::ViewportController(SettingsController * settings, DocumentCo
   connect(m_puzzle, &PuzzleController::selectedPieceChanged, this, puzzleChanged);
   // a piece under the pointer in a list lights up its copies here
   connect(m_puzzle, &PuzzleController::hoveredPieceChanged, this, &ViewportController::updateObjects);
+  // the Solver scene: each move position a new mesh; a new solution framed anew
+  connect(m_solver, &SolverController::sceneChanged, this, [this] {
+    if (!inSolver())
+      return;
+    if (m_solver->framingRevision() != m_solverFraming)
+      frameSolver();
+    emit frameChanged();
+  });
   // pan, zoom and the card's size move the frames; a turn does not, but costs little
   connect(this, &SceneController::frameChanged, this, &ViewportController::updateObjects);
 
@@ -203,7 +212,7 @@ void ViewportController::setProjection(const QString & p) {
 }
 
 btui::ColorMode ViewportController::colourViewValue(void) const {
-  return btui::kColourViews.parse(m_settings->stringValue(QString::fromLatin1(kColourView), QString()).toStdString());
+  return m_settings->colourViewValue();
 }
 
 QString ViewportController::colourView(void) const {
@@ -214,7 +223,7 @@ void ViewportController::setColourView(const QString & v) {
   const btui::ColorMode c = btui::kColourViews.parse(v.toStdString());
   if (c == colourViewValue())
     return;
-  m_settings->setStringValue(QString::fromLatin1(kColourView), word(btui::kColourViews.word(c)));
+  m_settings->setColourViewValue(c);     // the Solver's scene follows it too
   // the STL style draws in the shape's colour alone: nothing to rebuild (a
   // later switch of style rebuilds, and reads the colours then)
   if (m_voxelStyle != btui::VoxelStyle::Stl)
@@ -297,6 +306,13 @@ void ViewportController::buildMesh(void) {
     buildPuzzleMesh();
     return;
   }
+  if (inSolver()) {
+    frameSolver();
+    m_meshStyle = m_voxelStyle;
+    emit sceneChanged();
+    emit frameChanged();
+    return;
+  }
   const puzzle_c & p = m_doc->session().puzzle();
 
   if (m_shape) {
@@ -338,6 +354,18 @@ btui::MeshOptions ViewportController::meshOptions(const puzzle_c & p, btui::Voxe
     opt.palette.push_back({ r / 255.0f, g / 255.0f, b / 255.0f });
   }
   return opt;
+}
+
+bool ViewportController::inSolver(void) const {
+  return m_layout->workspace() == LayoutController::Solver;
+}
+
+/* The wireframe pieces' outlines with Show through solid pieces on: over
+ * everything, faint where solids hide them, elsewhere as strong as the
+ * same outlines depth-tested -- the scene mesh's own edges, as they are
+ * with the option off (btui::SolutionScene::compose) */
+void ViewportController::addWire(SceneFrame & f) const {
+  f.wireLines = m_solver->wire();
 }
 
 bool ViewportController::inPuzzle(void) const {
@@ -419,6 +447,21 @@ void ViewportController::setTopInset(qreal dp) {
   emit topInsetChanged();
   if (inPuzzle() && !m_meshDirty)
     buildPuzzleMesh();
+  else if (inSolver() && !m_meshDirty) {
+    frameSolver();
+    emit frameChanged();
+  }
+}
+
+/* The Solver's scene framed: pieces leave the assembly as far as its reach,
+ * which the clip planes take in (C21); the toolbar's band across the top is
+ * left free at the fitted view, the sphere framed and centred in the rest,
+ * as the Puzzle scene does. Zoom and pan may take the scene under it. */
+void ViewportController::frameSolver(void) {
+  m_solverFraming = m_solver->framingRevision();
+  const float r = m_solver->sceneRadius(), top = float(m_topInset);
+  m_camera.setScene(m_solver->sceneCentre(), r, r + m_solver->sceneReach(), 0, top);
+  m_camera.setSceneShift(top / 2);
 }
 
 void ViewportController::setHintRect(const QRectF & r) {
@@ -445,10 +488,12 @@ void ViewportController::updateObjects(void) {
       m_objects->setRows({});
     if (m_labels->count() > 0)
       m_labels->setRows({});
-    // the shape's box, its eight corners on the view
+    // what is drawn, its box's eight corners on the view: the shape, or the
+    // Solver's solution where it stands
     QRectF box;
-    if (m_mesh && !m_mesh->empty()) {
-      const btui::Vec3 lo = m_mesh->boundsMin, hi = m_mesh->boundsMax;
+    const btui::ShapeMesh * mesh = inSolver() ? m_solver->sceneMesh() : m_mesh.get();
+    if (mesh && (!mesh->empty() || !mesh->edges.empty())) {
+      const btui::Vec3 lo = mesh->boundsMin, hi = mesh->boundsMax;
       float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
       for (int c = 0; c < 8; c++) {
         const btui::Vec3 p = m_camera.project({ c & 1 ? hi.x : lo.x, c & 2 ? hi.y : lo.y, c & 4 ? hi.z : lo.z });
@@ -785,7 +830,18 @@ SceneFrame ViewportController::frame(float devicePixelRatio) const {
     return f;
   }
 
-  // the Entities scene; the Solver brings its own in a later phase
+  if (inSolver()) {
+    // nothing to draw is no mesh, as in the other workspaces; a scene of
+    // wireframes alone is its outlines
+    if (const btui::ShapeMesh * m = m_solver->sceneMesh(); m && (!m->empty() || !m->edges.empty()))
+      f.mesh = m_solver->sceneMeshShared();
+    // its own count, apart from the Entities and Puzzle meshes'
+    f.meshRevision = (quint64(1) << 62) + m_solver->sceneRevision();
+    addWire(f);
+    return f;
+  }
+
+  // the Entities scene
   if (m_layout->workspace() != LayoutController::Entities || !m_shape || !t)
     return f;
 

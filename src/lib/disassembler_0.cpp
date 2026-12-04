@@ -93,6 +93,10 @@ separation_c * disassembler_0_c::disassemble_rec(const std::vector<unsigned int>
   /* while there are nodes left we should look at */
   while (!openlist[curListFront].empty()) {
 
+    /* told to stop: every node is in a front, which frees it */
+    if (stopRequested())
+      return 0;
+
     /* remove the node from the open list and start examining */
     disassemblerNode_c * node = openlist[curListFront].front();
     openlist[curListFront].pop();

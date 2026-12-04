@@ -11,12 +11,17 @@
 #include "../src/lib/voxel.h"
 #include "../src/tools/gzstream.h"
 
+#include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <iterator>
 
 using btui::DocumentSession;
 
@@ -924,4 +929,233 @@ TEST_CASE("a problem change over the budget loses its solutions for good", "[ui]
   d.undo();
   CHECK(unsolved(d, 0));
   CHECK(d.isModified());
+}
+
+/* A staged load (setStageAbove; puzzleloader.h): the definitions at once,
+ * the solutions on a thread of their own until finishLoading(). */
+
+namespace {
+
+  /* finishLoading() until the reading is over */
+  btui::DocumentSession::LoadEnd finished(btui::DocumentSession & d) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    btui::DocumentSession::LoadEnd e;
+    while (!(e = d.finishLoading()).done && std::chrono::steady_clock::now() < until)
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    REQUIRE(e.done);
+    return e;
+  }
+
+  unsigned savedOf(const puzzle_c & p) {
+    unsigned n = 0;
+    for (unsigned k = 0; k < p.getNumberOfProblems(); k++)
+      n += p.getProblem(k)->getNumberOfSavedSolutions();
+    return n;
+  }
+
+}
+
+TEST_CASE("a load stages only above the threshold, and by default never", "[ui][document][staged][parallel]") {
+  btui::DocumentSession whole;
+  REQUIRE(whole.load("examples/SolidSixPieceBurrs.xmpuzzle").ok);
+  const unsigned all = savedOf(whole.puzzle());
+  REQUIRE(all > 0);
+
+  btui::DocumentSession d;
+  CHECK(d.stageAboveBytes() == SIZE_MAX);
+  auto r = d.load("examples/SolidSixPieceBurrs.xmpuzzle");
+  CHECK_FALSE(r.solutionsPending);
+  CHECK_FALSE(d.loadingSolutions());
+  CHECK(savedOf(d.puzzle()) == all);
+
+  d.setStageAbove(100 * 1000 * 1000);          // more than the file has
+  r = d.load("examples/SolidSixPieceBurrs.xmpuzzle");
+  CHECK_FALSE(r.solutionsPending);
+  CHECK(savedOf(d.puzzle()) == all);
+}
+
+TEST_CASE("a staged load reads the solutions after, and the document cannot be saved meanwhile",
+          "[ui][document][staged][parallel]") {
+  btui::DocumentSession whole;
+  REQUIRE(whole.load("examples/SolidSixPieceBurrs.xmpuzzle").ok);
+
+  TempDir dir;
+  btui::DocumentSession d;
+  d.setStageAbove(0);
+  auto r = d.load("examples/SolidSixPieceBurrs.xmpuzzle");
+  REQUIRE(r.ok);
+  REQUIRE(r.solutionsPending);
+  CHECK(d.fileName() == std::filesystem::path("examples/SolidSixPieceBurrs.xmpuzzle"));
+  CHECK_FALSE(d.isModified());
+  if (d.loadingSolutions()) {
+    // a save now would write a file without the solutions not read yet
+    CHECK_FALSE(d.saveAs(dir.path / "copy.xmpuzzle"));
+    CHECK_FALSE(std::filesystem::exists(dir.path / "copy.xmpuzzle"));
+  }
+  const auto e = finished(d);
+  CHECK(e.error.empty());
+  CHECK_FALSE(d.loadingSolutions());
+  CHECK(d.loadProgress() == 1.0);
+  CHECK(savedOf(d.puzzle()) == savedOf(whole.puzzle()));
+  CHECK_FALSE(d.isModified());                  // reading solutions is no change
+  CHECK(d.saveAs(dir.path / "copy.xmpuzzle"));
+}
+
+TEST_CASE("replacing the document stops the reading of its solutions", "[ui][document][staged][parallel]") {
+  btui::DocumentSession d;
+  d.setStageAbove(0);
+  REQUIRE(d.load("examples/SolidSixPieceBurrs.xmpuzzle").solutionsPending);
+  d.newDocument(gridType_c::GT_BRICKS);
+  CHECK_FALSE(d.loadingSolutions());
+  CHECK_FALSE(d.finishLoading().done);
+  CHECK(d.puzzle().getNumberOfProblems() == 0);
+
+  // and loading another file
+  REQUIRE(d.load("examples/SolidSixPieceBurrs.xmpuzzle").solutionsPending);
+  REQUIRE(d.load("examples/PelikanBurr.xmpuzzle").ok);
+  finished(d);
+  btui::DocumentSession whole;
+  REQUIRE(whole.load("examples/PelikanBurr.xmpuzzle").ok);
+  CHECK(savedOf(d.puzzle()) == savedOf(whole.puzzle()));
+}
+
+TEST_CASE("a staged load leaves out the solutions that do not read and keeps the others",
+          "[ui][document][staged][parallel]") {
+  // Burr-Glar with a broken disassembly state
+  std::string text;
+  {
+    btui::DocumentSession whole;
+    REQUIRE(whole.load("examples/Burr-Glar.xmpuzzle").ok);
+  }
+  TempDir dir;
+  const auto broken = dir.path / "broken.xmpuzzle";
+  {
+    auto in = openGzFile("examples/Burr-Glar.xmpuzzle");
+    REQUIRE(in);
+    text.assign(std::istreambuf_iterator<char>(*in), {});
+    text.insert(text.rfind("<dx>") + 4, "x");
+    std::ofstream out(broken, std::ios::binary);
+    out << text;
+  }
+  btui::DocumentSession d;
+  d.setStageAbove(0);
+  auto r = d.load(broken);
+  REQUIRE(r.ok);
+  REQUIRE(r.solutionsPending);
+  const auto e = finished(d);
+  CHECK(e.error.empty());
+  CHECK(e.skipped == 1);
+  CHECK(e.skipError.rfind("load error: ", 0) == 0);
+  CHECK(d.fileName() == broken);
+  btui::DocumentSession whole;
+  REQUIRE(whole.load("examples/Burr-Glar.xmpuzzle").ok);
+  CHECK(savedOf(d.puzzle()) == savedOf(whole.puzzle()) - 1);
+  CHECK_FALSE(d.isModified());
+}
+
+TEST_CASE("beginLoad reads a large file on a thread and adopts it at finishOpening",
+          "[ui][document][staged][parallel]") {
+  btui::DocumentSession whole;
+  REQUIRE(whole.load("examples/SolidSixPieceBurrs.xmpuzzle").ok);
+
+  btui::DocumentSession d;
+  d.setOpenAsyncAbove(0);                       // every file
+  d.setStageAbove(0);
+  std::atomic<bool> called{false};
+  auto r = d.beginLoad("examples/SolidSixPieceBurrs.xmpuzzle", [&] { called = true; });
+  REQUIRE(r.ok);
+  REQUIRE(r.opening);
+  // the document as it was until then
+  CHECK(d.opening());
+  CHECK(d.fileName().empty());
+  CHECK(d.puzzle().getNumberOfProblems() == 0);
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while (!d.openingDone() && std::chrono::steady_clock::now() < until)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  CHECK(called);
+  r = d.finishOpening();
+  CHECK(r.ok);
+  CHECK_FALSE(r.opening);
+  CHECK_FALSE(d.opening());
+  CHECK(d.fileName() == std::filesystem::path("examples/SolidSixPieceBurrs.xmpuzzle"));
+  if (r.solutionsPending)
+    finished(d);
+  CHECK(savedOf(d.puzzle()) == savedOf(whole.puzzle()));
+}
+
+TEST_CASE("beginLoad loads a small file at once, and a new document drops one being opened",
+          "[ui][document][staged][parallel]") {
+  btui::DocumentSession d;
+  d.setOpenAsyncAbove(1000 * 1000 * 1000);
+  auto r = d.beginLoad("examples/PelikanBurr.xmpuzzle");
+  CHECK(r.ok);
+  CHECK_FALSE(r.opening);
+  CHECK(d.fileName() == std::filesystem::path("examples/PelikanBurr.xmpuzzle"));
+  // a missing file says so at once
+  r = d.beginLoad("examples/no such file.xmpuzzle");
+  CHECK_FALSE(r.ok);
+  CHECK_FALSE(r.error.empty());
+
+  d.setOpenAsyncAbove(0);
+  REQUIRE(d.beginLoad("examples/SolidSixPieceBurrs.xmpuzzle").opening);
+  d.newDocument(gridType_c::GT_BRICKS);
+  CHECK_FALSE(d.opening());
+  CHECK(d.fileName().empty());
+  CHECK(d.puzzle().getNumberOfProblems() == 0);
+  CHECK_FALSE(d.finishOpening().ok);            // nothing being opened
+}
+
+TEST_CASE("a file being opened is dropped without reading it to its end", "[ui][document][staged][parallel]") {
+  // the example's solutions 300 times over: some 48 MB of XML, seconds to parse
+  std::string text;
+  {
+    auto in = openGzFile("examples/SolidSixPieceBurrs.xmpuzzle");
+    REQUIRE(in);
+    text.assign(std::istreambuf_iterator<char>(*in), {});
+  }
+  const size_t b = text.find("<solutions>") + 11, e = text.find("</solutions>");
+  REQUIRE(e > b);
+  const std::string body = text.substr(b, e - b);
+  std::string more;
+  more.reserve(body.size() * 300);
+  for (int i = 0; i < 300; i++)
+    more += body;
+  text.replace(b, e - b, more);
+  TempDir dir;
+  const std::filesystem::path file = dir.path / "large.xmpuzzle";
+  {
+    std::ofstream out(file, std::ios::binary);
+    out << text;
+  }
+
+  for (const size_t stage : { SIZE_MAX, size_t(0) }) {
+    INFO((stage == 0 ? "staged" : "read whole"));
+    // how long the opening takes when nothing stops it
+    std::chrono::steady_clock::duration whole;
+    {
+      btui::DocumentSession d;
+      d.setOpenAsyncAbove(0);
+      d.setStageAbove(stage);
+      const auto t0 = std::chrono::steady_clock::now();
+      REQUIRE(d.beginLoad(file).opening);
+      const auto until = t0 + std::chrono::seconds(120);
+      while (!d.openingDone() && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      whole = std::chrono::steady_clock::now() - t0;
+      REQUIRE(d.finishOpening().ok);
+    }
+    btui::DocumentSession d;
+    d.setOpenAsyncAbove(0);
+    d.setStageAbove(stage);
+    REQUIRE(d.beginLoad(file).opening);
+    std::this_thread::sleep_for(whole / 10);
+    const auto t0 = std::chrono::steady_clock::now();
+    d.newDocument(gridType_c::GT_BRICKS);          // stops the reading, and waits for it
+    const auto dropped = std::chrono::steady_clock::now() - t0;
+    INFO("whole " << std::chrono::duration<double>(whole).count() << " s, dropped in "
+         << std::chrono::duration<double>(dropped).count() << " s");
+    CHECK(dropped < whole / 3);
+    CHECK_FALSE(d.opening());
+    CHECK(d.puzzle().getNumberOfProblems() == 0);
+  }
 }

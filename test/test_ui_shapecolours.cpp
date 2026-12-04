@@ -184,3 +184,14 @@ TEST_CASE("the setting's words", "[ui][shapecolours]") {
   CHECK(kShapePalettes.parse("muted") == ShapePalette::Muted);
   CHECK(kShapePalettes.parse("neon") == ShapePalette::Okhsl);
 }
+
+TEST_CASE("a muted colour stays inside sRGB even from the most saturated ones", "[ui][shapecolours]") {
+  for (const Rgb & c : { Rgb{ 0, 0, 1 }, Rgb{ 1, 0, 1 }, Rgb{ 0, 1, 0 }, Rgb{ 1, 0, 0 }, Rgb{ 0, 1, 1 } })
+    for (bool dark : { false, true }) {
+      const Rgb m = mutedColour(c, dark);
+      for (float x : { m.r, m.g, m.b }) {
+        CHECK(x >= -0.001f);
+        CHECK(x <= 1.001f);
+      }
+    }
+}

@@ -25,15 +25,20 @@
 
 #include "../lib/gridtype.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <iosfwd>
+#include <stop_token>
 #include <string>
 #include <utility>
 #include <vector>
 
 class puzzle_c;
 class voxel_c;
+class solutionReader_c;
 
 /* The open puzzle file: the puzzle itself, its file name, and its undo
  * history.
@@ -74,19 +79,67 @@ namespace btui {
         std::string error;              ///< why it failed, for the user; empty on success
         bool containsStartedSearch = false;  ///< a problem has an unfinished solve (legacy warns)
         bool showComment = false;       ///< the file asks for its comment to pop up on open
+        bool solutionsPending = false;  ///< the solutions are still being read: loadingSolutions()
+        bool opening = false;           ///< beginLoad(): read on a thread, finishOpening() says how it went
       };
 
-      /* Load a BurrTools file. On failure the current document is untouched. */
+      /* Load a BurrTools file. On failure the current document is untouched.
+       * A file with more than stageAbove() bytes of solutions loads staged
+       * (puzzleloader.h): the document is the puzzle without them at once,
+       * and they are read on a thread of their own while loadingSolutions()
+       * -- the puzzle is not to be changed meanwhile, its solution lists
+       * read under their lock (problem_c::lockSolutions), as while a solver
+       * runs. */
       LoadResult load(const std::filesystem::path & file);
 
       /* Load a BurrTools puzzle from a stream; on failure the current document
        * is untouched. No file stands behind it, so it becomes the document
-       * unsaved and without a file name, and the first Save asks where.
+       * unsaved and without a file name, and the first Save asks where. It is
+       * read whole: staging reads the solutions from the file again.
        */
       LoadResult loadUnnamed(std::istream & in);
 
       /* The same from standard input: the file name "-" on a command line. */
       LoadResult loadStdin(void);
+
+      /* load() on a thread of its own for a file of at least
+       * setOpenAsyncAbove() bytes on disk (by default none): beginLoad()
+       * returns at once, LoadResult::opening set and the document as it
+       * was; `done` is called on that thread when the reading is over, and
+       * finishOpening() then -- on the caller's thread -- adopts what it
+       * read as load() does and says how it went. A smaller file loads at
+       * once, as load(). Replacing the document meanwhile drops it. */
+      LoadResult beginLoad(const std::filesystem::path & file, std::function<void()> done = {});
+      bool opening(void) const { return opener != nullptr; }
+      /* drop the file being opened (waits for its thread) */
+      void cancelOpening(void) { stopOpening(); }
+      bool openingDone(void) const;
+      LoadResult finishOpening(void);
+      void setOpenAsyncAbove(std::uintmax_t bytes) { openAsyncAbove = bytes; }
+
+      /* Bytes of solutions above which load() stages; by default it never
+       * does. */
+      void setStageAbove(size_t bytes) { stageAbove = bytes; }
+      size_t stageAboveBytes(void) const { return stageAbove; }
+      /* the threads that read the solutions (solutionReader_c), from the next load */
+      void setLoadThreads(unsigned threads) { loadThreads = threads; }
+
+      /* A staged load's solutions being read, until finishLoading() takes
+       * the result; save() and saveAs() refuse meanwhile. */
+      bool loadingSolutions(void) const { return reader != nullptr; }
+      /* how far the reading is, 0 to 1 */
+      double loadProgress(void) const;
+      struct LoadEnd {
+        bool done = false;              ///< the reading is over: the rest says how
+        std::string error;              ///< why the file could not be read, for the user
+        unsigned skipped = 0;           ///< solutions that did not read, left out; the rest are in
+        std::string skipError;          ///< what is wrong with them, for the user
+      };
+      /* Once the reading is over: ends it. With an error the document is a
+       * new, empty one, as for a file that does not load at all; solutions
+       * that do not read are left out and counted (skipped), the document
+       * keeping the others. Before that: done is false and nothing changes. */
+      LoadEnd finishLoading(void);
 
       /* Import a PuzzleSolver3D file; it becomes the document, unsaved and
        * without a file name, so the first Save asks where. (Legacy kept the
@@ -96,17 +149,18 @@ namespace btui {
 
       /* Convert the puzzle to another grid type (legacy cb_Convert): the
        * converted puzzle replaces this one, the undo history starts afresh and
-       * the document counts as unsaved. False when the conversion fails. */
+       * the document counts as unsaved. False when the conversion fails, and
+       * while loadingSolutions(). */
       bool convert(gridType_c::gridType to);
 
-      /* Write to fileName(). False when there is no name yet or the write
-       * failed; the document stays modified in both cases.
+      /* Write to fileName(). False when there is no name yet, the write
+       * failed or loadingSolutions(); the document stays modified then.
        */
       bool save(void);
 
       /* Write to file (with ".xmpuzzle" appended when missing) and adopt it as
-       * the document's name. On failure neither the name nor the modified
-       * state change.
+       * the document's name. On failure, and while loadingSolutions(),
+       * neither the name nor the modified state change.
        */
       bool saveAs(const std::filesystem::path & file);
 
@@ -133,6 +187,10 @@ namespace btui {
        */
       bool canUndo(void) const;
       bool canRedo(void) const;
+      /* whether the undo / redo would drop solutions or a search state a
+       * problem holds (the history keeps neither), for the warning before it */
+      bool undoCostsSolutions(void) const { return hist->undoCostsSolutions(puz.get()); }
+      bool redoCostsSolutions(void) const { return hist->redoCostsSolutions(puz.get()); }
       puzzleHistory_c::undoResult_t undo(void);
       puzzleHistory_c::undoResult_t redo(void);
 
@@ -300,12 +358,39 @@ namespace btui {
       long solutionsHeld(void) const;
       void noteSolutionsLost(long heldBefore);
 
+      /* the reading of a staged load's solutions stopped and dropped; the
+       * document is about to go */
+      void stopLoading(void);
+      void stopOpening(void);
+
+      /* a file read, not adopted yet: load() in two halves, the first of
+       * which runs on any thread */
+      struct FileRead {
+        LoadResult result;
+        std::unique_ptr<puzzle_c> puzzle;
+        bool staged = false;
+        size_t bytes = 0;
+      };
+      /* `stop`: a stop requested (beginLoad's thread going, stopOpening)
+       * ends the reading within 64 KiB or so, its result an error */
+      static FileRead readFile(const std::filesystem::path & file, size_t stageAbove, std::stop_token stop = {});
+      /* the parsing half: staged only with `reopen`, to read the solutions again */
+      static FileRead readStream(std::istream & in, const std::function<std::unique_ptr<std::istream>(void)> & reopen,
+                                 size_t stageAbove);
+      LoadResult adoptRead(FileRead && f, const std::filesystem::path & file);
+      struct Opening;
+
       void adopt(std::unique_ptr<puzzle_c> p);
-      LoadResult read(std::istream & in, const std::filesystem::path & name);
 
       std::unique_ptr<puzzle_c> puz;
       std::unique_ptr<puzzleHistory_c> hist;
       std::filesystem::path fname;
+      // reads into *puz: declared after it, so it goes first
+      std::unique_ptr<solutionReader_c> reader;
+      std::unique_ptr<Opening> opener;      // touches nothing of the session
+      size_t stageAbove = SIZE_MAX;
+      std::uintmax_t openAsyncAbove = UINTMAX_MAX;
+      unsigned loadThreads = 1;
       bool stroking = false;
       bool strokeDirty = false;      // the open stroke changed something (hist has it too)
       puzzleHistory_c::discarded_t strokeLost;   // what the open stroke discarded, for its step

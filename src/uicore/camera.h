@@ -23,6 +23,8 @@
 
 #include "vecmath.h"
 
+#include <algorithm>
+
 /* The 3D view's camera (spec C06 navigation, C13 view cube).
  *
  * The camera orbits a target -- the centre of what is shown -- at a distance
@@ -70,7 +72,8 @@ namespace btui {
        *
        * `reach`, when larger, is how far the scene reaches from the centre
        * all the same, for the clip planes only: the Puzzle scene's stacked
-       * copies stand back without taking room on the view. `reserveWidth`
+       * copies stand back, the Solver's pieces leave the assembly (C21),
+       * without taking room on the view. `reserveWidth`
        * and `reserveHeight` are dp of the view that text around the scene
        * takes at every zoom (PuzzleScene): the sphere is framed in what is
        * left of the view.
@@ -82,6 +85,13 @@ namespace btui {
        * high as given, instead of the sphere -- a scene wider than tall
        * takes a wide view's room. setScene clears it. */
       void setSceneExtent(float halfWidth, float halfHeight);
+      /* After setScene: the target drawn this many dp below the view's
+       * middle at every zoom, apart from the pan -- with a reserveHeight
+       * twice as large, the scene is framed in the view less a band across
+       * its top (the Solver under the viewport's toolbar). setScene clears
+       * it. */
+      void setSceneShift(float downDp) { shiftDp = downDp; }
+      float sceneShift(void) const { return shiftDp; }
       Vec3 sceneCentre(void) const { return centre; }
       float sceneRadius(void) const { return radius; }
 
@@ -184,6 +194,8 @@ namespace btui {
 
       Vec3 arcballVector(float x, float y) const;
       Vec3 dragVector(float x, float y) const;
+      /* the pan down the view in view space, with the scene's shift */
+      float viewPanY(void) const;
 
       float vw = 800, vh = 600;
       Vec3 centre;
@@ -191,6 +203,7 @@ namespace btui {
       float reach = 1;            ///< for the clip planes, at least the radius
       float reserveW = 0, reserveH = 0;
       float extentW = 0, extentH = 0;   ///< setSceneExtent; 0: the sphere
+      float shiftDp = 0;                ///< setSceneShift
       Projection proj = Projection::Perspective;
       RotationMethod method = RotationMethod::Drag;
 

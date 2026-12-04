@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <atomic>
 #include <mutex>
+#include <stdexcept>
 
 namespace {
 
@@ -600,6 +601,36 @@ TEST_CASE("solveThread_c: a stop after the search completes stays resumable unti
   CHECK(problem->getSolveState() == SS_SOLVED);
   CHECK(problem->getNumAssemblies() == 12);
   CHECK(problem->getNumSolutions() == 1);
+}
+
+namespace {
+/* Throws on the worker thread when the search ends, as an allocation
+ * failing there would */
+class throwingSolveThread_c : public solveThread_c {
+public:
+  using solveThread_c::solveThread_c;
+  ~throwingSolveThread_c() override { joinThread(); }
+
+protected:
+  void assemblyPhaseEnded(void) override { throw std::runtime_error("out of something"); }
+};
+}
+
+TEST_CASE("solveThread_c: an exception other than a failed check ends the run as an internal error", "[solvethread][lifecycle]") {
+  auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c * problem = p->getProblem(0);
+  REQUIRE(problem != nullptr);
+  problem->removeAllSolutions();
+
+  // escaping the thread, it would have ended the program here
+  throwingSolveThread_c run(*problem, solveThread_c::PAR_DISASSM, bttest::withThreads(1));
+  REQUIRE(run.start(false));
+  run.joinThread();
+  CHECK(run.currentAction() == solveThread_c::ACT_ASSERT);
+  CHECK(std::string(run.getAssertException().what()) == "out of something");
+  // as after a failed check: the results are reset
+  CHECK(problem->getSolveState() == SS_UNSOLVED);
 }
 
 namespace {

@@ -31,6 +31,7 @@
 
 #include "../uicore/imagepages.h"
 
+#include "../lib/assembly.h"
 #include "../lib/bt_assert.h"
 #include "../lib/disasmtomoves.h"
 #include "../lib/disassembly.h"
@@ -105,12 +106,14 @@ bool ImageExportController::canProblem(void) const {
   return m_doc->session().puzzle().getNumberOfProblems() > 0;
 }
 
-/* legacy looks at the first saved solution to decide */
+/* legacy looks at the first saved solution to decide; the list read under
+ * its lock, as a solve or a staged reading may change it meanwhile */
 bool ImageExportController::canAssembly(void) const {
   const puzzle_c & p = m_doc->session().puzzle();
   if (unsigned(m_problem) >= p.getNumberOfProblems())
     return false;
   const problem_c * pr = p.getProblem(unsigned(m_problem));
+  auto lock = pr->lockSolutions();
   return pr->resultValid() && pr->getNumberOfSavedSolutions() > 0 && pr->getSavedSolution(0)->getAssembly();
 }
 
@@ -118,7 +121,29 @@ bool ImageExportController::canSolution(void) const {
   if (!canAssembly())
     return false;
   const problem_c * pr = m_doc->session().puzzle().getProblem(unsigned(m_problem));
-  return pr->getSavedSolution(0)->getDisassembly() != nullptr;
+  auto lock = pr->lockSolutions();
+  return pr->getNumberOfSavedSolutions() > 0 && pr->getSavedSolution(0)->getDisassembly() != nullptr;
+}
+
+std::optional<ImageExportController::Job> ImageExportController::assemblyJob(unsigned int problem, unsigned int solution,
+                                                                             bool withTree) const {
+  const puzzle_c & p = m_doc->session().puzzle();
+  if (problem >= p.getNumberOfProblems())
+    return std::nullopt;
+  const problem_c * pr = p.getProblem(problem);
+  auto lock = pr->lockSolutions();
+  if (solution >= pr->getNumberOfSavedSolutions())
+    return std::nullopt;
+  const solution_c * s = pr->getSavedSolution(solution);
+  if (!s->getAssembly() || (withTree && !s->getDisassembly()))
+    return std::nullopt;
+  Job j;
+  j.assembly = true;
+  j.problem = problem;
+  j.pieces = std::make_shared<const assembly_c>(s->getAssembly());
+  if (withTree)
+    j.tree = std::make_shared<const separation_c>(s->getDisassembly());
+  return j;
 }
 
 /* legacy cb_Update3DView: an unavailable choice falls back to the next */
@@ -183,13 +208,14 @@ btui::SceneContent ImageExportController::sceneFor(const Job & j) const {
   // the pictures look like the 3D view: Settings ▸ Voxel style
   if (!j.assembly)
     return btui::buildShapeScene(p, j.shape, colorMode(), m_voxelStyle);
+  if (j.problem >= p.getNumberOfProblems() || !j.pieces)
+    return btui::SceneContent();
   const problem_c & pr = *p.getProblem(j.problem);
-  if (j.step < 0)
-    return btui::buildAssemblyScene(pr, j.solution, colorMode(), nullptr, false, m_voxelStyle);
-  const separation_c * t = pr.getSavedSolution(j.solution)->getDisassembly();
-  disasmToMoves_c dtm(t, 20, pr.getNumberOfPieces());
+  if (j.step < 0 || !j.tree)
+    return btui::buildAssemblyScene(pr, *j.pieces, colorMode(), nullptr, false, m_voxelStyle);
+  disasmToMoves_c dtm(j.tree.get(), 20, pr.getNumberOfPieces());
   dtm.setStep(float(j.step), false, true);
-  return btui::buildAssemblyScene(pr, j.solution, colorMode(), &dtm, j.dim, m_voxelStyle);
+  return btui::buildAssemblyScene(pr, *j.pieces, colorMode(), &dtm, j.dim, m_voxelStyle);
 }
 
 /* the preview shows what legacy's does: the shape, the problem's result,
@@ -204,10 +230,7 @@ void ImageExportController::rebuildPreview(void) {
     if (canProblem() && p.getProblem(unsigned(m_problem))->resultValid())
       j = Job{ false, p.getProblem(unsigned(m_problem))->getResultId() };
   } else if (canAssembly()) {
-    Job a;
-    a.assembly = true;
-    a.problem = unsigned(m_problem);
-    j = a;
+    j = assemblyJob(unsigned(m_problem), 0, false);
   }
 
   m_mesh.reset();
@@ -380,21 +403,25 @@ std::vector<ImageExportController::Job> ImageExportController::jobs(void) const 
   }
   if (!canAssembly())
     return out;
-  Job base;
-  base.assembly = true;
-  base.problem = prob;
   if (m_mode == btui::ImageMode::Assembly) {
-    out.push_back(base);      // the first solution, as legacy exports it
+    // the first solution, as legacy exports it
+    if (std::optional<Job> a = assemblyJob(prob, 0, false))
+      out.push_back(*a);
     return out;
   }
 
   // the steps of the last solution's disassembly ("for the moment only for
-  // the last solution", legacy says)
-  base.solution = pr->getNumberOfSavedSolutions() - 1;
-  const separation_c * t = pr->getSavedSolution(base.solution)->getDisassembly();
-  if (!t)
+  // the last solution", legacy says), copied with it under the list's lock
+  std::optional<Job> newest;
+  {
+    auto lock = pr->lockSolutions();
+    if (pr->getNumberOfSavedSolutions() > 0)
+      newest = assemblyJob(prob, pr->getNumberOfSavedSolutions() - 1, true);
+  }
+  if (!newest)
     return out;
-  const int moves = int(t->sumMoves());
+  Job base = *newest;
+  const int moves = int(base.tree->sumMoves());
   base.dim = m_dim;
   if (m_mode == btui::ImageMode::Disassembly) {
     for (int s = 0; s < moves; s++) {

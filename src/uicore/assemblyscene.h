@@ -23,6 +23,7 @@
 
 #include "scenemesh.h"
 
+class assembly_c;
 class piecePositions_c;
 class problem_c;
 class puzzle_c;
@@ -52,6 +53,14 @@ namespace btui {
    * not move in the step, as legacy dimStaticPieces() does. Empty when the
    * problem has no such solution or no valid result. */
   SceneContent buildAssemblyScene(const problem_c & prob, unsigned int solution, ColorMode colors,
+                                  piecePositions_c * positions = nullptr, bool dimStatic = false,
+                                  VoxelStyle style = VoxelStyle::Flat);
+
+  /* The same for an assembly of the problem held elsewhere: a copy taken
+   * from the list under its lock, so that nothing reads the list later
+   * while a solve changes it (Export > Images). Empty when it is not one
+   * of this problem's (another piece count) or there is no valid result. */
+  SceneContent buildAssemblyScene(const problem_c & prob, const assembly_c & assembly, ColorMode colors,
                                   piecePositions_c * positions = nullptr, bool dimStatic = false,
                                   VoxelStyle style = VoxelStyle::Flat);
 }

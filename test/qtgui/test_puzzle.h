@@ -70,6 +70,9 @@ private slots:
   void shapeColoursDefaultToOkhslAndSwitchBack();
   void everyViewFollowsTheShapeColours();
   void theThemePicksItsShapeColourSet();
+  void removeAllPiecesEmptiesTheProblemInOneStep();
+  void theMinimumAloneMovesTheRangesFloor();
+  void allPiecesOpensAndShuts();
 };
 
 #endif

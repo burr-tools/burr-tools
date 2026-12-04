@@ -7,11 +7,13 @@
 #include "../src/uicore/assemblyscene.h"
 #include "../src/uicore/imagepages.h"
 
+#include "../src/lib/assembly.h"
 #include "../src/lib/disasmtomoves.h"
 #include "../src/lib/disassembly.h"
 #include "../src/lib/problem.h"
 #include "../src/lib/puzzle.h"
 #include "../src/lib/solution.h"
+#include "../src/lib/voxel.h"
 #include "../src/tools/gzstream.h"
 #include "../src/tools/xml.h"
 
@@ -103,6 +105,26 @@ TEST_CASE("no assembly without a solution", "[ui][assemblyscene]") {
   CHECK(buildAssemblyScene(*p->getProblem(0), 9999, ColorMode::Piece).mesh.empty());
 }
 
+TEST_CASE("a copy of a solution's assembly draws as the solution does, after the list has changed",
+          "[ui][assemblyscene]") {
+  auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p);
+  problem_c & pr = *p->getProblem(0);
+  REQUIRE(pr.getNumberOfSavedSolutions() > 0);
+  const SceneContent fromList = buildAssemblyScene(pr, 0, ColorMode::Piece);
+  REQUIRE_FALSE(fromList.mesh.empty());
+  // the copy an export keeps, the list then emptied as a new solve does
+  const assembly_c copy(pr.getSavedSolution(0)->getAssembly());
+  pr.removeAllSolutions();
+  const SceneContent fromCopy = buildAssemblyScene(pr, copy, ColorMode::Piece);
+  CHECK(fromCopy.mesh.opaque.size() == fromList.mesh.opaque.size());
+  CHECK(fromCopy.centre.x == fromList.centre.x);
+  CHECK(fromCopy.radius == fromList.radius);
+  // one of another problem's, with another piece count: nothing
+  const assembly_c none(p->getGridType());
+  CHECK(buildAssemblyScene(pr, none, ColorMode::Piece).mesh.empty());
+}
+
 TEST_CASE("paper sizes become pixels the legacy way", "[ui][imagepages]") {
   CHECK(pixelsFor(210, 300) == 2480);
   CHECK(pixelsFor(297, 300) == 3508);
@@ -168,4 +190,46 @@ TEST_CASE("one picture at a time lands where placing them all puts it", "[ui][im
     page = p.page;
   }
   CHECK(page > 0);
+}
+
+TEST_CASE("an assembly in voxel colours takes the puzzle's colours", "[ui][assemblyscene]") {
+  auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p);
+  unsigned prob = 0, sol = 0;
+  REQUIRE(findDisassembly(*p, prob, sol));
+  // a colour for every voxel of the first piece's shape
+  const unsigned c = p->addColor(255, 0, 0);
+  voxel_c * piece = p->getProblem(prob)->getPartShape(0);
+  for (unsigned i = 0; i < piece->getXYZ(); i++)
+    if (piece->getState(i) != voxel_c::VX_EMPTY)
+      piece->setColor(i, c + 1);
+  const SceneContent s = buildAssemblyScene(*p->getProblem(prob), sol, ColorMode::Voxel);
+  bool red = false;
+  for (const auto & v : s.mesh.opaque)
+    red = red || (v.color.r == 255 && v.color.g == 0 && v.color.b == 0);
+  CHECK(red);
+}
+
+TEST_CASE("a piece leaving the assembly fades as it goes", "[ui][assemblyscene]") {
+  auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p);
+  unsigned prob = 0, sol = 0;
+  REQUIRE(findDisassembly(*p, prob, sol));
+  const problem_c & pr = *p->getProblem(prob);
+  const separation_c * t = pr.getSavedSolution(sol)->getDisassembly();
+  // somewhere in the moves a piece is half way out: translucent then
+  bool fading = false;
+  for (float step = 0.5f; step < float(t->sumMoves()) && !fading; step += 1.0f) {
+    disasmToMoves_c dtm(t, 20, pr.getNumberOfPieces());
+    dtm.setStep(step, true, true);
+    const SceneContent s = buildAssemblyScene(pr, sol, ColorMode::Piece, &dtm);
+    fading = !s.mesh.translucent.empty();
+  }
+  CHECK(fading);
+}
+
+TEST_CASE("a shape scene of no shape is empty", "[ui][assemblyscene]") {
+  auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p);
+  CHECK(buildShapeScene(*p, 9999, ColorMode::Piece).mesh.empty());
 }
