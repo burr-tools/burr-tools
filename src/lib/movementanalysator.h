@@ -27,12 +27,12 @@
 #include <unordered_map>
 
 class problem_c;
-class disassemblerNode_c;
 class movementCache_c;
 class assembly_c;
 class countingNodeHash;
 class voxel_c;
 
+#include "disassemblernode.h"
 #include "rotationgeometry.h"
 #include "rotationtables.h"
 #include "solver_config.h"
@@ -82,7 +82,7 @@ class movementAnalysator_c {
      * stays alive to prevent ABA pointer aliasing. All state is per-instance,
      * so multiple analysators can run concurrently without shared mutation. */
     std::vector<unsigned int> prevFill;
-    disassemblerNode_c * prevSearch = nullptr;
+    disassemblerNodePtr prevSearch;
     const std::vector<unsigned int> * prevPieces = nullptr;
     uint64_t prevPiecesHash = 0;
     int prevN = 0;
@@ -95,8 +95,8 @@ class movementAnalysator_c {
     int nextpiece = 0, next_pn = 0, nextstate = -1, state99nextState = 0;
     unsigned int nextdir = 0;
     unsigned int maxstep = static_cast<unsigned int>(-1), nextstep = 0;
-    disassemblerNode_c * state99node = nullptr;
-    disassemblerNode_c * searchnode = nullptr;
+    disassemblerNodePtr state99node;
+    disassemblerNodePtr searchnode;
     const std::vector<unsigned int> * pieces = nullptr;
 
     void prepare(void);
@@ -115,8 +115,8 @@ class movementAnalysator_c {
     void noteRemoval(const disassemblerNode_c * n);
     bool skipPartialRemovals = false;
     std::vector<unsigned int> slidScratch;
-    disassemblerNode_c * newNode(unsigned int amount);
-    disassemblerNode_c * newNodeMerge(const disassemblerNode_c *n0, const disassemblerNode_c *n1);
+    disassemblerNodePtr newNode(unsigned int amount);
+    disassemblerNodePtr newNodeMerge(const disassemblerNode_c *n0, const disassemblerNode_c *n1);
 
   public:
 
@@ -152,7 +152,7 @@ class movementAnalysator_c {
     std::vector<unsigned int> piecePart;          ///< part of every piece
     /* cells of part p in orientation t relative to its hotspot, built lazily */
     std::vector<std::vector<std::vector<rotationGeometry::cell_t>>> hotspotCells;
-    std::vector<disassemblerNode_c *> rotationNodes;
+    std::vector<disassemblerNodePtr> rotationNodes;
     size_t nextRotation = 0;
     bool rotationsListed = false;
     /* the groups (bits by piece index) the removals found so far in this
@@ -220,8 +220,8 @@ class movementAnalysator_c {
      * to use the functions below first call init_find and then repeatedly find until
      * either you don't want no more, or find returns 0
      */
-    void init_find(disassemblerNode_c * nd, const std::vector<unsigned int> & pieces);
-    disassemblerNode_c * find(void);
+    void init_find(const disassemblerNodePtr & nd, const std::vector<unsigned int> & pieces);
+    disassemblerNodePtr find(void);
 
     /**
      * Leave out the slides that are only a removal partway: a group of
@@ -237,7 +237,7 @@ class movementAnalysator_c {
      */
     void setSkipPartialRemovals(bool skip) { skipPartialRemovals = skip; }
 
-    void completeFind(disassemblerNode_c * searchnode, const std::vector<unsigned int> & pieces, std::vector<disassemblerNode_c*> * result);
+    void completeFind(const disassemblerNodePtr & searchnode, const std::vector<unsigned int> & pieces, std::vector<disassemblerNodePtr> * result);
 
     /**
      * or use findMatching to find a very specific move
@@ -245,7 +245,7 @@ class movementAnalysator_c {
      * as few pieces as possible will be moved to achieve this
      * just as completeFind this is complete with init_find, so nothing else needs to be called
      */
-    disassemblerNode_c * findMatching(disassemblerNode_c * nd, const std::vector<unsigned int> & pcs, unsigned int piece, int dx, int dy, int dz);
+    disassemblerNodePtr findMatching(const disassemblerNodePtr & nd, const std::vector<unsigned int> & pcs, unsigned int piece, int dx, int dy, int dz);
 
     /** current instrumentation counters (see stats_s) */
     const stats_s & getStats(void) const { return stats; }

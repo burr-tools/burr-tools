@@ -39,42 +39,32 @@ nodeHash::~nodeHash(void) {
 
 void nodeHash::clear(void)
 {
-  for (disassemblerNode_c * n : tab) {
-    if (n->decRefCount())
-      delete n;
-  }
-
   tab.clear();
 }
 
-const disassemblerNode_c * nodeHash::insert(disassemblerNode_c * n) {
+const disassemblerNode_c * nodeHash::insert(const disassemblerNodePtr & n) {
 
   // single lookup: insert() returns the existing element on collision,
   // so no separate find() probe (which would hash and walk twice on miss)
   auto [it, inserted] = tab.insert(n);
 
   if (!inserted) {
-    disassemblerNode_c * hn = *it;
+    disassemblerNode_c * hn = it->get();
 
     // let's see, a node for this state already exists, if the found way to this
     // node is longer than the current way, we replace it with the data of the current
     // node
     if (hn->getWaylength() > n->getWaylength())
-      hn->replaceNode(n);
+      hn->replaceNode(n.get());
 
     return hn;
   }
-
-  /* node not in table, insert */
-  n->incRefCount();
 
   return 0;
 }
 
 bool nodeHash::contains(const disassemblerNode_c * n) const {
-  // unordered_set::find takes the key type (non-const pointer); the lookup
-  // does not mutate the node, so the const_cast is safe
-  return tab.find(const_cast<disassemblerNode_c*>(n)) != tab.end();
+  return tab.find(n) != tab.end();
 }
 
 
@@ -90,27 +80,19 @@ countingNodeHash::~countingNodeHash(void)
 /* delete all nodes and empty table for new usage */
 void countingNodeHash::clear(void)
 {
-  for (disassemblerNode_c * n : order) {
-    if (n->decRefCount())
-      delete n;
-  }
-
   tab.clear();
   order.clear();
   scanPos = 0;
   scanActive = false;
 }
 
-bool countingNodeHash::insert(disassemblerNode_c * n) {
+bool countingNodeHash::insert(const disassemblerNodePtr & n) {
 
   // single lookup, see nodeHash::insert
-  auto [it, inserted] = tab.insert(n);
+  auto [it, inserted] = tab.insert(n.get());
 
   if (!inserted)
     return true;
-
-  /* node not in table, insert */
-  n->incRefCount();
 
   order.push_back(n);
 
@@ -135,6 +117,6 @@ const disassemblerNode_c * countingNodeHash::nextScan(void) {
 
   } else {
 
-    return order[--scanPos];
+    return order[--scanPos].get();
   }
 }

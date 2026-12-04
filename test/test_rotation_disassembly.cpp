@@ -607,7 +607,7 @@ TEST_CASE("a group that can come out is not also turned at every pivot, when par
   REQUIRE(st->hasTrans());
   const unsigned int pn = sep->getPieceNumber();
   std::vector<unsigned int> pieces;
-  disassemblerNode_c * node = new disassemblerNode_c(pn);
+  disassemblerNodePtr node = makeDisassemblerNode(pn);
   for (unsigned int i = 0; i < pn; i++) {
     pieces.push_back(sep->getPieceName(i));
     node->set(i, st->getX(i), st->getY(i), st->getZ(i), st->getTrans(i));
@@ -624,8 +624,8 @@ TEST_CASE("a group that can come out is not also turned at every pivot, when par
     a.setSkipPartialRemovals(skip);
     a.init_find(node, pieces);
     found_t f;
-    std::vector<disassemblerNode_c *> held;
-    while (disassemblerNode_c * n = a.find()) {
+    std::vector<disassemblerNodePtr> held;
+    while (disassemblerNodePtr n = a.find()) {
       held.push_back(n);
       uint32_t group = 0;
       for (unsigned int i = 0; i < pn; i++)
@@ -636,9 +636,6 @@ TEST_CASE("a group that can come out is not also turned at every pivot, when par
       else if (n->isRotation())
         f.turns.push_back(n->getRotationGroup());
     }
-    for (disassemblerNode_c * n : held)
-      if (n->decRefCount())
-        delete n;
     return f;
   };
   auto turnsOfRemovable = [&](const found_t & f) {
@@ -656,9 +653,6 @@ TEST_CASE("a group that can come out is not also turned at every pivot, when par
   CHECK(turnsOfRemovable(skipped) == 0);
   // the other turns stay
   CHECK(skipped.turns.size() == every.turns.size() - size_t(turnsOfRemovable(every)));
-
-  if (node->decRefCount())
-    delete node;
 }
 
 TEST_CASE("a rotation model change resets the problem, and a tighter one drops the disassemblies that turn",
@@ -1045,19 +1039,19 @@ unsigned int checkAgainstBruteForce(const problem_c & problem, const assembly_c 
     pieces.push_back(i);
 
   /* breadth-first over a few search states, rotations and translations */
-  std::vector<disassemblerNode_c *> nodes = { new disassemblerNode_c(assembly) };
+  std::vector<disassemblerNodePtr> nodes = { makeDisassemblerNode(assembly) };
   unsigned int rotationsSeen = 0, canonicalized = 0;
   for (size_t at = 0; at < nodes.size() && at < maxNodes; at++) {
-    std::vector<disassemblerNode_c *> found;
+    std::vector<disassemblerNodePtr> found;
     analysator.completeFind(nodes[at], pieces, &found);
 
     std::set<config_t> all, generated;
-    for (disassemblerNode_c * n : found) {
-      all.insert(configOf(problem, n));
+    for (const disassemblerNodePtr & n : found) {
+      all.insert(configOf(problem, n.get()));
       if (n->isRotation())
-        generated.insert(configOf(problem, n));
+        generated.insert(configOf(problem, n.get()));
     }
-    std::set<config_t> brute = bruteRotations(problem, *context, nodes[at], &canonicalized);
+    std::set<config_t> brute = bruteRotations(problem, *context, nodes[at].get(), &canonicalized);
     rotationsSeen += brute.size();
 
     INFO("search state " << at);
@@ -1066,15 +1060,10 @@ unsigned int checkAgainstBruteForce(const problem_c & problem, const assembly_c 
     for (const config_t & c : brute)
       CHECK(all.count(c) == 1);
 
-    for (disassemblerNode_c * n : found)
+    for (disassemblerNodePtr & n : found)
       if (!n->is_separation() && nodes.size() < maxNodes)
-        nodes.push_back(n);
-      else if (n->decRefCount())
-        delete n;
+        nodes.push_back(std::move(n));
   }
-  for (disassemblerNode_c * n : nodes)
-    if (n->decRefCount())
-      delete n;
 
   CHECK((rotationsSeen > 0) == expectRotations);
   return canonicalized;
@@ -1108,17 +1097,12 @@ TEST_CASE("turns skipped for pieces beyond the radius are reported when other pi
   REQUIRE(context != nullptr);
   movementAnalysator_c analysator(problem, bttest::settings(), context);
 
-  disassemblerNode_c * node = new disassemblerNode_c(3);
+  disassemblerNodePtr node = makeDisassemblerNode(3);
   node->set(0, 0, 0, 0, 0);
   node->set(1, 7, 0, 0, 0);
   node->set(2, -7, 0, 0, 0);
-  std::vector<disassemblerNode_c *> found;
+  std::vector<disassemblerNodePtr> found;
   analysator.completeFind(node, { 0, 1, 2 }, &found);
-  for (disassemblerNode_c * n : found)
-    if (n->decRefCount())
-      delete n;
-  if (node->decRefCount())
-    delete node;
 
   CHECK((context->getSkipped() & rotationContext_c::SKIP_RADIUS) != 0);
 }
@@ -1141,16 +1125,11 @@ TEST_CASE("a hotspot far outside its shape is refused, not written out of bounds
   REQUIRE(context != nullptr);
   movementAnalysator_c analysator(problem, bttest::settings(), context);
 
-  disassemblerNode_c * node = new disassemblerNode_c(2);
+  disassemblerNodePtr node = makeDisassemblerNode(2);
   node->set(0, 20000, 0, 0, 0);
   node->set(1, 20001, 0, 0, 0);
-  std::vector<disassemblerNode_c *> found;
+  std::vector<disassemblerNodePtr> found;
   CHECK_THROWS_AS(analysator.completeFind(node, { 0, 1 }, &found), assert_exception);
-  for (disassemblerNode_c * n : found)
-    if (n->decRefCount())
-      delete n;
-  if (node->decRefCount())
-    delete node;
 }
 
 /* with the planner the groups come from the relaxed tables' relation, and
@@ -1225,21 +1204,19 @@ TEST_CASE("fast, balanced and slow find nested sets of turns", "[rotations][disa
   for (unsigned int i = 0; i < assembly->placementCount(); i++)
     pieces.push_back(i);
   movementAnalysator_c walk(problem, bttest::settings(), contexts[0]);
-  std::vector<disassemblerNode_c *> nodes = { new disassemblerNode_c(assembly) };
+  std::vector<disassemblerNodePtr> nodes = { makeDisassemblerNode(assembly) };
   size_t turns[3] = { 0, 0, 0 }, moreThanBalanced = 0;
   for (size_t at = 0; at < nodes.size() && at < 12; at++) {
     std::set<config_t> found[3];
     for (size_t m = 0; m < 3; m++) {
       movementAnalysator_c analysator(problem, bttest::settings(), contexts[m]);
-      std::vector<disassemblerNode_c *> next;
+      std::vector<disassemblerNodePtr> next;
       analysator.completeFind(nodes[at], pieces, &next);
-      for (disassemblerNode_c * n : next) {
+      for (disassemblerNodePtr & n : next) {
         if (n->isRotation())
-          found[m].insert(configOf(problem, n));
+          found[m].insert(configOf(problem, n.get()));
         if (m == 0 && !n->isRotation() && !n->is_separation() && nodes.size() < 12)
-          nodes.push_back(n);
-        else if (n->decRefCount())
-          delete n;
+          nodes.push_back(std::move(n));
       }
       turns[m] += found[m].size();
     }
@@ -1248,9 +1225,6 @@ TEST_CASE("fast, balanced and slow find nested sets of turns", "[rotations][disa
     CHECK(std::includes(found[2].begin(), found[2].end(), found[1].begin(), found[1].end()));
     moreThanBalanced += found[2].size() - found[1].size();
   }
-  for (disassemblerNode_c * n : nodes)
-    if (n->decRefCount())
-      delete n;
   /* each mode adds turns here (2026-11-13, 12 states: fast 11, balanced
    * 56, slow 79): balanced the planned turns its gate passes, slow turns
    * no family path makes even at the gate's play */
@@ -1280,14 +1254,9 @@ TEST_CASE("a stopped context runs the planner no more", "[rotations][disasm]") {
   for (unsigned int i = 0; i < assembly->placementCount(); i++)
     pieces.push_back(i);
   movementAnalysator_c analysator(problem, bttest::settings(), context);
-  disassemblerNode_c * start = new disassemblerNode_c(assembly);
-  std::vector<disassemblerNode_c *> next;
+  disassemblerNodePtr start = makeDisassemblerNode(assembly);
+  std::vector<disassemblerNodePtr> next;
   analysator.completeFind(start, pieces, &next);
-  for (disassemblerNode_c * n : next)
-    if (n->decRefCount())
-      delete n;
-  if (start->decRefCount())
-    delete start;
 
   const rotationContext_c::stats_t stats = context->getStats();
   CHECK(stats.gate > 0);
@@ -1698,25 +1667,20 @@ TEST_CASE("rotation moves do not depend on which piece comes first", "[rotations
     for (unsigned int i = 0; i < assembly->placementCount(); i++)
       pieces.push_back(i);
 
-    std::vector<disassemblerNode_c *> nodes = { new disassemblerNode_c(assembly.get()) };
-    std::set<config_t> seen = { normalized(nodes[0]) };
+    std::vector<disassemblerNodePtr> nodes = { makeDisassemblerNode(assembly.get()) };
+    std::set<config_t> seen = { normalized(nodes[0].get()) };
     for (size_t at = 0; at < nodes.size(); at++) {
-      std::vector<disassemblerNode_c *> found;
+      std::vector<disassemblerNodePtr> found;
       analysator.completeFind(nodes[at], pieces, &found);
       std::set<config_t> turns;
-      for (disassemblerNode_c * n : found)
+      for (const disassemblerNodePtr & n : found)
         if (n->isRotation())
-          turns.insert(canonical(n));
-      turnsAt[first][normalized(nodes[at])] = turns;
-      for (disassemblerNode_c * n : found)
-        if (!n->isRotation() && !n->is_separation() && nodes.size() < 400 && seen.insert(normalized(n)).second)
-          nodes.push_back(n);
-        else if (n->decRefCount())
-          delete n;
+          turns.insert(canonical(n.get()));
+      turnsAt[first][normalized(nodes[at].get())] = turns;
+      for (disassemblerNodePtr & n : found)
+        if (!n->isRotation() && !n->is_separation() && nodes.size() < 400 && seen.insert(normalized(n.get())).second)
+          nodes.push_back(std::move(n));
     }
-    for (disassemblerNode_c * n : nodes)
-      if (n->decRefCount())
-        delete n;
   }
 
   size_t compared = 0, withTurns = 0;

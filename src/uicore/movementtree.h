@@ -22,6 +22,7 @@
 #define BTUI_MOVEMENTTREE_H
 
 #include "../lib/disasmtomoves.h"
+#include "../lib/disassemblernode.h"
 #include "../lib/disassembly.h"
 #include "../lib/rotationtables.h"
 
@@ -36,7 +37,6 @@
 #include <vector>
 
 class assembly_c;
-class disassemblerNode_c;
 class movementAnalysator_c;
 class problem_c;
 class rotationContext_c;
@@ -146,9 +146,9 @@ namespace btui {
     /* The analysator's node for the move (Move, Loop, Removal), which tells
      * siblings apart; and the node's state in its own part (Root, Move, Part,
      * a removal into one part of more than one piece), which is analyzed. A
-     * Move's are one. One reference each, released with the node. */
-    disassemblerNode_c * found = nullptr;
-    disassemblerNode_c * state = nullptr;
+     * Move's are one. */
+    disassemblerNodePtr found;
+    disassemblerNodePtr state;
   };
 
   /* A row's part of the tree's lines, at a column: the half above the row's
@@ -326,7 +326,7 @@ namespace btui {
 
     int addNode(MoveNode n);
     /* `storedPath`: a turn of the stored disassembly, its path as saved */
-    int addChild(int parent, disassemblerNode_c * found, const rotationGeometry::pathSpec_t * storedPath = nullptr);
+    int addChild(int parent, const disassemblerNodePtr & found, const rotationGeometry::pathSpec_t * storedPath = nullptr);
     int newPart(std::vector<unsigned> pieces, const disassemblerNode_c & from, const std::vector<unsigned> & fromPieces,
                 int rootNode);
     void registerState(int id);

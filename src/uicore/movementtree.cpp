@@ -69,11 +69,6 @@ namespace btui {
       }
     }
 
-    void release(disassemblerNode_c * n) {
-      if (n && n->decRefCount())
-        delete n;
-    }
-
     bool contains(const std::vector<unsigned> & v, unsigned x) {
       return std::find(v.begin(), v.end(), x) != v.end();
     }
@@ -159,11 +154,11 @@ namespace btui {
     MoveNode r;
     r.kind = MoveKind::Root;
     r.expanded = true;
-    r.state = new disassemblerNode_c(&assembly);
+    r.state = makeDisassemblerNode(&assembly);
     /* with turns, as the disassembler searches: each piece in its canonical
      * orientation, so that a symmetric piece does not double the states */
     if (rotationContext_c * rc = m_analysator->getRotationContext()) {
-      rc->canonicalize(r.state, pieces);
+      rc->canonicalize(r.state.get(), pieces);
       /* a stored disassembly that turns nothing records no orientations and
        * has the pieces where the assembly has them: moved as the root was */
       if (m_solution && !m_solution->getState(0)->hasTrans())
@@ -208,14 +203,7 @@ namespace btui {
     }
   }
 
-  MovementTree::~MovementTree(void) {
-    m_search.reset();
-    for (MoveNode & n : m_nodes) {
-      if (n.state != n.found)
-        release(n.state);
-      release(n.found);
-    }
-  }
+  MovementTree::~MovementTree(void) = default;
 
   int MovementTree::addNode(MoveNode n) {
     m_nodes.push_back(std::move(n));
@@ -448,7 +436,7 @@ namespace btui {
   int MovementTree::newPart(std::vector<unsigned> pieces, const disassemblerNode_c & from, const std::vector<unsigned> & fromPieces,
                             int rootNode) {
     // as disassembler_a_c's create_new_params: the positions before the removal
-    auto * st = new disassemblerNode_c(unsigned(pieces.size()));
+    disassemblerNodePtr st = makeDisassemblerNode(unsigned(pieces.size()));
     unsigned num = 0;
     for (size_t i = 0; i < fromPieces.size(); i++)
       if (contains(pieces, fromPieces[i])) {
@@ -461,7 +449,7 @@ namespace btui {
     const int part = int(m_parts.size()) - 1;
     MoveNode & r = m_nodes[size_t(rootNode)];
     r.part = part;
-    r.state = st;
+    r.state = std::move(st);
     registerState(rootNode);
     return part;
   }
@@ -475,7 +463,7 @@ namespace btui {
     std::stable_sort(kids.begin(), kids.end(), [&](int a, int b) { return rank(a) < rank(b); });
   }
 
-  int MovementTree::addChild(int parentId, disassemblerNode_c * f, const rotationGeometry::pathSpec_t * storedPath) {
+  int MovementTree::addChild(int parentId, const disassemblerNodePtr & f, const rotationGeometry::pathSpec_t * storedPath) {
     const int partIndex = m_nodes[size_t(parentId)].part;
     const std::vector<unsigned> & pieces = m_parts[size_t(partIndex)].pieces;
     const disassemblerNode_c & before = *m_nodes[size_t(parentId)].state;
@@ -624,27 +612,19 @@ namespace btui {
 
   /* A state's search under way: every move found so far, each state once.
    * The duplicates live until the search is over, as find() may still merge
-   * with the node it returned last (movementAnalysator_c::completeFind).
-   * Held until handed to the tree, so that a throw or a stop frees them. */
+   * with the node it returned last (movementAnalysator_c::completeFind). */
   struct MovementTree::Search {
     int id = -1;
     /* the state searched, a reference of its own, and its part's size: the
      * search reads no node, as it may run on another thread (searchStep) */
-    disassemblerNode_c * before = nullptr;
+    disassemblerNodePtr before;
     unsigned pieces = 0;
-    std::vector<disassemblerNode_c *> found, duplicates;
+    std::vector<disassemblerNodePtr> found, duplicates;
     std::unordered_set<const disassemblerNode_c *, ByState, ByState> seen;
     /* the removals found so far, each its pieces out (by index in the part)
      * and its direction: a slide of the same group that way is the removal
      * partway, and is left out (find() returns the removals first) */
     std::vector<std::pair<std::vector<bool>, std::array<int, 3>>> removals;
-    ~Search(void) {
-      release(before);
-      for (auto * n : found)
-        release(n);
-      for (auto * n : duplicates)
-        release(n);
-    }
   };
 
   void MovementTree::takeOver(int y, int x, bool relinkAfter) {
@@ -693,7 +673,6 @@ namespace btui {
     auto s = std::make_unique<Search>();
     s->id = id;
     s->before = m_nodes[size_t(id)].state;
-    s->before->incRefCount();
     s->pieces = unsigned(m_parts[size_t(m_nodes[size_t(id)].part)].pieces.size());
     m_analysator->init_find(m_nodes[size_t(id)].state, m_parts[size_t(m_nodes[size_t(id)].part)].pieces);
     m_search = std::move(s);
@@ -750,7 +729,7 @@ namespace btui {
     Search & s = *m_search;
     const unsigned n = s.pieces;
     for (int i = 0; i < finds; i++) {
-      disassemblerNode_c * f = m_analysator->find();
+      disassemblerNodePtr f = m_analysator->find();
       if (!f)
         return true;
       bool removal = false;
@@ -766,10 +745,11 @@ namespace btui {
         s.removals.push_back({ std::move(out), direction(v) });
       // kept to the end as a duplicate is: find() may merge with the node it returned last
       else if (partOfRemoval(s, *f)) {
-        s.duplicates.push_back(f);
+        s.duplicates.push_back(std::move(f));
         continue;
       }
-      (s.seen.insert(f).second ? s.found : s.duplicates).push_back(f);
+      std::vector<disassemblerNodePtr> & to = s.seen.insert(f.get()).second ? s.found : s.duplicates;
+      to.push_back(std::move(f));
     }
     return false;
   }
@@ -780,14 +760,13 @@ namespace btui {
     // after a prune the moves still in the tree are not added again
     std::unordered_set<const disassemblerNode_c *, ByState, ByState> known;
     for (int c : m_nodes[size_t(id)].children)
-      if (const disassemblerNode_c * g = m_nodes[size_t(c)].found)
+      if (const disassemblerNode_c * g = m_nodes[size_t(c)].found.get())
         known.insert(g);
     int added = 0;
-    for (auto *& f : s->found) {
-      if (known.count(f))
+    for (const disassemblerNodePtr & f : s->found) {
+      if (known.count(f.get()))
         continue;
-      disassemblerNode_c * mine = std::exchange(f, nullptr);
-      const int c = addChild(id, mine);
+      const int c = addChild(id, f);
       m_nodes[size_t(id)].children.push_back(c);
       added++;
     }
@@ -907,10 +886,8 @@ namespace btui {
       for (int c : n.children)
         todo.push_back(c);
       forgetState(id);
-      if (n.state != n.found)
-        release(n.state);
-      release(n.found);
-      n.state = n.found = nullptr;
+      n.state = nullptr;
+      n.found = nullptr;
       n.children.clear();
       n.gone = true;
       m_live--;
@@ -1029,7 +1006,7 @@ namespace btui {
     const Part & p = m_parts[size_t(part)];
     const state_c * from = p.solution->getState(k - 1);
     const state_c * to = p.solution->getState(k);
-    disassemblerNode_c * before = m_nodes[size_t(prevId)].state;
+    const disassemblerNodePtr before = m_nodes[size_t(prevId)].state;
     /* a turn as the analysator makes its node: its axis, inverse and the
      * path's sense in the direction, its pivot and group beside. A tree
      * that only slides does not follow one: the path stops there */
@@ -1037,7 +1014,7 @@ namespace btui {
     if (r && !turns())
       return;
     const int dir = r ? int(disassemblerNode_c::ROTATION_DIR_BASE + 4 * r->axis + 2 * (r->inverse ? 1 : 0) + r->path.sense) : 0;
-    auto * f = new disassemblerNode_c(unsigned(p.pieces.size()), before, dir, 0);
+    const disassemblerNodePtr f = makeDisassemblerNode(unsigned(p.pieces.size()), before, dir, 0);
     uint32_t group = 0;
     for (unsigned i = 0; i < p.pieces.size(); i++) {
       const unsigned j = p.solutionIndex[i];
@@ -1055,8 +1032,7 @@ namespace btui {
     // a move already there, found by an Analyze; a loop to a state found off
     // the path first holds that state now
     for (int c : m_nodes[size_t(prevId)].children)
-      if (const disassemblerNode_c * g = m_nodes[size_t(c)].found; g && *g == *f) {
-        release(f);
+      if (const disassemblerNode_c * g = m_nodes[size_t(c)].found.get(); g && *g == *f) {
         if (m_nodes[size_t(c)].kind == MoveKind::Loop) {
           relink(c);
           sortChildren(prevId);
