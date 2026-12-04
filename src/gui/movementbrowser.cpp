@@ -165,19 +165,18 @@ AddMovementDialog::AddMovementDialog(movementCache_c * c, const std::vector<unsi
 typedef struct nodeData_s {
 
   std::vector<unsigned int> pieces;
-  disassemblerNode_c * node;
+  disassemblerNodePtr node;
 
 } nodeData_s;
 
 
-Fl_Tree_Item * movementBrowser_c::addNode(Fl_Tree_Item *nd, disassemblerNode_c *mv) {
+Fl_Tree_Item * movementBrowser_c::addNode(Fl_Tree_Item *nd, disassemblerNodePtr mv) {
 
   /* at first make sure we do not already have a node with
    * this diassemblerNode
    */
   for (int i = 0; i < nd->children(); i++) {
     if (*(((nodeData_s*)(nd->child(i)->user_data()))->node) == *mv) {
-      delete mv;
       return nd->child(i);
     }
   }
@@ -190,7 +189,6 @@ Fl_Tree_Item * movementBrowser_c::addNode(Fl_Tree_Item *nd, disassemblerNode_c *
     if (fabs(mv->getX(i)) > 10000 ||
         fabs(mv->getY(i)) > 10000 ||
         fabs(mv->getZ(i)) > 10000) {
-      delete mv;
       return 0;
     }
 
@@ -231,8 +229,7 @@ Fl_Tree_Item * movementBrowser_c::addNode(Fl_Tree_Item *nd, disassemblerNode_c *
   nodeData_s * dat = new nodeData_s;
   nodes.push_back(dat);
 
-  dat->node = mv;
-  dat->node->incRefCount();
+  dat->node = std::move(mv);
 
   /* create pieces field. This field contains the
    * names of all present pieces. Because at the start
@@ -256,7 +253,7 @@ void movementBrowser_c::cb_NodeChange(void) {
 
   nodeData_s * s = (nodeData_s *)(tree->first_selected_item()->user_data());
 
-  fixedPositions_c fp(s->node, s->pieces, puz->getNumberOfPieces());
+  fixedPositions_c fp(s->node.get(), s->pieces, puz->getNumberOfPieces());
 
   view3d->getView()->updatePositionsOverlap(&fp);
 }
@@ -321,7 +318,7 @@ void movementBrowser_c::cb_AddMovement(void) {
     z = -z;
   }
 
-  disassemblerNode_c * n = new disassemblerNode_c(s->pieces.size(), s->node, 0, 0);
+  disassemblerNodePtr n = makeDisassemblerNode(s->pieces.size(), s->node, 0, 0);
 
   for (unsigned int i = 0; i < s->pieces.size(); i++)
     if (dlg.pieceSelected(i))
@@ -330,7 +327,7 @@ void movementBrowser_c::cb_AddMovement(void) {
       n->set(i, 0, 0, 0);
 
   tree->deselect_all();
-  addNode(nd, n)->select();
+  addNode(nd, std::move(n))->select();
 
   redraw();
 }
@@ -345,7 +342,7 @@ void movementBrowser_c::addSpecificMovement(unsigned int piece, int x, int y, in
   nodeData_s * s = (nodeData_s *)(nd->user_data());
   if (!s) return;
 
-  disassemblerNode_c * n = new disassemblerNode_c(s->pieces.size(), s->node, 0, 0);
+  disassemblerNodePtr n = makeDisassemblerNode(s->pieces.size(), s->node, 0, 0);
 
   for (unsigned int i = 0; i < s->pieces.size(); i++)
     if (piece == i)
@@ -354,7 +351,7 @@ void movementBrowser_c::addSpecificMovement(unsigned int piece, int x, int y, in
       n->set(i, 0, 0, 0);
 
   tree->deselect_all();
-  addNode(nd, n)->select();
+  addNode(nd, std::move(n))->select();
 
   redraw();
 }
@@ -371,11 +368,11 @@ void movementBrowser_c::selectSpecificMovement(unsigned int piece, int x, int y,
 
   movementAnalysator_c mv(*puz, settings);
 
-  disassemblerNode_c * newNode = mv.findMatching(s->node, s->pieces, piece, x, y, z);
+  disassemblerNodePtr newNode = mv.findMatching(s->node, s->pieces, piece, x, y, z);
 
   if (newNode) {
       tree->deselect_all();
-    addNode(nd, newNode)->select();
+    addNode(nd, std::move(newNode))->select();
     redraw();
   }
 }
@@ -403,13 +400,13 @@ void movementBrowser_c::cb_NodeAnalyze(unsigned int /*level*/) {
 
   /* find all possible movements and add them to the current node */
 
-  std::vector<disassemblerNode_c*> res;
+  std::vector<disassemblerNodePtr> res;
 
   movementAnalysator_c mv(*puz, settings);
   mv.completeFind(s->node, s->pieces, &res);
 
   for (unsigned int i = 0; i < res.size(); i++)
-    addNode(nd, res[i]);
+    addNode(nd, std::move(res[i]));
 
   nd->open();
 
@@ -511,8 +508,7 @@ movementBrowser_c::movementBrowser_c(problem_c * puzzle, unsigned int solNum, co
 
   assembly_c * assembly = puz->getSavedSolution(solNum)->getAssembly();
 
-  dat->node = new disassemblerNode_c(assembly);
-  dat->node->incRefCount();
+  dat->node = makeDisassemblerNode(assembly);
 
   /* create pieces field. This field contains the
    * names of all present pieces. Because at the start
@@ -533,10 +529,7 @@ movementBrowser_c::movementBrowser_c(problem_c * puzzle, unsigned int solNum, co
 
 movementBrowser_c::~movementBrowser_c() {
 
-  /* we have to delete from the end because otherwise we delete nodes that others point to */
-  for (unsigned int i = 0; i < nodes.size(); i++) {
-    delete nodes[nodes.size()-1-i]->node;
-    delete nodes[nodes.size()-1-i];
-  }
+  for (nodeData_s * dat : nodes)
+    delete dat;
 }
 

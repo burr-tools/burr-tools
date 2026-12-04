@@ -22,24 +22,23 @@
 
 #include "assembly.h"
 
-disassemblerNode_c::disassemblerNode_c(unsigned int pn, disassemblerNode_c * comf, int _dir, int _amount, int step) :
-    comefrom(comf), piecenumber(pn), dat(new int16_t[4*piecenumber]),
-    refcount(1), dir(_dir), amount(_amount), hashValue(0)
+disassemblerNode_c::disassemblerNode_c(unsigned int pn, disassemblerNodePtr comf, int _dir, int _amount, int step) :
+    comefrom(std::move(comf)), piecenumber(pn), dat(new int16_t[4*piecenumber]),
+    refcount(0), dir(_dir), amount(_amount), hashValue(0)
 {
   bt_assert(comefrom);
 
-  comefrom->incRefCount();
-  waylength = comf->waylength+step;
+  waylength = comefrom->waylength+step;
 }
 
 disassemblerNode_c::disassemblerNode_c(unsigned int pn) :
-    comefrom(0), piecenumber(pn), dat(new int16_t[4*piecenumber]),
-    refcount(1), dir(0), amount(0), hashValue(0), waylength(0)
+    comefrom(nullptr), piecenumber(pn), dat(new int16_t[4*piecenumber]),
+    refcount(0), dir(0), amount(0), hashValue(0), waylength(0)
 {
 }
 
 disassemblerNode_c::disassemblerNode_c(const assembly_c * assm) :
-    comefrom(0), piecenumber(0), refcount(1), dir(0), amount(0), hashValue(0), waylength(0)
+    comefrom(nullptr), piecenumber(0), refcount(0), dir(0), amount(0), hashValue(0), waylength(0)
 {
   /* create the first node with the start state
    * here all pieces are at position (0; 0; 0)
@@ -74,9 +73,6 @@ disassemblerNode_c::disassemblerNode_c(const assembly_c * assm) :
 disassemblerNode_c::~disassemblerNode_c() {
 
   delete [] dat;
-
-  if (comefrom && comefrom->decRefCount())
-    delete comefrom;
 }
 
 void disassemblerNode_c::replaceNode(const disassemblerNode_c *n) {
@@ -94,13 +90,7 @@ void disassemblerNode_c::replaceNode(const disassemblerNode_c *n) {
   rotGroup = n->rotGroup;
   waylength = n->waylength;
 
-  if (comefrom && comefrom->decRefCount())
-    delete comefrom;
-
   comefrom = n->comefrom;
-
-  if (comefrom)
-    comefrom->incRefCount();
 }
 
 unsigned int disassemblerNode_c::hash(void) const
