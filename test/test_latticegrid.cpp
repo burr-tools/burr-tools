@@ -811,3 +811,106 @@ TEST_CASE("our tetra-octa and rhombic cells are NG's tetrahedra", "[latticegrid]
     CHECK(once == ngVoxels);
     CHECK(static_cast<int>(hit.size()) == ngVoxels);
 }
+
+// ---- NG's linear algebra (src/lib/maths/algebra.h) ----
+
+TEST_CASE("Matrix4 product: every entry", "[latticegrid][algebra]")
+{
+    std::array<int, 16> va{}, vb{};
+    for (int k = 0; k < 16; k++)
+    {
+        va[k] = k + 1;
+        vb[k] = 3 * k - 7;
+    }
+    const Matrix4<int> a(va[0], va[1], va[2], va[3], va[4], va[5], va[6], va[7], va[8], va[9], va[10], va[11], va[12], va[13], va[14], va[15]);
+    const Matrix4<int> b(vb[0], vb[1], vb[2], vb[3], vb[4], vb[5], vb[6], vb[7], vb[8], vb[9], vb[10], vb[11], vb[12], vb[13], vb[14], vb[15]);
+
+    const auto p = a * b;
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+        {
+            int e = 0;
+            for (int k = 0; k < 4; k++) e += va[4 * i + k] * vb[4 * k + j];
+            INFO("row " << i << " column " << j);
+            CHECK(p[4 * i + j] == e);
+        }
+    CHECK(Matrix4<int>(1) * a == a);
+    CHECK(a * Matrix4<int>(1) == a);
+}
+
+TEST_CASE("RVector plus floating Vector, both orders", "[latticegrid][algebra]")
+{
+    const RVector<int> r(1, 2, 4, 3);
+    const Vector<double> v(0.25, 0.5, 1.0);
+    for (const auto & s : {r + v, v + r})
+    {
+        CHECK(s.x() == 0.25 + 1.0 / 3);
+        CHECK(s.y() == 0.5 + 2.0 / 3);
+        CHECK(s.z() == 1.0 + 4.0 / 3);
+    }
+}
+
+TEST_CASE("intersectLinePlane: the point on the plane", "[latticegrid][algebra]")
+{
+    // the plane z = 2 (normal * p == distance, as planeFromNormalAndPoint makes it)
+    const auto plane = planeFromNormalAndPoint(Vector<float>(0, 0, 1), Vector<float>(5, 5, 2));
+    REQUIRE(plane.distance == 2.0f);
+    const auto hit = intersectLinePlane(Vector<float>(1, 1, 0), Vector<float>(0, 0, 1), plane);
+    REQUIRE(hit);
+    CHECK(*hit == Vector<float>(1, 1, 2));
+    const auto slanted = intersectLinePlane(Vector<float>(0, 0, 0), Vector<float>(1, 0, 1), plane);
+    REQUIRE(slanted);
+    CHECK(*slanted == Vector<float>(2, 0, 2));
+    CHECK_FALSE(intersectLinePlane(Vector<float>(0, 0, 0), Vector<float>(1, 0, 0), plane));
+}
+
+TEST_CASE("integer and rational matrices and vectors, also of other integer types", "[latticegrid][algebra]")
+{
+    const Matrix<int> m(2, 0, 0, 0, 3, 0, 0, 0, 1);
+    const RMatrix<int> half(1, 0, 0, 0, 1, 0, 0, 0, 1, 2);
+    CHECK(m * half == RMatrix<int>(2, 0, 0, 0, 3, 0, 0, 0, 1, 2));
+
+    const Matrix<int64_t> m64(2, 1, 0, 0, 1, 0, 0, 0, 4);
+    const auto inv = invert(m64, m64.determinant());
+    CHECK(m64 * inv == RMatrix<int64_t>(1));
+
+    const int64_t big = 3'000'000'000;
+    RVector<int64_t> a(1, 0, 0, big);
+    a -= RVector<int64_t>(1, 0, 0, 1);
+    CHECK(a.denominator() == big);
+    CHECK(a.x() == 1 - big);
+
+    CHECK_THROWS(invert(Matrix<int>(1, 0, 0, 0, 1, 0, 0, 0, 0), 0));
+    CHECK_THROWS(invert(Matrix<int>(0, 0, 0, 0, 0, 0, 0, 0, 0), 0));
+}
+
+TEST_CASE("rational numbers and vectors keep a positive denominator", "[latticegrid][algebra]")
+{
+    const RVector<int> v(1, 2, 3, -2);
+    CHECK(v.denominator() == 2);
+    CHECK(v.x() == -1);
+    const auto w = RVector<int>(1, 2, 3, 2) / -3;
+    CHECK(w.denominator() == 6);
+    CHECK(w.x() == -1);
+
+    const auto q = RNumber<int>(1, 2) / RNumber<int>(-1, 3);
+    CHECK(q.numerator() == -3);
+    CHECK(q.denominator() == 2);
+    CHECK_THROWS(RNumber<int>(1, 2) / RNumber<int>(0));
+}
+
+TEST_CASE("rotationQuarternion in double", "[latticegrid][algebra]")
+{
+    const auto q = rotationQuarternion<double>(Vector<double>(1, 0, 0), Vector<double>(-1, 0, 0));
+    CHECK(std::fabs(q.w()) < 1e-15);
+    CHECK(std::fabs(q.x() * q.x() + q.y() * q.y() + q.z() * q.z() - 1) < 1e-15);
+    const auto same = rotationQuarternion<double>(Vector<double>(0, 1, 0), Vector<double>(0, 1, 0));
+    CHECK(same == Quaternion<double>(1, 0, 0, 0));
+}
+
+TEST_CASE("iterate3d with a negative size is empty", "[latticegrid][algebra]")
+{
+    CHECK(iterate3d<Vector<int>>(1).size() == 27);
+    CHECK(iterate3d<Vector<int>>(0).size() == 1);
+    CHECK(iterate3d<Vector<int>>(-1).empty());
+}
