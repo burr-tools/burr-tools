@@ -1090,26 +1090,6 @@ void mainWindow_c::cb_BtnMovementBrowser(void) {
     Fl::wait();
 }
 
-static void cb_BtnAssemblerStep_stub(Fl_Widget* /*o*/, void* v) { ((mainWindow_c*)v)->cb_BtnAssemblerStep(); }
-void mainWindow_c::cb_BtnAssemblerStep(void) {
-
-  bt_assert(assmThread == 0);
-
-  assembler_c * assm = (assembler_c*)puzzle->getProblem(solutionProblem->getSelection())->getAssembler();
-
-  bt_assert(assm);
-
-  assm->debug_step(1);
-
-  if (assm->getFinished() >= 1)
-    puzzle->getProblem(solutionProblem->getSelection())->finishedSolving();
-
-  updateInterface();
-
-  auto a = assm->getAssembly();
-  View3D->getView()->showAssemblerState(puzzle->getProblem(solutionProblem->getSelection()), a.get());
-}
-
 static void cb_AllowColor_stub(Fl_Widget* /*o*/, void* v) { ((mainWindow_c*)v)->cb_AllowColor(); }
 void mainWindow_c::cb_AllowColor(void) {
 
@@ -1223,8 +1203,6 @@ void mainWindow_c::cb_BtnCont(bool prep_only) {
   bt_assert(assmThread == 0);
 
   int par = solveThread_c::PAR_REDUCE;
-  if (KeepMirrors->value() != 0) par |= solveThread_c::PAR_KEEP_MIRROR;
-  if (KeepRotations->value() != 0) par |= solveThread_c::PAR_KEEP_ROTATIONS;
   if (DropDisassemblies->value() != 0) par |= solveThread_c::PAR_DROP_DISASSEMBLIES;
   if (SolveDisasm->value() != 0) par |= solveThread_c::PAR_DISASSM;
   if (JustCount->value() != 0) par |= solveThread_c::PAR_JUST_COUNT;
@@ -3402,14 +3380,6 @@ void mainWindow_c::updateInterface(void) {
         BtnPlacement->deactivate();
       }
 
-      // the step button is only active when the placements browser can be active AND when the puzzle is not
-      // yet completely solved
-      if (pr->getAssembler() && !assmThread && (pr->getSolveState() != SS_SOLVED)) {
-        if (BtnStep) BtnStep->activate();
-      } else {
-        if (BtnStep) BtnStep->deactivate();
-      }
-
       if (pr->getNumberOfSavedSolutions() >= 2) {
         BtnSrtFind->activate();
         BtnSrtLevel->activate();
@@ -3539,7 +3509,6 @@ void mainWindow_c::updateInterface(void) {
 
       BtnPlacement->deactivate();
       BtnMovement->deactivate();
-      if (BtnStep) BtnStep->deactivate();
       if (BtnPrepare) BtnPrepare->deactivate();
 
       BtnSrtFind->deactivate();
@@ -4446,7 +4415,7 @@ void mainWindow_c::CreateSolveTab(void) {
     JustCount->tooltip(" Don\'t save the solutions, just count the number of them ");
     JustCount->clear_visible_focus();
 
-    CompleteRotations = new LFl_Check_Button("Expnsv Rot Check", 0, 2, 1, 1);
+    CompleteRotations = new LFl_Check_Button("Expnsv Rot Check", 1, 1, 1, 1);
     CompleteRotations->tooltip(" Do expensive and thorough rotation check, eliminating translations and rotations not in symmetry of the result shape ");
     CompleteRotations->clear_visible_focus();
 
@@ -4454,16 +4423,8 @@ void mainWindow_c::CreateSolveTab(void) {
     DropDisassemblies->tooltip(" Don\'t save the Disassemblies, just the information about them ");
     DropDisassemblies->clear_visible_focus();
 
-    KeepMirrors = new LFl_Check_Button("Keep Mirror Solutions", 1, 1, 1, 1);
-    KeepMirrors->tooltip(" Don't remove solutions that are mirrors of another solution ");
-    KeepMirrors->clear_visible_focus();
-
-    KeepRotations = new LFl_Check_Button("Keep Rotated Solutions", 1, 2, 1, 1);
-    KeepRotations->tooltip(" Don't remove solutions that are rotations of other solutions ");
-    KeepRotations->clear_visible_focus();
-
     {
-      layouter_c * r = new layouter_c(0, 3, 2, 1);
+      layouter_c * r = new layouter_c(0, 2, 2, 1);
       new LFl_Box("Rotation moves: ", 0, 0, 1, 1);
       RotationMoves = new LFl_Choice(1, 0, 1, 1);
       static_cast<LFl_Choice*>(RotationMoves)->weight(1, 0);
@@ -4562,15 +4523,6 @@ void mainWindow_c::CreateSolveTab(void) {
 
     BtnMovement = new LFlatButton_c(2, 0, 1, 1, "Movements", " Browse the possible movements for an assembly ", cb_BtnMovementBrowser_stub, this);
     static_cast<LFlatButton_c*>(BtnMovement)->weight(1, 0);
-
-    if (expertMode)
-    {
-      (new LFl_Box(3, 0))->setMinimumSize(SZ_GAP, 0);
-
-      BtnStep = new LFlatButton_c(4, 0, 1, 1, "Step", " Make one step in the assembler ", cb_BtnAssemblerStep_stub, this);
-      static_cast<LFlatButton_c*>(BtnStep)->weight(1, 0);
-    } else
-      BtnStep = 0;
 
     o->end();
 

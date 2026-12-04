@@ -87,8 +87,6 @@ unsigned int PyProblem::get_piece_max(unsigned int shape_idx) const {
 
 std::unique_ptr<SolutionIterator> PyProblem::solve(bool disassemble,
                                                     bool reduce,
-                                                    bool keep_rotations,
-                                                    bool keep_mirror,
                                                     unsigned int threads,
                                                     const std::string & rotations) {
   const std::optional<rotationMode_e> mode = rotationModeFromName(rotations);
@@ -99,8 +97,6 @@ std::unique_ptr<SolutionIterator> PyProblem::solve(bool disassemble,
     problem_idx,
     disassemble,
     reduce,
-    keep_rotations,
-    keep_mirror,
     threads,
     *mode
   );

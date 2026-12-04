@@ -6,7 +6,7 @@
 #include "lib/puzzle.h"
 #include "lib/problem.h"
 #include "lib/assembler.h"
-#include "lib/assembler_0.h"
+#include "lib/assembler_1.h"
 #include "lib/assembly.h"
 #include "lib/disassembly.h"
 #include "lib/solution.h"
@@ -58,9 +58,9 @@ std::vector<std::unique_ptr<assembly_c>> collectSomeAssemblies(const problem_c &
   cb.out = &found;
   cb.limit = limit;
 
-  assembler_0_c assm(problem, bttest::settings());
+  assembler_1_c assm(problem, bttest::settings());
   assm.setNumThreads(1);
-  REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+  REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
   assm.assemble(&cb);
 
   return found;
@@ -92,9 +92,7 @@ TEST_CASE("disassembler pool: equivalence with sequential disassembly", "[disasm
     REQUIRE(problem != nullptr);
     problem->removeAllSolutions();
 
-    int par = solveThread_c::PAR_DISASSM |
-              solveThread_c::PAR_KEEP_ROTATIONS |
-              solveThread_c::PAR_KEEP_MIRROR;
+    int par = solveThread_c::PAR_DISASSM;
 
     solveThread_c st(*problem, par, bttest::settings());
     REQUIRE(st.start());
@@ -375,16 +373,14 @@ TEST_CASE("disassembler pool: exception in callback propagates cleanly to finish
 }
 
 TEST_CASE("disassembler pool: interactive solve thread lifecycle with pause, progress, and continue", "[disasm][pool][solvethread]") {
-  SECTION("assembler 0 pause during search, poll progress, and continue to completion") {
+  SECTION("exact-once problem: pause during search, poll progress, and continue to completion") {
     auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
     REQUIRE(p != nullptr);
     problem_c * problem = p->getProblem(0);
     REQUIRE(problem != nullptr);
     problem->removeAllSolutions();
 
-    int par = solveThread_c::PAR_DISASSM |
-              solveThread_c::PAR_KEEP_ROTATIONS |
-              solveThread_c::PAR_KEEP_MIRROR;
+    int par = solveThread_c::PAR_DISASSM;
 
     unsigned long first_phase_assemblies = 0;
     unsigned int final_act1 = solveThread_c::ACT_PAUSING;
@@ -460,8 +456,7 @@ TEST_CASE("disassembler pool: interactive solve thread lifecycle with pause, pro
     REQUIRE(problem != nullptr);
     problem->removeAllSolutions();
 
-    int par = solveThread_c::PAR_KEEP_ROTATIONS |
-              solveThread_c::PAR_KEEP_MIRROR;
+    int par = 0;
 
     unsigned long first_phase_assemblies = 0;
     unsigned int final_act1 = solveThread_c::ACT_PAUSING;
@@ -572,9 +567,7 @@ TEST_CASE("solveThread_c: a stop after the search completes stays resumable unti
   REQUIRE(problem != nullptr);
   problem->removeAllSolutions();
 
-  const int par = solveThread_c::PAR_DISASSM |
-                  solveThread_c::PAR_KEEP_ROTATIONS |
-                  solveThread_c::PAR_KEEP_MIRROR;
+  const int par = solveThread_c::PAR_DISASSM;
 
   {
     stopAfterSearchSolveThread_c st1(*problem, par, bttest::settings());
@@ -628,9 +621,7 @@ TEST_CASE("solveThread_c: lifecycle guard invariants", "[solvethread][lifecycle]
   CHECK(problem->getSolveState() == SS_UNSOLVED);
   CHECK(problem->canStartSolving());
 
-  const int par = solveThread_c::PAR_DISASSM |
-                  solveThread_c::PAR_KEEP_ROTATIONS |
-                  solveThread_c::PAR_KEEP_MIRROR;
+  const int par = solveThread_c::PAR_DISASSM;
 
   solveThread_c st(*problem, par, bttest::settings());
   REQUIRE(st.start(false));
@@ -671,9 +662,7 @@ TEST_CASE("solveThread_c: lifecycle misuse is rejected loudly in all build modes
   REQUIRE(problem != nullptr);
   problem->removeAllSolutions();
 
-  const int par = solveThread_c::PAR_DISASSM |
-                  solveThread_c::PAR_KEEP_ROTATIONS |
-                  solveThread_c::PAR_KEEP_MIRROR;
+  const int par = solveThread_c::PAR_DISASSM;
 
   solveThread_c st(*problem, par, bttest::settings());
   REQUIRE(st.start(false));
@@ -721,7 +710,7 @@ TEST_CASE("solveThread_c: explicit thread count reaches the assembler", "[solvet
   REQUIRE(problem != nullptr);
   problem->removeAllSolutions();
 
-  int par = solveThread_c::PAR_KEEP_ROTATIONS | solveThread_c::PAR_KEEP_MIRROR;
+  int par = 0;
 
   solveThread_c st(*problem, par, bttest::withThreads(2));
   REQUIRE(st.start());
