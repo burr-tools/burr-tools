@@ -273,6 +273,9 @@ class RVector
         explicit constexpr RVector(T x = 0, T y = 0, T z = 0, T w = 1) : values_{x, y, z, w}
         {
             if (w == 0) throw std::runtime_error("w in RVector must not be 0");
+            // BurrTools: keep the denominator positive, as denominator() asserts
+            if (w < 0)
+                for (auto & v : values_) v = -v;
         }
 
         template <std::signed_integral S>
@@ -361,7 +364,7 @@ class RVector
 
         constexpr RVector & operator-=(const RVector & r) noexcept
         {
-            auto lcm = std::lcm<int, int>(values_[3], r.values_[3]);
+            auto lcm = std::lcm<T, T>(values_[3], r.values_[3]); // BurrTools: NG's <int, int> truncated wider types
 
             auto w1 = lcm / values_[3];
             auto w2 = lcm / r.values_[3];
@@ -618,13 +621,15 @@ template <std::signed_integral S, std::signed_integral T>
 template <std::signed_integral T, std::floating_point F>
 [[nodiscard]] constexpr Vector<F> operator+(const RVector<T> & l, const Vector<F> & r) noexcept
 {
-    return Vector<F>(r.x() + 1.0f * l.x() / l.denominator(), r.y() + 1.0f * l.y() / l.denominator(), r.z() + 1.0f * l.z() * l.denominator());
+    // BurrTools: z was multiplied by the denominator, and 1.0f made it all float
+    return Vector<F>(r.x() + F(l.x()) / l.denominator(), r.y() + F(l.y()) / l.denominator(), r.z() + F(l.z()) / l.denominator());
 }
 
 template <std::signed_integral T, std::floating_point F>
 [[nodiscard]] constexpr Vector<F> operator+(const Vector<F> & l, const RVector<T> & r) noexcept
 {
-    return Vector<F>(l.x() + 1.0f * r.x() / r.denominator(), l.y() + 1.0f * r.y() / r.denominator(), l.z() + 1.0f * r.z() / r.denominator());
+    // BurrTools: F, not float (1.0f)
+    return Vector<F>(l.x() + F(r.x()) / r.denominator(), l.y() + F(r.y()) / r.denominator(), l.z() + F(r.z()) / r.denominator());
 }
 
 template <class T, class S>
@@ -836,13 +841,8 @@ template <class S, class T>
         l[0] * r.x() + l[1] * r.y() + l[2] * r.z(), l[3] * r.x() + l[4] * r.y() + l[5] * r.z(), l[6] * r.x() + l[7] * r.y() + l[8] * r.z());
 }
 
-template <std::floating_point T>
-[[nodiscard]] constexpr auto operator*(const Matrix<T> & l, const RVector<T> & r) noexcept
-{
-    return Vector<T>((l[0] * r.x() + l[1] * r.y() + l[2] * r.z()) / r.denominator(),
-                     (l[3] * r.x() + l[4] * r.y() + l[5] * r.z()) / r.denominator(),
-                     (l[6] * r.x() + l[7] * r.y() + l[8] * r.z()) / r.denominator());
-}
+// BurrTools: NG's operator*(Matrix<T>, RVector<T>) for a floating-point T is gone: RVector
+// takes only integers, so it could never be called. Matrix<floating> * RVector<integer> is below
 
 template <std::signed_integral S, std::signed_integral T>
 [[nodiscard]] constexpr auto operator*(const Matrix<S> & l, const RVector<T> & r) noexcept
@@ -959,7 +959,8 @@ template <std::floating_point T, std::signed_integral S>
 template <std::signed_integral T, std::signed_integral S>
 [[nodiscard]] constexpr auto operator*(const Matrix<T> & l, const RMatrix<S> & r) noexcept
 {
-    return Matrix<std::common_type_t<S, T>>(l[0] * r[0] + l[1] * r[3] + l[2] * r[6],
+    // BurrTools: an RMatrix, NG built a Matrix from the ten values
+    return RMatrix<std::common_type_t<S, T>>(l[0] * r[0] + l[1] * r[3] + l[2] * r[6],
                                             l[0] * r[1] + l[1] * r[4] + l[2] * r[7],
                                             l[0] * r[2] + l[1] * r[5] + l[2] * r[8],
                                             l[3] * r[0] + l[4] * r[3] + l[5] * r[6],
@@ -974,22 +975,23 @@ template <std::signed_integral T, std::signed_integral S>
 template <class T, class S>
 [[nodiscard]] constexpr Matrix4<std::common_type_t<T, S>> operator*(const Matrix4<T> & l, const Matrix4<S> & r) noexcept
 {
+    // BurrTools: the third column ended in l[14] * r[6] in place of l[row + 3] * r[14]
     return Matrix4<std::common_type_t<T, S>>{
         l[0] * r[0] + l[1] * r[4] + l[2] * r[8] + l[3] * r[12],
         l[0] * r[1] + l[1] * r[5] + l[2] * r[9] + l[3] * r[13],
-        l[0] * r[2] + l[1] * r[6] + l[2] * r[10] + l[14] * r[6],
+        l[0] * r[2] + l[1] * r[6] + l[2] * r[10] + l[3] * r[14],
         l[0] * r[3] + l[1] * r[7] + l[2] * r[11] + l[3] * r[15],
         l[4] * r[0] + l[5] * r[4] + l[6] * r[8] + l[7] * r[12],
         l[4] * r[1] + l[5] * r[5] + l[6] * r[9] + l[7] * r[13],
-        l[4] * r[2] + l[5] * r[6] + l[6] * r[10] + l[14] * r[6],
+        l[4] * r[2] + l[5] * r[6] + l[6] * r[10] + l[7] * r[14],
         l[4] * r[3] + l[5] * r[7] + l[6] * r[11] + l[7] * r[15],
         l[8] * r[0] + l[9] * r[4] + l[10] * r[8] + l[11] * r[12],
         l[8] * r[1] + l[9] * r[5] + l[10] * r[9] + l[11] * r[13],
-        l[8] * r[2] + l[9] * r[6] + l[10] * r[10] + l[14] * r[6],
+        l[8] * r[2] + l[9] * r[6] + l[10] * r[10] + l[11] * r[14],
         l[8] * r[3] + l[9] * r[7] + l[10] * r[11] + l[11] * r[15],
         l[12] * r[0] + l[13] * r[4] + l[14] * r[8] + l[15] * r[12],
         l[12] * r[1] + l[13] * r[5] + l[14] * r[9] + l[15] * r[13],
-        l[12] * r[2] + l[13] * r[6] + l[14] * r[10] + l[14] * r[6],
+        l[12] * r[2] + l[13] * r[6] + l[14] * r[10] + l[15] * r[14],
         l[12] * r[3] + l[13] * r[7] + l[14] * r[11] + l[15] * r[15],
     };
 }
@@ -1043,11 +1045,19 @@ template <std::signed_integral T, std::signed_integral S>
     return RNumber<std::common_type_t<S, T>>(l.numerator(), l.denominator() * r);
 }
 
+// BurrTools: not noexcept, as dividing by zero throws (from RNumber's constructor), and the
+// sign goes to the numerator
 template <std::signed_integral S, std::signed_integral T>
-[[nodiscard]] constexpr auto operator/(const RNumber<S> & l, const RNumber<T> & r) noexcept
+[[nodiscard]] constexpr auto operator/(const RNumber<S> & l, const RNumber<T> & r)
 {
     auto a = l.numerator() * r.denominator();
     auto b = l.denominator() * r.numerator();
+
+    if (b < 0)
+    {
+        a = -a;
+        b = -b;
+    }
 
     if (a == 0)
     {
@@ -1187,6 +1197,9 @@ template <std::floating_point T>
 template <std::signed_integral T>
 [[nodiscard]] constexpr auto invert(const Matrix<T> & m, T det)
 {
+    // BurrTools: NG divided by a zero gcd, or built a zero denominator
+    if (det == 0) throw std::domain_error("invert: the matrix is singular");
+
     std::array<T, 10> n;
 
     n[9] = det;
@@ -1209,7 +1222,7 @@ template <std::signed_integral T>
     T gcd = std::gcd(n[0], n[1]);
     for (size_t j = 2; j < n.size(); j++) gcd = std::gcd(gcd, n[j]);
 
-    for (int & v : n) v /= gcd;
+    for (T & v : n) v /= gcd; // BurrTools: T &, NG's int & did not compile for other types
 
     return RMatrix<T>(n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8], n[9]);
 }
@@ -1280,7 +1293,9 @@ template <class T, class S>
     if (std::fabs(dot) > 0.00001)
     {
         // find a point on the plane
-        auto ponp = plane.normal * (-plane.distance / (plane.normal * plane.normal));
+        // BurrTools: + distance, as normal * p == distance on the plane; NG's minus took the
+        // point on the other side of the origin
+        auto ponp = plane.normal * (plane.distance / (plane.normal * plane.normal));
 
         auto w   = linepoint - ponp;
         auto fac = -(plane.normal * w) / dot;
@@ -1543,7 +1558,7 @@ template <std::floating_point F, typename T>
     if (cosTheta >= F{1} - F{0.00001})
     {
         // orig and dest point in the same direction
-        return Quaternion<T>(1.0, 0, 0, 0);
+        return Quaternion<F>(1, 0, 0, 0); // BurrTools: F, NG had the vectors' type T
     }
 
     if (cosTheta < F{-1} + F{0.00001})
@@ -1559,7 +1574,7 @@ template <std::floating_point F, typename T>
             rotationAxis = cross(Vector<F>(1, 0, 0), orig);
 
         rotationAxis = normalize(rotationAxis);
-        return angleAxis<float>(std::numbers::pi, rotationAxis);
+        return angleAxis<F>(std::numbers::pi_v<F>, rotationAxis); // BurrTools: F, NG had float
     }
 
     // Implementation from Stan Melax's Game Programming Gems 1 article
@@ -1622,6 +1637,7 @@ template <class V>
 std::vector<V> iterate3d(int size)
 {
     std::vector<V> out;
+    if (size < 0) return out; // BurrTools: as NG's generator; reserve() wrapped around
     out.reserve(static_cast<size_t>(2 * size + 1) * (2 * size + 1) * (2 * size + 1));
     V i(-size, -size, -size);
 
