@@ -2446,12 +2446,10 @@ bool mainWindow_c::tryToLoadStdin(void) {
 
 bool mainWindow_c::loadPuzzle(std::istream & str, const char * name, bool * reportedError) {
 
-  xmlParser_c pars(str);
-
   std::unique_ptr<puzzle_c> newPuzzle;
 
   try {
-    newPuzzle = std::make_unique<puzzle_c>(pars);
+    newPuzzle = puzzle_c::load(str);
   }
 
   catch (xmlParserException_c &e)
