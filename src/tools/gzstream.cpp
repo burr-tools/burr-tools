@@ -64,6 +64,7 @@ gzstreambuf* gzstreambuf::open( const char* name, int open_mode) {
     file = gzopen( name, fmode);
     if (file == 0)
         return (gzstreambuf*)0;
+    gzbuffer(file, 65536);
     opened = 1;
     failed = false;
     return this;
@@ -75,6 +76,7 @@ gzstreambuf* gzstreambuf::open( int fd) {
     file = gzdopen( fd, "rb");
     if (file == 0)
         return (gzstreambuf*)0;
+    gzbuffer(file, 65536);
     mode = std::ios::in;
     opened = 1;
     failed = false;
@@ -102,9 +104,10 @@ int gzstreambuf::underflow() { // used for input buffer only
     if ( n_putback > 4)
         n_putback = 4;
     // the put-back area and its source can overlap: memmove (ASan: memcpy-param-overlap)
-    memmove( buffer + (4 - n_putback), gptr() - n_putback, n_putback);
+    char * buf = buffer.data();
+    memmove( buf + (4 - n_putback), gptr() - n_putback, n_putback);
 
-    int num = gzread( file, buffer+4, bufferSize-4);
+    int num = gzread( file, buf+4, bufferSize-4);
     if (num <= 0) { // ERROR or EOF
         if (num < 0)
             failed = true;
@@ -112,9 +115,9 @@ int gzstreambuf::underflow() { // used for input buffer only
     }
 
     // reset buffer pointers
-    setg( buffer + (4 - n_putback),   // beginning of putback area
-          buffer + 4,                 // read position
-          buffer + 4 + num);          // end of buffer
+    setg( buf + (4 - n_putback),   // beginning of putback area
+          buf + 4,                 // read position
+          buf + 4 + num);          // end of buffer
 
     // return next character
     return * reinterpret_cast<unsigned char *>( gptr());

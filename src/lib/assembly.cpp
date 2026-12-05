@@ -27,6 +27,8 @@
 
 #include "../tools/xml.h"
 
+#include <algorithm>
+
 void mirrorInfo_c::addPieces(unsigned int p1, unsigned int p2, unsigned char trans) {
   entry e;
   e.pc1 = p1;
@@ -62,6 +64,10 @@ assembly_c::assembly_c(xmlParser_c & pars, unsigned int pieces, const gridType_c
 
   x = y = z = trans = state = 0;
   sign = 1;
+
+  /* the count comes from the file: no more than the text can hold, where the
+   * shortest placement is "x" and a space */
+  placements.reserve(std::min<size_t>(pieces, str.size() / 2 + 1));
 
   for (unsigned int pos = 0; pos < str.length(); pos++)
   {
