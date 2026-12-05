@@ -1,10 +1,12 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "test_helpers.h"
 
 #include "lib/gridtype.h"
 #include "lib/problem.h"
 #include "lib/puzzle.h"
+#include "lib/solution.h"
 #include "tools/gzstream.h"
 #include "tools/xml.h"
 
@@ -549,4 +551,263 @@ TEST_CASE("gzstream: opening an already-open stream is refused rather than leaki
   std::ostringstream got;
   got << in->rdbuf();
   REQUIRE(got.str() == "still working");
+}
+
+TEST_CASE("puzzle: streaming-chunked load matches full-DOM load across multiple problems and comments",
+          "[roundtrip][xml][chunked]") {
+  const std::string xml =
+      "<?xml version=\"1.0\"?>\n"
+      "<puzzle version=\"2\">\n"
+      " <gridType type=\"0\"/>\n"
+      " <colors/>\n"
+      " <shapes>\n"
+      "  <voxel x=\"2\" y=\"1\" z=\"1\" type=\"0\">##</voxel>\n"
+      "  <voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>\n"
+      " </shapes>\n"
+      " <problems>\n"
+      "  <problem name=\"p1\" state=\"2\" assemblies=\"3\" solutions=\"3\" time=\"0\">\n"
+      "   <shapes><shape id=\"1\" count=\"2\"/></shapes>\n"
+      "   <result id=\"0\"/>\n"
+      "   <bitmap/>\n"
+      "   <solutions>\n"
+      "    <!-- decoy </solution> and </solutions> inside a comment -->\n"
+      "    <solution asmNum=\"1\" solNum=\"1\"><assembly>0 0 0 0 1 0 0 0</assembly></solution>\n"
+      "    <solution asmNum=\"2\" solNum=\"2\"><assembly>1 0 0 0 0 0 0 0</assembly></solution>\n"
+      "    <solution asmNum=\"3\" solNum=\"3\"><assembly>0 0 0 0 1 0 0 0</assembly></solution>\n"
+      "   </solutions>\n"
+      "  </problem>\n"
+      "  <problem name=\"p2\" state=\"2\" assemblies=\"1\" solutions=\"1\" time=\"0\">\n"
+      "   <shapes><shape id=\"0\" count=\"1\"/></shapes>\n"
+      "   <result id=\"0\"/>\n"
+      "   <bitmap/>\n"
+      "   <solutions>\n"
+      "    <solution asmNum=\"1\"><assembly>0 0 0 0</assembly></solution>\n"
+      "   </solutions>\n"
+      "  </problem>\n"
+      " </problems>\n"
+      " <comment>chunked test</comment>\n"
+      "</puzzle>\n";
+
+  std::istringstream inFull(xml);
+  auto full = puzzle_c::load(inFull, 0);
+
+  std::istringstream inChunked(xml);
+  auto chunked = puzzle_c::load(inChunked, 64);
+
+  std::ostringstream outFull, outChunked;
+  { xmlWriter_c w(outFull); full->save(w); }
+  { xmlWriter_c w(outChunked); chunked->save(w); }
+
+  REQUIRE(outChunked.str() == outFull.str());
+  REQUIRE(chunked->getNumberOfProblems() == 2);
+  REQUIRE(chunked->getProblem(0)->getNumberOfSavedSolutions() == 3);
+  REQUIRE(chunked->getProblem(1)->getNumberOfSavedSolutions() == 1);
+  REQUIRE(chunked->getComment() == "chunked test");
+}
+
+TEST_CASE("puzzle: streaming-chunked load rejects malformed and unclosed <solutions>",
+          "[roundtrip][xml][chunked][malformed]") {
+  const std::string unclosed =
+      "<?xml version=\"1.0\"?>"
+      "<puzzle version=\"2\"><gridType type=\"0\"/><shapes>"
+      "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>"
+      "</shapes><problems><problem state=\"2\">"
+      "<shapes><shape id=\"0\" count=\"1\"/></shapes><result id=\"0\"/>"
+      "<solutions><solution><assembly>0 0 0 0</assembly></solution>";
+
+  std::istringstream in1(unclosed);
+  REQUIRE_THROWS_AS(puzzle_c::load(in1, 64), xmlParserException_c);
+
+  const std::string badSol =
+      "<?xml version=\"1.0\"?>"
+      "<puzzle version=\"2\"><gridType type=\"0\"/><shapes>"
+      "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>"
+      "</shapes><problems><problem state=\"2\">"
+      "<shapes><shape id=\"0\" count=\"1\"/></shapes><result id=\"0\"/>"
+      "<solutions><solution><assembly>0 0 0 999</assembly></solution></solutions>"
+      "</problem></problems></puzzle>";
+
+  std::istringstream in2(badSol);
+  REQUIRE_THROWS_AS(puzzle_c::load(in2, 64), xmlParserException_c);
+}
+
+TEST_CASE("puzzle: streaming-chunked load handles commented gridType, whitespace close tags, and forged markers",
+          "[roundtrip][xml][chunked]") {
+  // Commented-out gridType="3" before real gridType="0", whitespace before '>'
+  // in </solution > and </solutions >, a forged _chunkIdx="0" on problem 0,
+  // and literal '>' / '/>' inside quoted attribute values.
+  const std::string xml =
+      "<?xml version=\"1.0\"?>\n"
+      "<puzzle version=\"2\">\n"
+      " <!-- <gridType type=\"3\"/> -->\n"
+      " <gridType type=\"0\"/>\n"
+      " <colors/>\n"
+      " <shapes>\n"
+      "  <voxel x=\"2\" y=\"1\" z=\"1\" type=\"0\">##</voxel>\n"
+      "  <voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>\n"
+      " </shapes>\n"
+      " <problems>\n"
+      "  <problem name=\"forger\" state=\"2\">\n"
+      "   <shapes><shape id=\"0\" count=\"1\"/></shapes>\n"
+      "   <result id=\"0\"/>\n"
+      "   <solutions _chunkIdx=\"0\"/>\n"
+      "  </problem>\n"
+      "  <problem name=\"a/>b>c\" state=\"2\" assemblies=\"2\" solutions=\"2\" time=\"0\">\n"
+      "   <shapes><shape id=\"1\" count=\"2\"/></shapes>\n"
+      "   <result id=\"0\"/>\n"
+      "   <solutions>\n"
+      "    <solution asmNum=\"1\"><assembly>0 0 0 0 1 0 0 0</assembly></solution >\n"
+      "    <solution asmNum=\"2\"><assembly>1 0 0 0 0 0 0 0</assembly></solution >\n"
+      "   </solutions >\n"
+      "  </problem>\n"
+      " </problems>\n"
+      "</puzzle>\n";
+
+  std::istringstream inFull(xml);
+  auto full = puzzle_c::load(inFull, 0);
+  std::istringstream inChunked(xml);
+  auto chunked = puzzle_c::load(inChunked, 64);
+
+  REQUIRE(chunked->getGridType()->getType() == gridType_c::GT_BRICKS);
+  REQUIRE(chunked->getProblem(0)->getNumberOfSavedSolutions() == 0);
+  REQUIRE(chunked->getProblem(1)->getNumberOfSavedSolutions() == 2);
+
+  std::ostringstream outFull, outChunked;
+  { xmlWriter_c w(outFull); full->save(w); }
+  { xmlWriter_c w(outChunked); chunked->save(w); }
+  REQUIRE(outChunked.str() == outFull.str());
+}
+
+TEST_CASE("puzzle: streaming-chunked load matches DOM on negative/wrapped shape counts",
+          "[roundtrip][xml][chunked][malformed]") {
+  // count="-1" wraps to 65535 in unsigned short, +3 = 65538 pieces, while the
+  // solution only has 2 placements -> must be rejected just like DOM load.
+  const std::string xml =
+      "<?xml version=\"1.0\"?>"
+      "<puzzle version=\"2\"><gridType type=\"0\"/><shapes>"
+      "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>"
+      "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>"
+      "</shapes><problems><problem state=\"2\">"
+      "<shapes><shape id=\"0\" count=\"-1\"/><shape id=\"1\" count=\"3\"/></shapes>"
+      "<result id=\"0\"/>"
+      "<solutions><solution><assembly>0 0 0 0 1 0 0 0</assembly></solution></solutions>"
+      "</problem></problems></puzzle>";
+
+  std::istringstream inFull(xml);
+  REQUIRE_THROWS_AS(puzzle_c::load(inFull, 0), xmlParserException_c);
+
+  std::istringstream inChunked(xml);
+  REQUIRE_THROWS_AS(puzzle_c::load(inChunked, 64), xmlParserException_c);
+}
+
+TEST_CASE("puzzle: streaming-chunked load matches full-DOM load across all example puzzles",
+          "[roundtrip][xml][chunked]") {
+  namespace fs = std::filesystem;
+  size_t tested = 0;
+  for (const auto & entry : fs::directory_iterator("examples")) {
+    if (entry.path().extension() != ".xmpuzzle") continue;
+    auto in1 = openGzFile(entry.path());
+    REQUIRE(in1 != nullptr);
+    auto full = puzzle_c::load(*in1, 0);
+
+    auto in2 = openGzFile(entry.path());
+    REQUIRE(in2 != nullptr);
+    auto chunked = puzzle_c::load(*in2, 64);
+
+    std::ostringstream outFull, outChunked;
+    { xmlWriter_c w(outFull); full->save(w); }
+    { xmlWriter_c w(outChunked); chunked->save(w); }
+    REQUIRE(outChunked.str() == outFull.str());
+    tested++;
+  }
+  REQUIRE(tested > 10);
+}
+
+TEST_CASE("puzzle: streaming-chunked load handles multiple <problems> blocks and nested <gridType>/<problem>",
+          "[roundtrip][xml][chunked]") {
+  // No top-level <gridType> (defaults to cubes), a nested <gridType type="3"/>
+  // and <problem> inside an unknown element, and two separate <problems> blocks
+  // whose problems share the same piece count.
+  const std::string xml =
+      "<?xml version=\"1.0\"?>\n"
+      "<puzzle version=\"2\">\n"
+      " <extra><gridType type=\"3\"/><problem name=\"decoy\"/></extra>\n"
+      " <shapes>\n"
+      "  <voxel x=\"2\" y=\"1\" z=\"1\" type=\"0\">##</voxel>\n"
+      "  <voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>\n"
+      " </shapes>\n"
+      " <problems>\n"
+      "  <problem name=\"p0\" state=\"2\" assemblies=\"1\" solutions=\"1\" time=\"0\">\n"
+      "   <shapes><shape id=\"1\" count=\"2\"/></shapes>\n"
+      "   <result id=\"0\"/>\n"
+      "   <solutions><solution asmNum=\"10\"><assembly>0 0 0 0 1 0 0 0</assembly></solution></solutions>\n"
+      "  </problem>\n"
+      " </problems>\n"
+      " <problems>\n"
+      "  <problem name=\"q0\" state=\"2\" assemblies=\"1\" solutions=\"1\" time=\"0\">\n"
+      "   <shapes><shape id=\"1\" count=\"2\"/></shapes>\n"
+      "   <result id=\"0\"/>\n"
+      "   <solutions><solution asmNum=\"20\"><assembly>1 0 0 0 0 0 0 0</assembly></solution></solutions>\n"
+      "  </problem>\n"
+      "  <problem name=\"q1\" state=\"2\" assemblies=\"1\" solutions=\"1\" time=\"0\">\n"
+      "   <shapes><shape id=\"1\" count=\"2\"/></shapes>\n"
+      "   <result id=\"0\"/>\n"
+      "   <solutions><solution asmNum=\"30\"><assembly>0 0 0 0 1 0 0 0</assembly></solution></solutions>\n"
+      "  </problem>\n"
+      " </problems>\n"
+      "</puzzle>\n";
+
+  std::istringstream inFull(xml);
+  auto full = puzzle_c::load(inFull, 0);
+  std::istringstream inChunked(xml);
+  auto chunked = puzzle_c::load(inChunked, 64);
+
+  REQUIRE(chunked->getGridType()->getType() == gridType_c::GT_BRICKS);
+  REQUIRE(chunked->getNumberOfProblems() == 3);
+  REQUIRE(chunked->getProblem(0)->getSavedSolution(0)->getAssemblyNumber() == 10);
+  REQUIRE(chunked->getProblem(1)->getSavedSolution(0)->getAssemblyNumber() == 20);
+  REQUIRE(chunked->getProblem(2)->getSavedSolution(0)->getAssemblyNumber() == 30);
+
+  std::ostringstream outFull, outChunked;
+  { xmlWriter_c w(outFull); full->save(w); }
+  { xmlWriter_c w(outChunked); chunked->save(w); }
+  REQUIRE(outChunked.str() == outFull.str());
+}
+
+TEST_CASE("puzzle: streaming-chunked load refuses a DOCTYPE and a gridType after the solutions", "[roundtrip][chunked]") {
+  /* pugixml skips the puzzle in the DOCTYPE, so its solutions are not the
+     file's; and solutions point into the grid they were read with, so no
+     other may come after them */
+  const std::string problem = "<shapes><shape id=\"0\" count=\"1\"/></shapes><result id=\"0\"/>";
+  const std::string grid = "<gridType type=\"0\"/>";
+  const std::string shapes = "<colors/><shapes><voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel></shapes>";
+  const std::string solved = "<problems><problem state=\"0\">" + problem +
+      "<solutions><solution><assembly>0 0 0 0</assembly></solution></solutions></problem></problems>";
+  const std::string unsolved = "<problems><problem state=\"0\">" + problem + "<solutions/></problem></problems>";
+  auto load = [](const std::string & xml) {
+    std::istringstream in(xml);
+    return puzzle_c::load(in, 1);
+  };
+  for (const std::string & hidden : {std::string(), grid})
+    CHECK_THROWS_WITH(load("<!DOCTYPE puzzle [ <!-- x> <puzzle version=\"2\">" + hidden + solved + "</puzzle> --> ]>"
+                           "<puzzle version=\"2\">" + grid + shapes + unsolved + "<comment/></puzzle>"),
+                      Catch::Matchers::ContainsSubstring("DOCTYPE"));
+  CHECK_THROWS_WITH(load("<puzzle version=\"2\">" + shapes + solved + grid + "<comment/></puzzle>"),
+                    Catch::Matchers::ContainsSubstring("before the solutions"));
+  CHECK_NOTHROW(load("<puzzle version=\"2\">" + grid + shapes + solved + "<comment/></puzzle>"));
+}
+
+TEST_CASE("puzzle: streaming-chunked load refuses piece counts the solutions do not have", "[roundtrip][chunked][malformed]") {
+  /* the counts add up to 4 billion pieces: reserving that many placements
+     for the one in the text would throw std::bad_alloc, which the front ends
+     do not take for a load error */
+  std::string xml = "<puzzle version=\"2\"><gridType type=\"0\"/><colors/><shapes>"
+                    "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel></shapes>"
+                    "<problems><problem state=\"0\"><shapes>";
+  for (int i = 0; i < 65000; i++)
+    xml += "<shape id=\"0\" count=\"65535\"/>";
+  xml += "</shapes><result id=\"0\"/><solutions><solution><assembly>0 0 0 0</assembly></solution></solutions>"
+         "</problem></problems><comment/></puzzle>";
+  std::istringstream in(xml);
+  CHECK_THROWS_AS(puzzle_c::load(in, 1), xmlParserException_c);
 }
