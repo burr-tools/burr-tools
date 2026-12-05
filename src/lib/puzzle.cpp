@@ -29,6 +29,8 @@
 #include "../tools/xml.h"
 #include "../tools/gzstream.h"
 
+#include <pugixml.hpp>
+#include <cstring>
 #include <vector>
 #include <stdio.h>
 #include <algorithm>
@@ -270,14 +272,21 @@ void puzzle_c::save(xmlWriter_c & xml) const
   xml.endTag("puzzle");
 }
 
+std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in)
+{
+  pugi::xml_document doc;
+  std::vector<char> buf;
+  xmlLoadStream(in, doc, buf);
+  return std::make_unique<puzzle_c>(doc.document_element());
+}
+
 std::unique_ptr<puzzle_c> puzzle_c::load(const std::filesystem::path & filename)
 {
   auto str = openGzFile(filename);
   if (!str || !str->good()) {
     throw std::runtime_error("Could not open puzzle file: " + filename.string());
   }
-  xmlParser_c pars(*str);
-  return std::make_unique<puzzle_c>(pars);
+  return load(*str);
 }
 
 void puzzle_c::save(const std::filesystem::path & filename) const
@@ -290,29 +299,27 @@ void puzzle_c::save(const std::filesystem::path & filename) const
   save(xml);
 }
 
-puzzle_c::puzzle_c(xmlParser_c & pars)
+puzzle_c::puzzle_c(const pugi::xml_node & node)
 {
-  pars.nextTag();
+  xmlRequireNode(node, "puzzle");
 
-  pars.require(xmlParser_c::START_TAG, "puzzle");
+  const char * versionStr = node.attribute("version").value();
+  if (!versionStr[0])
+    xmlError(node, "puzzle node must have a 'version' attribute");
 
-  std::string versionStr = pars.getAttributeValue("version");
-  if (!versionStr.length())
-    pars.exception("puzzle node must have a 'version' attribute");
-
-  unsigned int version = atoi(versionStr.c_str());
+  unsigned int version = atoi(versionStr);
 
   if ((version < 1) || (version > 3))
-    pars.exception("can only load files of version 1 to 3");
+    xmlError(node, "can only load files of version 1 to 3");
 
   {
-    const std::string play = pars.getAttributeValue("rotationPlay");
-    const std::string bevel = pars.getAttributeValue("rotationBevel");
+    const std::string play = node.attribute("rotationPlay").value();
+    const std::string bevel = node.attribute("rotationBevel").value();
     if (play.length() || bevel.length()) {
       rotationGeometry::model_t model;
       if (!xmlParseDouble(play, &model.play) || !xmlParseDouble(bevel, &model.chamfer) ||
           !validRotationModel(model))
-        pars.exception("rotationPlay and rotationBevel must both be given, with 0.001 <= play < 1 "
+        xmlError(node, "rotationPlay and rotationBevel must both be given, with 0.001 <= play < 1 "
                        "and 0 <= bevel < half a cube");
       rotationModel = model;
     }
@@ -321,113 +328,72 @@ puzzle_c::puzzle_c(xmlParser_c & pars)
   gt.reset();
   commentPopup = false;
 
-  do {
-    int state = pars.nextTag();
+  for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling())
+  {
+    if (child.type() != pugi::node_element) continue;
 
-    if (state == xmlParser_c::END_TAG) break;
-    pars.require(xmlParser_c::START_TAG, "");
-
-    if (pars.getName() == "gridType")
+    const char * nm = child.name();
+    if (std::strcmp(nm, "gridType") == 0)
     {
       if (gt)
-        pars.exception("only one gridtype can be defined, and it must be before the first shape");
+        xmlError(child, "only one gridtype can be defined, and it must be before the first shape");
 
-      gt = std::make_unique<gridType_c>(pars);
+      gt = std::make_unique<gridType_c>(child);
     }
-    else if (pars.getName() == "colors")
+    else if (std::strcmp(nm, "colors") == 0)
     {
-      do
+      for (pugi::xml_node col = child.first_child(); col; col = col.next_sibling())
       {
-        state = pars.nextTag();
+        if (col.type() != pugi::node_element) continue;
 
-        if (state == xmlParser_c::END_TAG) break;
-        pars.require(xmlParser_c::START_TAG, "");
-
-        if (pars.getName() == "color")
+        if (std::strcmp(col.name(), "color") == 0)
         {
           // a voxel holds its colour in 6 bits, 0 being the neutral colour
           if (colors.size() >= 63)
-            pars.exception("a puzzle can have at most 63 colours");
+            xmlError(col, "a puzzle can have at most 63 colours");
 
           colors.push_back(
-              (((uint32_t)atoi(pars.getAttributeValue("red").c_str()) & 0xFF) <<  0) |
-              (((uint32_t)atoi(pars.getAttributeValue("green").c_str()) & 0xFF) <<  8) |
-              (((uint32_t)atoi(pars.getAttributeValue("blue").c_str()) & 0xFF) << 16));
+              (((uint32_t)atoi(col.attribute("red").value()) & 0xFF) <<  0) |
+              (((uint32_t)atoi(col.attribute("green").value()) & 0xFF) <<  8) |
+              (((uint32_t)atoi(col.attribute("blue").value()) & 0xFF) << 16));
         }
-
-        pars.skipSubTree();
-
-      } while (true);
-
-      pars.require(xmlParser_c::END_TAG, "colors");
+      }
     }
-    else if (pars.getName() == "shapes")
+    else if (std::strcmp(nm, "shapes") == 0)
     {
       // if no gridtype has been defined, we assume cubes
       if (!gt) gt = std::make_unique<gridType_c>(gridType_c::GT_BRICKS);
 
-      do
+      for (pugi::xml_node sh = child.first_child(); sh; sh = sh.next_sibling())
       {
-        state = pars.nextTag();
+        if (sh.type() != pugi::node_element) continue;
 
-        if (state == xmlParser_c::END_TAG) break;
-        pars.require(xmlParser_c::START_TAG, "");
-
-        if (pars.getName() == "voxel")
+        if (std::strcmp(sh.name(), "voxel") == 0)
         {
-          shapes.push_back(std::unique_ptr<voxel_c>(gt->getVoxel(pars)));
-          pars.require(xmlParser_c::END_TAG, "voxel");
+          shapes.push_back(std::unique_ptr<voxel_c>(gt->getVoxel(sh)));
         }
-        else
-          pars.skipSubTree();
-
-      } while (true);
-
-      pars.require(xmlParser_c::END_TAG, "shapes");
-    }
-    else if (pars.getName() == "problems")
-    {
-      do
-      {
-        state = pars.nextTag();
-
-        if (state == xmlParser_c::END_TAG) break;
-        if (state != xmlParser_c::START_TAG)
-          pars.exception("a new tag required, but something else found");
-
-        if (pars.getName() == "problem")
-        {
-          problems.push_back(std::make_unique<problem_c>(*this, pars));
-          pars.require(xmlParser_c::END_TAG, "problem");
-        }
-        else
-          pars.skipSubTree();
-
-      } while (true);
-
-      pars.require(xmlParser_c::END_TAG, "problems");
-    }
-    else if (pars.getName() == "comment")
-    {
-      for (int a = 0; a < pars.getAttributeCount(); a++)
-        if (pars.getAttributeName(a) == "popup")
-          commentPopup = true;
-
-      state = pars.next();
-      if (state == xmlParser_c::TEXT)
-      {
-        comment = pars.getText();
-        state = pars.next();
       }
-
-      pars.require(xmlParser_c::END_TAG, "comment");
     }
-    else
-      pars.skipSubTree();
+    else if (std::strcmp(nm, "problems") == 0)
+    {
+      for (pugi::xml_node pr = child.first_child(); pr; pr = pr.next_sibling())
+      {
+        if (pr.type() != pugi::node_element) continue;
 
-    pars.require(xmlParser_c::END_TAG, "");
+        if (std::strcmp(pr.name(), "problem") == 0)
+        {
+          problems.push_back(std::make_unique<problem_c>(*this, pr));
+        }
+      }
+    }
+    else if (std::strcmp(nm, "comment") == 0)
+    {
+      if (child.attribute("popup"))
+        commentPopup = true;
 
-  } while (true);
+      comment = child.child_value();
+    }
+  }
 
   /* rotation moves exist only on the cube grid: nothing else makes, draws
    * or exports them */
@@ -437,10 +403,8 @@ puzzle_c::puzzle_c(xmlParser_c & pars)
     for (const auto & pr : problems)
       rotations = rotations || hasRotationData(*pr);
     if (rotations)
-      pars.exception("rotation moves and the rotation play and bevel need the cube grid");
+      xmlError(node, "rotation moves and the rotation play and bevel need the cube grid");
   }
-
-  pars.require(xmlParser_c::END_TAG, "puzzle");
 }
 
 unsigned int puzzle_c::addShape(voxel_c * p) {

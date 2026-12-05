@@ -26,6 +26,8 @@
 
 #include "../tools/xml.h"
 
+#include <pugixml.hpp>
+#include <cstring>
 #include <stdlib.h>
 
 namespace {
@@ -74,86 +76,72 @@ static bool orientationsValid(const separation_c * s, unsigned int n) {
   return orientationsValid(s->getLeft(), n) && orientationsValid(s->getRemoved(), n);
 }
 
-solution_c::solution_c(xmlParser_c & pars, unsigned int pieces, const gridType_c * gt) :
+solution_c::solution_c(const pugi::xml_node & node, unsigned int pieces, const gridType_c * gt) :
   assembly(nullptr), tree(nullptr), treeInfo(nullptr), assemblyNum(0), solutionNum(0)
 {
-  pars.require(xmlParser_c::START_TAG, "solution");
+  xmlRequireNode(node, "solution");
 
-  std::string str;
+  const char * str = node.attribute("asmNum").value();
+  if (str[0])
+    assemblyNum = atoi(str);
 
-  str = pars.getAttributeValue("asmNum");
-  if (str.length())
-    assemblyNum = atoi(str.c_str());
-
-  str = pars.getAttributeValue("solNum");
-  if (str.length())
-    solutionNum = atoi(str.c_str());
+  str = node.attribute("solNum").value();
+  if (str[0])
+    solutionNum = atoi(str);
 
   {
-    const std::string upper = pars.getAttributeValue("playUpper");
-    const std::string lower = pars.getAttributeValue("playLower");
-    const std::string bevel = pars.getAttributeValue("playBevel");
+    const std::string upper = node.attribute("playUpper").value();
+    const std::string lower = node.attribute("playLower").value();
+    const std::string bevel = node.attribute("playBevel").value();
     if (upper.length() || lower.length() || bevel.length()) {
       solutionPlay_t p;
-      const std::string bUpper = pars.getAttributeValue("bevelUpper");
-      const std::string bLower = pars.getAttributeValue("bevelLower");
-      const std::string bPlay = pars.getAttributeValue("bevelPlay");
+      const std::string bUpper = node.attribute("bevelUpper").value();
+      const std::string bLower = node.attribute("bevelLower").value();
+      const std::string bPlay = node.attribute("bevelPlay").value();
       p.hasBevel = bUpper.length() || bLower.length() || bPlay.length();
       if (!xmlParseDouble(upper, &p.upper) || !xmlParseDouble(lower, &p.lower) ||
           !xmlParseDouble(bevel, &p.bevel) ||
           (p.hasBevel && (!xmlParseDouble(bUpper, &p.bevelUpper) || !xmlParseDouble(bLower, &p.bevelLower) ||
                           !xmlParseDouble(bPlay, &p.bevelPlay))) ||
           !validPlay(p))
-        pars.exception("playUpper, playLower and playBevel must all be given, "
+        xmlError(node, "playUpper, playLower and playBevel must all be given, "
                        "with 0 <= playLower <= playUpper < 1 and playBevel >= 0; bevelUpper, bevelLower and "
                        "bevelPlay all or none, with 0 <= bevelLower <= bevelUpper < 0.5 and 0 < bevelPlay < 1");
       play = p;
     }
   }
 
-  do {
-    int state = pars.nextTag();
+  for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling())
+  {
+    if (child.type() != pugi::node_element) continue;
 
-    if (state == xmlParser_c::END_TAG) break;
-    pars.require(xmlParser_c::START_TAG, "");
-
-    if (pars.getName() == "assembly")
+    const char * nm = child.name();
+    if (std::strcmp(nm, "assembly") == 0)
     {
-      assembly = std::make_unique<assembly_c>(pars, pieces, gt);
-      pars.require(xmlParser_c::END_TAG, "assembly");
+      assembly = std::make_unique<assembly_c>(child, pieces, gt);
     }
-    else if (pars.getName() == "separation")
+    else if (std::strcmp(nm, "separation") == 0)
     {
       if (!assembly)
-        pars.exception("an assembly must always be before a separation in a solution");
+        xmlError(child, "an assembly must always be before a separation in a solution");
 
       // find the number of really placed pieces
       unsigned int pl = 0;
       for (unsigned int i = 0; i < assembly->placementCount(); i++)
         if (assembly->isPlaced(i))
           pl++;
-      tree = std::make_unique<separation_c>(pars, pl);
+      tree = std::make_unique<separation_c>(child, pl);
       if (!orientationsValid(tree.get(), gt->getSymmetries()->getNumTransformationsMirror()))
-        pars.exception("piece orientation out of range for the grid");
-
-      pars.require(xmlParser_c::END_TAG, "separation");
+        xmlError(child, "piece orientation out of range for the grid");
     }
-    else if (pars.getName() == "separationInfo")
+    else if (std::strcmp(nm, "separationInfo") == 0)
     {
-      treeInfo = std::make_unique<separationInfo_c>(pars);
-      pars.require(xmlParser_c::END_TAG, "separationInfo");
+      treeInfo = std::make_unique<separationInfo_c>(child);
     }
-    else
-      pars.skipSubTree();
-
-    pars.require(xmlParser_c::END_TAG, "");
-
-  } while (true);
-
-  pars.require(xmlParser_c::END_TAG, "solution");
+  }
 
   if (!assembly)
-    pars.exception("no assembly in solution");
+    xmlError(node, "no assembly in solution");
 
   if (tree && treeInfo)
   {

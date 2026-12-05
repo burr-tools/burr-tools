@@ -36,8 +36,7 @@ std::unique_ptr<puzzle_c> makePuzzleWithShapes(unsigned int numShapes) {
 std::unique_ptr<puzzle_c> solvedPuzzle() {
   auto str = openGzFile("examples/PelikanBurr.xmpuzzle");
   REQUIRE(str);
-  xmlParser_c pars(*str);
-  auto p = std::make_unique<puzzle_c>(pars);
+  auto p = puzzle_c::load(*str);
   REQUIRE(p->getNumberOfProblems() > 0);
   REQUIRE(p->getProblem(0)->getNumberOfSavedSolutions() > 0);
   return p;

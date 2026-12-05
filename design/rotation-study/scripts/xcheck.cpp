@@ -236,8 +236,7 @@ static std::string motion(const cells & a, const cells & b) {
 static std::unique_ptr<puzzle_c> load(const char * fn) {
   auto str = openGzFile(fn);
   if (!str) { fprintf(stderr, "cannot open %s\n", fn); exit(2); }
-  xmlParser_c pars(*str);
-  return std::make_unique<puzzle_c>(pars);
+  return puzzle_c::load(*str);
 }
 
 int main(int argc, char ** argv) {
