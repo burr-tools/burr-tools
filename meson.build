@@ -225,6 +225,21 @@ endif
 # -Werror in the release jobs.
 json_dep = dependency('nlohmann_json', include_type: 'system')
 
+# SIMD-accelerated gzip I/O for .xmpuzzle files (src/tools/gzstream.cpp).
+# Always build the vendored subproject statically in native zng_* mode
+# (zlib-compat=false) so release binaries never pick up an unshipped system
+# shared libz-ng and symbols never collide with system zlib, libpng, Qt6, or
+# FLTK's bundled zlib.
+zlib_ng_dep = subproject('zlib-ng',
+  default_options: [
+    'default_library=static',
+    'zlib-compat=false',
+    'gzfileop=true',
+    'tests=disabled',
+    'werror=false',
+    'warning_level=0',
+  ]).get_variable('zlib_ng_dep').as_system()
+
 # The update check's HTTPS backend; see src/tools/httpget.h.
 if host_machine.system() == 'darwin'
   add_languages('objcpp', native: false)
@@ -384,20 +399,20 @@ version_h = configure_file(output: 'version.h', configuration: version_conf)
 libburr_core = static_library('burr_core',
   tools_src + halfedge_src + libburr_src,
   include_directories: inc,
-  dependencies: [thread_dep, zlib_dep, manifold_dep],
+  dependencies: [thread_dep, zlib_ng_dep, manifold_dep],
 )
 
 burrtxt_exe = executable('burrTxt', ['src/burrTxt.cpp'],
   include_directories: inc,
   link_with: libburr_core,
   link_args: legacy_link_args,
-  dependencies: [thread_dep, zlib_dep, manifold_dep])
+  dependencies: [thread_dep, manifold_dep])
 
 burrtxt2_exe = executable('burrTxt2', ['src/burrTxt2.cpp'],
   include_directories: inc,
   link_with: libburr_core,
   link_args: legacy_link_args,
-  dependencies: [thread_dep, zlib_dep, manifold_dep])
+  dependencies: [thread_dep, manifold_dep])
 
 # get_supported_arguments so these stay a no-op on compilers without the flag
 vendored_gui_lib = static_library('vendored_gui', vendored_gui_src,
@@ -465,7 +480,7 @@ libburr_uicore = static_library('burr_uicore', [
   ],
   include_directories: inc,
   link_with: libburr_core,
-  dependencies: [thread_dep, zlib_dep],
+  dependencies: [thread_dep],
 )
 
 uicore_test_src = [
@@ -516,7 +531,7 @@ test_burrtools = executable('test_burrtools',
   include_directories: inc,
   link_with: [libburr_core, libburr_uicore],
   link_args: legacy_link_args,
-  dependencies: [thread_dep, zlib_dep, catch2_dep, manifold_dep, json_dep],
+  dependencies: [thread_dep, catch2_dep, manifold_dep, json_dep],
 )
 
 # The suite is split so the everyday loop stays quick. Everything except the
@@ -575,7 +590,7 @@ if not python_opt.disabled()
         include_directories: inc,
         link_with: libburr_core,
         link_args: legacy_link_args,
-        dependencies: [pybind11_dep, thread_dep, zlib_dep],
+        dependencies: [pybind11_dep, thread_dep],
       )
 
       # in the fast suite: it runs in a fraction of a second, and leaving it
@@ -764,7 +779,7 @@ if qt6_dep.found()
     link_args: qtgui_static_link_args + qt_macos_args + qtgui_plist_args,
     link_depends: qtgui_plist,
     build_rpath: qt_build_rpath,
-    dependencies: [qt6_dep, thread_dep, zlib_dep, manifold_dep, qtgui_platform_deps, json_dep, httpget_dep],
+    dependencies: [qt6_dep, thread_dep, manifold_dep, qtgui_platform_deps, json_dep, httpget_dep],
     win_subsystem: 'windows',
   )
 

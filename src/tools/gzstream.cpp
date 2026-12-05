@@ -27,6 +27,7 @@
 // ============================================================================
 
 #include "gzstream.h"
+#include <zlib-ng.h>
 #include <string.h>  // for memcpy
 
 #ifdef _WIN32
@@ -59,12 +60,12 @@ gzstreambuf* gzstreambuf::open( const char* name, int open_mode) {
     else if ( mode & std::ios::out)
         *fmodeptr++ = 'w';
     *fmodeptr++ = 'b';
-    *fmodeptr++ = '9';
+    *fmodeptr++ = '6';
     *fmodeptr = '\0';
-    file = gzopen( name, fmode);
+    file = zng_gzopen( name, fmode);
     if (file == 0)
         return (gzstreambuf*)0;
-    gzbuffer(file, 65536);
+    zng_gzbuffer(file, 65536);
     opened = 1;
     failed = false;
     return this;
@@ -73,10 +74,10 @@ gzstreambuf* gzstreambuf::open( const char* name, int open_mode) {
 gzstreambuf* gzstreambuf::open( int fd) {
     if ( is_open())
         return (gzstreambuf*)0;
-    file = gzdopen( fd, "rb");
+    file = zng_gzdopen( fd, "rb");
     if (file == 0)
         return (gzstreambuf*)0;
-    gzbuffer(file, 65536);
+    zng_gzbuffer(file, 65536);
     mode = std::ios::in;
     opened = 1;
     failed = false;
@@ -87,7 +88,7 @@ gzstreambuf * gzstreambuf::close() {
     if ( is_open()) {
         sync();
         opened = 0;
-        if ( gzclose( file) == Z_OK)
+        if ( zng_gzclose( file) == Z_OK)
             return this;
     }
     return (gzstreambuf*)0;
@@ -107,7 +108,7 @@ int gzstreambuf::underflow() { // used for input buffer only
     char * buf = buffer.data();
     memmove( buf + (4 - n_putback), gptr() - n_putback, n_putback);
 
-    int num = gzread( file, buf+4, bufferSize-4);
+    int num = zng_gzread( file, buf+4, bufferSize-4);
     if (num <= 0) { // ERROR or EOF
         if (num < 0)
             failed = true;
@@ -127,7 +128,7 @@ int gzstreambuf::flush_buffer() {
     // Separate the writing of the buffer from overflow() and
     // sync() operation.
     int w = pptr() - pbase();
-    if ( gzwrite( file, pbase(), w) != w)
+    if ( zng_gzwrite( file, pbase(), w) != w)
         return EOF;
     pbump( -w);
     return w;
