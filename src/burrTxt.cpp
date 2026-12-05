@@ -445,8 +445,7 @@ int main(int argv, char* args[]) {
   std::unique_ptr<puzzle_c> loaded;
 
   try {
-    xmlParser_c pars(*str);
-    loaded = std::make_unique<puzzle_c>(pars);
+    loaded = puzzle_c::load(*str);
   }
   catch (const xmlParserException_c & e) {
     cout << "could not load the puzzle: " << e.what() << "\n";

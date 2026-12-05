@@ -34,7 +34,7 @@
 #include <string>
 
 class xmlWriter_c;
-class xmlParser_c;
+namespace pugi { class xml_node; }
 
 
 /** the disassembly is a common base class for the
@@ -151,7 +151,7 @@ public:
   state_c(const state_c * cpy, unsigned int pn);
 
   /** load from an xml node */
-  state_c(xmlParser_c & pars, unsigned int pn);
+  state_c(const pugi::xml_node & node, unsigned int pn);
 
   ~state_c();
 
@@ -285,7 +285,7 @@ public:
   separation_c(std::unique_ptr<separation_c> r, std::unique_ptr<separation_c> l, const std::vector<unsigned int> & pcs);
 
   /** load a separation from an xml node */
-  separation_c(xmlParser_c & pars, unsigned int pieces);
+  separation_c(const pugi::xml_node & node, unsigned int pieces);
 
   /** copy constructor */
   separation_c(const separation_c * cpy);
@@ -409,7 +409,7 @@ class separationInfo_c : public disassembly_c {
   public:
 
     /** load separationInfo from parser */
-    separationInfo_c(xmlParser_c & pars);
+    separationInfo_c(const pugi::xml_node & node);
 
     /** create a separation info from a normal separation */
     separationInfo_c(const separation_c * sep);
