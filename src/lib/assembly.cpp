@@ -63,6 +63,8 @@ assembly_c::assembly_c(xmlParser_c & pars, unsigned int pieces, const gridType_c
   x = y = z = trans = state = 0;
   sign = 1;
 
+  placements.reserve(pieces);
+
   for (unsigned int pos = 0; pos < str.length(); pos++)
   {
     char c = str[pos];

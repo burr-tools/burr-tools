@@ -34,6 +34,7 @@
 #include <fstream>
 #include <memory>
 #include <filesystem>
+#include <vector>
 #include <zlib.h>
 
 // ----------------------------------------------------------------------------
@@ -42,22 +43,22 @@
 
 class gzstreambuf : public std::streambuf {
 private:
-    static const int bufferSize = 47+256;    // size of data buff
-    // totals 512 bytes under g++ for igzstream at the end.
+    static const int bufferSize = 4 + 65536; // 4-byte putback area + 64 KiB I/O buffer
 
-    gzFile           file;               // file handle for compressed file
-    char             buffer[bufferSize]; // data buffer
-    char             opened;             // open/close state of stream
-    int              mode;               // I/O mode
-    bool             failed;             // a gzread() returned an error
+    gzFile            file;               // file handle for compressed file
+    std::vector<char> buffer;             // data buffer
+    char              opened;             // open/close state of stream
+    int               mode;               // I/O mode
+    bool              failed;             // a gzread() returned an error
 
     int flush_buffer();
 public:
-    gzstreambuf() : file(nullptr), opened(0), mode(0), failed(false) {
-        setp( buffer, buffer + (bufferSize-1));
-        setg( buffer + 4,     // beginning of putback area
-              buffer + 4,     // read position
-              buffer + 4);    // end position
+    gzstreambuf() : file(nullptr), buffer(bufferSize), opened(0), mode(0), failed(false) {
+        char * buf = buffer.data();
+        setp( buf, buf + (bufferSize-1));
+        setg( buf + 4,     // beginning of putback area
+              buf + 4,     // read position
+              buf + 4);    // end position
         // ASSERT: both input & output capabilities will not be used together
     }
     int is_open() { return opened; }
