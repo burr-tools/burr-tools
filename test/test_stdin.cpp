@@ -191,10 +191,9 @@ TEST_CASE("a puzzle comes through whole", "[stdin]") {
   REQUIRE(in);
   CHECK(error.empty());
 
-  xmlParser_c pars(*in);
-  puzzle_c p(pars);
-  CHECK(p.getNumberOfShapes() > 0);
-  CHECK(p.getNumberOfProblems() > 0);
+  auto p = puzzle_c::load(*in);
+  CHECK(p->getNumberOfShapes() > 0);
+  CHECK(p->getNumberOfProblems() > 0);
 }
 
 TEST_CASE("an empty input says there is no puzzle", "[stdin]") {

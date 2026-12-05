@@ -198,8 +198,8 @@ TEST_CASE("puzzle: an in-memory puzzle survives a save and reload", "[roundtrip]
   REQUIRE(saved.str().size() > 0);
 
   std::istringstream reloaded(saved.str());
-  xmlParser_c pars(reloaded);
-  puzzle_c restored(pars);
+  auto restored_ptr = puzzle_c::load(reloaded);
+  puzzle_c & restored = *restored_ptr;
 
   REQUIRE(bttest::puzzlesRoundtripEqual(original, restored));
 }
@@ -228,8 +228,8 @@ TEST_CASE("puzzle: a comment made up only of XML-special characters survives a s
   REQUIRE(saved.str().size() > 0);
 
   std::istringstream reloaded(saved.str());
-  xmlParser_c pars(reloaded);
-  puzzle_c restored(pars);
+  auto restored_ptr = puzzle_c::load(reloaded);
+  puzzle_c & restored = *restored_ptr;
 
   REQUIRE(restored.getComment() == "<&>\"'");
   REQUIRE(bttest::puzzlesRoundtripEqual(original, restored));
@@ -279,8 +279,8 @@ TEST_CASE("puzzle: saving a reloaded puzzle reproduces the same document", "[rou
   }
 
   std::istringstream in(first.str());
-  xmlParser_c pars(in);
-  puzzle_c restored(pars);
+  auto restored_ptr = puzzle_c::load(in);
+  puzzle_c & restored = *restored_ptr;
 
   std::ostringstream second;
   {
@@ -341,8 +341,8 @@ TEST_CASE("puzzle: a roundtrip through a gzipped file preserves the puzzle", "[r
   std::unique_ptr<std::istream> in(openGzFile(name.c_str()));
   REQUIRE(in != nullptr);
 
-  xmlParser_c pars(*in);
-  puzzle_c restored(pars);
+  auto restored_ptr = puzzle_c::load(*in);
+  puzzle_c & restored = *restored_ptr;
 
   REQUIRE(bttest::puzzlesRoundtripEqual(original, restored));
 }
@@ -375,8 +375,8 @@ TEST_CASE("puzzle: the roundtrip holds on every grid", "[roundtrip]") {
     }
 
     std::istringstream in(saved.str());
-    xmlParser_c pars(in);
-    puzzle_c restored(pars);
+    auto restored_ptr = puzzle_c::load(in);
+    puzzle_c & restored = *restored_ptr;
 
     REQUIRE(bttest::puzzlesRoundtripEqual(original, restored));
   }

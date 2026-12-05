@@ -406,8 +406,8 @@ const separation_c & cubeInCageSeparation() {
     std::unique_ptr<std::istream> str(openGzFile("examples/CubeInCage.xmpuzzle"));
     REQUIRE(str != nullptr);
 
-    xmlParser_c pars(*str);
-    puzzle_c p(pars);
+    auto p_ptr = puzzle_c::load(*str);
+    puzzle_c & p = *p_ptr;
 
     problem_c * problem = p.getProblem(0);
     REQUIRE(problem != nullptr);
@@ -973,8 +973,7 @@ problem_c & cubeInCageProblem() {
   static const std::unique_ptr<puzzle_c> puzzle = [] {
     std::unique_ptr<std::istream> str(openGzFile("examples/CubeInCage.xmpuzzle"));
     REQUIRE(str != nullptr);
-    xmlParser_c pars(*str);
-    return std::make_unique<puzzle_c>(pars);
+    return puzzle_c::load(*str);
   }();
   return *puzzle->getProblem(0);
 }
@@ -995,8 +994,7 @@ puzzle_c & prisgonPuzzle() {
   static const std::unique_ptr<puzzle_c> puzzle = [] {
     std::unique_ptr<std::istream> str(openGzFile("examples/Prisgon.xmpuzzle"));
     REQUIRE(str != nullptr);
-    xmlParser_c pars(*str);
-    return std::make_unique<puzzle_c>(pars);
+    return puzzle_c::load(*str);
   }();
   return *puzzle;
 }

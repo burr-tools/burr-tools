@@ -57,8 +57,7 @@ ProblemFixture makeProblemFixture(unsigned int numShapes) {
 std::unique_ptr<puzzle_c> loadFreshPuzzle(const char * path) {
   std::unique_ptr<std::istream> str(openGzFile(path));
   REQUIRE(str != nullptr);
-  xmlParser_c pars(*str);
-  return std::make_unique<puzzle_c>(pars);
+  return puzzle_c::load(*str);
 }
 
 /* examples/PelikanBurr.xmpuzzle's only problem is fully solved (state "2",
@@ -1812,8 +1811,7 @@ namespace {
 
   std::unique_ptr<puzzle_c> read(const std::string & text) {
     std::istringstream in(text);
-    xmlParser_c pars(in);
-    return std::make_unique<puzzle_c>(pars);
+    return puzzle_c::load(in);
   }
 }
 

@@ -24,6 +24,7 @@
 
 #include "../tools/xml.h"
 
+#include <pugixml.hpp>
 #include <algorithm>
 #include <string.h>
 #include <stdlib.h>
@@ -37,22 +38,22 @@
  * Exactly `count` numbers must be present; written at dst[i * stride].
  */
 template<typename T>
-void getNumbers(const std::string & str, T * dst, size_t count, bool neg_allowed, size_t stride = 1) {
+void getNumbers(const pugi::xml_node & node, const char * str, T * dst, size_t count, bool neg_allowed, size_t stride = 1) {
 
   int val = 0;
   bool gotNum = false;
   bool negative = false;
   size_t idx = 0;
 
-  for (unsigned int pos = 0; pos < str.length(); pos++)
+  for (const char * p = str; *p; ++p)
   {
-    char c = str[pos];
+    char c = *p;
 
     if (c == '-' && neg_allowed) {
 
       // only one - and not number must have been there
       if (negative || gotNum)
-        throw xmlParserException_c("too many '-' signs in disassembly number");
+        xmlError(node, "too many '-' signs in disassembly number");
 
       negative = true;
 
@@ -66,7 +67,7 @@ void getNumbers(const std::string & str, T * dst, size_t count, bool neg_allowed
       if (gotNum) {
 
         if (idx == count)
-          throw xmlParserException_c("too many numbers in disassembly");
+          xmlError(node, "too many numbers in disassembly");
 
         if (negative) val = -val;
         dst[idx * stride] = val;
@@ -76,11 +77,11 @@ void getNumbers(const std::string & str, T * dst, size_t count, bool neg_allowed
       }
 
       if (negative)
-        throw xmlParserException_c("only '-' encountered in disassembly");
+        xmlError(node, "only '-' encountered in disassembly");
 
     } else {
 
-      throw xmlParserException_c("not allowed character in disassembly");
+      xmlError(node, "not allowed character in disassembly");
 
     }
   }
@@ -92,7 +93,7 @@ void getNumbers(const std::string & str, T * dst, size_t count, bool neg_allowed
   if (gotNum) {
 
     if (idx == count)
-      throw xmlParserException_c("too many numbers in disassembly");
+      xmlError(node, "too many numbers in disassembly");
 
     if (negative) val = -val;
     dst[idx * stride] = val;
@@ -101,7 +102,7 @@ void getNumbers(const std::string & str, T * dst, size_t count, bool neg_allowed
 
   // check, if we filled the range
   if (idx != count)
-    throw xmlParserException_c("too few number in disassembly");
+    xmlError(node, "too few number in disassembly");
 }
 
 /************************************************************************
@@ -204,47 +205,47 @@ void state_c::save(xmlWriter_c & xml, unsigned int piecenumber) const
 
 namespace {
 
-stateRotation_t loadRotation(xmlParser_c & pars)
+stateRotation_t loadRotation(const pugi::xml_node & node)
 {
   stateRotation_t r = {};
   try
   {
     /* x, y or z; anything else is caught as an invalid axis below */
-    const std::string axis = pars.getAttributeValue("axis");
+    const std::string axis = node.attribute("axis").value();
     r.axis = (axis == "x") ? 0 : (axis == "y") ? 1 : (axis == "z") ? 2 : 3;
-    r.pivotU = std::stoi(pars.getAttributeValue("pu"));
-    r.pivotV = std::stoi(pars.getAttributeValue("pv"));
+    r.pivotU = std::stoi(node.attribute("pu").value());
+    r.pivotV = std::stoi(node.attribute("pv").value());
     /* degrees about the axis, right-handed: 90 or -90 (sense 0 or 1) */
-    const std::string angle = pars.getAttributeValue("angle");
+    const std::string angle = node.attribute("angle").value();
     r.path.sense = (angle == "90") ? 0 : (angle == "-90") ? 1 : 2;
     {
-      std::istringstream pcs(pars.getAttributeValue("pieces"));
+      std::istringstream pcs(node.attribute("pieces").value());
       unsigned int p;
       while (pcs >> p)
         r.pieces.push_back(p);
       if (!pcs.eof())
-        pars.exception("rotation pieces must be numbers");
+        xmlError(node, "rotation pieces must be numbers");
     }
     /* every path is a polyline, see save */
     r.path.kind = rotationGeometry::PATH_PLANNED;
-    std::istringstream wp(pars.getAttributeValue("waypoints"));
+    std::istringstream wp(node.attribute("waypoints").value());
     std::vector<double> v;
     double x;
     while (wp >> x)
       v.push_back(x);
     if (!wp.eof() || v.size() % 3)
-      pars.exception("rotation waypoints must be numbers, three per pose");
+      xmlError(node, "rotation waypoints must be numbers, three per pose");
     for (size_t i = 0; i < v.size(); i += 3)
       r.path.waypoints.push_back({ v[i], v[i + 1], v[i + 2] });
   }
   catch (const std::logic_error &)
   {
     /* stoi and friends on a missing or malformed attribute */
-    pars.exception("rotation needs numeric pu and pv");
+    xmlError(node, "rotation needs numeric pu and pv");
   }
 
   if (r.axis > 2 || r.path.sense > 1)
-    pars.exception("rotation with an invalid axis or angle");
+    xmlError(node, "rotation with an invalid axis or angle");
 
   /* makePath's requirements: from the identity to the quarter turn; and
    * within what a search makes (family shifts up to a cell, the planner's
@@ -253,98 +254,80 @@ stateRotation_t loadRotation(xmlParser_c & pars)
   if (r.path.waypoints.size() < 2 || r.path.waypoints.front().theta != 0 ||
       r.path.waypoints.front().du != 0 || r.path.waypoints.front().dv != 0 ||
       r.path.waypoints.back().theta != end || r.path.waypoints.back().du != 0 || r.path.waypoints.back().dv != 0)
-    pars.exception("a rotation path runs from the identity to the quarter turn");
+    xmlError(node, "a rotation path runs from the identity to the quarter turn");
   for (const rotationGeometry::pose_t & q : r.path.waypoints)
     if (!(std::fabs(q.theta) <= std::numbers::pi) || !(std::fabs(q.du) <= 2) || !(std::fabs(q.dv) <= 2))
-      pars.exception("a rotation path turns at most half a turn and shifts at most two cells");
+      xmlError(node, "a rotation path turns at most half a turn and shifts at most two cells");
 
   return r;
 }
 
 }
 
-state_c::state_c(xmlParser_c & pars, unsigned int pn)
+state_c::state_c(const pugi::xml_node & node, unsigned int pn)
   : pos(3 * size_t(pn), 0)
 {
-  pars.require(xmlParser_c::START_TAG, "state");
+  xmlRequireNode(node, "state");
 
   bool has_dx = false, has_dy = false, has_dz = false;
 
-  do
+  for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling())
   {
-    int state = pars.nextTag();
+    if (child.type() != pugi::node_element) continue;
 
-    if (state == xmlParser_c::END_TAG) break;
-    if (state != xmlParser_c::START_TAG)
-      pars.exception("expected new tag but found something else");
-
-    if (pars.getName() == "dx")
+    const char * nm = child.name();
+    if (std::strcmp(nm, "dx") == 0)
     {
-      pars.next();
-      getNumbers(pars.getText(), pos.data(), pn, true, 3);
-      pars.next();
-      pars.require(xmlParser_c::END_TAG, "dx");
+      getNumbers(child, child.child_value(), pos.data(), pn, true, 3);
       has_dx = true;
     }
-    else if (pars.getName() == "dy")
+    else if (std::strcmp(nm, "dy") == 0)
     {
-      pars.next();
-      getNumbers(pars.getText(), pos.data() + 1, pn, true, 3);
-      pars.next();
-      pars.require(xmlParser_c::END_TAG, "dy");
+      getNumbers(child, child.child_value(), pos.data() + 1, pn, true, 3);
       has_dy = true;
     }
-    else if (pars.getName() == "dz")
+    else if (std::strcmp(nm, "dz") == 0)
     {
-      pars.next();
-      getNumbers(pars.getText(), pos.data() + 2, pn, true, 3);
-      pars.next();
-      pars.require(xmlParser_c::END_TAG, "dz");
+      getNumbers(child, child.child_value(), pos.data() + 2, pn, true, 3);
       has_dz = true;
     }
-    else if (pars.getName() == "dt")
+    else if (std::strcmp(nm, "dt") == 0)
     {
       std::vector<unsigned int> t(pn);
-      pars.next();
-      getNumbers(pars.getText(), t.data(), pn, false);
-      pars.next();
-      pars.require(xmlParser_c::END_TAG, "dt");
+      getNumbers(child, child.child_value(), t.data(), pn, false);
       /* the grid's range is checked with the solution (solution_c) */
       for (unsigned int v : t)
         if (v > 255)
-          pars.exception("piece orientation out of range");
+          xmlError(child, "piece orientation out of range");
       if (!rot)
         rot = std::make_unique<rotData_t>();
       rot->dt.assign(t.begin(), t.end());
     }
-    else if (pars.getName() == "rotation")
+    else if (std::strcmp(nm, "rotation") == 0)
     {
-      stateRotation_t r = loadRotation(pars);
+      stateRotation_t r = loadRotation(child);
       if (r.pieces.empty())
-        pars.exception("rotation without turning pieces");
+        xmlError(child, "rotation without turning pieces");
       for (unsigned int p : r.pieces)
         if (p >= pn)
-          pars.exception("rotation turns a piece that does not exist");
+          xmlError(child, "rotation turns a piece that does not exist");
       {
         std::vector<unsigned int> sorted = r.pieces;
         std::sort(sorted.begin(), sorted.end());
         if (std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end())
-          pars.exception("rotation names a piece twice");
+          xmlError(child, "rotation names a piece twice");
       }
       /* the pivot is at a cube centre (both even) or a cube corner (both
        * odd); a quarter turn about an edge midpoint (mixed parity) does
        * not map the lattice onto itself */
       if ((r.pivotU ^ r.pivotV) & 1)
-        pars.exception("rotation pivot pu and pv must both be even or both be odd");
+        xmlError(child, "rotation pivot pu and pv must both be even or both be odd");
       setRotation(r);
-      pars.skipSubTree();
     }
-    else
-      pars.skipSubTree();
-  } while (true);
+  }
 
   if (!has_dx || !has_dy || !has_dz)
-    pars.exception("disassembly state needs dx, dy and dz subnode");
+    xmlError(node, "disassembly state needs dx, dy and dz subnode");
 
   /* the listed pieces follow the path; piece 0 stays in place in every
    * state, so when it is among them the others turned instead */
@@ -356,12 +339,10 @@ state_c::state_c(xmlParser_c & pars, unsigned int pn)
           std::find(rot->rotation->pieces.begin(), rot->rotation->pieces.end(), k) == rot->rotation->pieces.end())
         others.push_back(k);
     if (others.empty())
-      pars.exception("rotation turns every piece");
+      xmlError(node, "rotation turns every piece");
     rot->rotation->pieces = others;
     rot->rotation->inverse = true;
   }
-
-  pars.require(xmlParser_c::END_TAG, "state");
 }
 
 state_c::state_c(const state_c * cpy, unsigned int pn)
@@ -471,54 +452,56 @@ void separation_c::save(xmlWriter_c & xml, int type) const
   xml.endTag("separation");
 }
 
-separation_c::separation_c(xmlParser_c & pars, unsigned int pieceCnt)
+separation_c::separation_c(const pugi::xml_node & node, unsigned int pieceCnt)
 {
-  pars.require(xmlParser_c::START_TAG, "separation");
+  xmlRequireNode(node, "separation");
 
   unsigned int piecenumber = 0;
-  std::string str;
   unsigned int removedPc = 0, leftPc = 0;
 
-  do
+  size_t stateCount = 0;
+  for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling())
+    if (child.type() == pugi::node_element && std::strcmp(child.name(), "state") == 0)
+      stateCount++;
+  states.reserve(stateCount);
+
+  for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling())
   {
-    int state = pars.nextTag();
+    if (child.type() != pugi::node_element) continue;
 
-    if (state == xmlParser_c::END_TAG) break;
-    pars.require(xmlParser_c::START_TAG, "");
-
-    if (pars.getName() == "pieces")
+    const char * nm = child.name();
+    if (std::strcmp(nm, "pieces") == 0)
     {
       // load the pieces array
-      str = pars.getAttributeValue("count");
-      if (!str.length())
-        pars.exception("pieces node needs a 'count' attribute");
+      const char * str = child.attribute("count").value();
+      if (!str[0])
+        xmlError(child, "pieces node needs a 'count' attribute");
 
-      piecenumber = atoi(str.c_str());
+      piecenumber = atoi(str);
 
       if (piecenumber != pieceCnt)
-        pars.exception("the number of pieces in the count array is not as expected");
+        xmlError(child, "the number of pieces in the count array is not as expected");
 
       pieces.resize(piecenumber);
 
-      pars.next();
-      pars.require(xmlParser_c::TEXT, "");
-      getNumbers(pars.getText(), pieces.data(), piecenumber, false);
-      pars.next();
-      pars.require(xmlParser_c::END_TAG, "pieces");
+      getNumbers(child, xmlRequireText(child, "pieces node requires text content"), pieces.data(), piecenumber, false);
     }
-    else if (pars.getName() == "state")
+    else if (std::strcmp(nm, "state") == 0)
     {
       if (piecenumber == 0)
-        pars.exception("there must be a pieces array before the states");
+        xmlError(child, "there must be a pieces array before the states");
 
       if (removed || left)
-        pars.exception("there are states behind the sub separations");
+        xmlError(child, "there are states behind the sub separations");
 
       // get the states
-      states.emplace_back(pars, piecenumber);
+      states.emplace_back(child, piecenumber);
     }
-    else if (pars.getName() == "separation")
+    else if (std::strcmp(nm, "separation") == 0)
     {
+      if (states.empty())
+        xmlError(child, "there are no state nodes in the separation");
+
       if (removedPc == 0)
       {
         for (unsigned int i = 0; i < pieceCnt; i++)
@@ -528,41 +511,33 @@ separation_c::separation_c(xmlParser_c & pars, unsigned int pieceCnt)
             leftPc++;
 
         if ((removedPc == 0) || (leftPc == 0))
-          pars.exception("there need to be pieces in both parts of the tree");
+          xmlError(child, "there need to be pieces in both parts of the tree");
       }
 
       // get the left and removed subseparation
+      const char * str = child.attribute("type").value();
+      if (!str[0])
+        xmlError(child, "sub-sepatations need to have a type field");
 
-      str = pars.getAttributeValue("type");
-      if (!str.length())
-        pars.exception("sub-sepatations need to have a type field");
-
-      if (str == "left")
+      if (std::strcmp(str, "left") == 0)
       {
         if (left)
-          pars.exception("more than one left branch in disassembly");
-        left = std::make_unique<separation_c>(pars, leftPc);
+          xmlError(child, "more than one left branch in disassembly");
+        left = std::make_unique<separation_c>(child, leftPc);
       }
-      else if (str == "removed")
+      else if (std::strcmp(str, "removed") == 0)
       {
         if (removed)
-          pars.exception("more than one removed branch in disassembly");
-        removed = std::make_unique<separation_c>(pars, removedPc);
+          xmlError(child, "more than one removed branch in disassembly");
+        removed = std::make_unique<separation_c>(child, removedPc);
       }
       else
-        pars.exception("subnodes must have either left or removed type");
+        xmlError(child, "subnodes must have either left or removed type");
     }
-    else
-      pars.skipSubTree();
-
-  } while(true);
+  }
 
   if (states.size() == 0)
-    pars.exception("there are no state nodes in the separation");
-
-  states.shrink_to_fit();
-
-  pars.require(xmlParser_c::END_TAG, "separation");
+    xmlError(node, "there are no state nodes in the separation");
 
   numSequences = (left?left->numSequences:0) + (removed?removed->numSequences:0) + 1;
 }
@@ -770,35 +745,26 @@ void separation_c::addNonPlacedPieces(unsigned int from, unsigned int cnt)
  * SeparationInfo
  ************************************************************************/
 
-separationInfo_c::separationInfo_c(xmlParser_c & pars)
+separationInfo_c::separationInfo_c(const pugi::xml_node & node)
 {
-  pars.require(xmlParser_c::START_TAG, "separationInfo");
+  xmlRequireNode(node, "separationInfo");
 
-  pars.next();
-  pars.require(xmlParser_c::TEXT, "");
+  const char * str = xmlRequireText(node, "separationInfo requires text content");
 
-  std::string str = pars.getText();
-
-  unsigned int pos = 0;
   unsigned int num = 0;
 
-  while (pos < str.length()) {
+  for (const char * p = str; *p; ++p) {
 
-    if (str[pos] == ' ') {
+    if (*p == ' ') {
       values.push_back(num);
       num = 0;
     }
 
-    if (str[pos] >= '0' && (str[pos] <= '9'))
-      num = 10*num + str[pos] - '0';
-
-    pos++;
+    if (*p >= '0' && (*p <= '9'))
+      num = 10*num + *p - '0';
   }
 
   values.push_back(num);
-
-  pars.next();
-  pars.require(xmlParser_c::END_TAG, "separationInfo");
 
   // check consistency of the tree (does it end?)
 
@@ -810,11 +776,11 @@ separationInfo_c::separationInfo_c(xmlParser_c & pars)
    * number of open ends decreases because this branch just ended
    */
   unsigned int branches = 1;
-  pos = 0;
+  unsigned int pos = 0;
 
   while (branches) {
     if (pos >= values.size())
-      pars.exception("the tree in the disassemblyInformation tag is incomplete");
+      xmlError(node, "the tree in the disassemblyInformation tag is incomplete");
 
     if (values[pos])
       branches++;

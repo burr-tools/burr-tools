@@ -24,8 +24,7 @@ namespace {
   std::unique_ptr<puzzle_c> loadPuzzle(const char * file) {
     auto str = openGzFile(file);
     if (!str) return nullptr;
-    xmlParser_c pars(*str);
-    return std::make_unique<puzzle_c>(pars);
+    return puzzle_c::load(*str);
   }
 
   /* the first problem with a saved solution that has a disassembly */

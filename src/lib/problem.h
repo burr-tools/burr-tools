@@ -46,7 +46,7 @@ class puzzle_c;
 class part_c;
 class solution_c;
 class xmlWriter_c;
-class xmlParser_c;
+namespace pugi { class xml_node; }
 enum rotationMode_e : unsigned char;   // rotationtables.h
 
 /**
@@ -216,7 +216,7 @@ public:
   /**
    * constructor: load a problem from the given XML node for the given puzzle
    */
-  problem_c(puzzle_c & puz, xmlParser_c & pars);
+  problem_c(puzzle_c & puz, const pugi::xml_node & node);
   /**
    * constructor: copy the given problem, except for label and solutions
    */

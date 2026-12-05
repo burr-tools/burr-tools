@@ -27,7 +27,7 @@
 class assembly_c;
 class separation_c;
 class separationInfo_c;
-class xmlParser_c;
+namespace pugi { class xml_node; }
 class xmlWriter_c;
 class gridType_c;
 class disassembly_c;
@@ -103,7 +103,7 @@ public:
   solution_c & operator=(solution_c &&) noexcept;
 
   /** load a solution from file */
-  solution_c(xmlParser_c & pars, unsigned int pieces, const gridType_c * gt);
+  solution_c(const pugi::xml_node & node, unsigned int pieces, const gridType_c * gt);
 
   ~solution_c(void);
 

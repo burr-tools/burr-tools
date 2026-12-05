@@ -30,10 +30,12 @@
 
 #include "../tools/xml.h"
 
+#include <pugixml.hpp>
 #include <algorithm>
 #include <cerrno>
 #include <climits>
 #include <cstdlib>
+#include <cstring>
 
 #include <stdio.h>
 
@@ -226,28 +228,28 @@ void problem_c::save(xmlWriter_c & xml) const
   xml.endTag("problem");
 }
 
-problem_c::problem_c(puzzle_c & puz, xmlParser_c & pars) : puzzle(puz), result(0xFFFFFFFF)
+problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node) : puzzle(puz), result(0xFFFFFFFF)
 {
-  pars.require(xmlParser_c::START_TAG, "problem");
+  xmlRequireNode(node, "problem");
 
-  name = pars.getAttributeValue("name");
+  name = node.attribute("name").value();
   solveState = SS_UNSOLVED;
   numAssemblies = 0;
   numSolutions = 0;
   usedTime = 0;
   maxHoles = 0xFFFFFFFF;
 
-  std::string str = pars.getAttributeValue("maxHoles");
+  const char * str = node.attribute("maxHoles").value();
   /* Legacy's holes field is free text read with atoi, so a typed -5 is
    * saved as the unsigned 4294967291, which atoi read back as negative on
    * some platforms and as INT_MAX on others: a limit of none, in effect. A
    * value out of [0, INT_MAX], or not a number, loads as no limit instead
    * of failing the whole file. */
-  if (str.length()) {
+  if (str[0]) {
     errno = 0;
     char * end = nullptr;
-    const long long holes = strtoll(str.c_str(), &end, 10);
-    if (errno == 0 && end != str.c_str() && *end == '\0' && holes >= 0 && holes <= INT_MAX)
+    const long long holes = strtoll(str, &end, 10);
+    if (errno == 0 && end != str && *end == '\0' && holes >= 0 && holes <= INT_MAX)
       maxHoles = static_cast<unsigned int>(holes);
   }
 
@@ -260,99 +262,92 @@ problem_c::problem_c(puzzle_c & puz, xmlParser_c & pars) : puzzle(puz), result(0
    * setAssembler() path must reject, turning a bad file into an assert
    * instead of a clean "reset first" rejection from canStartSolving().
    */
-  str = pars.getAttributeValue("state");
-  if (str.length()) {
-    const int st = atoi(str.c_str());
+  str = node.attribute("state").value();
+  if (str[0]) {
+    const int st = atoi(str);
     solveState = (st >= SS_UNSOLVED && st <= SS_UNKNOWN) ? (solveState_e)st : SS_UNKNOWN;
   }
 
   if (solveState != SS_UNSOLVED)
   {
-    str = pars.getAttributeValue("assemblies");
-    if (str.length())
-      numAssemblies = atoi(str.c_str());
+    str = node.attribute("assemblies").value();
+    if (str[0])
+      numAssemblies = atoi(str);
 
-    str = pars.getAttributeValue("solutions");
-    if (str.length())
-      numSolutions = atoi(str.c_str());
+    str = node.attribute("solutions").value();
+    if (str[0])
+      numSolutions = atoi(str);
 
-    str = pars.getAttributeValue("time");
-    if (str.length())
-      usedTime = atoi(str.c_str());
+    str = node.attribute("time").value();
+    if (str[0])
+      usedTime = atoi(str);
 
     /* see save; a name this version does not know leaves the mode unknown */
-    str = pars.getAttributeValue("rotationMode");
-    if (str == "mixed")
+    const std::string rmStr = node.attribute("rotationMode").value();
+    if (rmStr == "mixed")
       solveRotationModeMixed = true;
     else
-      solveRotationMode = rotationModeFromName(str);
+      solveRotationMode = rotationModeFromName(rmStr);
   }
 
   unsigned int pieces = 0;
   bool partsRead = false;
 
-  do
+  for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling())
   {
-    int state = pars.nextTag();
+    if (child.type() != pugi::node_element) continue;
 
-    if (state == xmlParser_c::END_TAG) break;
-    pars.require(xmlParser_c::START_TAG, "");
-
-    if (pars.getName() == "shapes")  // parts are saved in this tag for historical reasons
+    const char * nm = child.name();
+    if (std::strcmp(nm, "shapes") == 0)  // parts are saved in this tag for historical reasons
     {
       /* The stored solutions are read against the pieces listed so far, and
        * every later use of them trusts that count. */
       if (partsRead || solutions.size() > 0 || stashedAssemblies.size() > 0)
-        pars.exception("a problem can have only one shapes node, in front of its solutions");
+        xmlError(child, "a problem can have only one shapes node, in front of its solutions");
       partsRead = true;
 
-      do
+      for (pugi::xml_node sh = child.first_child(); sh; sh = sh.next_sibling())
       {
-        int state = pars.nextTag();
+        if (sh.type() != pugi::node_element) continue;
 
-        if (state == xmlParser_c::END_TAG) break;
-        pars.require(xmlParser_c::START_TAG, "");
-
-        if (pars.getName() == "shape")
+        if (std::strcmp(sh.name(), "shape") == 0)
         {
           unsigned short id, min, max, grp;
 
-          str = pars.getAttributeValue("id");
-          if (str.length() == 0)
-            pars.exception("a shape node must have an 'idt' attribute");
+          str = sh.attribute("id").value();
+          if (!str[0])
+            xmlError(sh, "a shape node must have an 'idt' attribute");
 
-          id = atoi(str.c_str());
+          id = atoi(str);
 
-          str = pars.getAttributeValue("count");
+          str = sh.attribute("count").value();
 
-          if (str.length())
-            min = max = atoi(str.c_str());
-          else if (pars.getAttributeValue("min").length() &&
-                   pars.getAttributeValue("max").length()) {
-            min = atoi(pars.getAttributeValue("min").c_str());
-            max = atoi(pars.getAttributeValue("max").c_str());
+          if (str[0])
+            min = max = atoi(str);
+          else if (sh.attribute("min").value()[0] && sh.attribute("max").value()[0]) {
+            min = atoi(sh.attribute("min").value());
+            max = atoi(sh.attribute("max").value());
             if (min > max)
-              pars.exception("min of shape count must by <= max");
+              xmlError(sh, "min of shape count must by <= max");
           } else
             min = max = 1;
 
-          str = pars.getAttributeValue("group");
-          grp = atoi(str.c_str());
+          str = sh.attribute("group").value();
+          grp = atoi(str);
 
           pieces += max;
 
           if (id >= puzzle.getNumberOfShapes())
-            pars.exception("the shape ids must be for valid shapes");
+            xmlError(sh, "the shape ids must be for valid shapes");
 
           // every part operation finds a shape's one part by its id
           for (const auto & part : parts)
             if (part->shapeId == id)
-              pars.exception("a shape can be listed only once in a problem");
+              xmlError(sh, "a shape can be listed only once in a problem");
 
           if (grp)
           {
             parts.push_back(std::make_unique<part_c>(id, min, max, grp));
-            pars.skipSubTree();
           }
           else
           {
@@ -364,150 +359,94 @@ problem_c::problem_c(puzzle_c & puz, xmlParser_c & pars) : puzzle(puz), result(0
              */
             parts.push_back(std::make_unique<part_c>(id, min, max));
 
-            do
+            for (pugi::xml_node gr = sh.first_child(); gr; gr = gr.next_sibling())
             {
-              int state = pars.nextTag();
+              if (gr.type() != pugi::node_element) continue;
 
-              if (state == xmlParser_c::END_TAG) break;
-              pars.require(xmlParser_c::START_TAG, "");
-
-              if (pars.getName() == "group")
+              if (std::strcmp(gr.name(), "group") == 0)
               {
-                str = pars.getAttributeValue("group");
-                if (!str.length())
-                  pars.exception("a group node must have a valid group attribute");
-                grp = atoi(str.c_str());
+                str = gr.attribute("group").value();
+                if (!str[0])
+                  xmlError(gr, "a group node must have a valid group attribute");
+                grp = atoi(str);
 
-                str = pars.getAttributeValue("count");
-                if (!str.length())
-                  pars.exception("a group node must have a valid count attribute");
-                unsigned int cnt = atoi(str.c_str());
+                str = gr.attribute("count").value();
+                if (!str[0])
+                  xmlError(gr, "a group node must have a valid count attribute");
+                unsigned int cnt = atoi(str);
 
                 (*parts.rbegin())->addGroup(grp, cnt);
               }
-
-              pars.skipSubTree();
-
-            } while (true);
+            }
           }
         }
-        else
-          pars.skipSubTree();
-
-        pars.require(xmlParser_c::END_TAG, "shape");
-
-      } while (true);
-
-      pars.require(xmlParser_c::END_TAG, "shapes");
+      }
     }
-    else if (pars.getName() == "result")
+    else if (std::strcmp(nm, "result") == 0)
     {
-      str = pars.getAttributeValue("id");
-      if (!str.length())
-        pars.exception("the result node must have an 'id' attribute with content");
-      result = atoi(str.c_str());
-      pars.skipSubTree();
+      str = child.attribute("id").value();
+      if (!str[0])
+        xmlError(child, "the result node must have an 'id' attribute with content");
+      result = atoi(str);
     }
-    else if (pars.getName() == "solutions")
+    else if (std::strcmp(nm, "solutions") == 0)
     {
-      do
+      for (pugi::xml_node sol = child.first_child(); sol; sol = sol.next_sibling())
       {
-        int state = pars.nextTag();
+        if (sol.type() != pugi::node_element) continue;
 
-        if (state == xmlParser_c::END_TAG) break;
-        pars.require(xmlParser_c::START_TAG, "");
-
-        if (pars.getName() == "solution")
-          solutions.push_back(std::make_unique<solution_c>(pars, pieces, puzzle.getGridType()));
-        else
-          pars.skipSubTree();
-
-        pars.require(xmlParser_c::END_TAG, "solution");
-
-      } while (true);
-
-      pars.require(xmlParser_c::END_TAG, "solutions");
+        if (std::strcmp(sol.name(), "solution") == 0)
+          solutions.push_back(std::make_unique<solution_c>(sol, pieces, puzzle.getGridType()));
+      }
     }
-    else if (pars.getName() == "stashedAssemblies")
+    else if (std::strcmp(nm, "stashedAssemblies") == 0)
     {
-      do
+      for (pugi::xml_node as = child.first_child(); as; as = as.next_sibling())
       {
-        int state = pars.nextTag();
+        if (as.type() != pugi::node_element) continue;
 
-        if (state == xmlParser_c::END_TAG) break;
-        pars.require(xmlParser_c::START_TAG, "");
-
-        if (pars.getName() == "assembly")
-          stashedAssemblies.push_back(std::make_unique<assembly_c>(pars, pieces, puzzle.getGridType()));
-        else
-          pars.skipSubTree();
-
-        pars.require(xmlParser_c::END_TAG, "assembly");
-
-      } while (true);
-
-      pars.require(xmlParser_c::END_TAG, "stashedAssemblies");
+        if (std::strcmp(as.name(), "assembly") == 0)
+          stashedAssemblies.push_back(std::make_unique<assembly_c>(as, pieces, puzzle.getGridType()));
+      }
     }
-    else if (pars.getName() == "bitmap")
+    else if (std::strcmp(nm, "bitmap") == 0)
     {
-      do
+      for (pugi::xml_node pr = child.first_child(); pr; pr = pr.next_sibling())
       {
-        int state = pars.nextTag();
+        if (pr.type() != pugi::node_element) continue;
 
-        if (state == xmlParser_c::END_TAG) break;
-        pars.require(xmlParser_c::START_TAG, "");
-
-        if (pars.getName() == "pair")
+        if (std::strcmp(pr.name(), "pair") == 0)
         {
-          str = pars.getAttributeValue("piece");
-          if (str.length() == 0)
-            pars.exception("a pair node must have a piece attribute");
-          unsigned int piece = atoi(str.c_str());
+          str = pr.attribute("piece").value();
+          if (!str[0])
+            xmlError(pr, "a pair node must have a piece attribute");
+          unsigned int piece = atoi(str);
 
-          str = pars.getAttributeValue("result");
-          if (str.length() == 0)
-            pars.exception("a pair node must have a result attribute");
-          unsigned int result = atoi(str.c_str());
+          str = pr.attribute("result").value();
+          if (!str[0])
+            xmlError(pr, "a pair node must have a result attribute");
+          unsigned int res = atoi(str);
 
-          colorConstraints.insert(piece << 16 | result);
+          colorConstraints.insert(piece << 16 | res);
         }
-
-        pars.skipSubTree();
-
-      } while (true);
-
-      pars.require(xmlParser_c::END_TAG, "bitmap");
+      }
     }
-    else if (pars.getName() == "assembler")
+    else if (std::strcmp(nm, "assembler") == 0)
     {
-      str = pars.getAttributeValue("version");
-      if (str.length())
+      str = child.attribute("version").value();
+      if (str[0])
       {
         assemblerVersion = str;
-        pars.next();
-        assemblerState = pars.getText();
-        pars.next();
-        pars.require(xmlParser_c::END_TAG, "assembler");
+        assemblerState = child.child_value();
       }
-      else
-        pars.skipSubTree();
-
-      pars.require(xmlParser_c::END_TAG, "assembler");
     }
-    else
-    {
-      pars.skipSubTree();
-    }
-
-  } while (true);
+  }
 
   // some post processing after the loading of values
 
   // if, for whatever reasons the shape is was not right, we reset it to an empty shape
   if (result >= puzzle.getNumberOfShapes())
     result = 0xFFFFFFFF;
-
-  pars.require(xmlParser_c::END_TAG, "problem");
 }
 
 /************** PROBLEM ****************/

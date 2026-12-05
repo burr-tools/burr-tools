@@ -27,6 +27,8 @@
 
 #include "../tools/xml.h"
 
+#include <pugixml.hpp>
+
 #include "../halfedge/polyhedron.h"
 #include "../halfedge/vector3.h"
 #include "../halfedge/modifiers.h"
@@ -708,34 +710,32 @@ void voxel_c::save(xmlWriter_c & xml) const {
   xml.endTag("voxel");
 }
 
-voxel_c::voxel_c(xmlParser_c & pars, const gridType_c * g) : gt(g), hx(0), hy(0), hz(0), weight(1)
+voxel_c::voxel_c(const pugi::xml_node & node, const gridType_c * g) : gt(g), hx(0), hy(0), hz(0), weight(1)
 {
-  pars.require(xmlParser_c::START_TAG, "voxel");
+  xmlRequireNode(node, "voxel");
 
   skipRecalcBoundingBox(true);
 
-  std::string szStr;
+  const char * szStr = node.attribute("x").value();
+  if (!szStr[0])
+    xmlError(node, "voxel space requires 'x' attribute");
+  sx = atoi(szStr);
 
-  szStr = pars.getAttributeValue("x");
-  if (!szStr.length())
-    pars.exception("voxel space requires 'x' attribute");
-  sx = atoi(szStr.c_str());
+  szStr = node.attribute("y").value();
+  if (!szStr[0])
+    xmlError(node, "voxel space requires 'y' attribute");
+  sy = atoi(szStr);
 
-  szStr = pars.getAttributeValue("y");
-  if (!szStr.length())
-    pars.exception("voxel space requires 'y' attribute");
-  sy = atoi(szStr.c_str());
+  szStr = node.attribute("z").value();
+  if (!szStr[0])
+    xmlError(node, "voxel space requires 'z' attribute");
+  sz = atoi(szStr);
 
-  szStr = pars.getAttributeValue("z");
-  if (!szStr.length())
-    pars.exception("voxel space requires 'z' attribute");
-  sz = atoi(szStr.c_str());
+  szStr = node.attribute("type").value();
+  if (!szStr[0])
+    xmlError(node, "voxel space requires 'type' attribute");
 
-  szStr = pars.getAttributeValue("type");
-  if (!szStr.length())
-    pars.exception("voxel space requires 'type' attribute");
-
-  unsigned int type = atoi(szStr.c_str());
+  unsigned int type = atoi(szStr);
 
   // validate the dimensions before computing the size: the attributes come
   // from an untrusted file and atoi of a negative or huge value wraps into a
@@ -743,63 +743,57 @@ voxel_c::voxel_c(xmlParser_c & pars, const gridType_c * g) : gt(g), hx(0), hy(0)
   // voxels field, producing an allocation far too small for the coordinates
   // that follow (getIndex = x + sx*(y + sy*z)), i.e. heap corruption.
   if (sx > 0x10000 || sy > 0x10000 || sz > 0x10000)
-    pars.exception("voxel space dimension too large");
+    xmlError(node, "voxel space dimension too large");
 
   // the per axis limit keeps this product well within 64 bits
   unsigned long long vox64 = (unsigned long long)sx * sy * sz;
   if (vox64 > 0x40000000ull)
-    pars.exception("voxel space too large");
+    xmlError(node, "voxel space too large");
 
   // set to the correct size
   voxels = (unsigned int)vox64;
 
-  szStr = pars.getAttributeValue("hx");
-  hx = atoi(szStr.c_str());
-  szStr = pars.getAttributeValue("hy");
-  hy = atoi(szStr.c_str());
-  szStr = pars.getAttributeValue("hz");
-  hz = atoi(szStr.c_str());
+  hx = atoi(node.attribute("hx").value());
+  hy = atoi(node.attribute("hy").value());
+  hz = atoi(node.attribute("hz").value());
 
-  name = pars.getAttributeValue("name");
+  name = node.attribute("name").value();
 
-  szStr = pars.getAttributeValue("weight");
-  if (szStr != "")
-    weight = atoi(szStr.c_str());
+  szStr = node.attribute("weight").value();
+  if (szStr[0])
+    weight = atoi(szStr);
 
   space.assign(voxels, 0);
 
-  if (pars.next() != xmlParser_c::TEXT)
-    pars.exception("voxel space requires content");
-
-  std::string c = pars.getText();
+  const char * c = xmlRequireText(node, "voxel space requires content");
 
   unsigned int idx = 0;
   unsigned int color = 0;
 
-  if (c.length())
+  if (c[0])
   {
     if (type != 0)
-      pars.exception("unknown voxel type");
+      xmlError(node, "unknown voxel type");
 
-    for (unsigned int pos = 0; pos < c.length(); pos++)
+    for (const char * p = c; *p; ++p)
     {
-      switch (c[pos])
+      switch (*p)
       {
         case '#':
           if (idx >= getXYZ())
-            pars.exception("too many voxels defined for voxelspace");
+            xmlError(node, "too many voxels defined for voxelspace");
           setState(idx++, VX_FILLED);
           color = 0;
           break;
         case '+':
           if (idx >= getXYZ())
-            pars.exception("too many voxels defined for voxelspace");
+            xmlError(node, "too many voxels defined for voxelspace");
           setState(idx++, VX_VARIABLE);
           color = 0;
           break;
         case '_':
           if (idx >= getXYZ())
-            pars.exception("too many voxels defined for voxelspace");
+            xmlError(node, "too many voxels defined for voxelspace");
           setState(idx++, VX_EMPTY);
           color = 0;
           break;
@@ -813,26 +807,23 @@ voxel_c::voxel_c(xmlParser_c & pars, const gridType_c * g) : gt(g), hx(0), hy(0)
         case '7': color = color * 10 + 7; break;
         case '8': color = color * 10 + 8; break;
         case '9': color = color * 10 + 9; break;
-        default : pars.exception("unrecognised character in piece voxel space"); break;
+        default : xmlError(node, "unrecognised character in piece voxel space"); break;
       }
 
       if (color > 63)
-        pars.exception("constraint color too big > 63");
+        xmlError(node, "constraint color too big > 63");
 
       if (idx > 0)
         setColor(idx-1, color);
     }
     if (idx < getXYZ())
-      pars.exception("not enough voxels defined for voxelspace");
+      xmlError(node, "not enough voxels defined for voxelspace");
   }
 
   symmetries = symmetryInvalid();
   BbHsCache.assign(9*gt->getSymmetries()->getNumTransformationsMirror(), BBHSCACHE_UNINIT);
 
   skipRecalcBoundingBox(false);
-
-  pars.next();
-  pars.require(xmlParser_c::END_TAG, "voxel");
 }
 
 void voxel_c::setHotspot(int x, int y, int z) {

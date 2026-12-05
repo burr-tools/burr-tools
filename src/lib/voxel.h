@@ -31,7 +31,7 @@
 #include <vector>
 
 class xmlWriter_c;
-class xmlParser_c;
+namespace pugi { class xml_node; }
 class Polyhedron;
 namespace rotationGeometry { struct model_t; }
 
@@ -221,7 +221,7 @@ public:
   /**
    * Load a voxel space from xml node
    */
-  voxel_c(xmlParser_c & pars, const gridType_c * gt);
+  voxel_c(const pugi::xml_node & node, const gridType_c * gt);
 
   /**
    * Copy constructor using reference. Transformation allows to
