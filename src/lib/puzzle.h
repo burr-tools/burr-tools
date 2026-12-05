@@ -40,7 +40,8 @@ class voxel_c;
 class gridType_c;
 class problem_c;
 class xmlWriter_c;
-class xmlParser_c;
+#include <iosfwd>
+namespace pugi { class xml_node; }
 
 /**
  * This class defines the puzzle.
@@ -118,7 +119,10 @@ public:
   /**
    * load the puzzle from the XML file
    */
-  puzzle_c(xmlParser_c & pars);
+  puzzle_c(const pugi::xml_node & node);
+
+  /** load the puzzle from an XML stream (already decompressed) */
+  static std::unique_ptr<puzzle_c> load(std::istream & in);
 
   /** load the puzzle from a file (handles gzip and uncompressed) */
   static std::unique_ptr<puzzle_c> load(const std::filesystem::path & filename);

@@ -103,8 +103,7 @@ namespace btui {
     std::unique_ptr<puzzle_c> np;
 
     try {
-      xmlParser_c pars(in);
-      np = std::make_unique<puzzle_c>(pars);
+      np = puzzle_c::load(in);
     }
     catch (xmlParserException_c & e) {
       r.error = std::string("load error: ") + e.what();

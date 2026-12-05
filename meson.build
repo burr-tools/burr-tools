@@ -227,6 +227,13 @@ endif
 # -Werror in the release jobs.
 json_dep = dependency('nlohmann_json', include_type: 'system')
 
+# XML parser (src/tools/xml.cpp and src/lib/ loaders). Static, so the
+# executables and the Python module need nothing at run time. Its own
+# sources trip GCC's -Wuninitialized on MSYS2, so the subproject build
+# is exempt from --werror.
+pugixml_dep = dependency('pugixml', include_type: 'system',
+  default_options: ['default_library=static', 'werror=false'])
+
 # The update check's HTTPS backend; see src/tools/httpget.h.
 if host_machine.system() == 'darwin'
   add_languages('objcpp', native: false)
@@ -386,7 +393,7 @@ version_h = configure_file(output: 'version.h', configuration: version_conf)
 libburr_core = static_library('burr_core',
   tools_src + halfedge_src + libburr_src,
   include_directories: inc,
-  dependencies: [thread_dep, zlib_dep, manifold_dep],
+  dependencies: [thread_dep, zlib_dep, manifold_dep, pugixml_dep],
 )
 
 burrtxt_exe = executable('burrTxt', ['src/burrTxt.cpp'],
@@ -524,7 +531,7 @@ test_burrtools = executable('test_burrtools',
   include_directories: inc,
   link_with: [libburr_core, libburr_uicore],
   link_args: legacy_link_args,
-  dependencies: [thread_dep, zlib_dep, catch2_dep, manifold_dep, json_dep],
+  dependencies: [thread_dep, zlib_dep, catch2_dep, manifold_dep, json_dep, pugixml_dep],
 )
 
 # The suite is split so the everyday loop stays quick. Everything except the

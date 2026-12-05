@@ -34,7 +34,7 @@ class problem_c;
 class stlExporter_c;
 class movementCache_c;
 class xmlWriter_c;
-class xmlParser_c;
+namespace pugi { class xml_node; }
 
 /**
  * This class encapsulates all information required to handle the different grid types.
@@ -86,7 +86,7 @@ class gridType_c {
     /**
      * load from xml node
      */
-    gridType_c(xmlParser_c & pars);
+    gridType_c(const pugi::xml_node & node);
 
     /** copy constructor */
     gridType_c(const gridType_c&);
@@ -115,7 +115,7 @@ class gridType_c {
     /// create a new voxel space of this grid type with the given dimensions
     voxel_c * getVoxel(unsigned int x, unsigned int y, unsigned int z, voxel_type init) const;
     /// create a new voxel space of this grid type, which is loaded from the XML node
-    voxel_c * getVoxel(xmlParser_c & pars) const;
+    voxel_c * getVoxel(const pugi::xml_node & node) const;
     /// create a new voxel space of this grid type, which is a copy of the given space
     voxel_c * getVoxel(const voxel_c & orig) const;
     /// create a new voxel space of this grid type, which is a copy of the given space

@@ -39,8 +39,7 @@ namespace {
   std::unique_ptr<puzzle_c> loadPuzzle(const char * file) {
     auto str = openGzFile(file);
     if (!str) return nullptr;
-    xmlParser_c pars(*str);
-    return std::make_unique<puzzle_c>(pars);
+    return puzzle_c::load(*str);
   }
 
   bool inside(const ShapeMesh & m, const MeshVertex & v) {

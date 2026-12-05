@@ -617,8 +617,7 @@ std::unique_ptr<puzzle_c> reloadEdited(const puzzle_c & puzzle,
   std::string text = saved.str();
   edit(text);
   std::istringstream in(text);
-  xmlParser_c pars(in);
-  return std::make_unique<puzzle_c>(pars);
+  return puzzle_c::load(in);
 }
 
 void replaceOnce(std::string & text, const std::string & from, const std::string & to) {

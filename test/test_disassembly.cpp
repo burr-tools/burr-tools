@@ -407,8 +407,8 @@ const separation_c & cubeInCageSeparation() {
     std::unique_ptr<std::istream> str(openGzFile("examples/CubeInCage.xmpuzzle"));
     REQUIRE(str != nullptr);
 
-    xmlParser_c pars(*str);
-    puzzle_c p(pars);
+    auto p_ptr = puzzle_c::load(*str);
+    puzzle_c & p = *p_ptr;
 
     problem_c * problem = p.getProblem(0);
     REQUIRE(problem != nullptr);
@@ -974,8 +974,7 @@ problem_c & cubeInCageProblem() {
   static const std::unique_ptr<puzzle_c> puzzle = [] {
     std::unique_ptr<std::istream> str(openGzFile("examples/CubeInCage.xmpuzzle"));
     REQUIRE(str != nullptr);
-    xmlParser_c pars(*str);
-    return std::make_unique<puzzle_c>(pars);
+    return puzzle_c::load(*str);
   }();
   return *puzzle->getProblem(0);
 }
@@ -996,8 +995,7 @@ puzzle_c & prisgonPuzzle() {
   static const std::unique_ptr<puzzle_c> puzzle = [] {
     std::unique_ptr<std::istream> str(openGzFile("examples/Prisgon.xmpuzzle"));
     REQUIRE(str != nullptr);
-    xmlParser_c pars(*str);
-    return std::make_unique<puzzle_c>(pars);
+    return puzzle_c::load(*str);
   }();
   return *puzzle;
 }
@@ -1756,14 +1754,12 @@ TEST_CASE("separation tree: movesText stops at its internal buffer instead of ov
 }
 
 TEST_CASE("A disassembler told to stop gives up, says so, and then disassembles as before", "[disasm][stop]") {
-  std::unique_ptr<std::istream> str(openGzFile("examples/CubeInCage.xmpuzzle"));
-  REQUIRE(str != nullptr);
-  xmlParser_c pars(*str);
-  puzzle_c p(pars);
-  problem_c * problem = p.getProblem(0);
+  auto p = puzzle_c::load("examples/CubeInCage.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c * problem = p->getProblem(0);
   REQUIRE(problem != nullptr);
 
-  std::unique_ptr<assembler_c> assm(p.getGridType()->findAssembler(*problem, bttest::settings()));
+  std::unique_ptr<assembler_c> assm(p->getGridType()->findAssembler(*problem, bttest::settings()));
   REQUIRE(assm->createMatrix(false, false, false) == assembler_c::ERR_NONE);
 
   // the assemblies, each kept to be disassembled three times
