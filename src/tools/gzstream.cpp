@@ -29,6 +29,7 @@
 #include "gzstream.h"
 #include <errno.h>
 #include <fcntl.h>   // for open, _wopen and their flags
+#include <zlib-ng.h>
 #include <string.h>  // for memcpy
 
 #ifdef _WIN32
@@ -47,13 +48,13 @@
 // --------------------------------------
 
 gzstreambuf* gzstreambuf::open( const char* name, int open_mode) {
-    return openWith( open_mode, [name]( const char* fmode) { return gzopen( name, fmode); });
+    return openWith( open_mode, [name]( const char* fmode) { return zng_gzopen( name, fmode); });
 }
 
 gzstreambuf* gzstreambuf::open( const std::filesystem::path& name, int open_mode) {
 #ifdef _WIN32
-    // gzopen() reads a narrow name in the ANSI code page, but string() is UTF-8
-    return openWith( open_mode, [&name]( const char* fmode) { return gzopen_w( name.c_str(), fmode); });
+    // zng_gzopen() reads a narrow name in the ANSI code page, but string() is UTF-8
+    return openWith( open_mode, [&name]( const char* fmode) { return zng_gzopen_w( name.c_str(), fmode); });
 #else
     return open( name.c_str(), open_mode);
 #endif
@@ -75,12 +76,12 @@ gzstreambuf* gzstreambuf::openWith( int open_mode, F && openFile) {
     else if ( mode & std::ios::out)
         *fmodeptr++ = 'w';
     *fmodeptr++ = 'b';
-    *fmodeptr++ = '9';
+    *fmodeptr++ = '6';
     *fmodeptr = '\0';
     file = openFile( fmode);
     if (file == 0)
         return (gzstreambuf*)0;
-    gzbuffer(file, 65536);
+    zng_gzbuffer(file, 65536);
     opened = 1;
     failed = false;
     return this;
@@ -102,9 +103,9 @@ gzstreambuf* gzstreambuf::create( const std::filesystem::path& name, std::error_
         error = std::error_code( errno, std::generic_category());
         return (gzstreambuf*)0;
     }
-    if ( openWith( std::ios::out, [fd]( const char* fmode) { return gzdopen( fd, fmode); }))
+    if ( openWith( std::ios::out, [fd]( const char* fmode) { return zng_gzdopen( fd, fmode); }))
         return this;
-    // zlib is out of memory: leave neither the descriptor nor the empty file
+    // zlib-ng is out of memory: leave neither the descriptor nor the empty file
 #ifdef _WIN32
     _close( fd);
 #else
@@ -119,10 +120,10 @@ gzstreambuf* gzstreambuf::create( const std::filesystem::path& name, std::error_
 gzstreambuf* gzstreambuf::open( int fd) {
     if ( is_open())
         return (gzstreambuf*)0;
-    file = gzdopen( fd, "rb");
+    file = zng_gzdopen( fd, "rb");
     if (file == 0)
         return (gzstreambuf*)0;
-    gzbuffer(file, 65536);
+    zng_gzbuffer(file, 65536);
     mode = std::ios::in;
     opened = 1;
     failed = false;
@@ -133,7 +134,7 @@ gzstreambuf * gzstreambuf::close() {
     if ( is_open()) {
         sync();
         opened = 0;
-        if ( gzclose( file) == Z_OK)
+        if ( zng_gzclose( file) == Z_OK)
             return this;
     }
     return (gzstreambuf*)0;
@@ -153,7 +154,7 @@ int gzstreambuf::underflow() { // used for input buffer only
     char * buf = buffer.data();
     memmove( buf + (4 - n_putback), gptr() - n_putback, n_putback);
 
-    int num = gzread( file, buf+4, bufferSize-4);
+    int num = zng_gzread( file, buf+4, bufferSize-4);
     if (num <= 0) { // ERROR or EOF
         if (num < 0)
             failed = true;
@@ -173,7 +174,7 @@ int gzstreambuf::flush_buffer() {
     // Separate the writing of the buffer from overflow() and
     // sync() operation.
     int w = pptr() - pbase();
-    if ( gzwrite( file, pbase(), w) != w)
+    if ( zng_gzwrite( file, pbase(), w) != w)
         return EOF;
     pbump( -w);
     return w;
