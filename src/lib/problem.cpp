@@ -228,7 +228,14 @@ void problem_c::save(xmlWriter_c & xml) const
   xml.endTag("problem");
 }
 
-problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node) : puzzle(puz), result(0xFFFFFFFF)
+problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node)
+  : problem_c(puz, node, 0, nullptr)
+{
+}
+
+problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node,
+                     size_t problemIdx, preloadedSolutions_t * preloadedSolutions)
+  : puzzle(puz), result(0xFFFFFFFF)
 {
   xmlRequireNode(node, "problem");
 
@@ -292,6 +299,7 @@ problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node) : puzzle(puz),
 
   unsigned int pieces = 0;
   bool partsRead = false;
+  size_t solutionsBlockIdx = 0;
 
   for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling())
   {
@@ -391,12 +399,31 @@ problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node) : puzzle(puz),
     }
     else if (std::strcmp(nm, "solutions") == 0)
     {
-      for (pugi::xml_node sol = child.first_child(); sol; sol = sol.next_sibling())
+      const size_t curBlock = solutionsBlockIdx++;
+      auto it = preloadedSolutions
+                    ? preloadedSolutions->find(std::make_pair(problemIdx, curBlock))
+                    : preloadedSolutions_t::iterator{};
+      if (preloadedSolutions && it != preloadedSolutions->end())
       {
-        if (sol.type() != pugi::node_element) continue;
+        auto & batch = it->second;
+        solutions.reserve(solutions.size() + batch.size());
+        for (auto & s : batch)
+        {
+          if (!s->getAssembly() || s->getAssembly()->placementCount() != pieces)
+            xmlError(child, "not the right number of placements in assembly");
+          solutions.push_back(std::move(s));
+        }
+        preloadedSolutions->erase(it);
+      }
+      else
+      {
+        for (pugi::xml_node sol = child.first_child(); sol; sol = sol.next_sibling())
+        {
+          if (sol.type() != pugi::node_element) continue;
 
-        if (std::strcmp(sol.name(), "solution") == 0)
-          solutions.push_back(std::make_unique<solution_c>(sol, pieces, puzzle.getGridType()));
+          if (std::strcmp(sol.name(), "solution") == 0)
+            solutions.push_back(std::make_unique<solution_c>(sol, pieces, puzzle.getGridType()));
+        }
       }
     }
     else if (std::strcmp(nm, "stashedAssemblies") == 0)

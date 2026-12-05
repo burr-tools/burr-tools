@@ -29,7 +29,9 @@
 
 #include <stdint.h>
 #include <vector>
+#include <map>
 #include <set>
+#include <utility>
 #include <string>
 #include <mutex>
 #include <atomic>
@@ -206,6 +208,14 @@ private:
 
   /** called, when the problem gets changed */
   void editProblem(void);
+
+  friend class puzzle_c;
+
+  using preloadedSolutions_t = std::map<std::pair<size_t, size_t>, std::vector<std::unique_ptr<solution_c>>>;
+
+  /** internal constructor used by streaming-chunked puzzle_c::load() */
+  problem_c(puzzle_c & puz, const pugi::xml_node & node,
+            size_t problemIdx, preloadedSolutions_t * preloadedSolutions);
 
 public:
 
