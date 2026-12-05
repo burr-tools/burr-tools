@@ -32,13 +32,16 @@
 #include <string>
 #include <memory>
 #include <filesystem>
+#include <map>
 #include <optional>
+#include <utility>
 
 #include "rotationgeometry.h"
 
 class voxel_c;
 class gridType_c;
 class problem_c;
+class solution_c;
 class xmlWriter_c;
 #include <iosfwd>
 namespace pugi { class xml_node; }
@@ -123,6 +126,10 @@ public:
 
   /** load the puzzle from an XML stream (already decompressed) */
   static std::unique_ptr<puzzle_c> load(std::istream & in);
+
+  /** load the puzzle from an XML stream, streaming `<solutions>` in chunks when
+   *  the uncompressed stream exceeds chunkThreshold bytes (0 disables chunking) */
+  static std::unique_ptr<puzzle_c> load(std::istream & in, size_t chunkThreshold);
 
   /** load the puzzle from a file (handles gzip and uncompressed) */
   static std::unique_ptr<puzzle_c> load(const std::filesystem::path & filename);
@@ -281,6 +288,15 @@ public:
   //@}
 
 public:
+
+private:
+
+  using preloadedSolutions_t = std::map<std::pair<size_t, size_t>, std::vector<std::unique_ptr<solution_c>>>;
+
+  /** internal helper used by streaming-chunked puzzle_c::load() */
+  puzzle_c(const pugi::xml_node & node,
+           std::unique_ptr<gridType_c> preloadedGt,
+           preloadedSolutions_t * preloadedSolutions);
 
   // no copying and assigning
   puzzle_c(const puzzle_c&) = delete;
