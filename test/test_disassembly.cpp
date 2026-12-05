@@ -1664,8 +1664,11 @@ std::unique_ptr<separation_c> makeSeparation(std::unique_ptr<separation_c> remov
                                              unsigned int moves) {
   std::unique_ptr<separation_c> node(new separation_c(removed.release(), left.release(), pieces));
   // getMoves() is states.size()-1, so a node of n moves needs n+1 states
+  std::vector<state_c> states;
+  states.reserve(moves + 1);
   for (unsigned int i = 0; i <= moves; i++)
-    node->addstate(new state_c(static_cast<unsigned int>(pieces.size())));
+    states.emplace_back(static_cast<unsigned int>(pieces.size()));
+  node->addstates(std::move(states));
   return node;
 }
 
