@@ -2452,6 +2452,13 @@ bool mainWindow_c::loadPuzzle(std::istream & str, const char * name, bool * repo
     newPuzzle = puzzle_c::load(str);
   }
 
+  catch (newerFormatException_c & e)
+  {
+    fl_message("%s", e.what());   // a message for users already
+    if (reportedError) *reportedError = true;
+    return false;
+  }
+
   catch (xmlParserException_c &e)
   {
     fl_message("%s",(std::string("load error: ") + e.what()).c_str());
@@ -2485,6 +2492,11 @@ bool mainWindow_c::loadPuzzle(std::istream & str, const char * name, bool * repo
       break;
     }
   }
+
+  /* information only: the file was read completely */
+  const std::string newer = newerVersionNotice(*puzzle);
+  if (!newer.empty())
+    fl_message("%s", newer.c_str());
 
   if (containsStarted)
     fl_message("This puzzle file contains started but not finished search for solutions.");

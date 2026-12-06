@@ -37,6 +37,7 @@
 #include <utility>
 
 #include "rotationgeometry.h"
+#include "../tools/xml.h"
 
 class voxel_c;
 class gridType_c;
@@ -103,6 +104,11 @@ private:
    */
   bool commentPopup;
 
+  /* the program and version a loaded file names as its writer
+   * (<burrtools><meta><generator>), and where to get it; empty for a v1 or
+   * v2 file. In memory only: a save writes this program's */
+  std::string writerName, writerVersion, writerUrl;
+
 public:
 
   /**
@@ -120,7 +126,11 @@ public:
   puzzle_c(std::unique_ptr<gridType_c> g);
 
   /**
-   * load the puzzle from the XML file
+   * load the puzzle from the XML file: the root element of a v1 or v2 file
+   * (`<puzzle>`), of a v2 envelope (a `<puzzle>` holding `<burrtools>`, which
+   * is read and the rest ignored), or a standalone `<burrtools>`. A `<burrtools>`
+   * of a version other than 3 is refused naming the program that wrote it
+   * (design/xmpuzzle.rnc)
    */
   puzzle_c(const pugi::xml_node & node);
 
@@ -135,9 +145,15 @@ public:
   static std::unique_ptr<puzzle_c> load(const std::filesystem::path & filename);
 
   /**
-   * save the puzzle using the given XML-writer
+   * save the puzzle using the given XML-writer: as v2, or, when it holds
+   * what only version 3 keeps (needsV3), as `<burrtools version="3">` in the v2
+   * envelope
    */
   void save(xmlWriter_c & xml) const;
+
+  /** whether the puzzle holds what only a version 3 file keeps: turns in a
+   *  disassembly, or a measured clearance */
+  bool needsV3(void) const;
 
   /** save the puzzle to a gzip-compressed XML file */
   void save(const std::filesystem::path & filename) const;
@@ -265,6 +281,13 @@ public:
   void setCommentPopup(bool val) { commentPopup = val; }
   //@}
 
+  /** \name the program that wrote the loaded file (version 3 files name it) */
+  //@{
+  const std::string & getWriterName(void) const { return writerName; }
+  const std::string & getWriterVersion(void) const { return writerVersion; }
+  const std::string & getWriterUrl(void) const { return writerUrl; }
+  //@}
+
   /** \name the pieces' actual play and bevel */
   //@{
   /** the stored model, unset when the default applies */
@@ -298,10 +321,35 @@ private:
            std::unique_ptr<gridType_c> preloadedGt,
            preloadedSolutions_t * preloadedSolutions);
 
+  /* the children of <puzzle> (v1, v2) or <burrtools> (v3) */
+  void loadBody(const pugi::xml_node & body, bool v3,
+                std::unique_ptr<gridType_c> & preloadedGt,
+                preloadedSolutions_t * preloadedSolutions);
+
   // no copying and assigning
   puzzle_c(const puzzle_c&) = delete;
   puzzle_c& operator=(const puzzle_c&) = delete;
 
 };
+
+/** Thrown by loading a file whose format version this BurrTools does not
+ *  read: what() is a plain message for the user, naming the program that
+ *  wrote the file and where to get a newer BurrTools; show it as it is. */
+class newerFormatException_c : public xmlParserException_c
+{
+  public:
+    explicit newerFormatException_c(const std::string & message)
+      : xmlParserException_c(message, plain_t{}) {}
+};
+
+/** This program's version, as written into `<generator version>`: git
+ *  describe's form without the leading "v" ("0.9.0", "0.8.0-87-g5f2e8a9a"). */
+std::string burrToolsVersion(void);
+
+/** When the loaded file was written by a newer BurrTools release than this
+ *  one (development builds count as the release they are based on): a
+ *  notice for the user naming that version and where to get it; else
+ *  empty. Information only, the file was read completely. */
+std::string newerVersionNotice(const puzzle_c & puzzle);
 
 #endif

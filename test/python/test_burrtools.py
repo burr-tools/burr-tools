@@ -109,6 +109,37 @@ class TestBurrTools(unittest.TestCase):
 
         self.assertEqual(len(collected), 3)
 
+    @staticmethod
+    def _v3_file(directory, version, writer):
+        path = os.path.join(directory, "v3.xmpuzzle")
+        with open(path, "w") as f:
+            f.write('<?xml version="1.0"?><puzzle version="2"><gridType type="0"/>'
+                    '<comment popup="">upgrade</comment><burrtools version="%s">'
+                    '<meta><generator name="BurrTools" version="%s" url="https://example.org/bt"/></meta>'
+                    '<gridType type="0"/><colors/><shapes><voxel x="1" y="1" z="1" type="0">#</voxel></shapes>'
+                    '<problems/><comment/></burrtools></puzzle>' % (version, writer))
+        return path
+
+    def test_newer_release_warns(self):
+        import warnings
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._v3_file(tmp, "3", "999.0.0")
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                puzzle = burrtools.load(path)
+            self.assertEqual(puzzle.num_shapes, 1)
+            self.assertEqual(len(caught), 1)
+            self.assertTrue(issubclass(caught[0].category, UserWarning))
+            self.assertIn("999.0.0, which is newer", str(caught[0].message))
+
+    def test_other_format_version_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._v3_file(tmp, "4", "1.2.0")
+            with self.assertRaises(RuntimeError) as ctx:
+                burrtools.load(path)
+            self.assertTrue(str(ctx.exception).startswith(
+                "This puzzle was saved with BurrTools 1.2.0 and needs a newer version"))
+
     def test_nonexistent_file(self):
         with self.assertRaises(RuntimeError):
             burrtools.load("does_not_exist_xyz.xmpuzzle")

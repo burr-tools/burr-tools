@@ -219,6 +219,9 @@ static int solve(int argv, char* args[]) {
 
   try {
     loaded = puzzle_c::load(*str);
+    const std::string newer = newerVersionNotice(*loaded);
+    if (!newer.empty())
+      std::cerr << "note: " << newer << "\n";
   }
   catch (const xmlParserException_c & e) {
     log << "could not load the puzzle: " << e.what() << "\n";

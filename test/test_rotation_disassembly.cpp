@@ -402,8 +402,9 @@ TEST_CASE("AAA_most_rotations comes apart only with rotation moves", "[rotations
     replay.check(back);
     CHECK(replay.rotations == da->sumRotations());
 
-    /* a puzzle saved with a rotation disassembly writes version="3" so older
-     * BurrTools versions refuse the file instead of skipping <dt>/<rotation> */
+    /* a puzzle saved with a rotation disassembly writes version 3 in the v2
+     * envelope, so older BurrTools versions show an empty puzzle telling to
+     * upgrade instead of skipping <dt>/<rotation> */
     puzzle_c withTurn(aaa().puzzle.get());
     problem_c & pr = *withTurn.getProblem(0);
     pr.setAssembler(std::unique_ptr<assembler_c>());
@@ -414,7 +415,7 @@ TEST_CASE("AAA_most_rotations comes apart only with rotation moves", "[rotations
       xmlWriter_c xml(puzzleXml);
       withTurn.save(xml);
     }
-    CHECK(puzzleXml.str().find("<puzzle version=\"3\">") != std::string::npos);
+    CHECK(puzzleXml.str().find("<burrtools version=\"3\">") != std::string::npos);
     std::istringstream puzzleIn(puzzleXml.str());
     auto reloaded_ptr = puzzle_c::load(puzzleIn);
     puzzle_c & reloaded = *reloaded_ptr;
@@ -422,7 +423,7 @@ TEST_CASE("AAA_most_rotations comes apart only with rotation moves", "[rotations
     CHECK(reloaded.getProblem(0)->getSavedSolution(0)->getDisassembly()->sumRotations() == da->sumRotations());
 
     std::string v4 = puzzleXml.str();
-    v4.replace(v4.find("<puzzle version=\"3\">"), 20, "<puzzle version=\"4\">");
+    v4.replace(v4.find("<burrtools version=\"3\">"), 23, "<burrtools version=\"4\">");
     std::istringstream v4In(v4);
     CHECK_THROWS_AS(puzzle_c::load(v4In), xmlParserException_c);
   }
