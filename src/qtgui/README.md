@@ -65,7 +65,7 @@ below, lists them per phase).
 | A press that may change nothing still warns | C08 | Only when the solutions are too big for the undo history to keep (a voxel edit asks nothing otherwise, since 2026-11-14): a stroke's first press asks before anyone knows the stroke will change a voxel, and a resize that is then blocked has asked too. A 3D click and every Puzzle change are tried on a copy first | P8 |
 | Deletes keep their solutions for undo | PR 181 review | Voxel edits and changes to what a problem asks for keep theirs in the undo step (2026-11-14). A problem's delete, a shape's delete and a colour's remove still clear them for good behind the once-a-session warning: the history's kept records go by problem index, which a delete moves | P8 |
 | The solver QML's AOT count | `qtgui_qml_aot` | The Solver's QML took CI's Qt 6.11 count from 917 to 1052 (baseline raised 2026-11-16 from #216's report), 1026 after the same day's Solutions card changes (the drawer removed; the transport's RovingFocus lookups, which stay with the engine as ActionButton's do): SolverRightCard 61, SolverLeftCard 17, PieceChipButton 19, Main 70 -> 80, StlExportDialog 22 -> 25, RadioCard 1 (LibraryChip 4 -> 2). Most are the known causes above (QColor, fonts, shadowable methods); the new files have not had the typing pass yet | P8 |
-| The step-by-step explorer's Placements and Movements | C21, AC-C21-05, OQ-28 | Off for #216 (product decision 2026-11-16): the buttons show disabled ("Not in this version") and the docked drawer is gone. Placements browsed the assembler's state piece by piece, Movements the selected disassembly's levels, neither as legacy's browsers do (Movements without legacy's node tree: analyse a node, the next levels, add a movement, prune). `SolverController`'s explorer state and its tests stay for when it comes back. Step stays | After P8 |
+| The step-by-step explorer's Placements and Movements | C21, AC-C21-05, OQ-28 | Off for #216 (product decision 2026-11-16): the buttons show disabled ("Not in this version") and the docked drawer is gone. Placements browsed the assembler's state piece by piece, Movements the selected disassembly's levels, neither as legacy's browsers do (Movements without legacy's node tree: analyse a node, the next levels, add a movement, prune). `SolverController`'s explorer state and its tests stay for when it comes back. Step stays (`assembler_c::debug_step`); #226, which replaces the assembler, removes it when it lands | After P8 |
 | Fade-out of removed pieces as a setting | legacy `fadeout` | Pieces that leave the assembly fade (legacy's default); legacy's setting to turn that off has no Settings row yet | P8 |
 | Small piece buttons | WCAG 2.5.8 (2.2) | The library chip's − and + are 16 x 20, the tile's 22 wide (18 in Minimal): fine for 2.1 AA, short of 2.2's 24 x 24. Wider ones change the fixed sizes of C16 | P8 |
 | The matrix at the top colour counts | performance guide | A shut section builds nothing, but an open matrix at 63 colours is 3969 items, about 3 s to first draw (20 colours 155 ms). A view that reuses its cells would need a table model | After P8 |
@@ -1411,6 +1411,14 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
   XML parser and a disassembly state in one block left too: #233 replaces
   the parser with pugixml and #232 stores the states compactly. Here a file
   opens whole, on the GUI thread, with master's parser, as in the third cut.
+- **From the review of 2026-12-04** (2026-12-07). A Continue whose saved
+  search does not restore (another version's, damaged, or a parallel one
+  interrupted) drops it, and an interrupted one's solutions: the document
+  now reads unsaved and the views that count solutions are told. Stop
+  stays while an analysis runs, whichever problem is shown (the document
+  is busy until it ends). The list's empty states, a problem's first
+  options, where an analysis's results go and what a Remove does to the
+  selection moved to `src/uicore/solver` with Catch2 tests (rule 1).
 - **Manage > Analyse stores its results by assembly number** (2026-11-16).
   Each result used to be looked for along the saved list (a quadratic
   walk), and each poll's results made the list read every solution again;

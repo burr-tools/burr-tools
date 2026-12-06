@@ -22,6 +22,7 @@
 #define BTUI_SOLVER_H
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -29,6 +30,7 @@
 
 class assembly_c;
 class problem_c;
+class separation_c;
 class solution_c;
 
 /* The Solver workspace's rules (C19, C20, C21), without its cards or its
@@ -74,6 +76,11 @@ namespace btui {
   /* Level and Moves need the disassembly; without it the choice falls back
    * to the search order (AC-C19-03) */
   bool searchSortAvailable(const SolverOptions & o, SearchSort s);
+  /* A problem's options before any were chosen for it: the defaults, with
+   * the disassembly checked when a saved solution carries what a check of
+   * it found (the file was solved so) and the grid can take pieces apart
+   * (`canDisassemble`). Takes the problem's solutions lock. */
+  SolverOptions defaultOptions(const problem_c & prob, bool canDisassemble);
   SearchSort effectiveSort(const SolverOptions & o);
   /* the Search options rows that are not at their defaults ("· n changed") */
   int changedOptions(const SolverOptions & o);
@@ -118,7 +125,7 @@ namespace btui {
     bool hasAssembler = false;     ///< a prepared or stopped search is in memory
     bool prepared = false;         ///< the last run of it was Prepare
     bool busy = false;             ///< an analysis runs
-    bool analysing = false;        ///< an analysis of this problem runs, not told to stop yet: Stop stops it
+    bool analysing = false;        ///< an analysis runs, of this problem or another, not told to stop yet: Stop stops it
   };
 
   RunState runState(const RunFacts & f);
@@ -292,6 +299,69 @@ namespace btui {
    * or the one that took its place, else the new last; -1 for an empty
    * list. `removedAbove` counts the removed rows shown above it. */
   int rowAfterRemoval(int selectedRow, int removedAbove, int newCount);
+
+  /* One Remove item worked out: the saved indices it takes (toRemove), how
+   * many of the rows shown above the selected row go, and whether the
+   * selected solution (`selectedIndex` in the saved list, -1 for none)
+   * goes; rowAfterRemoval then gives the row to select. */
+  struct Removal {
+    std::vector<int> gone;
+    int above = 0;
+    bool selectedGone = false;
+  };
+  Removal removal(const std::vector<SolutionFacts> & all, const std::vector<int> & shown,
+                  int selectedRow, RemoveKind kind, int selectedIndex);
+
+  // --- the list without rows (C20 alternate states) -------------------------
+
+  /* What the list area says when it shows no row. */
+  enum class EmptyList { NotEmpty, Searching, NoAssemblies, NoneDisassemblable, NeverRun, JustCounted,
+                         NoProblem,
+                         NotFinished,   ///< prepared, or stopped before the first assembly
+                         NoneKept };    ///< assemblies found, none kept (removed, or Keep every)
+  struct ListFacts {
+    bool problem = false;          ///< a problem is selected
+    bool rowsShown = false;        ///< the list shows a row
+    bool anySaved = false;         ///< the problem has saved solutions, shown or not
+    bool threadHere = false;       ///< a search of this problem runs
+    int solveState = 0;            ///< problem_c's solveState_e
+    unsigned long assemblies = 0;  ///< found, 0 when unknown
+    unsigned long solutions = 0;   ///< found to come apart, 0 when unknown
+    bool justCount = false;
+    bool checksDisassembly = false;
+  };
+  EmptyList emptyList(const ListFacts & f);
+
+  /* NoneDisassemblable said in full: why the saved ones are not shown, and
+   * how many assemblies were found (the saved ones, or the problem's count
+   * when none is saved; `assembliesKnown`: that count, if it is known). */
+  enum class NoneShown { NotKept, NotChecked, NoneApart };
+  struct NoneShownWhy {
+    NoneShown why = NoneShown::NotKept;
+    int found = 0;
+    bool operator==(const NoneShownWhy &) const = default;
+  };
+  NoneShownWhy noneShown(const std::vector<SolutionFacts> & all, bool checksDisassembly,
+                         std::optional<unsigned long> assembliesKnown);
+
+  // --- Manage ▸ Analyse (C20) ------------------------------------------------
+
+  /* an assembly analysed off the GUI thread: its disassembly, null when it
+   * cannot be taken apart */
+  struct AnalysisResult {
+    unsigned int assembly = 0;
+    std::unique_ptr<separation_c> tree;
+  };
+  /* Stores `results` into the problem's saved solutions, the caller holding
+   * its solutions lock: each by its assembly number (the first saved with
+   * it), a disassembly set or, for none, removed and the number added to
+   * `cannot` (ascending, the verdicts for the numbers analysed replaced).
+   * `where` caches each number's place between calls and is read again,
+   * once a call, when it no longer matches; a result whose solution is gone
+   * is dropped. Returns the numbers stored, for the list to read again. */
+  std::vector<unsigned int> storeAnalysis(problem_c & prob, std::vector<AnalysisResult> & results,
+                                          std::unordered_map<unsigned int, unsigned int> & where,
+                                          std::vector<unsigned int> & cannot);
 
   // --- the pieces (C20 piece display, C21) ---------------------------------
 

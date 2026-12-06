@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_set>
 
 namespace btui {
 
@@ -48,6 +49,19 @@ namespace btui {
     }
     return false;
   }
+  SolverOptions defaultOptions(const problem_c & prob, bool canDisassemble) {
+    SolverOptions o;
+    if (canDisassemble) {
+      auto lock = prob.lockSolutions();
+      for (unsigned i = 0; i < prob.getNumberOfSavedSolutions(); i++)
+        if (prob.getSavedSolution(i)->getDisassemblyInfo()) {
+          o.disassemble = true;
+          break;
+        }
+    }
+    return o;
+  }
+
 
   SearchSort effectiveSort(const SolverOptions & o) {
     return searchSortAvailable(o, o.sort) ? o.sort : SearchSort::Id;
@@ -596,6 +610,98 @@ namespace btui {
       return -1;
     return std::clamp(selectedRow - removedAbove, 0, newCount - 1);
   }
+  Removal removal(const std::vector<SolutionFacts> & all, const std::vector<int> & shown,
+                  int selectedRow, RemoveKind kind, int selectedIndex) {
+    Removal r;
+    r.gone = toRemove(all, shown, selectedRow, kind);
+    auto goes = [&](int index) { return std::binary_search(r.gone.begin(), r.gone.end(), index); };
+    for (int row = 0; row < selectedRow && row < int(shown.size()); row++)
+      r.above += goes(all[size_t(shown[size_t(row)])].index) ? 1 : 0;
+    r.selectedGone = selectedIndex >= 0 && goes(selectedIndex);
+    return r;
+  }
+
+  // --- the list without rows -----------------------------------------------
+
+  EmptyList emptyList(const ListFacts & f) {
+    if (!f.problem)
+      return EmptyList::NoProblem;
+    if (f.rowsShown)
+      return EmptyList::NotEmpty;
+    if (f.threadHere)
+      return EmptyList::Searching;
+    if (f.anySaved)
+      return EmptyList::NoneDisassemblable;
+    if (f.solveState == SS_UNSOLVED || f.solveState == SS_UNKNOWN)
+      return EmptyList::NeverRun;
+    if (f.solveState == SS_SOLVING && f.assemblies == 0)
+      return EmptyList::NotFinished;
+    if (f.assemblies == 0)
+      return EmptyList::NoAssemblies;
+    if (f.justCount)
+      return EmptyList::JustCounted;
+    if (f.checksDisassembly && f.solutions == 0)
+      return EmptyList::NoneDisassemblable;
+    return EmptyList::NoneKept;
+  }
+
+  NoneShownWhy noneShown(const std::vector<SolutionFacts> & all, bool checks,
+                         std::optional<unsigned long> assembliesKnown) {
+    NoneShownWhy w;
+    w.found = all.empty() && assembliesKnown ? int(*assembliesKnown) : int(all.size());
+    if (!checks)
+      w.why = NoneShown::NotKept;
+    else if (std::any_of(all.begin(), all.end(), [](const SolutionFacts & f) { return f.da == DaState::NotChecked; }))
+      w.why = NoneShown::NotChecked;
+    else
+      w.why = NoneShown::NoneApart;
+    return w;
+  }
+
+  // --- Manage ▸ Analyse ----------------------------------------------------
+
+  std::vector<unsigned int> storeAnalysis(problem_c & prob, std::vector<AnalysisResult> & results,
+                                          std::unordered_map<unsigned int, unsigned int> & where,
+                                          std::vector<unsigned int> & cannot) {
+    // a result's solution by its assembly number: the first, as a walk would find
+    bool fresh = false;
+    auto place = [&](unsigned assembly) -> int {
+      auto it = where.find(assembly);
+      const bool stale = it == where.end() || it->second >= prob.getNumberOfSavedSolutions()
+                      || prob.getSavedSolution(it->second)->getAssemblyNumber() != assembly;
+      if (stale && !fresh) {
+        where.clear();
+        for (unsigned i = prob.getNumberOfSavedSolutions(); i-- > 0;)
+          where[prob.getSavedSolution(i)->getAssemblyNumber()] = i;
+        fresh = true;
+        it = where.find(assembly);
+      } else if (stale)
+        return -1;
+      return it == where.end() ? -1 : int(it->second);
+    };
+    // the verdicts anew for the assemblies analysed, the list kept ascending
+    std::unordered_set<unsigned> analysed;
+    for (const auto & r : results)
+      analysed.insert(r.assembly);
+    std::erase_if(cannot, [&](unsigned x) { return analysed.count(x) != 0; });
+    std::vector<unsigned int> stored;
+    for (auto & r : results) {
+      const int i = place(r.assembly);
+      if (i < 0)
+        continue;
+      if (r.tree)
+        prob.getSavedSolution(unsigned(i))->setDisassembly(std::move(r.tree));
+      else {
+        prob.getSavedSolution(unsigned(i))->removeDisassembly();
+        cannot.push_back(r.assembly);
+      }
+      stored.push_back(r.assembly);
+    }
+    std::sort(cannot.begin(), cannot.end());
+    cannot.erase(std::unique(cannot.begin(), cannot.end()), cannot.end());
+    return stored;
+  }
+
 
   // --- the pieces ------------------------------------------------------------------
 

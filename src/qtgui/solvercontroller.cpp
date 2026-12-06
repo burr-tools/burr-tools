@@ -47,7 +47,6 @@
 #include <set>
 #include <stdexcept>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 
 namespace {
@@ -116,10 +115,7 @@ struct SolverController::Analysis {
   int total = 0;
   std::atomic<int> done{ 0 };
   std::mutex mutex;
-  struct Result {
-    unsigned int assembly;
-    std::unique_ptr<separation_c> tree;     ///< null: cannot be taken apart
-  };
+  using Result = btui::AnalysisResult;      ///< a null tree: cannot be taken apart
   std::vector<Result> results;              ///< under mutex
   std::atomic<bool> failed{ false };
   std::atomic<bool> stop{ false };          ///< Stop pressed: the search gives up (disassembler_a_c::setStop)
@@ -283,17 +279,9 @@ btui::SolverOptions SolverController::optionsFor(int problem) const {
   if (problem >= 0 && unsigned(problem) < p.getNumberOfProblems())
     if (auto it = m_optionsOf.find(p.getProblem(unsigned(problem))); it != m_optionsOf.end())
       return it->second;
-  btui::SolverOptions o;
-  if (problem >= 0 && unsigned(problem) < p.getNumberOfProblems() && canDisassemble()) {
-    const problem_c * pr = p.getProblem(unsigned(problem));
-    auto lock = pr->lockSolutions();
-    for (unsigned i = 0; i < pr->getNumberOfSavedSolutions(); i++)
-      if (pr->getSavedSolution(i)->getDisassemblyInfo()) {
-        o.disassemble = true;
-        break;
-      }
-  }
-  return o;
+  if (problem >= 0 && unsigned(problem) < p.getNumberOfProblems())
+    return btui::defaultOptions(*p.getProblem(unsigned(problem)), canDisassemble());
+  return {};
 }
 
 const problem_c * SolverController::currentProblem(void) const {
@@ -492,8 +480,9 @@ void SolverController::run(bool fresh, bool prepareOnly) {
     /* The problem the thread changes. The solve thread is the one writer
      * outside the document's edits: the document is busy while it runs,
      * and what it did reads unsaved once it ends (retireThread) -- or, for
-     * a run that ends in an error, stays saved (LIFECYCLE-4), which is why
-     * a Continue does not go through an edit here */
+     * a run that ends in an error, stays saved (LIFECYCLE-4) unless the
+     * error reset a saved search (poll), which is why a Continue does not
+     * go through an edit here */
     problem_c * target = const_cast<problem_c *>(pr);
     if (fresh) {
       // legacy cb_BtnStart: the earlier results go, then the run starts afresh
@@ -603,8 +592,14 @@ void SolverController::poll(void) {
       } else if (a == solveThread_c::ACT_ERROR) {
         const assembler_c::errState err = m_thread->getErrorState();
         const int param = m_thread->getErrorParam();
-        // LIFECYCLE-4: an error leaves the problem as it was, and the file saved
-        retireThread(false);
+        /* LIFECYCLE-4: an error leaves the problem as it was, and the file
+         * saved -- but for a saved search that does not restore: its state
+         * is dropped (and an interrupted one's solutions with it,
+         * problem_c::setAssembler), a change the file has to keep */
+        const bool reset = err == assembler_c::ERR_CAN_NOT_RESTORE_VERSION ||
+                           err == assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX ||
+                           err == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED;
+        retireThread(reset);
         QString text;
         int shape = -1;
         switch (err) {
@@ -690,7 +685,8 @@ void SolverController::refreshRun(void) {
   f.threadHere = m_thread && m_threadProblem == m_problem;
   f.threadElsewhere = m_thread && m_threadProblem != m_problem;
   f.busy = m_analysis != nullptr;
-  f.analysing = m_analysis && m_analysis->problem == m_problem && !m_analysis->stopped;
+  // whichever problem it analyses: the document is busy until it ends, and Stop is the way out
+  f.analysing = m_analysis && !m_analysis->stopped;
   // the state once: the thread may change it between two reads
   const solveState_e st = pr ? pr->getSolveState() : SS_UNSOLVED;
   if (pr) {
@@ -775,6 +771,17 @@ void SolverController::refreshRun(void) {
 
 // --- the solutions ------------------------------------------------------------------------
 
+// the list's empty states are uicore's, in its order
+static_assert(int(SolverController::NotEmpty) == int(btui::EmptyList::NotEmpty) &&
+              int(SolverController::Searching) == int(btui::EmptyList::Searching) &&
+              int(SolverController::NoAssemblies) == int(btui::EmptyList::NoAssemblies) &&
+              int(SolverController::NoneDisassemblable) == int(btui::EmptyList::NoneDisassemblable) &&
+              int(SolverController::NeverRun) == int(btui::EmptyList::NeverRun) &&
+              int(SolverController::JustCounted) == int(btui::EmptyList::JustCounted) &&
+              int(SolverController::NoProblem) == int(btui::EmptyList::NoProblem) &&
+              int(SolverController::NotFinished) == int(btui::EmptyList::NotFinished) &&
+              int(SolverController::NoneKept) == int(btui::EmptyList::NoneKept));
+
 void SolverController::refreshSolutions(bool force) {
   const problem_c * pr = currentProblem();
   const bool here = m_thread && m_threadProblem == m_problem;
@@ -838,29 +845,17 @@ void SolverController::refreshSolutions(bool force) {
   }
 
   // what the area says without rows
-  EmptyState e = NotEmpty;
-  if (!pr)
-    e = NoProblem;
-  else if (m_list.shown().empty()) {
-    const solveState_e st = pr->getSolveState();
-    const unsigned long assemblies = sig.assemblies;
-    if (here)
-      e = Searching;
-    else if (!m_list.all().empty())
-      e = NoneDisassemblable;
-    else if (st == SS_UNSOLVED || st == SS_UNKNOWN)
-      e = NeverRun;
-    else if (st == SS_SOLVING && assemblies == 0)
-      e = NotFinished;             // prepared, or stopped before the first assembly
-    else if (assemblies == 0)
-      e = NoAssemblies;
-    else if (m_options.justCount)
-      e = JustCounted;
-    else if (btui::checksDisassembly(m_options) && sig.solutions == 0)
-      e = NoneDisassemblable;
-    else
-      e = NoneKept;
-  }
+  btui::ListFacts lf;
+  lf.problem = pr != nullptr;
+  lf.rowsShown = !m_list.shown().empty();
+  lf.anySaved = !m_list.all().empty();
+  lf.threadHere = here;
+  lf.solveState = sig.state;
+  lf.assemblies = sig.assemblies;
+  lf.solutions = sig.solutions;
+  lf.justCount = m_options.justCount;
+  lf.checksDisassembly = btui::checksDisassembly(m_options);
+  const EmptyState e = EmptyState(btui::emptyList(lf));
   const bool messageChanged = e != m_empty;
   m_empty = e;
   emit solutionsChanged();
@@ -926,14 +921,19 @@ QString SolverController::emptyText(void) const {
     case Searching:    return tr("Solutions appear here as they are found.");
     case NoAssemblies: return tr("The pieces cannot fill the result with the current ranges and colour rules. Review the Puzzle tab.");
     case NoneDisassemblable: {
-      const int n = m_list.all().empty() && pr && pr->numAssembliesKnown() ? int(pr->getNumAssemblies()) : int(m_list.all().size());
-      const bool unchecked = std::any_of(m_list.all().begin(), m_list.all().end(),
-                                         [](const btui::SolutionFacts & f) { return f.da == btui::DaState::NotChecked; });
-      const QString found = n == 1 ? tr("1 assembly was found") : tr("%1 assemblies were found").arg(n);
-      if (!btui::checksDisassembly(m_options))
-        return tr("%1, but none is kept.").arg(found);
-      return unchecked ? tr("%1, but none has been checked for disassembly. Switch to “Assemblies” to list them, or analyse them.").arg(found)
-                       : tr("%1, but none can be disassembled. Switch to “Assemblies” to list them anyway.").arg(found);
+      const btui::NoneShownWhy w = btui::noneShown(
+        m_list.all(), btui::checksDisassembly(m_options),
+        pr && pr->numAssembliesKnown() ? std::optional<unsigned long>(pr->getNumAssemblies()) : std::nullopt);
+      const QString found = w.found == 1 ? tr("1 assembly was found") : tr("%1 assemblies were found").arg(w.found);
+      switch (w.why) {
+        case btui::NoneShown::NotKept:
+          return tr("%1, but none is kept.").arg(found);
+        case btui::NoneShown::NotChecked:
+          return tr("%1, but none has been checked for disassembly. Switch to “Assemblies” to list them, or analyse them.").arg(found);
+        case btui::NoneShown::NoneApart:
+          return tr("%1, but none can be disassembled. Switch to “Assemblies” to list them anyway.").arg(found);
+      }
+      return QString();
     }
     case NeverRun:     return tr("Press Start to search for assemblies.");
     case JustCounted:  return tr("Just count was on: the solutions were counted, not kept.");
@@ -1497,14 +1497,14 @@ void SolverController::removeSolutions(int kind) {
   guarded([&] {
     if (!canManage() || kind < 0 || kind > int(btui::RemoveKind::All))
       return;
-    const std::vector<int> gone = btui::toRemove(m_list.all(), m_list.shown(), m_row, btui::RemoveKind(kind));
+    const btui::SolutionFacts * sel = selectedFacts();
+    const btui::Removal plan = btui::removal(m_list.all(), m_list.shown(), m_row, btui::RemoveKind(kind),
+                                             sel ? sel->index : -1);
+    const std::vector<int> & gone = plan.gone;
     if (gone.empty())
       return;
-    int above = 0;
-    for (int r = 0; r < m_row && r < int(m_list.shown().size()); r++)
-      above += std::binary_search(gone.begin(), gone.end(), m_list.all()[size_t(m_list.shown()[size_t(r)])].index) ? 1 : 0;
-    const btui::SolutionFacts * sel = selectedFacts();
-    const bool selectedGone = sel && std::binary_search(gone.begin(), gone.end(), sel->index);
+    const int above = plan.above;
+    const bool selectedGone = plan.selectedGone;
     const int row = m_row;
     m_doc->editResults([&](puzzle_c & p) {
       problem_c * pr = p.getProblem(unsigned(m_problem));
@@ -1648,42 +1648,8 @@ void SolverController::finishAnalysis(void) {
         return;
       problem_c * pr = p.getProblem(unsigned(a.problem));
       auto lock = pr->lockSolutions();
-      // a result's solution by its assembly number: the first, as a walk would find
-      bool fresh = false;
-      auto place = [&](unsigned assembly) -> int {
-        auto it = a.where.find(assembly);
-        const bool stale = it == a.where.end() || it->second >= pr->getNumberOfSavedSolutions()
-                        || pr->getSavedSolution(it->second)->getAssemblyNumber() != assembly;
-        if (stale && !fresh) {
-          a.where.clear();
-          for (unsigned i = pr->getNumberOfSavedSolutions(); i-- > 0;)
-            a.where[pr->getSavedSolution(i)->getAssemblyNumber()] = i;
-          fresh = true;
-          it = a.where.find(assembly);
-        } else if (stale)
-          return -1;
-        return it == a.where.end() ? -1 : int(it->second);
-      };
-      // the verdicts anew for the assemblies analysed, the list kept ascending
-      std::vector<unsigned> & cannot = m_cannot[a.problem];
-      std::unordered_set<unsigned> analysed;
-      for (const auto & r : results)
-        analysed.insert(r.assembly);
-      std::erase_if(cannot, [&](unsigned x) { return analysed.count(x) != 0; });
-      for (auto & r : results) {
-        const int i = place(r.assembly);
-        if (i < 0)
-          continue;
-        if (r.tree)
-          pr->getSavedSolution(unsigned(i))->setDisassembly(std::move(r.tree));
-        else {
-          pr->getSavedSolution(unsigned(i))->removeDisassembly();
-          cannot.push_back(r.assembly);
-        }
-        m_analysed.push_back(r.assembly);
-      }
-      std::sort(cannot.begin(), cannot.end());
-      cannot.erase(std::unique(cannot.begin(), cannot.end()), cannot.end());
+      const std::vector<unsigned> stored = btui::storeAnalysis(*pr, results, a.where, m_cannot[a.problem]);
+      m_analysed.insert(m_analysed.end(), stored.begin(), stored.end());
       m_analysedProblem = a.problem;
     });
     m_quietResults = false;

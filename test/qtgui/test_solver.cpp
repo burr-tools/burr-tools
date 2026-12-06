@@ -16,6 +16,7 @@
 #include "../../src/lib/puzzle.h"
 #include "../../src/lib/solution.h"
 #include "../../src/lib/voxel.h"
+#include "../../src/tools/xml.h"
 #include "../../src/uicore/problemlist.h"
 #include "../../src/uicore/solver.h"
 
@@ -25,7 +26,10 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <fstream>
 #include <memory>
+#include <sstream>
+#include <string>
 
 namespace {
 
@@ -888,6 +892,68 @@ void TestSolver::stopEndsAnAnalysis() {
   QVERIFY(!d->busy());
   QVERIFY(!d->refuseWhileBusy());
   QVERIFY(s->canManage());
+}
+
+void TestSolver::stopEndsAnAnalysisFromAnotherProblem() {
+  // the document stays busy whichever problem is shown: Stop stays too
+  SolverFixture f;
+  QVERIFY(f.solve(false));
+  SolverController * s = f.solver();
+  DocumentController * d = f.app->document();
+  QVERIFY(d->editStructure(-1, [](puzzle_c & p) {
+    p.addProblem();
+    return true;
+  }));
+  s->selectProblem(0);
+  s->analyse(QStringLiteral("all"));
+  QVERIFY(s->analysing());
+  s->selectProblem(1);
+  QVERIFY(d->busy());
+  QVERIFY(s->canStop());
+  QVERIFY(!s->canStart());
+  s->stop();
+  QVERIFY(!s->canStop());
+  QVERIFY(QTest::qWaitFor([&] { return !s->analysing(); }, kSolveTimeout));
+  QVERIFY(!d->busy());
+}
+
+void TestSolver::aContinueThatResetsTheSearchMarksTheFileUnsaved() {
+  // a saved search that does not restore is dropped (problem_c::setAssembler):
+  // a change, so the file reads unsaved and Quit asks
+  QTemporaryDir dir;
+  const QString path = dir.filePath(QStringLiteral("stale.xmpuzzle"));
+  {
+    SolverFixture f;
+    f.solver()->prepare();
+    QVERIFY(QTest::qWaitFor([&] { return !f.solver()->solving(); }, kSolveTimeout));
+    QVERIFY(f.solver()->canContinue());
+    std::ostringstream out;
+    {
+      xmlWriter_c xml(out);
+      f.app->document()->session().puzzle().save(xml);
+    }
+    std::string text = out.str();
+    const std::string tag = "<assembler version=\"";
+    const size_t at = text.find(tag);
+    QVERIFY(at != std::string::npos);
+    text.insert(at + tag.size(), "stale ");       // a version no assembler writes
+    std::ofstream(path.toStdString(), std::ios::binary) << text;
+  }
+  SolverFixture f(false);
+  DocumentController * d = f.app->document();
+  QVERIFY(d->loadPath(path));
+  f.solver()->selectProblem(0);
+  QVERIFY(!d->modified());
+  QVERIFY(f.solver()->canContinue());
+  QSignalSpy said(f.solver(), &SolverController::messageRequested);
+  QSignalSpy results(d, &DocumentController::resultsChanged);
+  f.solver()->resume();
+  QVERIFY(QTest::qWaitFor([&] { return !f.solver()->solving(); }, kSolveTimeout));
+  QCOMPARE(said.count(), 1);
+  QVERIFY(said.last().at(1).toString().contains(QStringLiteral("internal format changed")));
+  QVERIFY(d->modified());
+  QVERIFY(results.count() > 0);
+  QVERIFY(!f.solver()->canContinue());
 }
 
 void TestSolver::anUndoThatCostsSolutionsAsksOnceASession() {

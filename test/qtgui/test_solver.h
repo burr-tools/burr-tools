@@ -44,6 +44,8 @@ private slots:
   void quittingStopsTheSolverFirst();
   void quittingStopsAnAnalysisWithoutWaitingForIt();
   void stopEndsAnAnalysis();
+  void stopEndsAnAnalysisFromAnotherProblem();
+  void aContinueThatResetsTheSearchMarksTheFileUnsaved();
   void anUndoThatCostsSolutionsAsksOnceASession();
 };
 

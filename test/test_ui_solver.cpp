@@ -23,6 +23,7 @@
 #include <memory>
 #include <random>
 #include <thread>
+#include <unordered_map>
 
 using namespace btui;
 
@@ -170,11 +171,14 @@ TEST_CASE("nothing runs while another problem is solved or an analysis runs", "[
   CHECK_FALSE(runButtons(f).start);
 }
 
-TEST_CASE("an analysis of the problem is stopped with Stop, and nothing else runs meanwhile", "[ui][solver]") {
+TEST_CASE("an analysis is stopped with Stop, from any problem, and nothing else runs meanwhile", "[ui][solver]") {
   RunFacts f;
   f.problem = f.solvable = true;
   f.solveState = SS_SOLVED;
   f.busy = f.analysing = true;
+  CHECK(runButtons(f) == RunButtons{ false, false, false, true, false, false });
+  // another problem selected meanwhile, unsolved: still Stop, and only Stop
+  f.solveState = SS_UNSOLVED;
   CHECK(runButtons(f) == RunButtons{ false, false, false, true, false, false });
   // told to stop: nothing to press until it has
   f.analysing = false;
@@ -268,6 +272,145 @@ TEST_CASE("after a removal the selection keeps its solution or takes the next", 
   CHECK(rowAfterRemoval(3, 0, 5) == 3);    // At: the next one took its place
   CHECK(rowAfterRemoval(4, 0, 4) == 3);    // At the last: the new last
   CHECK(rowAfterRemoval(2, 0, 0) == -1);
+}
+
+TEST_CASE("a removal counts the rows above the selection and says whether it goes", "[ui][solver]") {
+  std::vector<SolutionFacts> all = { fact(0, 1, 3, 9, { 9 }), fact(1, 2, 3), fact(2, 3, 3, 2, { 2 }),
+                                     fact(3, 4, 3, 5, { 5 }) };
+  const std::vector<int> shown = shownSolutions(all, true, { ListKey::Moves, true });   // rows: 0, 3, 2
+  // the second row (saved 3) selected
+  Removal r = removal(all, shown, 1, RemoveKind::Before, 3);
+  CHECK(r.gone == std::vector<int>{ 0 });
+  CHECK(r.above == 1);
+  CHECK_FALSE(r.selectedGone);
+  CHECK(rowAfterRemoval(1, r.above, 2) == 0);      // it keeps its solution, a row up
+  r = removal(all, shown, 1, RemoveKind::At, 3);
+  CHECK(r.above == 0);
+  CHECK(r.selectedGone);
+  r = removal(all, shown, 1, RemoveKind::After, 3);
+  CHECK(r.gone == std::vector<int>{ 2 });
+  CHECK(r.above == 0);
+  CHECK_FALSE(r.selectedGone);
+  // w/o DA takes a hidden one: no row above it goes
+  r = removal(all, shown, 1, RemoveKind::WithoutDisassembly, 3);
+  CHECK(r.gone == std::vector<int>{ 1 });
+  CHECK(r.above == 0);
+  r = removal(all, shown, 2, RemoveKind::All, 2);
+  CHECK(r.above == 2);
+  CHECK(r.selectedGone);
+  // nothing selected
+  r = removal(all, shown, -1, RemoveKind::All, -1);
+  CHECK(r.gone.size() == 4);
+  CHECK(r.above == 0);
+  CHECK_FALSE(r.selectedGone);
+}
+
+TEST_CASE("the list without rows says why", "[ui][solver]") {
+  ListFacts f;
+  CHECK(emptyList(f) == EmptyList::NoProblem);
+  f.problem = true;
+  f.rowsShown = true;
+  CHECK(emptyList(f) == EmptyList::NotEmpty);
+  f.rowsShown = false;
+  f.threadHere = true;
+  CHECK(emptyList(f) == EmptyList::Searching);
+  f.threadHere = false;
+  f.anySaved = true;                      // saved, all hidden by the check
+  CHECK(emptyList(f) == EmptyList::NoneDisassemblable);
+  f.anySaved = false;
+  f.solveState = SS_UNSOLVED;
+  CHECK(emptyList(f) == EmptyList::NeverRun);
+  f.solveState = SS_UNKNOWN;
+  CHECK(emptyList(f) == EmptyList::NeverRun);
+  f.solveState = SS_SOLVING;              // prepared, or stopped before the first
+  CHECK(emptyList(f) == EmptyList::NotFinished);
+  f.solveState = SS_SOLVED;
+  CHECK(emptyList(f) == EmptyList::NoAssemblies);
+  f.assemblies = 12;
+  f.justCount = true;
+  CHECK(emptyList(f) == EmptyList::JustCounted);
+  f.justCount = false;
+  f.checksDisassembly = true;
+  CHECK(emptyList(f) == EmptyList::NoneDisassemblable);
+  f.solutions = 1;
+  CHECK(emptyList(f) == EmptyList::NoneKept);
+  f.checksDisassembly = false;
+  f.solutions = 0;
+  CHECK(emptyList(f) == EmptyList::NoneKept);
+  f.solveState = SS_SOLVING;              // stopped after some were found, none kept
+  CHECK(emptyList(f) == EmptyList::NoneKept);
+}
+
+TEST_CASE("no solution shown: why, and how many assemblies were found", "[ui][solver]") {
+  std::vector<SolutionFacts> all = { fact(0, 1, 3), fact(1, 2, 3) };
+  CHECK(noneShown(all, false, 7ul) == NoneShownWhy{ NoneShown::NotKept, 2 });
+  CHECK(noneShown(all, true, 7ul) == NoneShownWhy{ NoneShown::NotChecked, 2 });
+  all[0].da = all[1].da = DaState::Cannot;
+  CHECK(noneShown(all, true, std::nullopt) == NoneShownWhy{ NoneShown::NoneApart, 2 });
+  // none saved: the problem's count, when it is known
+  CHECK(noneShown({}, true, 7ul).found == 7);
+  CHECK(noneShown({}, true, std::nullopt).found == 0);
+}
+
+TEST_CASE("a problem's first options check the disassembly when its file did", "[ui][solver]") {
+  auto p = puzzle_c::load("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p);
+  problem_c & prob = *p->getProblem(0);
+  CHECK(defaultOptions(prob, true).disassemble);
+  CHECK(defaultOptions(prob, false) == SolverOptions{});      // the grid cannot take pieces apart
+  prob.removeAllSolutions();
+  CHECK(defaultOptions(prob, true) == SolverOptions{});
+  solve(prob, SolverOptions{});                               // assemblies only: nothing checked
+  CHECK_FALSE(defaultOptions(prob, true).disassemble);
+}
+
+TEST_CASE("an analysis's results go to their solutions by assembly number", "[ui][solver]") {
+  auto p = puzzle_c::load("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p);
+  problem_c & prob = *p->getProblem(0);
+  prob.removeAllSolutions();
+  solve(prob, SolverOptions{});
+  auto g = prob.lockSolutions();
+  REQUIRE(prob.getNumberOfSavedSolutions() == 12);
+  // what the worker hands over: each assembly's disassembly, or none
+  auto analyse = [&](std::vector<unsigned> indices) {
+    std::vector<AnalysisResult> out;
+    disassembler_0_c dis(prob, bttest::settings());
+    for (unsigned i : indices) {
+      assembly_c a(prob.getSavedSolution(i)->getAssembly());
+      out.push_back({ prob.getSavedSolution(i)->getAssemblyNumber(), dis.disassemble(&a) });
+    }
+    return out;
+  };
+  std::unordered_map<unsigned, unsigned> where;
+  std::vector<unsigned> cannot;
+  std::vector<AnalysisResult> results = analyse({ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 });
+  const int apart = int(std::count_if(results.begin(), results.end(), [](const AnalysisResult & r) { return r.tree != nullptr; }));
+  CHECK(apart == 1);                      // Pelikan: one of the twelve comes apart
+  std::vector<unsigned> numbers;
+  for (const AnalysisResult & r : results)
+    numbers.push_back(r.assembly);
+  CHECK(storeAnalysis(prob, results, where, cannot) == numbers);
+  CHECK(cannot.size() == 11);
+  CHECK(std::is_sorted(cannot.begin(), cannot.end()));
+  CHECK(where.size() == 12);
+  for (unsigned i = 0; i < 12; i++) {
+    const solution_c * s = prob.getSavedSolution(i);
+    CHECK((s->getDisassembly() != nullptr)
+          == !std::binary_search(cannot.begin(), cannot.end(), s->getAssemblyNumber()));
+  }
+
+  // the list changed meanwhile: places are found again, a removed one's result dropped
+  const unsigned goneNumber = prob.getSavedSolution(0)->getAssemblyNumber();
+  results = analyse({ 0, 5 });
+  const unsigned fifth = prob.getSavedSolution(5)->getAssemblyNumber();
+  prob.removeSolution(0);
+  const std::vector<unsigned> stored = storeAnalysis(prob, results, where, cannot);
+  CHECK(stored == std::vector<unsigned>{ fifth });
+  CHECK(where.size() == 11);
+  // the verdicts replaced for both numbers analysed: the gone one's too
+  CHECK_FALSE(std::binary_search(cannot.begin(), cannot.end(), goneNumber));
+  CHECK(std::binary_search(cannot.begin(), cannot.end(), fifth) == (prob.getSavedSolution(4)->getDisassembly() == nullptr));
 }
 
 // --- the list kept between reads ------------------------------------------------
