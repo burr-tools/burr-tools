@@ -64,7 +64,6 @@ below, lists them per phase).
 | Command enabled-state bumps | performance guide | Selection and count changes now bump `CommandController::revision` too (~80 bindings re-read, < 0.1 ms); coalesce to one per event loop if it shows | P8 |
 | A press that may change nothing still warns | C08 | Only when the solutions are too big for the undo history to keep (a voxel edit asks nothing otherwise, since 2026-11-14): a stroke's first press asks before anyone knows the stroke will change a voxel, and a resize that is then blocked has asked too. A 3D click and every Puzzle change are tried on a copy first | P8 |
 | Deletes keep their solutions for undo | PR 181 review | Voxel edits and changes to what a problem asks for keep theirs in the undo step (2026-11-14). A problem's delete, a shape's delete and a colour's remove still clear them for good behind the once-a-session warning: the history's kept records go by problem index, which a delete moves | P8 |
-| Solution counts read without the lock | P11 | `ToolsController` (the Status dialog) and `ImageExportController` read a problem's saved solutions without `lockSolutions()`; while a solve runs the thread may change them. Every edit is refused then (`DocumentController::busy`), but these dialogs only read: they want the lock or to wait for the solve | P8 |
 | The solver QML's AOT count | `qtgui_qml_aot` | The Solver's QML took CI's Qt 6.11 count from 917 to 1052 (baseline raised 2026-11-16 from #216's report), 1026 after the same day's Solutions card changes (the drawer removed; the transport's RovingFocus lookups, which stay with the engine as ActionButton's do): SolverRightCard 61, SolverLeftCard 17, PieceChipButton 19, Main 70 -> 80, StlExportDialog 22 -> 25, RadioCard 1 (LibraryChip 4 -> 2). Most are the known causes above (QColor, fonts, shadowable methods); the new files have not had the typing pass yet | P8 |
 | The step-by-step explorer's Placements and Movements | C21, AC-C21-05, OQ-28 | Off for #216 (product decision 2026-11-16): the buttons show disabled ("Not in this version") and the docked drawer is gone. Placements browsed the assembler's state piece by piece, Movements the selected disassembly's levels, neither as legacy's browsers do (Movements without legacy's node tree: analyse a node, the next levels, add a movement, prune). `SolverController`'s explorer state and its tests stay for when it comes back. Step stays | After P8 |
 | Fade-out of removed pieces as a setting | legacy `fadeout` | Pieces that leave the assembly fade (legacy's default); legacy's setting to turn that off has no Settings row yet | P8 |
@@ -1404,8 +1403,9 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
 - **Opening a large file in stages moved to a branch of its own**
   (2026-12-07). Reading a large puzzle's definitions first and its
   solutions after, on threads (`src/lib/puzzleloader`), the open on a
-  thread, the Solutions card's reading bar and leaving out a solution that
-  does not read are on `feat/staged-loading`, to be redone on the XML stack
+  thread, the Solutions card's reading bar, leaving out a solution that
+  does not read, and the solve thread placing a sorted solution by halving
+  (`problem_c::placeSorted`) are on `feat/staged-loading`, to be redone on the XML stack
   of #232-#234 (pugixml, `<solutions>` read in chunks); its contract is
   `design/2026-12-07-incremental-loading-contract.md` there. The faster
   XML parser and a disassembly state in one block left too: #233 replaces

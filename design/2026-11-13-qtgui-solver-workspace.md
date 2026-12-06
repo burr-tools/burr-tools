@@ -141,7 +141,7 @@ XML), release build; each item has its tests and its entry in README's
 
 | Item | What | Status |
 | :--- | :--- | :--- |
-| A | the solve thread places a sorted solution by halving (`src/lib`): 573 s → 8.7 s legacy, 662 s → 9.4 s Qt | done |
+| A | the solve thread places a sorted solution by halving (`src/lib`): 573 s → 8.7 s legacy, 662 s → 9.4 s Qt | moved to `feat/staged-loading` on 2026-12-07, with the staged reading; #226 drops it from the solver when it lands |
 | B, C | the list reads only new solutions (`btui::SolutionList`), 5 Hz, 2 Hz above 2,000, not while hidden | done |
 | D, F | sort clicks off the GUI thread; piece chips made lazily | dropped (measured: not needed) |
 | E | Analyse stores by assembly number, re-reads only the analysed rows: 19.9 s → 8.2 s, input waits 402 → 32 ms | done |

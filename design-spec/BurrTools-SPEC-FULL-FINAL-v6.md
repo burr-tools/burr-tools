@@ -3381,8 +3381,4 @@ and is logged in `src/qtgui/README.md` ▸ *P11 decisions*.
 | Area | Added | Why |
 |---|---|---|
 | Undo (03 §4) | Undo and redo ask before they drop solutions, under the session's one warning | the history keeps no solutions (product decision 2026-11-14) |
-| Opening a file (C00) | A file of 1 MiB or more opens on a thread; the window draws on, "Opening …" in the status bar, the document busy until it is in | a 24 MB file took 1 s on the GUI thread before the workspace was drawn |
-| Opening a file (C00, C20) | A file with more than 5 MiB of solutions shows its puzzle first; the solutions are read after on the worker threads, a bar on the Solutions card, the document view only meanwhile | a 42,873-solution file took 13–15 s to open; now under a second to the puzzle |
-| Opening a file | A solution that does not read is left out, the rest of the file read; a message says how many and why | product decision 2026-11-16 |
-| Solver (C19) | A sorted solve places each new solution by halving (library) | 573 s → 8.7 s for 42,873 sorted solutions |
 | Manage ▸ Analyse (C20) | Results stored by assembly number; only the analysed rows re-read, at the list's rate | 19.9 s → 8.2 s, input waits 402 → 32 ms on 42,873 solutions |

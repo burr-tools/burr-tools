@@ -532,11 +532,11 @@ between runs, so each figure is a range or a median of three.
 
 | What | Before | After | How |
 | :--- | :--- | :--- | :--- |
-| Sorted solve, the list sorted by moves | 573 s legacy, 662 s Qt | 8.7 s, 9.4 s | a new solution's place found by halving (`solvethread`) |
+| Sorted solve, the list sorted by moves | 573 s legacy, 662 s Qt | 8.7 s, 9.4 s | a new solution's place found by halving (`solvethread`); moved to `feat/staged-loading` on 2026-12-07 |
 | The Solver list during that solve | 104 full reads, 2.2 s, input up to 110 ms | about 34 reads of the new ones, 0.2 s, about 50 ms | `btui::SolutionList`; 5 Hz, 2 Hz above 2,000; none while hidden |
-| Loading the file (library) | 10.5–11.3 s, 1,361 MB | 4.8–5.5 s, 1,208 MB | the XML parser a buffer at a time; `state_c` one block |
-| Opening it in the Qt GUI | 13.4–14.6 s, all on the GUI thread | the puzzle at 0.8 s, every solution by about 3.5 s, input up to about 60 ms | opened on a thread (≥ 1 MiB), staged (> 5 MiB of solutions), parsed on the worker threads |
-| Start-up with it | workspace and puzzle at 1.0 s | workspace at 0.34 s, puzzle at 0.8 s, input up to 10 ms | the definitions read off the GUI thread |
+| Loading the file (library) | 10.5–11.3 s, 1,361 MB | 4.8–5.5 s, 1,208 MB | the XML parser a buffer at a time; `state_c` one block; dropped on 2026-12-07 for #233 (pugixml) and #232 |
+| Opening it in the Qt GUI | 13.4–14.6 s, all on the GUI thread | the puzzle at 0.8 s, every solution by about 3.5 s, input up to about 60 ms | opened on a thread (≥ 1 MiB), staged (> 5 MiB of solutions), parsed on the worker threads; moved to `feat/staged-loading` on 2026-12-07 |
+| Start-up with it | workspace and puzzle at 1.0 s | workspace at 0.34 s, puzzle at 0.8 s, input up to 10 ms | the definitions read off the GUI thread; moved to `feat/staged-loading` on 2026-12-07 |
 | Manage ▸ Analyse all | 19.9 s, input up to 402 ms | 8.2 s, up to 32 ms | results by assembly number; only the analysed rows re-read |
 
 **What bounds them now.** Opening: decompressing the file once to find

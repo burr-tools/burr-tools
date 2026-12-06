@@ -633,18 +633,6 @@ public:
   /** sort solutions by 0=assembly, 1=level, 2=sumMoves, 3=pieces */
   void sortSolutions(int by);
 
-  /** Whether the solutions stand in sortSolutions(by)'s order already. For 1
-   *  and 2 (level, moves) only when every solution has disassembly
-   *  information or none has: the order compares two that both have it, and
-   *  is no order over a list that mixes them. */
-  bool solutionsSortedBy(int by) const;
-
-  /** Move solution sol to where sortSolutions(by) would put it, the others
-   *  standing in that order already (solutionsSortedBy without sol): the
-   *  list the stable sort makes, from two binary searches and one move.
-   *  False, and nothing moved, when sol would mix solutions with and without
-   *  disassembly information under 1 or 2; then sortSolutions(by) it is. */
-  bool placeSorted(int by, unsigned int sol);
   //@}
 
   /** \name stashed assemblies (stop/continue support) */

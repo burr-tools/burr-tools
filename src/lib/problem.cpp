@@ -1206,61 +1206,6 @@ static bool comp_3_pieces(const std::unique_ptr<solution_c> & s1, const std::uni
 }
 
 
-namespace {
-  typedef bool (*solutionOrder_t)(const std::unique_ptr<solution_c> &, const std::unique_ptr<solution_c> &);
-
-  solutionOrder_t solutionOrder(int by) {
-    switch (by) {
-      case 0: return comp_0_assembly;
-      case 1: return comp_1_level;
-      case 2: return comp_2_moves;
-      case 3: return comp_3_pieces;
-    }
-    return nullptr;
-  }
-
-  // 1 and 2 compare two solutions that both have disassembly information
-  bool comparesInformation(int by) { return by == 1 || by == 2; }
-}
-
-bool problem_c::solutionsSortedBy(int by) const {
-  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
-  const solutionOrder_t before = solutionOrder(by);
-  if (!before)
-    return false;
-  if (comparesInformation(by) && !solutions.empty()) {
-    const bool has = solutions.front()->getDisassemblyInfo() != nullptr;
-    for (const auto & s : solutions)
-      if ((s->getDisassemblyInfo() != nullptr) != has)
-        return false;
-  }
-  return std::is_sorted(solutions.begin(), solutions.end(), before);
-}
-
-bool problem_c::placeSorted(int by, unsigned int sol) {
-  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
-  const solutionOrder_t before = solutionOrder(by);
-  bt_assert(sol < solutions.size());
-  if (!before)
-    return false;
-  if (comparesInformation(by) && solutions.size() > 1) {
-    const unsigned int other = sol == 0 ? 1 : 0;
-    if ((solutions[sol]->getDisassemblyInfo() != nullptr) != (solutions[other]->getDisassemblyInfo() != nullptr))
-      return false;
-  }
-  std::unique_ptr<solution_c> moved = std::move(solutions[sol]);
-  solutions.erase(solutions.begin() + sol);
-  /* The stable sort puts it after those that go before it, before those it
-   * goes before, and among the ones it ties with where it stood: so between
-   * the bounds, at its own place if that lies between them. */
-  const auto lo = std::lower_bound(solutions.begin(), solutions.end(), moved, before);
-  const auto hi = std::upper_bound(lo, solutions.end(), moved, before);
-  const size_t at = std::clamp(size_t(sol), size_t(lo - solutions.begin()), size_t(hi - solutions.begin()));
-  solutions.insert(solutions.begin() + at, std::move(moved));
-  solutionsRev++;
-  return true;
-}
-
 void problem_c::sortSolutions(int by) {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   solutionsRev++;
