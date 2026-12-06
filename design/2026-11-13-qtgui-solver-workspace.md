@@ -145,7 +145,7 @@ XML), release build; each item has its tests and its entry in README's
 | B, C | the list reads only new solutions (`btui::SolutionList`), 5 Hz, 2 Hz above 2,000, not while hidden | done |
 | D, F | sort clicks off the GUI thread; piece chips made lazily | dropped (measured: not needed) |
 | E | Analyse stores by assembly number, re-reads only the analysed rows: 19.9 s → 8.2 s, input waits 402 → 32 ms | done |
-| G | the XML parser about twice as fast (done); a large file opening on a thread, its puzzle first and its solutions after on the worker threads, a broken solution left out: moved to `feat/staged-loading` on 2026-12-07, to be redone on the XML stack of #232–#234 | split off |
+| G | the XML parser about twice as fast and a disassembly state in one block (replaced by #233 and #232), a large file opening on a thread, its puzzle first and its solutions after on the worker threads, a broken solution left out: moved to `feat/staged-loading` on 2026-12-07, to be redone on the XML stack of #232–#234 | split off |
 | I | a solution limit of 0 hangs `solveThread_c::start` | issue #214 |
 | J | the QML tests allow Qt's animation-driver warning | done |
 | K | CI for the branch | draft PR #216 |

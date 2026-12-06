@@ -38,7 +38,7 @@
  * defined by the 2 iterators
  */
 template<typename iter>
-void getNumbers(std::string_view str, iter start, iter end, bool neg_allowed) {
+void getNumbers(const std::string & str, iter start, iter end, bool neg_allowed) {
 
   int val = 0;
   bool gotNum = false;
@@ -104,21 +104,6 @@ void getNumbers(std::string_view str, iter start, iter end, bool neg_allowed) {
     throw xmlParserException_c("too few number in disassembly");
 }
 
-namespace {
-
-  /* one axis of a state's positions, which stand x, y, z a piece after the
-   * other: every third int */
-  struct axisIter {
-    int * p;
-    int & operator*() const { return *p; }
-    axisIter & operator++() { p += 3; return *this; }
-    axisIter operator++(int) { axisIter r = *this; p += 3; return r; }
-    bool operator==(const axisIter & o) const { return p == o.p; }
-    bool operator!=(const axisIter & o) const { return p != o.p; }
-  };
-
-}
-
 /************************************************************************
  * State
  ************************************************************************/
@@ -132,7 +117,7 @@ void state_c::save(xmlWriter_c & xml, unsigned int piecenumber) const
     std::ostream & str = xml.addContent();
     for (unsigned int ii = 0; ii < piecenumber; ii++)
     {
-      str << pos[3 * size_t(ii)];
+      str << dx[ii];
       if (ii < piecenumber-1)
         str << " ";
     }
@@ -144,7 +129,7 @@ void state_c::save(xmlWriter_c & xml, unsigned int piecenumber) const
     std::ostream & str = xml.addContent();
     for (unsigned int ii = 0; ii < piecenumber; ii++)
     {
-      str << pos[3 * size_t(ii) + 1];
+      str << dy[ii];
       if (ii < piecenumber-1)
         str << " ";
     }
@@ -156,7 +141,7 @@ void state_c::save(xmlWriter_c & xml, unsigned int piecenumber) const
     std::ostream & str = xml.addContent();
     for (unsigned int ii = 0; ii < piecenumber; ii++)
     {
-      str << pos[3 * size_t(ii) + 2];
+      str << dz[ii];
       if (ii < piecenumber-1)
         str << " ";
     }
@@ -294,27 +279,27 @@ state_c::state_c(xmlParser_c & pars, unsigned int pn)
 
     if (pars.getName() == "dx")
     {
-      pos.resize(3 * size_t(pn));
+      dx.resize(pn);
       pars.next();
-      getNumbers(pars.getTextView(), axisIter{ pos.data() }, axisIter{ pos.data() + 3 * size_t(pn) }, true);
+      getNumbers(pars.getText(), dx.begin(), dx.end(), true);
       pars.next();
       pars.require(xmlParser_c::END_TAG, "dx");
       has_dx = true;
     }
     else if (pars.getName() == "dy")
     {
-      pos.resize(3 * size_t(pn));
+      dy.resize(pn);
       pars.next();
-      getNumbers(pars.getTextView(), axisIter{ pos.data() + 1 }, axisIter{ pos.data() + 1 + 3 * size_t(pn) }, true);
+      getNumbers(pars.getText(), dy.begin(), dy.end(), true);
       pars.next();
       pars.require(xmlParser_c::END_TAG, "dy");
       has_dy = true;
     }
     else if (pars.getName() == "dz")
     {
-      pos.resize(3 * size_t(pn));
+      dz.resize(pn);
       pars.next();
-      getNumbers(pars.getTextView(), axisIter{ pos.data() + 2 }, axisIter{ pos.data() + 2 + 3 * size_t(pn) }, true);
+      getNumbers(pars.getText(), dz.begin(), dz.end(), true);
       pars.next();
       pars.require(xmlParser_c::END_TAG, "dz");
       has_dz = true;
@@ -323,7 +308,7 @@ state_c::state_c(xmlParser_c & pars, unsigned int pn)
     {
       std::vector<unsigned int> t(pn);
       pars.next();
-      getNumbers(pars.getTextView(), t.begin(), t.end(), false);
+      getNumbers(pars.getText(), t.begin(), t.end(), false);
       pars.next();
       pars.require(xmlParser_c::END_TAG, "dt");
       /* the grid's range is checked with the solution (solution_c) */
@@ -382,10 +367,10 @@ state_c::state_c(xmlParser_c & pars, unsigned int pn)
 }
 
 state_c::state_c(const state_c * cpy, unsigned int pn)
-  : pos(cpy->pos)
+  : dx(cpy->dx), dy(cpy->dy), dz(cpy->dz)
 {
   (void)pn;
-  bt_assert(pos.size() == 3 * size_t(pn));
+  bt_assert(dx.size() == pn && dy.size() == pn && dz.size() == pn);
   if (cpy->rot)
   {
     rot = std::make_unique<rotData_t>();
@@ -396,26 +381,25 @@ state_c::state_c(const state_c * cpy, unsigned int pn)
 }
 
 state_c::state_c(unsigned int pn)
-  : pos(3 * size_t(pn), 0)
+  : dx(pn, 0), dy(pn, 0), dz(pn, 0)
 {
 }
 
 state_c::~state_c() = default;
 
 void state_c::set(unsigned int piece, int x, int y, int z) {
-  bt_assert(3 * size_t(piece) < pos.size());
-  int * p = pos.data() + 3 * size_t(piece);
-  p[0] = x;
-  p[1] = y;
-  p[2] = z;
+  bt_assert(piece < dx.size());
+  dx[piece] = x;
+  dy[piece] = y;
+  dz[piece] = z;
 }
 
 void state_c::setTrans(unsigned int piece, unsigned int trans) {
-  bt_assert(piece < getPiecenumber() && trans < 256);
+  bt_assert(piece < dx.size() && trans < 256);
   if (!rot)
     rot = std::make_unique<rotData_t>();
   if (rot->dt.empty())
-    rot->dt.resize(getPiecenumber(), 0);
+    rot->dt.resize(dx.size(), 0);
   rot->dt[piece] = (unsigned char)trans;
 }
 
@@ -426,9 +410,8 @@ void state_c::setRotation(const stateRotation_t & r) {
 }
 
 bool state_c::pieceRemoved(unsigned int i) const {
-  bt_assert(3 * size_t(i) < pos.size());
-  const int * p = pos.data() + 3 * size_t(i);
-  return (abs(p[0]) > 10000) || (abs(p[1]) > 10000) || (abs(p[2]) > 10000);
+  bt_assert(i < dx.size());
+  return (abs(dx[i]) > 10000) || (abs(dy[i]) > 10000) || (abs(dz[i]) > 10000);
 }
 
 /************************************************************************
@@ -519,7 +502,7 @@ separation_c::separation_c(xmlParser_c & pars, unsigned int pieceCnt)
 
       pars.next();
       pars.require(xmlParser_c::TEXT, "");
-      getNumbers(pars.getTextView(), pieces.begin(), pieces.begin()+piecenumber, false);
+      getNumbers(pars.getText(), pieces.begin(), pieces.begin()+piecenumber, false);
       pars.next();
       pars.require(xmlParser_c::END_TAG, "pieces");
     }
