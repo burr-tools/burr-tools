@@ -122,7 +122,7 @@ namespace btui {
   /* legacy showAssembly() + updatePositions() + dimStaticPieces() */
   SceneContent buildAssemblyScene(const problem_c & prob, unsigned int solution, ColorMode colors,
                                   piecePositions_c * positions, bool dimStatic, VoxelStyle style) {
-    // the list read under its lock: a solve or a staged reading may change it meanwhile
+    // the list read under its lock: a solve may change it meanwhile
     auto lock = prob.lockSolutions();
     if (solution >= prob.getNumberOfSavedSolutions() || !prob.getSavedSolution(solution)->getAssembly())
       return SceneContent();

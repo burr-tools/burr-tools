@@ -13,24 +13,23 @@ import BurrTools.Ui
 //
 //   ┌──────────────────────────────────────────┐
 //   │ Solutions (5)            ①[List|Slider][◨]│
-//   │ ②Reading the solutions…  [█████░░░] 37 %  │   while a large file's are read
 //   ├──────────────────────────────────────────┤
-//   │ ③#   LEVEL       MOVES ▼     PCS   DA    │   the headers sort, again reverses
-//   │ ④ 3  8.2.1       [███ 11]     6    ✓     │   rows; the selected one ringed
+//   │ ②#   LEVEL       MOVES ▼     PCS   DA    │   the headers sort, again reverses
+//   │ ③ 3  8.2.1       [███ 11]     6    ✓     │   rows; the selected one ringed
 //   │   1  5.1.1       [██  7 ]     6    ✓     │
-//   │ ⑤5 solutions · ↑↓ solution · ←→ move ...  │
-//   │ ⑥ Solution 3  of 5                        │   (Slider view instead of ③–⑤,
+//   │ ④5 solutions · ↑↓ solution · ←→ move ...  │
+//   │ ⑤ Solution 3  of 5                        │   (Slider view instead of ②–④,
 //   │   [‹]  ──────●────────  [›]               │    only as tall as it needs)
 //   │   Sort by [Number|Level|Moves ▼|Pieces]   │   by the slider
 //   │   [#3][Level][Moves][Pieces][DA][3/5]     │
-//   │ ⑦ No results yet  Press Start ...         │   (no rows: what to do)
+//   │ ⑥ No results yet  Press Start ...         │   (no rows: what to do)
 //   ├──────────────────────────────────────────┤
-//   │ ⑧DISASSEMBLY PLAYER         Move 4.2 / 11 │   fixed height
+//   │ ⑦DISASSEMBLY PLAYER         Move 4.2 / 11 │   fixed height
 //   │  [⏮][◀][▶][▶|][⏭]               [1× ⌄]  │   or a message + Analyse;
 //   │  ───────●──────────────────────────────  │   the transport one Tab stop
-//   │ ⑨[Manage solutions ⌄]  [Export to STL]   │
+//   │ ⑧[Manage solutions ⌄]  [Export to STL]   │
 //   ├──────────────────────────────────────────┤
-//   │ ⑩Piece display                [Show all] │
+//   │ ⑨Piece display                [Show all] │
 //   │  [■ S1] [▫ S2] [□ S3.1] [■ S3.2] ...     │   the height left, scrolls
 //   └──────────────────────────────────────────┘
 Card {
@@ -199,71 +198,6 @@ Card {
         anchors.fill: parent
         spacing: 0
 
-        // --- a large file's solutions, read after the rest: how far ----------------------
-        RowLayout { // ②
-            objectName: "solver.loading"
-            visible: App.document.loadingSolutions
-            Layout.fillWidth: true
-            Layout.leftMargin: root.pad
-            Layout.rightMargin: root.pad
-            Layout.topMargin: root.vpad
-            Layout.bottomMargin: root.vpad
-            spacing: 10
-            // the words at their width, the bar the rest (with the words filling
-            // too, the bar had no width of its own to keep and was a pixel wide)
-            Text {
-                objectName: "solver.loading.text"
-                text: qsTr("Reading the solutions…")
-                color: Theme.muted
-                font.pixelSize: Theme.fontSecondary
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                Accessible.ignored: true
-            }
-            ProgressBar {
-                id: loadBar
-                objectName: "solver.loading.bar"
-                Layout.fillWidth: true
-                Layout.minimumWidth: 60
-                Layout.preferredHeight: 8
-                from: 0
-                to: 1
-                value: App.document.loadProgress
-                Accessible.name: qsTr("Reading the solutions")
-                Accessible.description: App.document.loadProgressText
-                // as the search's bar (SolverLeftCard)
-                background: Rectangle {
-                    radius: 4
-                    color: Theme.panel2
-                    border.width: 1
-                    border.color: Theme.controlLine
-                }
-                contentItem: Item {
-                    Rectangle {
-                        objectName: "solver.loading.fill"
-                        width: loadBar.visualPosition * parent.width
-                        height: parent.height
-                        radius: 4
-                        color: Theme.accent
-                        // the reading is looked at ten times a second: the fill
-                        // glides between, at once with reduced motion
-                        Behavior on width { NumberAnimation { duration: Theme.durSwitch } }
-                    }
-                }
-            }
-            Text {
-                objectName: "solver.loading.pct"
-                Layout.preferredWidth: 40
-                horizontalAlignment: Text.AlignRight
-                text: App.document.loadProgressText
-                color: Theme.text
-                font.pixelSize: Theme.fontSecondary
-                font.weight: Font.DemiBold
-                textFormat: Text.PlainText
-                Accessible.ignored: true
-            }
-        }
-
         // --- the selection area -------------------------------------------------------
         Item {
             id: area
@@ -276,7 +210,7 @@ Card {
                                       + (Theme.minimal ? root.vpad : keysHint.implicitHeight + 4 + root.vpad)
 
             // the list's sticky header (PR-28): one Tab stop, ← → between the columns
-            FocusScope { // ③
+            FocusScope { // ②
                 id: listHeader
                 objectName: "solver.list.header"
                 visible: root.listView && App.solver.shownCount > 0
@@ -363,7 +297,7 @@ Card {
                 }
             }
 
-            ListView { // ④
+            ListView { // ③
                 id: list
                 objectName: "solver.list"
                 visible: root.listView && App.solver.shownCount > 0
@@ -524,7 +458,7 @@ Card {
                 }
             }
 
-            Text { // ⑤
+            Text { // ④
                 id: keysHint
                 objectName: "solver.list.footer"
                 visible: root.listView && App.solver.shownCount > 0 && !Theme.minimal
@@ -540,7 +474,7 @@ Card {
                 Accessible.ignored: true
             }
 
-            Column { // ⑥
+            Column { // ⑤
                 id: sliderView
                 objectName: "solver.sel"
                 visible: !root.listView && App.solver.shownCount > 0
@@ -667,7 +601,7 @@ Card {
                 }
             }
 
-            Column { // ⑦
+            Column { // ⑥
                 objectName: "solver.empty"
                 visible: App.solver.shownCount === 0
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: root.pad }
@@ -707,7 +641,7 @@ Card {
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
 
         // --- the disassembly player (PR-29): one height in every state ------------------
-        Item { // ⑧
+        Item { // ⑦
             objectName: "solver.player"
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.player
@@ -866,7 +800,7 @@ Card {
         }
 
         // --- Manage and Export ---------------------------------------------------------------
-        RowLayout { // ⑨
+        RowLayout { // ⑧
             objectName: "solver.act"
             Layout.fillWidth: true
             Layout.leftMargin: root.pad
@@ -1033,7 +967,7 @@ Card {
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
 
         // --- the piece display (PR-30): its height fixed, it scrolls ----------------------------
-        Item { // ⑩
+        Item { // ⑨
             objectName: "solver.pieces"
             Layout.fillWidth: true
             Layout.fillHeight: true

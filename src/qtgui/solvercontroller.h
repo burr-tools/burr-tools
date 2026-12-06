@@ -81,8 +81,7 @@ public:
   /* what the list's area shows instead of rows (C20 empty states) */
   enum EmptyState { NotEmpty, Searching, NoAssemblies, NoneDisassemblable, NeverRun, JustCounted, NoProblem,
                     NotFinished,   ///< prepared or stopped before the first assembly
-                    NoneKept,      ///< assemblies found, none kept (removed, or Keep every)
-                    Reading };     ///< a large file's solutions still being read (DocumentController)
+                    NoneKept };    ///< assemblies found, none kept (removed, or Keep every)
   Q_ENUM(EmptyState)
   /* what the player shows (C20 alternate states) */
   enum PlayerState { Playable, NothingToPlay, NotChecked, LevelOnly, NoneStored, CannotDisassemble,
@@ -435,11 +434,6 @@ private:
   /* per problem, this session; keyed by the problem itself, which an edit
    * that adds, removes or moves problems keeps (an undo rebuilds them) */
   std::map<const problem_c *, btui::SolverOptions> m_optionsOf;
-  /* ... those the user set (setOptions), not derived from the solutions:
-   * kept when a staged file's solutions are all in (loadEnded) */
-  std::set<const problem_c *> m_optionsChosen;
-  bool m_wasLoading = false;                        ///< a staged file's solutions were being read
-  void loadEnded(void);
   bool m_optionsOpen = false;
 
   std::unique_ptr<solveThread_c> m_thread;

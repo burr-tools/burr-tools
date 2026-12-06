@@ -25,12 +25,9 @@
 
 #include <QObject>
 #include <QString>
-#include <QTimer>
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
 
-#include <algorithm>
-#include <cstdint>
 #include <functional>
 #include <utility>
 #include <vector>
@@ -63,15 +60,8 @@ class DocumentController : public QObject {
   Q_PROPERTY(bool flowPending READ flowPending NOTIFY stateChanged FINAL)
   // the warning that edits remove solutions has been answered, this session
   Q_PROPERTY(bool solutionsWarned READ solutionsWarned WRITE setSolutionsWarned NOTIFY solutionsWarnedChanged FINAL)
-  // a solve or an analysis reads the puzzle, or its solutions are still being
-  // read: nothing may change it
+  // a solve or an analysis reads the puzzle: nothing may change or replace it
   Q_PROPERTY(bool busy READ busy NOTIFY busyChanged FINAL)
-  // a large file's solutions being read after the rest (loadPath), how far
-  Q_PROPERTY(bool loadingSolutions READ loadingSolutions NOTIFY loadChanged FINAL)
-  // a large file being read on a thread, the document as it was meanwhile
-  Q_PROPERTY(bool opening READ opening NOTIFY openingChanged FINAL)
-  Q_PROPERTY(double loadProgress READ loadProgress NOTIFY loadChanged FINAL)
-  Q_PROPERTY(QString loadProgressText READ loadProgressText NOTIFY loadChanged FINAL)
 
 public:
 
@@ -99,39 +89,11 @@ public:
    * undo and redo, New, Open, Import, Convert, Save -- as legacy's
    * threadStopped() does, with one message (busyRefused). Solver results
    * change it through session().editWithoutUndo(), which is not gated. */
-  bool busy(void) const { return m_busy || m_loading || m_opening; }
+  bool busy(void) const { return m_busy; }
   /* `why`: what a refused action says ("Stop the solver first" when empty) */
   void setBusy(bool busy, const QString & why = QString());
-  /* true, and the message, while busy: the caller does nothing. A flow that
-   * replaces the document (replacing) goes ahead while solutions are being
-   * read: the file still holds them, and the reading stops with it. */
-  bool refuseWhileBusy(bool replacing = false);
-
-  /* A file with more than this many bytes of solutions opens staged
-   * (DocumentSession::load): the puzzle shows at once, its solutions come
-   * after, read on a thread of their own, and meanwhile the document is
-   * busy -- it can be looked at, not changed or saved. */
-  static constexpr size_t kStageAbove = 5 * 1024 * 1024;
-  /* A file this large on disk opens on a thread of its own (beginLoad):
-   * the window draws on, the document it has busy until the new one is in
-   * (opening). Smaller ones open at once: loadPath() says whether it did. */
-  static constexpr std::uintmax_t kOpenAsyncAbove = 1024 * 1024;
-  bool opening(void) const { return m_opening; }
-  /* for tests: these through QML, and which files open on a thread */
-  Q_INVOKABLE void setStageAboveForTesting(double bytes) { setStageAbove(size_t(bytes)); }
-  Q_INVOKABLE void setLoadPollIntervalForTesting(int ms) { setLoadPollInterval(ms); }
-  /* both as they are outside tests */
-  Q_INVOKABLE void resetLoadingForTesting(void) { setStageAbove(kStageAbove); setLoadPollInterval(100); }
-  void setOpenAsyncAbove(std::uintmax_t bytes) { m_session.setOpenAsyncAbove(bytes); }
-  /* for tests: a smaller one; and how often the reading is looked at (100 ms),
-   * whose end the views hear of no sooner */
-  void setStageAbove(size_t bytes) { m_session.setStageAbove(bytes); }
-  void setLoadPollInterval(int ms) { m_loadPoll->setInterval(ms); }
-  /* the threads that read them: Settings' worker threads (App) */
-  void setLoadThreads(int threads) { m_session.setLoadThreads(unsigned(std::max(1, threads))); }
-  bool loadingSolutions(void) const { return m_loading; }
-  double loadProgress(void) const { return m_loading ? m_session.loadProgress() : 1.0; }
-  QString loadProgressText(void) const;
+  /* true, and the message, while busy: the caller does nothing */
+  bool refuseWhileBusy(void);
   /* what asks the work that makes the document busy to stop, without
    * waiting for it (SolverController::stop). Quit asks it, and goes on --
    * the question about unsaved changes -- once the document is no longer
@@ -211,7 +173,7 @@ public:
    * the others are not tried. "-" is the puzzle on standard input. */
   void setStartupFiles(const QStringList & files);
   Q_INVOKABLE void loadStartupFiles(void);
-  bool startupFilesPending(void) const { return !m_startupFiles.isEmpty() || m_startupWaiting; }
+  bool startupFilesPending(void) const { return !m_startupFiles.isEmpty(); }
   bool startupFileLoaded(void) const { return m_startupLoaded; }
 
   /* A dialog changes the puzzle's shapes or problems in place: f(puzzle_c &)
@@ -366,15 +328,12 @@ signals:
 
   void solutionsWarnedChanged(void);
   void busyChanged(void);
-  /* loadingSolutions, loadProgress */
-  void loadChanged(void);
-  void openingChanged(void);
-  /* for the status bar: the solutions are all read */
-  void flashRequested(const QString & text);
   /* editResults(): a problem's solutions or solve state changed */
   void resultsChanged(void);
   /* a change was refused while busy: the status bar says why */
   void busyRefused(const QString & text);
+  /* for the status bar: Quit waits for the solver to stop */
+  void flashRequested(const QString & text);
   /* an edit would cost solutions, the first this session; or tooBigToKeep,
    * a voxel edit whose solutions the undo history has no room for: QML
    * warns, then resolveSolutionsWarning() */
@@ -399,25 +358,6 @@ private:
   /* edit() changed the puzzle: the views repaint */
   void edited(int selectedShape, Change change, int shape);
   void finishLoad(const btui::DocumentSession::LoadResult & r, const QString & path);
-  /* loadPath()'s second half: the views told, the reading of solutions followed */
-  void adoptLoad(const btui::DocumentSession::LoadResult & r, const QString & path);
-  /* a file opened on a thread is read: adopt it */
-  void finishOpen(void);
-  /* not opening any more (another file, a new document); the reading dropped */
-  void endOpening(void);
-  /* loadStartupFiles()' next file, until one loads */
-  void nextStartupFile(void);
-  /* f changes what busy() reads: busyChanged if it says otherwise after */
-  template <class F> void changingBusy(F && f) {
-    const bool was = busy();
-    f();
-    if (busy() != was)
-      emit busyChanged();
-  }
-  /* the poll while solutions are read: the progress, and the end */
-  void pollLoading(void);
-  /* no longer reading (the reading over, or stopped with its document) */
-  void endLoading(void);
   void setPending(Pending p);
   /* the solver Quit waited for has stopped: the unsaved-changes question */
   void continueQuit(void);
@@ -427,13 +367,6 @@ private:
   btui::DocumentSession m_session;
   Pending m_pending = Pending::None;
   bool m_busy = false;
-  bool m_loading = false;
-  bool m_opening = false;
-  int m_openGeneration = 0;              ///< which beginLoad() an end belongs to
-  QString m_openingPath;
-  QStringList m_startupQueue;            ///< loadStartupFiles()' files not tried yet
-  bool m_startupWaiting = false;         ///< ... waiting for one opened on a thread
-  QTimer * m_loadPoll = nullptr;
   std::function<void()> m_requestStop;
   bool m_quitAfterStop = false;          ///< Quit asked the solver to stop, and goes on when it has
   QString m_busyText;                    ///< setBusy's why

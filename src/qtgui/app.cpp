@@ -103,7 +103,6 @@ App::App(const QString & settingsFile, const QString & legacySettingsFile, QObje
   }
   m_settings = new SettingsController(settingsFile, legacySettingsFile, this);
   m_document = new DocumentController(this);
-  m_document->setLoadThreads(m_settings->workerThreads());
   m_layout = new LayoutController(m_settings, this);
   m_status = new StatusController(this);
   m_shapes = new ShapesModel(m_document, this);
@@ -170,7 +169,6 @@ App::App(const QString & settingsFile, const QString & legacySettingsFile, QObje
   m_document->session().setUndoDepth(unsigned(m_settings->undoDepth()));
   connect(m_settings, &SettingsController::changed, this, [this] {
     m_document->session().setUndoDepth(unsigned(m_settings->undoDepth()));
-    m_document->setLoadThreads(m_settings->workerThreads());
   });
 
   connect(m_shapes, &ShapesModel::selectedChanged, this, &App::updateStatusText);

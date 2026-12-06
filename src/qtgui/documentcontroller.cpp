@@ -22,14 +22,12 @@
 #include "guarded.h"
 #include "localpath.h"
 
-#include "../lib/problem.h"
 #include "../lib/puzzle.h"
 #include "../uicore/problemlist.h"
 
 #include <QDir>
 #include <QFileInfo>
 
-#include <cmath>
 #include <utility>
 
 namespace {
@@ -55,61 +53,6 @@ namespace {
 DocumentController::DocumentController(QObject * parent) : QObject(parent) {
   // an edit waiting for the solutions warning was an edit of the document that went
   connect(this, &DocumentController::documentReplaced, this, [this] { m_heldEdit = nullptr; });
-  m_session.setStageAbove(kStageAbove);
-  m_session.setOpenAsyncAbove(kOpenAsyncAbove);
-  m_loadPoll = new QTimer(this);
-  m_loadPoll->setInterval(100);
-  connect(m_loadPoll, &QTimer::timeout, this, [this] { guarded([&] { pollLoading(); }); });
-}
-
-QString DocumentController::loadProgressText(void) const {
-  // whole percents, and never "100 %" before the end
-  return tr("%1 %").arg(int(std::floor(loadProgress() * 100.0)));
-}
-
-void DocumentController::pollLoading(void) {
-  if (!m_session.loadingSolutions()) {
-    endLoading();              // stopped with its document
-    return;
-  }
-  const btui::DocumentSession::LoadEnd e = m_session.finishLoading();
-  if (!e.done) {
-    emit loadChanged();        // how far
-    return;
-  }
-  endLoading();
-  if (!e.error.empty()) {
-    // a file that does not load: the document is a new one, as when nothing loads
-    emit documentReplaced();
-    emit fileChanged();
-    emit stateChanged();
-    emit messageRequested(tr("Open"), QString::fromStdString(e.error));
-    return;
-  }
-  emit resultsChanged();
-  unsigned n = 0;
-  const puzzle_c & p = m_session.puzzle();
-  for (unsigned k = 0; k < p.getNumberOfProblems(); k++) {
-    auto lock = p.getProblem(k)->lockSolutions();
-    n += p.getProblem(k)->getNumberOfSavedSolutions();
-  }
-  emit flashRequested(n == 1 ? tr("1 solution read") : tr("%1 solutions read").arg(n));
-  if (e.skipped > 0) {
-    /* the others are in; a save writes the puzzle without these, as one
-     * that removes them would */
-    const QString left = e.skipped == 1 ? tr("1 solution in the file could not be read and was left out.")
-                                        : tr("%1 solutions in the file could not be read and were left out.").arg(e.skipped);
-    emit messageRequested(tr("Open"), tr("%1 Saving the puzzle writes it without them.\n\n%2")
-                                        .arg(left, QString::fromStdString(e.skipError)));
-  }
-}
-
-void DocumentController::endLoading(void) {
-  m_loadPoll->stop();
-  if (!m_loading)
-    return;
-  changingBusy([&] { m_loading = false; });
-  emit loadChanged();
 }
 
 QString DocumentController::fileName(void) const {
@@ -200,7 +143,7 @@ void DocumentController::start(Pending p, const char * action) {
       m_requestStop();
       return;
     }
-    if (refuseWhileBusy(true))
+    if (refuseWhileBusy())
       return;
     setPending(p);
     if (m_session.isModified())
@@ -215,7 +158,7 @@ void DocumentController::continueQuit(void) {
     if (!m_quitAfterStop || m_pending != Pending::Quit || m_busy)
       return;
     m_quitAfterStop = false;
-    if (refuseWhileBusy(true)) {
+    if (refuseWhileBusy()) {
       setPending(Pending::None);
       return;
     }
@@ -259,7 +202,7 @@ void DocumentController::requestImport(void) { start(Pending::Import, "import an
 void DocumentController::requestQuit(void) { start(Pending::Quit, "quit"); }
 
 void DocumentController::requestOpenPath(const QString & path) {
-  if (m_pending != Pending::None || refuseWhileBusy(true))
+  if (m_pending != Pending::None || refuseWhileBusy())
     return;
   m_pendingPath = path;
   start(Pending::OpenPath, "open that puzzle");
@@ -303,15 +246,13 @@ void DocumentController::resolveDiscard(int choice) {
 
 void DocumentController::newDocument(int type) {
   guarded([&] {
-    if (refuseWhileBusy(true)) {
+    if (refuseWhileBusy()) {
       setPending(Pending::None);
       return;
     }
     if (type < 0 || type >= gridType_c::GT_NUM_GRIDS)
       type = gridType_c::GT_BRICKS;
-    endOpening();
     m_session.newDocument(gridType_c::gridType(type));
-    endLoading();
     if (m_pending == Pending::New)
       setPending(Pending::None);
     emit documentReplaced();
@@ -342,98 +283,25 @@ void DocumentController::setStartupFiles(const QStringList & files) {
 }
 
 void DocumentController::loadStartupFiles(void) {
-  m_startupQueue = std::exchange(m_startupFiles, {});
-  nextStartupFile();
-}
-
-void DocumentController::nextStartupFile(void) {
   guarded([&] {
-    while (!m_startupQueue.isEmpty()) {
-      const QString f = m_startupQueue.takeFirst();
-      // "-" is the puzzle on standard input, read at once
-      if (f == QLatin1String("-") ? loadStdin() : loadPath(f)) {
-        if (m_opening) {
-          m_startupWaiting = true;   // finishOpen() goes on from here
-          return;
-        }
-        m_startupLoaded = true;
-        m_startupQueue.clear();
-      }
-    }
+    const QStringList files = std::exchange(m_startupFiles, {});
+    for (const QString & f : files)
+      if ((m_startupLoaded = f == QLatin1String("-") ? loadStdin() : loadPath(f)))
+        break;
   });
-  if (m_opening)
-    return;
-  m_startupWaiting = false;
   emit startupFilesLoaded();
 }
 
 bool DocumentController::loadPath(const QString & path) {
   btui::DocumentSession::LoadResult r;
-  endOpening();                  // a file being opened before goes
-  const int generation = m_openGeneration;
   try {
-    // a large file is read on a thread: its end comes back here, queued
-    r = m_session.beginLoad(toPath(path), [this, generation] {
-      QMetaObject::invokeMethod(this, [this, generation] {
-        if (generation == m_openGeneration && m_opening)
-          guarded([&] { finishOpen(); });
-      }, Qt::QueuedConnection);
-    });
+    r = m_session.load(toPath(path));
   } catch (const std::exception & e) {
     r.ok = false;
     r.error = e.what();
   }
-  if (r.opening) {
-    // the window goes on drawing the document it has until then
-    m_openingPath = path;
-    changingBusy([&] { m_opening = true; });
-    emit openingChanged();
-    emit flashRequested(tr("Opening %1…").arg(QFileInfo(path).fileName()));
-    return true;
-  }
-  adoptLoad(r, path);
-  return r.ok;
-}
-
-void DocumentController::finishOpen(void) {
-  btui::DocumentSession::LoadResult r;
-  try {
-    r = m_session.finishOpening();
-  } catch (const std::exception & e) {
-    r.ok = false;
-    r.error = e.what();
-  }
-  const QString path = m_openingPath;
-  changingBusy([&] { m_opening = false; });
-  emit openingChanged();
-  adoptLoad(r, path);
-  if (m_startupWaiting) {
-    if (r.ok) {
-      m_startupLoaded = true;
-      m_startupQueue.clear();
-    }
-    nextStartupFile();
-  }
-}
-
-void DocumentController::endOpening(void) {
-  m_openGeneration++;            // an end already on its way is not this one's
-  if (!m_opening)
-    return;
-  m_session.cancelOpening();
-  changingBusy([&] { m_opening = false; });
-  emit openingChanged();
-}
-
-void DocumentController::adoptLoad(const btui::DocumentSession::LoadResult & r, const QString & path) {
-  // the views hear of the new document knowing whether its solutions are in
-  if (m_session.loadingSolutions() && !m_loading) {
-    changingBusy([&] { m_loading = true; });
-    m_loadPoll->start();
-    emit loadChanged();
-  } else if (!m_session.loadingSolutions())
-    endLoading();
   finishLoad(r, path);
+  return r.ok;
 }
 
 bool DocumentController::loadStdin(void) {
@@ -452,7 +320,7 @@ void DocumentController::openFile(const QUrl & file) {
   guarded([&] {
     if (m_pending == Pending::Open)
       setPending(Pending::None);
-    if (refuseWhileBusy(true))
+    if (refuseWhileBusy())
       return;
     const QString path = localPath(file);
     if (path.isEmpty()) {
@@ -467,7 +335,7 @@ void DocumentController::importFile(const QUrl & file) {
   guarded([&] {
     if (m_pending == Pending::Import)
       setPending(Pending::None);
-    if (refuseWhileBusy(true))
+    if (refuseWhileBusy())
       return;
     const QString path = localPath(file);
     if (path.isEmpty()) {
@@ -475,15 +343,12 @@ void DocumentController::importFile(const QUrl & file) {
       return;
     }
     btui::DocumentSession::LoadResult r;
-    endOpening();
     try {
       r = m_session.importPuzzleSolver3D(toPath(path));
     } catch (const std::exception & e) {
       r.ok = false;
       r.error = e.what();
     }
-    if (!m_session.loadingSolutions())
-      endLoading();              // the import replaced the document being read
     if (!r.ok) {
       emit messageRequested(tr("Import"), QString::fromStdString(r.error));
       return;
@@ -620,27 +485,19 @@ void DocumentController::setBusy(bool busy, const QString & why) {
   m_busyText = busy ? why : QString();
   if (busy == m_busy)
     return;
-  changingBusy([&] { m_busy = busy; });
+  m_busy = busy;
+  emit busyChanged();
   /* the solver Quit waits for has stopped: on from the event loop, not
    * from inside the solver's poll that said so */
   if (!busy && m_quitAfterStop)
     QMetaObject::invokeMethod(this, [this] { continueQuit(); }, Qt::QueuedConnection);
 }
 
-bool DocumentController::refuseWhileBusy(bool replacing) {
-  if (m_busy) {
-    emit busyRefused(m_busyText.isEmpty() ? tr("Stop the solver first") : m_busyText);
-    return true;
-  }
-  if (m_opening && !replacing) {
-    emit busyRefused(tr("Wait until the file is open"));
-    return true;
-  }
-  if (m_loading && !replacing) {
-    emit busyRefused(tr("Wait until the solutions are read"));
-    return true;
-  }
-  return false;
+bool DocumentController::refuseWhileBusy(void) {
+  if (!m_busy)
+    return false;
+  emit busyRefused(m_busyText.isEmpty() ? tr("Stop the solver first") : m_busyText);
+  return true;
 }
 
 bool DocumentController::mayCostSolutions(bool costs, std::function<void()> retry) {

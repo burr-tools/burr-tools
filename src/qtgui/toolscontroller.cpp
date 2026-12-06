@@ -297,7 +297,7 @@ QVariantList ToolsController::problems(void) const {
     e.insert(QStringLiteral("label"), name.empty() ? QStringLiteral("P%1").arg(i + 1)
                                                    : QStringLiteral("P%1 - %2").arg(i + 1).arg(QString::fromStdString(name)));
     {
-      // under the list's lock: a solve or a staged reading may change it meanwhile
+      // under the list's lock: a solve may change it meanwhile
       auto lock = p.getProblem(i)->lockSolutions();
       e.insert(QStringLiteral("solutions"), int(p.getProblem(i)->getNumberOfSavedSolutions()));
     }

@@ -20,8 +20,6 @@ private slots:
   void theRemovePreviewMarksExactlyItsRows();
   void analysingStoresDisassembliesInTheBackground();
   void aSolveAddsRowsInPlaceAndSparesAHiddenList();
-  void aLargeFileShowsAtOnceAndItsSolutionsFollow();
-  void aSolutionThatDoesNotReadIsLeftOut();
   void thePlayerStepsPlaysAndSeeks();
   void theKeyMapMovesThroughSolutionsAndMoves();
   void aChipCyclesSolidWireframeHidden();

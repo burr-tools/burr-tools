@@ -107,7 +107,7 @@ bool ImageExportController::canProblem(void) const {
 }
 
 /* legacy looks at the first saved solution to decide; the list read under
- * its lock, as a solve or a staged reading may change it meanwhile */
+ * its lock, as a solve may change it meanwhile */
 bool ImageExportController::canAssembly(void) const {
   const puzzle_c & p = m_doc->session().puzzle();
   if (unsigned(m_problem) >= p.getNumberOfProblems())

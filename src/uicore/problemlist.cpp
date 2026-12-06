@@ -149,7 +149,7 @@ namespace btui {
   int problemSolutionCount(const puzzle_c & p, int i) {
     if (!isProblem(p, i))
       return 0;
-    // under the list's lock: a solve or a staged reading may change it meanwhile
+    // under the list's lock: a solve may change it meanwhile
     const problem_c * pr = p.getProblem(unsigned(i));
     auto lock = pr->lockSolutions();
     return int(pr->getNumberOfSavedSolutions());

@@ -171,15 +171,6 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
   });
   // results changed elsewhere (or here: refreshing twice costs little); they
   // can change without the count changing (Analyse), so read them all
-  // a large file's solutions coming in: the list follows as during a solve
-  connect(m_doc, &DocumentController::loadChanged, this, [this] {
-    const bool loading = m_doc->loadingSolutions();
-    if (loading && !m_poll.isActive())
-      m_poll.start();
-    if (std::exchange(m_wasLoading, loading) && !loading)
-      loadEnded();
-    refreshRun();
-  });
   connect(m_doc, &DocumentController::resultsChanged, this, [this] {
     if (!shown()) {
       m_stale = true;
@@ -258,7 +249,6 @@ void SolverController::forgetProblemState(Forget how) {
     return;
   if (how == Forget::Rebuilt) {
     m_optionsOf.clear();
-    m_optionsChosen.clear();
   } else {
     // the problems that went: their options with them (a new problem may reuse the address)
     const puzzle_c & p = m_doc->session().puzzle();
@@ -266,7 +256,6 @@ void SolverController::forgetProblemState(Forget how) {
     for (unsigned i = 0; i < p.getNumberOfProblems(); i++)
       live.insert(p.getProblem(i));
     std::erase_if(m_optionsOf, [&](const auto & e) { return !live.contains(e.first); });
-    std::erase_if(m_optionsChosen, [&](const problem_c * pr) { return !live.contains(pr); });
   }
   m_hasSelection = false;
   if (m_problem >= 0) {
@@ -327,25 +316,6 @@ std::optional<solverSettings_t> SolverController::solverSettings(void) {
     emit messageRequested(tr("Solver"), QString::fromUtf8(e.what()));
     return std::nullopt;
   }
-}
-
-/* A staged file's solutions are all in: the options its problems got from
- * their solution lists while those were still empty (optionsFor) are
- * derived again, but for those the user has chosen meanwhile, so a file
- * whose solutions have disassemblies shows them as one read at once does */
-void SolverController::loadEnded(void) {
-  std::erase_if(m_optionsOf, [&](const auto & e) { return !m_optionsChosen.contains(e.first); });
-  const problem_c * pr = currentProblem();
-  if (!pr || m_optionsChosen.contains(pr))
-    return;
-  const btui::SolverOptions o = optionsFor(m_problem);
-  if (o == m_options)
-    return;
-  const bool filter = btui::checksDisassembly(o) != btui::checksDisassembly(m_options);
-  m_options = o;
-  emit optionsChanged();
-  if (filter)
-    refreshSolutions(true);
 }
 
 void SolverController::documentChanged(void) {
@@ -430,10 +400,8 @@ void SolverController::setOptions(const btui::SolverOptions & o) {
     return;
   const bool filter = btui::checksDisassembly(n) != btui::checksDisassembly(m_options);
   m_options = n;
-  if (const problem_c * pr = currentProblem()) {
+  if (const problem_c * pr = currentProblem())
     m_optionsOf[pr] = m_options;
-    m_optionsChosen.insert(pr);
-  }
   emit optionsChanged();
   if (filter)
     refreshSolutions(true);     // the list shows only what comes apart, or all
@@ -684,7 +652,7 @@ void SolverController::poll(void) {
     refreshRun();
     if (listDue())
       refreshSolutions(false);
-    if (!m_thread && !m_analysis && !m_doc->loadingSolutions())
+    if (!m_thread && !m_analysis)
       m_poll.stop();
   });
 }
@@ -721,7 +689,7 @@ void SolverController::refreshRun(void) {
   f.problem = pr != nullptr;
   f.threadHere = m_thread && m_threadProblem == m_problem;
   f.threadElsewhere = m_thread && m_threadProblem != m_problem;
-  f.busy = m_analysis != nullptr || m_doc->loadingSolutions();
+  f.busy = m_analysis != nullptr;
   f.analysing = m_analysis && m_analysis->problem == m_problem && !m_analysis->stopped;
   // the state once: the thread may change it between two reads
   const solveState_e st = pr ? pr->getSolveState() : SS_UNSOLVED;
@@ -878,8 +846,6 @@ void SolverController::refreshSolutions(bool force) {
     const unsigned long assemblies = sig.assemblies;
     if (here)
       e = Searching;
-    else if (m_doc->loadingSolutions())
-      e = Reading;               // what shows so far says nothing yet
     else if (!m_list.all().empty())
       e = NoneDisassemblable;
     else if (st == SS_UNSOLVED || st == SS_UNKNOWN)
@@ -949,7 +915,6 @@ QString SolverController::emptyTitle(void) const {
     case NoProblem:          return tr("No problem to solve");
     case NotFinished:        return tr("Search not finished");
     case NoneKept:           return tr("No solutions kept");
-    case Reading:            return tr("Reading the solutions…");
   }
   return QString();
 }
@@ -959,7 +924,6 @@ QString SolverController::emptyText(void) const {
   switch (m_empty) {
     case NotEmpty:     return QString();
     case Searching:    return tr("Solutions appear here as they are found.");
-    case Reading:      return tr("The puzzle is open; its solutions appear here as they are read from the file.");
     case NoAssemblies: return tr("The pieces cannot fill the result with the current ranges and colour rules. Review the Puzzle tab.");
     case NoneDisassemblable: {
       const int n = m_list.all().empty() && pr && pr->numAssembliesKnown() ? int(pr->getNumAssemblies()) : int(m_list.all().size());
@@ -1471,7 +1435,6 @@ QString SolverController::sceneMessage(void) const {
     case NotFinished:        return tr("The search is not finished — Continue it to find assemblies");
     case JustCounted:        return tr("The solutions were counted, not kept");
     case NoProblem:          return tr("No problem to solve");
-    case Reading:            return tr("Reading the solutions…");
     case NotEmpty:
     case Searching:
     case NeverRun:           break;
@@ -1498,7 +1461,7 @@ QString SolverController::statusText(void) const {
 // --- Manage ----------------------------------------------------------------------------------
 
 bool SolverController::canManage(void) const {
-  return currentProblem() && !m_thread && !m_analysis && !m_doc->loadingSolutions() && !m_list.all().empty();
+  return currentProblem() && !m_thread && !m_analysis && !m_list.all().empty();
 }
 
 bool SolverController::canAnalyse(void) const {

@@ -49,10 +49,6 @@ TestCase {
     }
 
     function cleanup() {
-        // a staged open left behind by a failed test would keep every later
-        // test's document busy: the settings back, and the reading ended
-        App.document.resetLoadingForTesting()
-        tryVerify(() => !App.document.loadingSolutions && !App.document.opening, 10000)
         App.settings.density = "standard"
         App.solver.view = "list"
         App.layout.workspace = LayoutController.Solver
@@ -543,36 +539,6 @@ TestCase {
         compare(App.solver.selectedRow, 5)
         compare(item("solver.slider"), slider)
         verify(item("solver.sort").visible)
-    }
-
-    function test_theReadingBarTakesTheRowWhileSolutionsAreRead() {
-        // a staged open (any file stages here), its end not looked at: the
-        // bar stays up, as wide as the words leave it, not a pixel
-        App.document.setStageAboveForTesting(0)
-        App.document.setLoadPollIntervalForTesting(3600 * 1000)
-        App.document.openFile(Qt.resolvedUrl("../../../examples/SolidSixPieceBurrs.xmpuzzle"))
-        for (let i = 0; i < 5; i++) {
-            wait(50)
-            const m = findChild(win, "shell.message")
-            if (m !== null && m.visible)
-                m.close()
-        }
-        verify(App.document.loadingSolutions)
-        const row = item("solver.loading")
-        const bar = item("solver.loading.bar")
-        const words = item("solver.loading.text")
-        tryVerify(() => row.visible, 2000)
-        waitForRendering(win.contentItem)
-        const pct = item("solver.loading.pct")
-        // the words and the percentage at their widths, the bar all the rest
-        fuzzyCompare(words.width, words.implicitWidth, 1)       // laid out to whole pixels
-        fuzzyCompare(bar.width, row.width - words.width - pct.width - 2 * row.spacing, 1)
-        verify(bar.width >= 60, "the bar " + bar.width + " of " + row.width)
-        verify(item("solver.loading.fill").width <= bar.width)
-        // the reading's end: the row goes (cleanup() puts the settings back)
-        App.document.setLoadPollIntervalForTesting(100)
-        tryVerify(() => !App.document.loadingSolutions, 10000)
-        tryVerify(() => !row.visible, 2000)
     }
 
     function test_theViewIsReadOnly() {

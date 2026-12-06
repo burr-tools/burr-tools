@@ -24,7 +24,6 @@
 #include "../lib/problem.h"
 #include "../lib/ps3dloader.h"
 #include "../lib/puzzle.h"
-#include "../lib/puzzleloader.h"
 #include "../lib/voxel.h"
 
 #include "../tools/cliargs.h"
@@ -33,21 +32,11 @@
 #include "../tools/xml.h"
 
 #include <algorithm>
-#include <atomic>
-#include <thread>
 #include <fstream>
 #include <random>
 #include <string>
 
 namespace btui {
-
-  /* the reading of beginLoad(): its thread, and what it read */
-  struct DocumentSession::Opening {
-    std::filesystem::path file;
-    FileRead read;
-    std::atomic<bool> finished{false};
-    std::jthread worker;        // last: it goes first, and the rest outlives it
-  };
 
   DocumentSession::DocumentSession(void) :
     puz(std::make_unique<puzzle_c>(std::make_unique<gridType_c>())),
@@ -56,14 +45,9 @@ namespace btui {
     hist->reset(puz.get());
   }
 
-  DocumentSession::~DocumentSession(void) {
-    stopOpening();
-    stopLoading();
-  }
+  DocumentSession::~DocumentSession(void) = default;
 
   void DocumentSession::adopt(std::unique_ptr<puzzle_c> p) {
-    stopOpening();                    // a file being opened would replace this one
-    stopLoading();                    // it reads into the puzzle that goes
     stroking = strokeDirty = false;   // the history starts afresh: the stroke goes with the old puzzle
     strokeLost.clear();
     puz = std::move(p);
@@ -75,82 +59,28 @@ namespace btui {
     fname.clear();
   }
 
-  DocumentSession::FileRead DocumentSession::readFile(const std::filesystem::path & file, size_t stageAbove,
-                                                       std::stop_token stop) {
+  DocumentSession::LoadResult DocumentSession::load(const std::filesystem::path & file) {
 
-    FileRead f;
-    LoadResult & r = f.result;
+    LoadResult r;
 
     if (file.empty() || !fileExists(file)) {
       r.error = "The file does not exist.";
-      return f;
+      return r;
     }
 
     // openGzFile() can still fail after fileExists() passed: the file may
     // have gone in between, or gzopen() may fail to allocate
-    auto str = puzzleLoader::stoppable(openGzFile(file), stop);
+    auto str = openGzFile(file);
     if (!str) {
       r.error = "The file could not be opened.";
-      return f;
-    }
-
-    // a large file's solutions are read after it opens, from the file again (staged)
-    return readStream(*str, [file, stop] { return puzzleLoader::stoppable(openGzFile(file), stop); }, stageAbove);
-  }
-
-  DocumentSession::FileRead DocumentSession::readStream(std::istream & in, const puzzleLoader::opener & reopen,
-                                                         size_t stageAbove) {
-
-    FileRead f;
-    LoadResult & r = f.result;
-
-    try {
-      // staged only from what can be opened again: a file, not standard input
-      if (stageAbove == SIZE_MAX || !reopen) {
-        xmlParser_c pars(in);
-        f.puzzle = std::make_unique<puzzle_c>(pars);
-      } else {
-        puzzleLoader::definitions_t d = puzzleLoader::readDefinitions(in, reopen, stageAbove);
-        f.puzzle = std::move(d.puzzle);
-        f.staged = d.staged;
-        f.bytes = d.bytes;
-      }
-    }
-    catch (xmlParserException_c & e) {
-      r.error = std::string("load error: ") + e.what();
-      return f;
-    }
-
-    for (unsigned int p = 0; p < f.puzzle->getNumberOfProblems(); p++)
-      if (f.puzzle->getProblem(p)->getSolveState() == SS_SOLVING)
-        r.containsStartedSearch = true;
-
-    r.showComment = f.puzzle->getCommentPopup();
-    r.ok = true;
-    return f;
-  }
-
-  DocumentSession::LoadResult DocumentSession::adoptRead(FileRead && f, const std::filesystem::path & file) {
-    LoadResult r = f.result;
-    if (!r.ok)
       return r;
-    adopt(std::move(f.puzzle));
-    fname = file;
-    if (f.staged) {
-      reader = std::make_unique<solutionReader_c>(*puz, [file] { return openGzFile(file); }, f.bytes, loadThreads);
-      r.solutionsPending = true;
     }
-    return r;
-  }
 
-  DocumentSession::LoadResult DocumentSession::load(const std::filesystem::path & file) {
-    stopOpening();
-    return adoptRead(readFile(file, stageAbove), file);
+    return read(*str, file);
   }
 
   DocumentSession::LoadResult DocumentSession::loadUnnamed(std::istream & in) {
-    stopOpening();
-    LoadResult r = adoptRead(readStream(in, {}, SIZE_MAX), {});
+    LoadResult r = read(in, {});
     if (r.ok)
       hist->markModified();
     return r;
@@ -167,76 +97,30 @@ namespace btui {
     return loadUnnamed(*str);
   }
 
-  DocumentSession::LoadResult DocumentSession::beginLoad(const std::filesystem::path & file, std::function<void()> done) {
-    stopOpening();
-    std::error_code ec;
-    const std::uintmax_t size = std::filesystem::file_size(file, ec);
-    if (ec || size < openAsyncAbove)
-      return load(file);        // a missing file says so at once, too
-    opener = std::make_unique<Opening>();
-    opener->file = file;
-    Opening * o = opener.get();
-    const size_t stage = stageAbove;
-    // stopOpening() drops it: the thread's stop then ends the reading soon
-    o->worker = std::jthread([o, stage, done = std::move(done)](std::stop_token stop) {
-      try {
-        o->read = readFile(o->file, stage, stop);
-      } catch (std::exception & e) {
-        o->read = FileRead();
-        o->read.result.error = e.what();
-      }
-      o->finished.store(true, std::memory_order_release);
-      if (done)
-        done();
-    });
+  DocumentSession::LoadResult DocumentSession::read(std::istream & in, const std::filesystem::path & name) {
+
     LoadResult r;
-    r.ok = true;
-    r.opening = true;
-    return r;
-  }
+    std::unique_ptr<puzzle_c> np;
 
-  bool DocumentSession::openingDone(void) const {
-    return opener && opener->finished.load(std::memory_order_acquire);
-  }
-
-  DocumentSession::LoadResult DocumentSession::finishOpening(void) {
-    if (!opener) {
-      LoadResult r;
-      r.error = "Nothing is being opened.";
+    try {
+      xmlParser_c pars(in);
+      np = std::make_unique<puzzle_c>(pars);
+    }
+    catch (xmlParserException_c & e) {
+      r.error = std::string("load error: ") + e.what();
       return r;
     }
-    opener->worker.join();
-    std::unique_ptr<Opening> o = std::move(opener);
-    return adoptRead(std::move(o->read), o->file);
-  }
 
-  void DocumentSession::stopOpening(void) {
-    opener.reset();             // stops the reading (readFile's stop), waits for it and drops it
-  }
+    for (unsigned int p = 0; p < np->getNumberOfProblems(); p++)
+      if (np->getProblem(p)->getSolveState() == SS_SOLVING)
+        r.containsStartedSearch = true;
 
-  double DocumentSession::loadProgress(void) const {
-    return reader ? reader->progress() : 1.0;
-  }
+    r.showComment = np->getCommentPopup();
 
-  DocumentSession::LoadEnd DocumentSession::finishLoading(void) {
-    LoadEnd e;
-    if (!reader || !reader->done())
-      return e;
-    e.done = true;
-    const std::string why = reader->error();
-    e.skipped = reader->skipped();
-    if (e.skipped)
-      e.skipError = "load error: " + reader->skipError();
-    reader.reset();
-    if (!why.empty()) {
-      e.error = "load error: " + why;
-      newDocument(puz->getGridType()->getType());
-    }
-    return e;
-  }
-
-  void DocumentSession::stopLoading(void) {
-    reader.reset();          // stops it and waits
+    adopt(std::move(np));
+    fname = name;
+    r.ok = true;
+    return r;
   }
 
   DocumentSession::LoadResult DocumentSession::importPuzzleSolver3D(const std::filesystem::path & file) {
@@ -265,8 +149,6 @@ namespace btui {
   }
 
   bool DocumentSession::convert(gridType_c::gridType to) {
-    if (loadingSolutions())
-      return false;
     puzzle_c * p = doConvert(puz.get(), to);
     if (!p)
       return false;
@@ -364,8 +246,7 @@ namespace btui {
   }
 
   bool DocumentSession::save(void) {
-    // the file would lose the solutions not read yet
-    if (fname.empty() || loadingSolutions())
+    if (fname.empty())
       return false;
     splitStroke();
     if (!writePuzzle(*puz, fname))
@@ -375,8 +256,6 @@ namespace btui {
   }
 
   bool DocumentSession::saveAs(const std::filesystem::path & file) {
-    if (loadingSolutions())
-      return false;
     std::filesystem::path target = withPuzzleExtension(file);
     splitStroke();
     if (!writePuzzle(*puz, target))

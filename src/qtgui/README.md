@@ -37,7 +37,7 @@ it can replace it.
 | — Entities review (2026-10-29) | The Shapes tab against the spec: every AC of C00–C14 and C22, the element ids both ways, the docs; saving after every kind of edit tested (`TestSaving`) | Done; findings in *Spec review of the Entities workspace* below |
 | — Puzzle review (2026-11-14) | The Puzzle tab against the spec: every AC of C16–C18 and those of C11, C15 and the density that name it, the element ids, the test plan's T-C16 … T-C18 | Done; findings in *Spec review of the Puzzle workspace* below |
 | P10 Puzzle (C16, C17, C18) | The problems (new, duplicate, delete, rename inline, reorder by the grip, the list's keys), the Result card, In this puzzle as tiles or a table, All pieces with add by +, double-click or drag, the summary strip and status sentence; the Piece & rules card: the selected piece's count, range and groups, Groups, the labelled colour matrix; both collapsed rails; the 3D scene: one object per copy, each turning in place; the PieceTile, LibraryChip, SummaryStrip, MatrixToggle, DashedFrame primitives | Done (third cut); decisions in *P10 decisions* |
-| P11 Solver (C19, C20, C21) | Solver card: the problem, What to check, Search options (n changed), Prepare / Start / Continue / Stop with the progress bar, activity, counters and times, Placements / Movements / Step; Solutions card: List (sortable headers, DA marks, moves bars) and Slider views, the empty states, the disassembly player (0.5×–8×, fixed height), Manage (remove with hover preview and confirmation, delete and analyse disassemblies in the background), Export Solution to STL, the piece chips; the 3D scene of the selected solution at the player's move, wireframe pieces (the outlines Entities draws round variable voxels, Show through solid pieces), the assembler's state (the docked explorer drawer built, then taken out for #216); edits refused while a solve or an analysis runs; the PieceChipButton and DaMark primitives. Beyond the spec (2026-11-15/16): lists of tens of thousands of solutions (incremental reads, 5 / 2 Hz), a large file opening on a thread and its solutions read after with a bar, broken solutions left out, Analyse by assembly number | Done (fourth cut, draft #216): every AC of C19–C21 built; decisions in *P11 decisions*, plan and resolved open questions in `design/2026-11-13-qtgui-solver-workspace.md`; *Spec review of the Solver workspace* below lists the criteria still without a test |
+| P11 Solver (C19, C20, C21) | Solver card: the problem, What to check, Search options (n changed), Prepare / Start / Continue / Stop with the progress bar, activity, counters and times, Placements / Movements / Step; Solutions card: List (sortable headers, DA marks, moves bars) and Slider views, the empty states, the disassembly player (0.5×–8×, fixed height), Manage (remove with hover preview and confirmation, delete and analyse disassemblies in the background), Export Solution to STL, the piece chips; the 3D scene of the selected solution at the player's move, wireframe pieces (the outlines Entities draws round variable voxels, Show through solid pieces), the assembler's state (the docked explorer drawer built, then taken out for #216); edits refused while a solve or an analysis runs; the PieceChipButton and DaMark primitives. Beyond the spec (2026-11-15/16): lists of tens of thousands of solutions (incremental reads, 5 / 2 Hz), a faster XML parser (opening a large file in stages moved to `feat/staged-loading`), Analyse by assembly number | Done (fourth cut, draft #216): every AC of C19–C21 built; decisions in *P11 decisions*, plan and resolved open questions in `design/2026-11-13-qtgui-solver-workspace.md`; *Spec review of the Solver workspace* below lists the criteria still without a test |
 
 ### Deferred to the next phase
 
@@ -119,7 +119,7 @@ editor); it is not a stable interface yet.
 | Controller | Job |
 | :--- | :--- |
 | `SettingsController` | the new GUI's own settings file `.burrtools-qt.rc`, seeded once from legacy's `.burrtools.rc` and never writing it |
-| `DocumentController` | open, save, new, the window title, the undo / redo session; a large file opens staged, its solutions read after on a thread of their own while the document is busy (`loadingSolutions`, the Solutions card's bar) |
+| `DocumentController` | open, save, new, the window title, the undo / redo session |
 | `CommandController` | the command table (`uicore/commands`) as menus and shortcuts, per platform |
 | `LayoutController` | workspaces, card collapse, Focus 2D / 3D, the column widths |
 | `ColoursModel` | the drawing colour and the puzzle's colours: add and edit through the colour chooser, remove (asks first when solutions would go), each one `AK_COLOR_PALETTE` undo step through `btui::drawcolours` |
@@ -1401,53 +1401,16 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
     height (AC-C20-08 fixed it).
   - Placements and Movements are disabled and the explorer drawer is gone
     (*Deferred to the next phase*); Step stays.
-- **A large file opens before its solutions are read** (decided 2026-11-16).
-  The solutions are nearly all of such a file: a 42,873-solution domino
-  tiling is 578 MB of XML, 448 bytes of it the shapes and the problem.
-  - *On a thread:* a file of 1 MiB or more on disk
-    (`DocumentController::kOpenAsyncAbove`) is opened on a thread of its
-    own (`DocumentSession::beginLoad`): the window draws on, the status bar
-    says "Opening ...", and the document it has is busy until the new one
-    is in. At start-up the workspace is made before the file is in.
-  - *Staged:* a file with more than 5 MiB of solutions
-    (`DocumentController::kStageAbove`) opens staged
-    (`src/lib/puzzleloader.h`): a quick pass builds the puzzle from
-    everything but the content of its `<solutions>`, which is adopted; a
-    reader on a thread of its own then cuts the solutions into batches,
-    which Settings' worker threads parse, and puts them behind each
-    problem's list in the file's order, under the solutions lock, as a solve
-    does; the Solver's list follows it as it follows a solve.
-  - *Meanwhile* the document is busy, *view only*: edits, Save and the
-    Solver's actions are refused ("Wait until the file is open", "Wait
-    until the solutions are read"); New, Open and Quit stop the opening or
-    the reading, the file still holding everything. They stop it at once:
-    the reading's streams end when it is told to stop
-    (`puzzleLoader::stoppable`), so the parse in progress fails within
-    64 KiB instead of reading to the end of the file. The Solutions card
-    shows a bar while the solutions are read; the status bar says when all
-    are in.
-  - *That file* (release build, offscreen, start-up with it): the window's
-    workspace on screen at 0.34 s and the puzzle at 0.8 s, against 1.0 s
-    for both when the quick pass ran on the GUI thread, input waiting at
-    most 10 ms; every solution in by about 3.5 s, against 13 to 15 s for
-    the whole read before (7 to 9 s with the faster parser).
-  - *A broken solution is left out*, the others read: a batch that does not
-    read is read again a solution at a time, those that do not read
-    counted, and a message says how many were left out, which solution of
-    which problem the first is and what is wrong with it, and that a save
-    writes the puzzle without them. Only when the batches with such a
-    solution hold markup an end tag can stand in (a comment, CDATA) is the
-    file read whole once more -- when that reads, the batches were only
-    cut in the wrong place and its solutions are taken, else the whole
-    read says what is wrong. (Until 2026-11-29 it was read whole for every
-    such file: a third parse, holding a second copy of every solution.) A small file whose solution does not read opens the same
-    way. What the quick pass cannot be sure of (a problem's solutions before
-    its shapes, a document type declaration) is read whole, so a broken
-    definition is an error as before, and a file that changed between the
-    two reads leaves a new, empty document and the error.
-  - The XML parser was made faster first (about twice, the same events and
-    errors), which the legacy GUI and burrTxt get too; they read a file
-    whole, as before.
+- **Opening a large file in stages moved to a branch of its own**
+  (2026-12-07). Reading a large puzzle's definitions first and its
+  solutions after, on threads (`src/lib/puzzleloader`), the open on a
+  thread, the Solutions card's reading bar and leaving out a solution that
+  does not read are on `feat/staged-loading`, to be redone on the XML stack
+  of #232-#234 (pugixml, `<solutions>` read in chunks); its contract is
+  `design/2026-12-07-incremental-loading-contract.md` there. Here a file
+  opens whole, on the GUI thread, as in the third cut. The XML parser was
+  made faster (about twice, the same events and errors), which the legacy
+  GUI and burrTxt get too.
 - **Manage > Analyse stores its results by assembly number** (2026-11-16).
   Each result used to be looked for along the saved list (a quadratic
   walk), and each poll's results made the list read every solution again;

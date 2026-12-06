@@ -164,8 +164,8 @@ signals:
 private:
 
   /* A picture to draw. An assembly's is drawn from copies of the solution,
-   * taken under the list's lock when the job is made: a solve or a staged
-   * reading may change the list while the export runs, and the job is
+   * taken under the list's lock when the job is made: a solve may change
+   * the list while the export runs, and the job is
    * drawn on later timer ticks */
   struct Job {
     bool assembly = false;
