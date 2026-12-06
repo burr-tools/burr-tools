@@ -28,6 +28,9 @@
 
 #include "../tools/xml.h"
 #include "../tools/gzstream.h"
+#include "../tools/releaseversion.h"
+
+#include "version.h"
 
 #include <pugixml.hpp>
 #include <cctype>
@@ -220,19 +223,102 @@ bool hasRotationData(const problem_c & pr)
 
 }
 
+bool puzzle_c::needsV3(void) const
+{
+  for (const auto & pr : problems)
+    if (hasRotationData(*pr))
+      return true;
+  return false;
+}
+
+namespace {
+
+/* the comment of the v2 envelope, which BurrTools 0.8 and older show on
+ * opening the file: it holds no puzzle for them. The start of the puzzle's
+ * own comment follows, so that the puzzle can be told, without the
+ * characters FLTK's message box would interpret; cut short, as that box
+ * does not scroll */
+std::string envelopeNotice(const std::string & comment)
+{
+  constexpr size_t maxChars = 500;
+  constexpr int maxLines = 10;
+
+  std::string s =
+      "This puzzle requires BurrTools 0.9 or newer and cannot be opened in this version.\n"
+      "Please download the latest version from:\n";
+  s += btversion::RELEASES_PAGE;
+  s += "\n\n"
+       "Do not save this file in this older version of BurrTools, or the puzzle data will be lost.\n"
+       "(You can copy the link via Edit Comment.)";
+  if (!comment.empty())
+  {
+    s += "\n\n--- Puzzle description ---\n";
+    std::string c;
+    int lines = 1;
+    bool cut = false;
+    for (char ch : comment)
+    {
+      if (ch == '@' || ch == '%')
+        continue;
+      if (c.size() >= maxChars || (ch == '\n' && lines == maxLines))
+      {
+        cut = true;
+        break;
+      }
+      if (ch == '\n')
+        lines++;
+      c += ch;
+    }
+    /* not in the middle of a UTF-8 sequence */
+    while (cut && !c.empty() && (static_cast<unsigned char>(c.back()) & 0xC0) == 0x80)
+      c.pop_back();
+    if (cut && !c.empty() && (static_cast<unsigned char>(c.back()) & 0xC0) == 0xC0)
+      c.pop_back();
+    s += c;
+    if (cut)
+      s += " ...";
+  }
+  return s;
+}
+
+}
+
 void puzzle_c::save(xmlWriter_c & xml) const
 {
-  /* version 3 only for turns: 0.8 would skip <dt> and <rotation> and
-   * keep disassemblies it cannot play. The model alone is safe to skip
-   * (0.8 ignores attributes it does not know), so it goes into a version 2
-   * file as well */
-  bool v3 = false;
-  for (const auto & pr : problems)
-    v3 = v3 || hasRotationData(*pr);
+  /* version 3 only for what BurrTools 0.8 cannot keep: it would skip <dt>
+   * and <rotation> and keep disassemblies it cannot play, and drop the
+   * measured clearance. Version 3 goes into the v2 envelope, which 0.8
+   * reads as an empty puzzle whose comment tells to upgrade; it skips
+   * <burrtools>. The model alone is safe to skip (0.8 ignores attributes
+   * it does not know), so it goes into a version 2 file as well */
+  const bool v3 = needsV3();
 
   xml.newTag("puzzle");
-  xml.newAttrib("version", v3 ? "3" : "2");
-  if (rotationModel) {
+  xml.newAttrib("version", "2");
+  if (v3)
+  {
+    xml.newTag("gridType");
+    xml.newAttrib("type", 0);
+    xml.endTag("gridType");
+
+    xml.newTag("comment");
+    xml.newAttrib("popup", "");
+    xml.addContent(envelopeNotice(comment));
+    xml.endTag("comment");
+
+    xml.newTag("burrtools");
+    xml.newAttrib("version", "3");
+
+    xml.newTag("meta");
+    xml.newTag("generator");
+    xml.newAttrib("name", "BurrTools");
+    xml.newAttrib("version", burrToolsVersion());
+    xml.newAttrib("url", btversion::RELEASES_PAGE);
+    xml.endTag("generator");
+    xml.endTag("meta");
+  }
+  else if (rotationModel)
+  {
     xml.newAttrib("rotationPlay", xmlDouble(rotationModel->play));
     xml.newAttrib("rotationBevel", xmlDouble(rotationModel->chamfer));
   }
@@ -257,9 +343,12 @@ void puzzle_c::save(xmlWriter_c & xml) const
     shapes[i]->save(xml);
   xml.endTag("shapes");
 
+  /* in version 3 the play and bevel belong to each problem; the puzzle has
+   * one model for now, so every problem gets it */
+  const rotationGeometry::model_t * model = v3 && rotationModel ? &*rotationModel : nullptr;
   xml.newTag("problems");
   for (unsigned int i = 0; i < problems.size(); i++)
-    problems[i]->save(xml);
+    problems[i]->save(xml, model);
   xml.endTag("problems");
 
   xml.newTag("comment");
@@ -271,6 +360,8 @@ void puzzle_c::save(xmlWriter_c & xml) const
   }
   xml.endTag("comment");
 
+  if (v3)
+    xml.endTag("burrtools");
   xml.endTag("puzzle");
 }
 
@@ -340,6 +431,44 @@ std::string_view parseTagName(std::string_view tag, bool & isClose, bool & isSel
         return {};
   }
   return tag.substr(start, p - start);
+}
+
+/* The value of attribute `attr` in a complete start tag `<name a="v" ...>`,
+ * as written (entities are not expanded); none when it has no such
+ * attribute. */
+std::optional<std::string_view> tagAttribute(std::string_view tag, std::string_view attr)
+{
+  size_t p = 1;
+  while (p < tag.size() && tag[p] != '/' && tag[p] != '>' && !std::isspace(static_cast<unsigned char>(tag[p])))
+    ++p;
+  for (;;)
+  {
+    while (p < tag.size() && std::isspace(static_cast<unsigned char>(tag[p])))
+      ++p;
+    const size_t nameStart = p;
+    while (p < tag.size() && tag[p] != '=' && tag[p] != '/' && tag[p] != '>' &&
+           !std::isspace(static_cast<unsigned char>(tag[p])))
+      ++p;
+    if (p == nameStart)
+      return std::nullopt;
+    const std::string_view name = tag.substr(nameStart, p - nameStart);
+    while (p < tag.size() && std::isspace(static_cast<unsigned char>(tag[p])))
+      ++p;
+    if (p >= tag.size() || tag[p] != '=')
+      return std::nullopt;
+    ++p;
+    while (p < tag.size() && std::isspace(static_cast<unsigned char>(tag[p])))
+      ++p;
+    if (p >= tag.size() || (tag[p] != '"' && tag[p] != '\''))
+      return std::nullopt;
+    const char quote = tag[p++];
+    const size_t valueEnd = tag.find(quote, p);
+    if (valueEnd == std::string_view::npos)
+      return std::nullopt;
+    if (name == attr)
+      return tag.substr(p, valueEnd - p);
+    p = valueEnd + 1;
+  }
 }
 
 /* Extract the piece count (sum of unsigned short max counts, matching
@@ -474,9 +603,17 @@ std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshol
   preloadedSolutions_t preloadedSolutions;
   pugi::xml_document chunkDoc;
 
-  // Element depth outside comments/CDATA/PI:
-  // 0 = outside <puzzle>, 1 = child of <puzzle>, 2 = child of <problems>, 3 = child of <problem>.
+  // Element depth outside comments/CDATA/PI: 0 = outside the root, 1 = child
+  // of the root. The puzzle's own elements (<gridType>, <problems>, ...) are
+  // at bodyDepth: children of <puzzle> or of a standalone <burrtools>, or,
+  // in the v2 envelope, of the <burrtools> in <puzzle>.
   size_t depth = 0;
+  size_t bodyDepth = 1;
+  bool rootIsPuzzle = false;
+  // A <burrtools> of a version this BurrTools does not read: only its <meta>
+  // is kept, for the refusal to name the writer; nothing of it is parsed.
+  bool otherVersion = false;
+  bool truncated = false;
   bool inProblems = false;
   bool inProblem = false;
   size_t nextProblemIdx = 0;
@@ -588,18 +725,18 @@ std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshol
 
       if (isClose)
       {
-        if (capturingGridType && depth == 2)
+        if (capturingGridType && depth == bodyDepth + 1)
         {
           capturingGridType = false;
           parseGridType();
         }
-        if (inProblemShapes && depth == 4)
+        if (inProblemShapes && depth == bodyDepth + 3)
           inProblemShapes = false;
         if (depth > 0)
           depth--;
-        if (inProblem && depth == 2)
+        if (inProblem && depth == bodyDepth + 1)
           inProblem = false;
-        if (inProblems && depth == 1)
+        if (inProblems && depth == bodyDepth)
           inProblems = false;
         i = end;
         continue;
@@ -607,7 +744,32 @@ std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshol
 
       if (!capturingGridType && !inProblemShapes)
       {
-        if (depth == 1 && !seenGridType && name == "gridType")
+        if (depth == 0)
+          rootIsPuzzle = (name == "puzzle");
+
+        if (name == "burrtools" && (depth == 0 || (depth == 1 && rootIsPuzzle && bodyDepth == 1)))
+        {
+          if (tagAttribute(tag, "version") != std::optional<std::string_view>("3"))
+            otherVersion = true;
+          if (depth == 1 && !isSelfClose)
+          {
+            // the v2 envelope: its <gridType> is for BurrTools 0.8 only
+            bodyDepth = 2;
+            seenGridType = false;
+            preloadedGt.reset();
+          }
+        }
+        else if (otherVersion && depth == bodyDepth && name != "meta")
+        {
+          // the end of what the refusal needs: close the elements still open
+          skeleton.append(pending, 0, lt);
+          skeleton += "</burrtools>";
+          if (bodyDepth == 2)
+            skeleton += "</puzzle>";
+          truncated = true;
+          break;
+        }
+        else if (depth == bodyDepth && !seenGridType && name == "gridType")
         {
           gridTypeXml.assign(tag);
           if (isSelfClose)
@@ -615,11 +777,11 @@ std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshol
           else
             capturingGridType = true;
         }
-        else if (depth == 1 && name == "problems" && !isSelfClose)
+        else if (depth == bodyDepth && name == "problems" && !isSelfClose)
         {
           inProblems = true;
         }
-        else if (inProblems && depth == 2 && name == "problem")
+        else if (inProblems && depth == bodyDepth + 1 && name == "problem")
         {
           curProblemIdx = nextProblemIdx++;
           curSolutionsBlockIdx = 0;
@@ -628,13 +790,13 @@ std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshol
           if (!isSelfClose)
             inProblem = true;
         }
-        else if (inProblem && depth == 3 && curProblemShapesXml.empty() && name == "shapes")
+        else if (inProblem && depth == bodyDepth + 2 && curProblemShapesXml.empty() && name == "shapes")
         {
           curProblemShapesXml.assign(tag);
           if (!isSelfClose)
             inProblemShapes = true;
         }
-        else if (inProblem && depth == 3 && name == "solutions")
+        else if (inProblem && depth == bodyDepth + 2 && name == "solutions")
         {
           const size_t blockIdx = curSolutionsBlockIdx++;
           unsigned int pieces = 0;
@@ -659,6 +821,9 @@ std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshol
         depth++;
       i = end;
     }
+
+    if (truncated)
+      break;
 
     if (switchedMode)
       continue;
@@ -724,36 +889,109 @@ puzzle_c::puzzle_c(const pugi::xml_node & node)
 {
 }
 
+namespace {
+
+/* text from <generator> that may go into a message: short, one line, not
+ * blank, and without "@", which FLTK's message box would interpret */
+std::string printable(const char * t)
+{
+  std::string s(t);
+  if (s.size() > 100 || std::all_of(s.begin(), s.end(), [](char c) { return c == ' '; }) ||
+      std::any_of(s.begin(), s.end(), [](char c) {
+        return static_cast<unsigned char>(c) < ' ' || c == '\x7f' || c == '@';
+      }))
+    return "";
+  return s;
+}
+
+/* where to get the program that wrote a file: its link when that is a web
+ * link, else BurrTools' release page */
+std::string downloadUrl(const std::string & url)
+{
+  const bool https = url.rfind("https://", 0) == 0 && url.size() > 8 && url.size() < 300 &&
+                     std::none_of(url.begin(), url.end(), [](char c) {
+                       return static_cast<unsigned char>(c) <= ' ' || c == '\x7f' || c == '@';
+                     });
+  return https ? url : std::string(btversion::RELEASES_PAGE);
+}
+
+/* the play and bevel of a v2 <puzzle> or a v3 <problem> */
+std::optional<rotationGeometry::model_t> readModel(const pugi::xml_node & node,
+                                                   const char * playName, const char * bevelName)
+{
+  const std::string play = node.attribute(playName).value();
+  const std::string bevel = node.attribute(bevelName).value();
+  if (!play.length() && !bevel.length())
+    return std::nullopt;
+  rotationGeometry::model_t model;
+  if (!xmlParseDouble(play, &model.play) || !xmlParseDouble(bevel, &model.chamfer) ||
+      !puzzle_c::validRotationModel(model))
+    xmlError(node, std::string(playName) + " and " + bevelName +
+                   " must both be given, with 0.001 <= play < 1 and 0 <= bevel < half a cube");
+  return model;
+}
+
+}
+
 puzzle_c::puzzle_c(const pugi::xml_node & node,
                    std::unique_ptr<gridType_c> preloadedGt,
                    preloadedSolutions_t * preloadedSolutions)
+  : commentPopup(false)
 {
-  xmlRequireNode(node, "puzzle");
+  pugi::xml_node body = node;
 
-  const char * versionStr = node.attribute("version").value();
-  if (!versionStr[0])
-    xmlError(node, "puzzle node must have a 'version' attribute");
-
-  unsigned int version = atoi(versionStr);
-
-  if ((version < 1) || (version > 3))
-    xmlError(node, "can only load files of version 1 to 3");
-
+  if (std::strcmp(node.name(), "puzzle") == 0)
   {
-    const std::string play = node.attribute("rotationPlay").value();
-    const std::string bevel = node.attribute("rotationBevel").value();
-    if (play.length() || bevel.length()) {
-      rotationGeometry::model_t model;
-      if (!xmlParseDouble(play, &model.play) || !xmlParseDouble(bevel, &model.chamfer) ||
-          !validRotationModel(model))
-        xmlError(node, "rotationPlay and rotationBevel must both be given, with 0.001 <= play < 1 "
-                       "and 0 <= bevel < half a cube");
-      rotationModel = model;
+    const char * versionStr = node.attribute("version").value();
+    if (!versionStr[0])
+      xmlError(node, "puzzle node must have a 'version' attribute");
+
+    unsigned int version = atoi(versionStr);
+
+    if ((version < 1) || (version > 2))
+      xmlError(node, "can only load files of version 1 and 2");
+
+    /* the v2 envelope: what is in it besides <burrtools> is for BurrTools
+     * 0.8 and older only */
+    body = node.child("burrtools");
+    if (!body)
+    {
+      if (auto model = readModel(node, "rotationPlay", "rotationBevel"))
+        rotationModel = model;
+      loadBody(node, false, preloadedGt, preloadedSolutions);
+      return;
     }
   }
 
+  xmlRequireNode(body, "burrtools");
+
+  {
+    const pugi::xml_node g = body.child("meta").child("generator");
+    writerName = printable(g.attribute("name").value());
+    writerVersion = printable(g.attribute("version").value());
+    writerUrl = downloadUrl(g.attribute("url").value());
+  }
+
+  /* one version for the whole file, decided before anything else is read:
+   * a file of another version may mean anything */
+  if (std::strcmp(body.attribute("version").value(), "3") != 0)
+  {
+    std::string by;
+    if (!writerName.empty())
+      by = " with " + writerName + (writerVersion.empty() ? "" : " " + writerVersion);
+    throw newerFormatException_c("This puzzle was saved" + by +
+                                 " and needs a newer version of BurrTools to open it.\n\n"
+                                 "Please download the latest version from:\n" + writerUrl);
+  }
+
+  loadBody(body, true, preloadedGt, preloadedSolutions);
+}
+
+void puzzle_c::loadBody(const pugi::xml_node & node, bool v3,
+                        std::unique_ptr<gridType_c> & preloadedGt,
+                        preloadedSolutions_t * preloadedSolutions)
+{
   gt.reset();
-  commentPopup = false;
   size_t problemIdx = 0;
 
   for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling())
@@ -830,6 +1068,11 @@ puzzle_c::puzzle_c(const pugi::xml_node & node,
 
         if (std::strcmp(pr.name(), "problem") == 0)
         {
+          /* version 3 keeps the play and bevel per problem; the puzzle
+           * has one model for now: the first problem's */
+          if (v3 && !rotationModel)
+            if (auto model = readModel(pr, "play", "bevel"))
+              rotationModel = model;
           problems.push_back(std::unique_ptr<problem_c>(
               new problem_c(*this, pr, problemIdx++, preloadedSolutions)));
         }
@@ -980,4 +1223,25 @@ void puzzle_c::clearRotationModel(void)
     return;
   setRotationModel(rotationSettings_t{}.model);
   rotationModel.reset();
+}
+
+std::string burrToolsVersion(void)
+{
+  std::string v = BURRTOOLS_VERSION;
+  if (!v.empty() && (v[0] == 'v' || v[0] == 'V'))
+    v.erase(0, 1);
+  return v;
+}
+
+std::string newerVersionNotice(const puzzle_c & puzzle)
+{
+  if (puzzle.getWriterName() != "BurrTools")
+    return "";
+  const auto file = btversion::parseVersion(puzzle.getWriterVersion());
+  const auto self = btversion::parseVersion(burrToolsVersion());
+  if (!file || !self || btversion::compareVersions(*file, *self) <= 0)
+    return "";
+  return "This puzzle file was saved by BurrTools " + puzzle.getWriterVersion() +
+         ", which is newer than this version (" + burrToolsVersion() + ").\n\n"
+         "The latest version is available from:\n" + puzzle.getWriterUrl();
 }

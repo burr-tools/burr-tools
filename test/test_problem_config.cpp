@@ -930,7 +930,7 @@ TEST_CASE("solution: the measured play is saved with the solution", "[problem][r
   s->setPlay({ 0.0616, 0.0348, 0.032 });
 
   auto p = reloadEdited(*f.puzzle, [](std::string & text) {
-    CHECK(text.find("<puzzle version=\"3\">") != std::string::npos);
+    CHECK(text.find("<burrtools version=\"3\">") != std::string::npos);
   });
   const problem_c * pr = p->getProblem(0);
   REQUIRE(pr->getNumberOfSavedSolutions() == 2);

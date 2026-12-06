@@ -48,6 +48,7 @@ class puzzle_c;
 class part_c;
 class solution_c;
 class xmlWriter_c;
+namespace rotationGeometry { struct model_t; }
 namespace pugi { class xml_node; }
 enum rotationMode_e : unsigned char;   // rotationtables.h
 
@@ -238,9 +239,10 @@ public:
   ~problem_c(void);
 
   /**
-   * save the problem into the returned XML node
+   * save the problem into the returned XML node; with a model, as
+   * attributes play and bevel (version 3 files keep them per problem)
    */
-  void save(xmlWriter_c & xml) const;
+  void save(xmlWriter_c & xml, const rotationGeometry::model_t * model = nullptr) const;
 
   /**
    * return the puzzle that this problem belongs to
