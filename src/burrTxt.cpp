@@ -20,8 +20,11 @@
  */
 
 #include "lib/puzzle.h"
+#include "lib/puzzlecad.h"
 #include "lib/problem.h"
+#include <charconv>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <optional>
 #include "lib/assembler.h"
@@ -221,11 +224,201 @@ public:
   }
 };
 
+void exportUsage(std::ostream & out) {
+  out << "burrTxt export puzzlecad [options] <file>\n\n";
+  out << "  file: puzzle file (.xmpuzzle), compressed or not; \"-\" reads from standard input\n\n";
+  out << "  -h, --help         this help\n";
+  out << "  -o, --output file  output .scad file (default: <input-stem>.scad, or \"-\" for stdout)\n";
+  out << "  -p, --problem n    export parts of 1-based problem n (default when puzzle has problems: 1)\n";
+  out << "  --non-result       export all non-result shapes (default when puzzle has no problems)\n";
+  out << "  --all              export all shapes including results\n";
+  out << "  --shape n          export single 1-based shape n\n";
+  out << "  --no-duplicates    emit each part once even if problem count > 1\n";
+  out << "  --scale mm         override $burr_scale (default: auto)\n";
+  out << "  --inset mm         override $burr_inset (default: rotation model if set, else omit)\n";
+  out << "  --bevel mm         override $burr_bevel (default: rotation model if set, else omit)\n";
+  out << "  --no-auto-layout   set $auto_layout = false (bricks only)\n";
+  out << "  --unit-beveled     set $unit_beveled = true\n";
+  out << "  --detached-joints  set $detached_joints = true\n";
+  out << "  --header file      custom header file replacing generated parameters\n";
+}
+
+static bool parsePositiveUintArg(const char * s, unsigned int & out) {
+  if (!s || s[0] == '\0') return false;
+  const char * end = s + strlen(s);
+  unsigned int val = 0;
+  auto [ptr, ec] = std::from_chars(s, end, val);
+  if (ec != std::errc{} || ptr != end || val == 0)
+    return false;
+  out = val;
+  return true;
+}
+
+static int runExport(int argc, char * argv[]) {
+  if (argc == 0 || strcmp(argv[0], "-h") == 0 || strcmp(argv[0], "--help") == 0) {
+    exportUsage(cout);
+    return 0;
+  }
+
+  if (strcmp(argv[0], "puzzlecad") != 0) {
+    cerr << "Unknown export format: " << argv[0] << " (supported: puzzlecad)\n";
+    exportUsage(cerr);
+    return 2;
+  }
+
+  puzzlecadOptions_t opts;
+  bool selectionExplicit = false;
+  std::string outputPath;
+  std::string inputPath;
+  std::string headerPath;
+
+  for (int i = 1; i < argc; i++) {
+    const char * a = argv[i];
+    if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
+      exportUsage(cout);
+      return 0;
+    } else if (strcmp(a, "-o") == 0 || strcmp(a, "--output") == 0) {
+      if (i + 1 >= argc) { cerr << a << " requires a file path\n"; return 2; }
+      outputPath = argv[++i];
+    } else if (strcmp(a, "-p") == 0 || strcmp(a, "--problem") == 0) {
+      unsigned int n = 0;
+      if (i + 1 >= argc || !parsePositiveUintArg(argv[i + 1], n)) {
+        cerr << a << " requires a positive 1-based problem number\n";
+        return 2;
+      }
+      i++;
+      opts.selection = puzzlecadOptions_t::SelectionMode::Problem;
+      opts.problemIndex = n - 1;
+      selectionExplicit = true;
+    } else if (strcmp(a, "--non-result") == 0) {
+      opts.selection = puzzlecadOptions_t::SelectionMode::NonResultShapes;
+      selectionExplicit = true;
+    } else if (strcmp(a, "--all") == 0) {
+      opts.selection = puzzlecadOptions_t::SelectionMode::AllShapes;
+      selectionExplicit = true;
+    } else if (strcmp(a, "--shape") == 0) {
+      unsigned int n = 0;
+      if (i + 1 >= argc || !parsePositiveUintArg(argv[i + 1], n)) {
+        cerr << a << " requires a positive 1-based shape number\n";
+        return 2;
+      }
+      i++;
+      opts.selection = puzzlecadOptions_t::SelectionMode::SingleShape;
+      opts.shapeIndex = n - 1;
+      selectionExplicit = true;
+    } else if (strcmp(a, "--no-duplicates") == 0) {
+      opts.includeDuplicates = false;
+    } else if (strcmp(a, "--scale") == 0) {
+      double v = 0;
+      if (i + 1 >= argc || !xmlParseDouble(argv[i + 1], &v) || v <= 0.0) {
+        cerr << "--scale requires a positive number\n";
+        return 2;
+      }
+      i++;
+      opts.burrScale = v;
+    } else if (strcmp(a, "--inset") == 0) {
+      double v = 0;
+      if (i + 1 >= argc || !xmlParseDouble(argv[i + 1], &v)) {
+        cerr << "--inset requires a number\n";
+        return 2;
+      }
+      i++;
+      opts.burrInset = v;
+    } else if (strcmp(a, "--bevel") == 0) {
+      double v = 0;
+      if (i + 1 >= argc || !xmlParseDouble(argv[i + 1], &v) || v < 0.0) {
+        cerr << "--bevel requires a non-negative number\n";
+        return 2;
+      }
+      i++;
+      opts.burrBevel = v;
+    } else if (strcmp(a, "--no-auto-layout") == 0) {
+      opts.autoLayout = false;
+    } else if (strcmp(a, "--unit-beveled") == 0) {
+      opts.unitBeveled = true;
+    } else if (strcmp(a, "--detached-joints") == 0) {
+      opts.detachedJoints = true;
+    } else if (strcmp(a, "--header") == 0) {
+      if (i + 1 >= argc) { cerr << "--header requires a file path\n"; return 2; }
+      headerPath = argv[++i];
+    } else if (a[0] == '-' && a[1] != '\0') {
+      cerr << "Unknown option: " << a << "\n";
+      return 2;
+    } else if (inputPath.empty()) {
+      inputPath = a;
+    } else {
+      cerr << "Unexpected argument: " << a << "\n";
+      return 2;
+    }
+  }
+
+  if (inputPath.empty()) {
+    cerr << "No input puzzle file specified\n";
+    exportUsage(cerr);
+    return 2;
+  }
+
+  if (!headerPath.empty()) {
+    ifstream hfs(headerPath);
+    if (!hfs) {
+      cerr << "Could not open header file: " << headerPath << "\n";
+      return 2;
+    }
+    opts.customHeader.assign((std::istreambuf_iterator<char>(hfs)), std::istreambuf_iterator<char>());
+  }
+
+  std::unique_ptr<puzzle_c> puzzle;
+  std::string sourceName;
+  try {
+    if (inputPath == "-") {
+      std::string stdinError;
+      bool damaged = false;
+      auto str = btcli::openStdin(stdinError, damaged);
+      if (!str) {
+        cerr << "Could not load puzzle from stdin" << (stdinError.empty() ? "" : ": " + stdinError) << "\n";
+        return 2;
+      }
+      xmlParser_c pars(*str);
+      puzzle = std::make_unique<puzzle_c>(pars);
+    } else {
+      puzzle = puzzle_c::load(inputPath);
+      sourceName = std::filesystem::path(inputPath).filename().string();
+    }
+  } catch (const std::exception & e) {
+    cerr << "Could not load puzzle: " << e.what() << "\n";
+    return 2;
+  }
+
+  if (!selectionExplicit) {
+    opts.selection = puzzle->getNumberOfProblems() > 0
+        ? puzzlecadOptions_t::SelectionMode::Problem
+        : puzzlecadOptions_t::SelectionMode::NonResultShapes;
+  }
+
+  try {
+    if (outputPath == "-" || (outputPath.empty() && inputPath == "-")) {
+      exportPuzzleCad(*puzzle, opts, cout, sourceName);
+    } else {
+      const std::filesystem::path outFile = outputPath.empty()
+          ? std::filesystem::path(std::filesystem::path(inputPath).stem().string() + ".scad")
+          : std::filesystem::path(outputPath);
+      const puzzlecadResult_t res = exportPuzzleCad(*puzzle, opts, outFile, sourceName);
+      cerr << "Exported " << res.exportedPieces << " piece(s) to " << outFile.string() << "\n";
+    }
+  } catch (const std::exception & e) {
+    cerr << "Export failed: " << e.what() << "\n";
+    return 1;
+  }
+
+  return 0;
+}
+
 /* The usage; with full (-h, --help) the environment variables too, which
  * a wrong command line would only scroll the usage away with. */
 void usage(bool full = false) {
 
-  cout << "burrTxt [options] [file] [options]\n\n";
+  cout << "burrTxt [options] [file] [options]\n";
+  cout << "burrTxt export puzzlecad [options] <file>\n\n";
   cout << "  file: puzzle file with the puzzle definition to solve, compressed or\n";
   cout << "        not; \"-\" or no file at all reads it from standard input\n\n";
   cout << "  -h, --help  this help, with the environment variables\n";
@@ -271,6 +464,10 @@ int main(int argv, char* args[]) {
   if (argv < 1) {
     usage();
     return 2;
+  }
+
+  if (argv >= 2 && strcmp(args[1], "export") == 0) {
+    return runExport(argv - 2, args + 2);
   }
 
   if (btcli::wantsHelp(argv, args)) {
