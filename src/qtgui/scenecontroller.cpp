@@ -23,6 +23,8 @@
 #include "settingscontroller.h"
 #include "theme.h"
 
+#include "../uicore/dragball.h"
+
 #include <cmath>
 
 SceneController::SceneController(SettingsController * settings, QObject * parent) :
@@ -167,7 +169,7 @@ void SceneController::pointerMove(float x, float y) {
       return;
     // past the slop: navigation starts from the press point, so nothing jumps
     if (m_pendingKind == Gesture::Orbit) {
-      m_camera.beginRotate(m_pressX, m_pressY);
+      m_camera.beginRotate(m_pressX, m_pressY, ballAt(m_pressX, m_pressY));
       m_gesture = Gesture::Orbit;
     } else {
       m_camera.cancelAnimation();
@@ -297,19 +299,26 @@ void SceneController::cubeDoubleClick(const btui::ViewCube::Hit & h) {
   emit frameChanged();
 }
 
-/* The cube is dragged in its own widget coordinates; the drag is scaled to
- * the main view's size so the rotation method sees a proportionate move. */
+/* The cube is dragged in its own widget coordinates. Drag rolls the cube
+ * itself; for Arc-ball the drag is scaled to the main view's size, so that it
+ * sees a proportionate move. */
+QPointF SceneController::cubePoint(float x, float y) const {
+  if (m_camera.rotationMethod() == btui::Camera::RotationMethod::Drag)
+    return { x, y };
+  return { x * m_camera.viewportWidth() / btui::ViewCube::kWidth, y * m_camera.viewportHeight() / btui::ViewCube::kHeight };
+}
+
 void SceneController::cubeDragBegin(float x, float y) {
   m_cubeDragging = true;
-  m_camera.beginRotate(x * m_camera.viewportWidth() / btui::ViewCube::kWidth,
-                       y * m_camera.viewportHeight() / btui::ViewCube::kHeight);
+  const QPointF p = cubePoint(x, y);
+  m_camera.beginRotate(float(p.x()), float(p.y()), btui::kMinBallDp);
 }
 
 void SceneController::cubeDragMove(float x, float y) {
   if (!m_cubeDragging)
     return;
-  m_camera.rotateTo(x * m_camera.viewportWidth() / btui::ViewCube::kWidth,
-                    y * m_camera.viewportHeight() / btui::ViewCube::kHeight);
+  const QPointF p = cubePoint(x, y);
+  m_camera.rotateTo(float(p.x()), float(p.y()));
   emit frameChanged();
 }
 

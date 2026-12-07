@@ -20,6 +20,7 @@
  */
 #include "voxelframe.h"
 #include "arcball.h"
+#include "../uicore/dragball.h"
 #include "viewcube.h"
 
 #include "piececolor.h"
@@ -82,7 +83,7 @@ voxelFrame_c::voxelFrame_c(int x,int y,int w,int h) :
   if (config.rotationMethod() == 0)
     rotater = new arcBall_c(w, h);
   else
-    rotater = new method2_c(w, h);
+    rotater = new method2_c();
   rotMethod = config.rotationMethod();
 };
 
@@ -95,7 +96,7 @@ void voxelFrame_c::setRotaterMethod(int method)
   if (method == 0)
     rotater = new arcBall_c(pixel_w(), pixel_h());
   else
-    rotater = new method2_c(pixel_w(), pixel_h());
+    rotater = new method2_c();
 
   rotMethod = method;
 }
@@ -2403,7 +2404,8 @@ int voxelFrame_c::handle(int event) {
     }
 
     if (!Fl::event_state(FL_SHIFT | FL_ALT | FL_CTRL))
-      rotater->click(Fl::event_x()*pixels_per_unit(), Fl::event_y()*pixels_per_unit());
+      rotater->click(Fl::event_x()*pixels_per_unit(), Fl::event_y()*pixels_per_unit(),
+                     ballAt(Fl::event_x(), Fl::event_y())*pixels_per_unit());
 
     do_callback();
 
@@ -2558,6 +2560,47 @@ void voxelFrame_c::entryBounds(const shapeInfo & s, double centre[3], double off
       }
       break;
   }
+}
+
+float voxelFrame_c::ballAt(int x, int y) const {
+
+  const double tanV = tan(7.5*3.1415927/180.0);   // the fixed 15 degree fovy of draw()
+  double reach = 0;                 // all that is shown, turning as one
+  double grabbed = 0, nearest = 0;  // the entry under the mouse, when each turns in place
+  double sum = 0;
+  int count = 0;
+
+  for (const shapeInfo & s : shapes) {
+
+    if (s.mode == invisible)
+      continue;
+
+    double centre[3], offset[3], radius;
+    entryBounds(s, centre, offset, &radius);
+
+    // screen units per world unit at the entry's depth
+    const double depth = 2*size - offset[2];
+    if (depth <= 0)
+      continue;
+    const double scale = h()/(2*depth*tanV);
+
+    const double r = radius*scale;
+    reach = std::max(reach, sqrt(centre[0]*centre[0] + centre[1]*centre[1] + centre[2]*centre[2])*scale + r);
+
+    const double d = hypot(0.5*w() + (offset[0] + panX)*scale - x, 0.5*h() - (offset[1] + panY)*scale - y);
+    if (d <= r && (grabbed == 0 || d < nearest)) {
+      grabbed = r;
+      nearest = d;
+    }
+    sum += r;
+    count++;
+  }
+
+  double r = reach;
+  if (trans == ScaleRotateTranslate && count > 0)
+    r = grabbed > 0 ? grabbed : sum/count;
+
+  return btui::ballRadius((float)r, (float)w(), (float)h());
 }
 
 void voxelFrame_c::getNearFar(double * nearPlane, double * farPlane) const {

@@ -222,6 +222,7 @@ private:
   void updateSlab(void);
   void click(float x, float y, Qt::KeyboardModifiers mods);
   void navigationStarted(void) override;
+  float ballAt(float x, float y) const override;
   /* the slab is drawn: its option on and the voxel editor on screen */
   bool slabShown(void) const;
 

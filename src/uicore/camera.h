@@ -45,8 +45,8 @@ namespace btui {
 
       enum class Projection { Perspective, Orthographic };
 
-      /* Drag is legacy "new rotation method" (method2_c, the default);
-       * Arcball is legacy arcBall_c. Both are ported unchanged. */
+      /* Drag rolls a ball as large as what is shown (dragball.h); Arcball is
+       * legacy arcBall_c, ported unchanged. */
       enum class RotationMethod { Drag, Arcball };
 
       static constexpr float kFovYDeg = 15.0f;       // legacy gluPerspective(15, ...)
@@ -115,11 +115,15 @@ namespace btui {
       /* world units per dp at the target's depth */
       float worldPerDp(void) const;
 
+      /* the radius in dp of the ball a drag rolls, the scene turning as one */
+      float sceneBall(void) const;
+
       // --- navigation -------------------------------------------------------
 
       /* Orbit with the active rotation method. Starting an orbit cancels any
-       * running animation where it stands. */
-      void beginRotate(float x, float y);
+       * running animation where it stands. The ball's radius is Drag's. */
+      void beginRotate(float x, float y, float ballRadiusDp);
+      void beginRotate(float x, float y) { beginRotate(x, y, sceneBall()); }
       void rotateTo(float x, float y);
       void endRotate(void);
       bool rotating(void) const { return dragging; }
@@ -183,7 +187,6 @@ namespace btui {
     private:
 
       Vec3 arcballVector(float x, float y) const;
-      Vec3 dragVector(float x, float y) const;
 
       float vw = 800, vh = 600;
       Vec3 centre;
@@ -202,6 +205,7 @@ namespace btui {
       bool dragging = false;
       Quat dragStartOrient;
       Vec3 dragStartVec;
+      float ball = 1;             ///< Drag's, in dp
       float lastX = 0, lastY = 0;
 
       // animation state

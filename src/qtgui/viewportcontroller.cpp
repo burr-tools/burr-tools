@@ -22,6 +22,7 @@
 #include "puzzlecontroller.h"
 #include "rowsmodel.h"
 
+#include "../uicore/dragball.h"
 #include "../uicore/shapelist.h"
 
 #include "documentcontroller.h"
@@ -632,6 +633,22 @@ int ViewportController::objectAt(float x, float y) const {
       return int(i);
   }
   return -1;
+}
+
+/* The Puzzle scene's objects turn in place: the one under the pointer follows
+ * it, and from the empty canvas one of average size. */
+float ViewportController::ballAt(float x, float y) const {
+  if (!inPuzzle() || m_frames.empty())
+    return SceneController::ballAt(x, y);
+  float size = 0;
+  if (const int hit = objectAt(x, y); hit >= 0) {
+    size = m_frames[size_t(hit)].size;
+  } else {
+    for (const ObjectFrame & f : m_frames)
+      size += f.size;
+    size /= float(m_frames.size());
+  }
+  return btui::ballRadius(size / 2, m_camera.viewportWidth(), m_camera.viewportHeight());
 }
 
 /* From the editor's shape, which it reads from the puzzle as it is: on the
