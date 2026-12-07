@@ -28,6 +28,7 @@
 
 #include <QElapsedTimer>
 #include <QObject>
+#include <QPointF>
 #include <QSizeF>
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
@@ -164,6 +165,10 @@ protected:
   /* a drag began to orbit or pan: the pointer navigates, not edits */
   virtual void navigationStarted(void) {}
 
+  /* the radius in dp of the ball a drag from here rolls (dragball.h): the
+   * whole scene's, unless its objects turn each in place */
+  virtual float ballAt(float, float) const { return m_camera.sceneBall(); }
+
   SettingsController * m_settings;
   btui::Camera m_camera;
   /* left drag pans instead of orbiting (the toolbar's Pan mode) */
@@ -188,6 +193,7 @@ private:
   // view cube
   btui::ViewCube::Hit m_cubeHover;
   bool m_cubeDragging = false;
+  QPointF cubePoint(float x, float y) const;
 
   QTimer m_timer;
   QElapsedTimer m_clock;

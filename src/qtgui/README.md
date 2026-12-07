@@ -1032,6 +1032,13 @@ Product decisions of 2026-11-06, unless a line says otherwise.
   it, so a source piece beside the target is a row there. Nothing of this is
   on screen or in the file yet. **Which scope play and bevel have is open**:
   #193 makes them the puzzle's, which is not settled, and nothing here assumes it.
+- **A drag rolls a ball as large as the piece under it** (2026-12-07), so the
+  piece's surface follows the pointer; from the empty canvas, one of average
+  size. Every 3D view turns this way, with the whole scene's ball, and so does
+  the FLTK program (`uicore/dragball.h`). It replaces legacy's trackball, a
+  sphere over the whole view: that turned a small or zoomed-out piece too
+  slowly, and rolled it away from the view's centre. Arc-ball, where chosen in
+  Settings, is unchanged.
 - **The scene** (`btui::buildPuzzleScene`): one mesh, each object's vertices
   around its own centre and its place carried in `cell`, added after the
   rotation (`SceneFrame::anchored`, one uniform and a few lines of shader), so

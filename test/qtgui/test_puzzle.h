@@ -48,6 +48,7 @@ private slots:
   void hoverLightsEveryCopyFromEitherSide();
   void thePieceViewShowsTheSelectionTurnedAsTheView();
   void framesStayPutWhileTheObjectsTurn();
+  void aDragFollowsThePieceUnderIt();
   void panAndZoomMoveTheWholeLayout();
   void theSceneDrawsEachObjectInItsFrame();
   void everyVoxelTypeDrawsItsScene_data();

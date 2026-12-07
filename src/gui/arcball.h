@@ -32,9 +32,11 @@ class rotater_c {
     virtual void setBounds(float NewWidth, float NewHeight) = 0;
 
     /**
-     * the mouse starts to drag, give the position of the cursor
+     * the mouse starts to drag, give the position of the cursor and the
+     * radius of the ball it rolls (uicore/dragball.h), in the same unit;
+     * the arcball has its own sphere and ignores that
      */
-    virtual void click(float x, float y) = 0;
+    virtual void click(float x, float y, float ball) = 0;
 
     /**
      * end the mouse dragging at the given position
@@ -84,7 +86,7 @@ class arcBall_c : public rotater_c
     arcBall_c(float NewWidth, float NewHeight);
 
     void setBounds(float NewWidth, float NewHeight);
-    void click(float x, float y);
+    void click(float x, float y, float ball);
     void clack(float x, float y);
     void drag(float x, float y);
     void addTransform(void) const;
@@ -105,36 +107,30 @@ class arcBall_c : public rotater_c
     bool mouseDown = false;
 };
 
-// another way to rotate an object, the code for this method has been
-// taken from the GL viewer class of the FOX-Toolkit library and
-// adapted for usage in here...
+// another way to rotate an object: the mouse rolls a ball as large as what is
+// shown, as in the Qt GUI (uicore/dragball.h). The quaternion handling comes
+// from the GL viewer class of the FOX-Toolkit library
 class method2_c : public rotater_c {
-
-    float AdjustWidth;       //Mouse bounds width
-    float AdjustHeight;      //Mouse bounds height
 
     float rotation[4];
 
     float last_x = 0.0f, last_y = 0.0f;
+    float ballRadius = 1.0f;
 
     bool mouseDown = false;
 
   public:
 
-    method2_c(float NewWidth, float NewHeight);
+    method2_c(void);
 
-    void setBounds(float NewWidth, float NewHeight);
-    void click(float x, float y);
+    void setBounds(float, float) {}
+    void click(float x, float y, float ball);
     void clack(float x, float y);
     void drag(float x, float y);
     void addTransform(void) const;
     void getRotation(float m[9]) const;
     void setRotation(const float m[9]);
     void resetRotation(void);
-
-  private:
-
-    void spherePoint(float px, float py, float v[3]);
 
 };
 

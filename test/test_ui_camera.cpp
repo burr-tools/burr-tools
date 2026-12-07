@@ -7,6 +7,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "../src/uicore/camera.h"
+#include "../src/uicore/dragball.h"
 
 #include <algorithm>
 #include <cmath>
@@ -187,6 +188,59 @@ TEST_CASE("a manual orbit keeps a roll the view cube made", "[ui][camera]") {
   // the drag turned about the screen's vertical: the world up vector's
   // screen-vertical component is unchanged
   CHECK_THAT(worldUpOnScreenAfter.y, WithinAbs(worldUpOnScreenBefore.y, 1e-3));
+}
+
+TEST_CASE("a drag turns as far in small steps as in large ones", "[ui][camera]") {
+  // a step of less than 0.08 degrees was dropped, and with it a slow drag
+  for (auto m : { Camera::RotationMethod::Drag, Camera::RotationMethod::Arcball }) {
+    const auto dragged = [m](float step) {
+      Camera c = framed();
+      c.setViewport(2400, 1500);
+      c.setRotationMethod(m);
+      c.beginRotate(1100, 750);
+      for (int i = 1; i <= int(200 / step); i++)
+        c.rotateTo(1100 + float(i) * step, 750);
+      c.endRotate();
+      return c.orientation();
+    };
+    const Quat coarse = dragged(10);
+    CHECK(angleDeg(Camera::homeOrientation(), coarse) > 10);
+    for (float step : { 1.0f, 0.5f, 0.25f })
+      CHECK(angleDeg(coarse, dragged(step)) < 0.1f);
+  }
+}
+
+TEST_CASE("a drag rolls a ball as large as what is shown", "[ui][camera]") {
+  Camera c = framed();
+  const Quat start = c.orientation();
+  const auto dragged = [&](float x, float y, float dx, float dy) {
+    c.setOrientation(start);
+    c.beginRotate(x, y);
+    c.rotateTo(x + dx, y + dy);
+    c.endRotate();
+    return c.orientation();
+  };
+
+  // a radius of the ball is a radian, about the screen's axes, the front
+  // following the pointer, wherever the drag starts
+  const float ball = c.sceneBall();
+  for (float x : { 10.0f, 400.0f }) {
+    CHECK(angleDeg(dragged(x, 20, ball, 0), Quat::axisAngle({ 0, 1, 0 }, 1) * start) < 0.05f);
+    CHECK(angleDeg(dragged(x, 20, 0, ball), Quat::axisAngle({ 1, 0, 0 }, 1) * start) < 0.05f);
+  }
+
+  // half as large on screen: the ball is too, and the drag turns twice as far
+  c.setZoom(0.5f);
+  CHECK_THAT(c.sceneBall(), Catch::Matchers::WithinRel(ball / 2, 0.001f));
+  CHECK_THAT(angleDeg(start, dragged(400, 300, 50, 0)), Catch::Matchers::WithinRel(degrees(100 / ball), 0.01f));
+}
+
+TEST_CASE("the ball stays between 40 dp and half the view", "[ui][camera]") {
+  CHECK(ballRadius(1, 800, 600) == kMinBallDp);
+  CHECK(ballRadius(1, 1600, 1200, 2) == 2 * kMinBallDp);
+  CHECK(ballRadius(5000, 800, 600) == 300);
+  CHECK(ballRadius(5000, 30, 20) == kMinBallDp);      // a view smaller than the ball
+  CHECK_THAT(ballRadius(300, 800, 600), WithinAbs(300 / std::sqrt(3.0f), 1e-3));
 }
 
 TEST_CASE("one wheel notch zooms smoothly over several frames", "[ui][camera]") {

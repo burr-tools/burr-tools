@@ -20,6 +20,8 @@
  */
 #include "camera.h"
 
+#include "dragball.h"
+
 #include <algorithm>
 
 namespace btui {
@@ -81,6 +83,10 @@ namespace btui {
     return 2 * distance() * tanHalfFov() / vh;
   }
 
+  float Camera::sceneBall(void) const {
+    return ballRadius(radius / worldPerDp(), vw, vh);
+  }
+
   Mat4 Camera::viewMatrix(void) const {
     return Mat4::translation({ px, py, -distance() }) * Mat4::rotation(orient) * Mat4::translation(-centre);
   }
@@ -120,27 +126,12 @@ namespace btui {
     return { tx, ty, std::sqrt(1.0f - len) };
   }
 
-  /* legacy method2_c::spherePoint: scaled by the smaller side, with a
-   * hyperbolic sheet outside the sphere */
-  Vec3 Camera::dragVector(float x, float y) const {
-    const float smin = std::min(vw, vh);
-    Vec3 v{ 2.0f * (x - 0.5f * vw) / smin, 2.0f * (0.5f * vh - y) / smin, 0 };
-    float d = v.x * v.x + v.y * v.y;
-    if (d < 0.75f) {
-      v.z = std::sqrt(1.0f - d);
-    } else if (d < 3.0f) {
-      d = std::sqrt(3.0f) - std::sqrt(d);
-      float t = std::max(0.0f, 1.0f - d * d);
-      v.z = 1.0f - std::sqrt(t);
-    }
-    return normalize(v);
-  }
-
-  void Camera::beginRotate(float x, float y) {
+  void Camera::beginRotate(float x, float y, float ballRadiusDp) {
     cancelAnimation();
     dragging = true;
     dragStartOrient = orient;
     dragStartVec = arcballVector(x, y);
+    ball = ballRadiusDp;
     lastX = x;
     lastY = y;
   }
@@ -161,22 +152,7 @@ namespace btui {
         orient = dragStartOrient;
       }
     } else {
-      // legacy method2_c: incremental, the shortest arc between the last and
-      // the current sphere point, applied in view space
-      Vec3 v1 = dragVector(lastX, lastY);
-      Vec3 v2 = dragVector(x, y);
-      float d = dot(v1, v2);
-      Quat q;
-      if (d > 0.999999f) {
-        q = Quat();
-      } else if (d < -0.999999f) {
-        q = Quat{ 0, 0, 0, -1 };
-      } else {
-        float div = std::sqrt((d + 1.0f) * 2.0f);
-        Vec3 c = cross(v1, v2);
-        q = Quat{ div * 0.5f, c.x / div, c.y / div, c.z / div };
-      }
-      orient = q * orient;
+      orient = dragTurn(x - lastX, y - lastY, ball) * orient;
       lastX = x;
       lastY = y;
     }

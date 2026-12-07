@@ -22,6 +22,7 @@
 #include "../../src/lib/problem.h"
 #include "../../src/lib/puzzle.h"
 #include "../../src/lib/voxel.h"
+#include "../../src/uicore/dragball.h"
 #include "../../src/uicore/problemlist.h"
 #include "../../src/uicore/vectorexport.h"
 
@@ -1182,6 +1183,35 @@ void TestPuzzle::framesStayPutWhileTheObjectsTurn() {
   const QPointF after = f.frameCentre(2);
   QVERIFY(std::abs(before.x() - after.x()) < 1);
   QVERIFY(std::abs(before.y() - after.y()) < 1);
+}
+
+void TestPuzzle::aDragFollowsThePieceUnderIt() {
+  /* the pieces turn in place, so a drag rolls a ball of the size of the one
+   * it starts on (dragball.h), about the screen's vertical for one to the right */
+  PuzzleFixture f;
+  f.puzzle()->stepPiece(1, 2);
+  f.puzzle()->stepPiece(2, 1);
+  f.flush();
+  ViewportController * v = f.viewport();
+  const btui::Quat start = v->camera().orientation();
+  const auto check = [&](QPointF at, double frame) {
+    const float x = float(at.x()), y = float(at.y());
+    v->camera().setOrientation(start);
+    v->pointerPress(Qt::LeftButton, x, y, {});
+    for (int i = 1; i <= 20; i++)
+      v->pointerMove(x + float(i), y);
+    v->pointerRelease(Qt::LeftButton, x + 20, y);
+    const float ball = btui::ballRadius(float(frame) / 2, v->camera().viewportWidth(), v->camera().viewportHeight());
+    const btui::Quat want = btui::Quat::axisAngle({ 0, 1, 0 }, 20 / ball) * start;
+    return btui::angleBetween(v->camera().orientation(), want) < 0.002f;
+  };
+  // zoomed in, so that the frames are larger than the smallest ball
+  v->camera().setZoom(2);
+  emit v->frameChanged();
+  // the result, then a piece, whose frames differ in size
+  QVERIFY(std::abs(f.object(0, "frameSize").toDouble() - f.object(1, "frameSize").toDouble()) > 1);
+  for (int i : { 0, 1 })
+    QVERIFY(check(f.frameCentre(i), f.object(i, "frameSize").toDouble()));
 }
 
 void TestPuzzle::panAndZoomMoveTheWholeLayout() {
