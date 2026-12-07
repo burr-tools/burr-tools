@@ -62,7 +62,9 @@ namespace btui {
 
   /* One vertex as the renderer's vertex buffer holds it. `cell` is the grid
    * coordinate of the voxel the face belongs to, so the shader can dim the
-   * voxels outside the active layer without rebuilding the mesh.
+   * voxels outside the active layer without rebuilding the mesh. On a
+   * described grid its third number is the voxel's layer (LayerModel::layerOf)
+   * and not its z: the layers there can be slanted slices of the box.
    *
    * `edge` draws the face outlines in the shader: xyz are the vertex's
    * barycentric coordinates in its triangle -- each is the distance to the

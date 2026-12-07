@@ -19,6 +19,7 @@
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 #include "gridcells.h"
+#include "layermodel.h"
 
 #include "../lib/voxel.h"
 
@@ -162,6 +163,41 @@ namespace btui {
     const gridType_c::gridType type = shape.getGridType()->getType();
     if (!planeAvailable(type, p))
       return out;
+
+    if (shape.getGridType()->isDescribed()) {
+      if (layer < 0)
+        return out;
+      const LayerModel & lm = cachedLayerModel(*shape.getGridType(), shape.getX(), shape.getY(), shape.getZ());
+      if (unsigned(layer) >= lm.layerCount())
+        return out;
+      Point2 lo, hi;
+      lm.bounds(lo, hi);
+      out.width = hi.x - lo.x;
+      out.height = hi.y - lo.y;
+      const auto & cs = lm.cells(unsigned(layer));
+      out.cols = int(cs.size());
+      out.rows = cs.empty() ? 0 : 1;
+      out.cells.reserve(cs.size());
+      for (size_t i = 0; i < cs.size(); i++) {
+        GridCell cell;
+        cell.voxel = { cs[i].voxel[0], cs[i].voxel[1], cs[i].voxel[2] };
+        cell.col = int(i);
+        cell.row = 0;
+        cell.outline.reserve(cs[i].outline.size());
+        for (const Point2 & q : cs[i].outline)
+          cell.outline.push_back({ q.x - lo.x, q.y - lo.y });
+        if (cell.outline.size() < 3)
+          continue;
+        ccw(cell.outline);
+        const auto [x0, x1] = std::minmax_element(cell.outline.begin(), cell.outline.end(), [](Pt a, Pt b) { return a.x < b.x; });
+        const auto [y0, y1] = std::minmax_element(cell.outline.begin(), cell.outline.end(), [](Pt a, Pt b) { return a.y < b.y; });
+        const double extent = std::min(x1->x - x0->x, y1->y - y0->y);
+        out.cellUnits = out.cells.empty() ? extent : std::min(out.cellUnits, extent);
+        out.cells.push_back(std::move(cell));
+      }
+      index(out);
+      return out;
+    }
     const PlaneAxes a = planeAxes(p);
     const int d[3] = { int(shape.getX()), int(shape.getY()), int(shape.getZ()) };
     const int cols = d[a.col], rows = d[a.row];
@@ -192,7 +228,7 @@ namespace btui {
         out.width = (cols + 2) / 3;
         out.height = (rows + 2) / 3;
         break;
-      // the described grids: the documents refuse them (DocumentSession::read)
+      // the described grids
       case gridType_c::GT_HEXAGONAL_PRISM:
       case gridType_c::GT_CAIRO_PRISM:
       case gridType_c::GT_RHOMBIC_TETRAHEDRA:
@@ -237,7 +273,7 @@ namespace btui {
           case gridType_c::GT_TETRA_OCTA:
             cell.outline = tetraOctaPolygon(c, r, layer);
             break;
-          // the described grids: the documents refuse them (DocumentSession::read)
+          // the described grids
           case gridType_c::GT_HEXAGONAL_PRISM:
           case gridType_c::GT_CAIRO_PRISM:
           case gridType_c::GT_RHOMBIC_TETRAHEDRA:

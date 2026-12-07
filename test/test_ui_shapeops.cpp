@@ -89,6 +89,16 @@ TEST_CASE("each voxel type offers its legacy Transform buttons", "[ui][shapeops]
   // AC-C14-04 and the library: spheres do not scale; only bricks minimize
   CHECK_FALSE(opsDescriptor(gridType_c::GT_SPHERES).scale);
   CHECK(opsDescriptor(gridType_c::GT_TRIANGULAR_PRISM).scale);
+  auto dp = tally(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM);
+  CHECK(dp[OpKind::Flip] == 3);
+  CHECK(dp[OpKind::Rotate] == 6);
+  CHECK(dp[OpKind::Nudge] == 6);
+  CHECK_FALSE(opsDescriptor(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM).pads);
+  CHECK(opsDescriptor(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM).scale);
+  CHECK_FALSE(opsDescriptor(gridType_c::GT_HEXAGONAL_PRISM).scale);
+  CHECK_FALSE(opsDescriptor(gridType_c::GT_CAIRO_PRISM).scale);
+  CHECK(opsDescriptor(gridType_c::GT_RHOMBIC_TETRAHEDRA).scale);
+  CHECK(opsDescriptor(gridType_c::GT_OCTAHEDRAL_TETRAHEDRA).scale);
   CHECK(opsDescriptor(gridType_c::GT_BRICKS).minimize);
   CHECK_FALSE(opsDescriptor(gridType_c::GT_RHOMBIC).minimize);
 }
@@ -226,6 +236,10 @@ TEST_CASE("x2 and x3 then Minimize give the shape back; Minimize says when it ca
   CHECK(b.reason == "Blocked: grid would exceed 60");
   CHECK(checkTask(*puzzleWith(gridType_c::GT_BRICKS, 30, 1, 1), { 0 }, task::Scale2).allowed);
   CHECK_FALSE(checkTask(*puzzleWith(gridType_c::GT_BRICKS, 31, 1, 1), { 0 }, task::Scale2).allowed);
+  // described grids: a step is one voxel, most of them no cells
+  CHECK(checkTask(*puzzleWith(gridType_c::GT_RHOMBIC_TETRAHEDRA, 48, 48, 48), { 0 }, task::Scale2).allowed);
+  CHECK(checkTask(*puzzleWith(gridType_c::GT_OCTAHEDRAL_TETRAHEDRA, 51, 6, 6), { 0 }, task::Scale2).reason ==
+        "Blocked: grid would exceed 100");
   // with Apply to all, one shape too big blocks them all
   auto two = puzzleWith(gridType_c::GT_BRICKS, 2, 2, 2);
   two->addShape(40, 1, 1);
@@ -520,4 +534,23 @@ TEST_CASE("To origin keeps a prism's triangles the right way up from either side
     CHECK(v.countState(voxel_c::VX_FILLED) == before);
     CHECK(((int(v.boundX1()) + int(v.boundY1())) % 2) == ((dx + 2) % 2));
   }
+}
+
+TEST_CASE("To origin keeps a described prism's triangles valid and intact", "[ui][shapeops]") {
+  auto p = puzzleWith(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM, 10, 10, 1);
+  voxel_c & v = *p->getShape(0);
+  unsigned placed = 0;
+  for (unsigned y = 4; y < 8 && placed < 2; y++)
+    for (unsigned x = 4; x < 8 && placed < 2; x++)
+      if (v.validCoordinate(int(x), int(y), 0)) {
+        v.setState(x, y, 0, voxel_c::VX_FILLED);
+        placed++;
+      }
+  REQUIRE(placed == 2);
+  runTask(*p, { 0 }, task::Origin);
+  CHECK(v.countState(voxel_c::VX_FILLED) == 2);
+  for (unsigned y = 0; y < v.getY(); y++)
+    for (unsigned x = 0; x < v.getX(); x++)
+      if (v.getState(x, y, 0) != voxel_c::VX_EMPTY)
+        CHECK(v.validCoordinate(int(x), int(y), 0));
 }
