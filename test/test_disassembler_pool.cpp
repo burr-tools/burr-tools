@@ -32,8 +32,7 @@ using bttest::ScopedSettings;
 std::unique_ptr<puzzle_c> loadPuzzle(const char * path) {
   auto str = openGzFile(path);
   if (!str) return nullptr;
-  xmlParser_c pars(*str);
-  return std::make_unique<puzzle_c>(pars);
+  return puzzle_c::load(*str);
 }
 
 /* Collects a handful of real assemblies from a solved problem to feed a
@@ -275,8 +274,8 @@ TEST_CASE("problem: stashed assemblies survive save and reload", "[stash][roundt
   REQUIRE(saved.str().size() > 0);
 
   std::istringstream reloaded(saved.str());
-  xmlParser_c pars(reloaded);
-  puzzle_c restored(pars);
+  auto restored_ptr = puzzle_c::load(reloaded);
+  puzzle_c & restored = *restored_ptr;
 
   problem_c * restoredProblem = restored.getProblem(0);
   REQUIRE(restoredProblem != nullptr);

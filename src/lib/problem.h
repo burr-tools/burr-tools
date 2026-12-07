@@ -29,7 +29,9 @@
 
 #include <stdint.h>
 #include <vector>
+#include <map>
 #include <set>
+#include <utility>
 #include <string>
 #include <mutex>
 #include <atomic>
@@ -46,7 +48,8 @@ class puzzle_c;
 class part_c;
 class solution_c;
 class xmlWriter_c;
-class xmlParser_c;
+namespace rotationGeometry { struct model_t; }
+namespace pugi { class xml_node; }
 enum rotationMode_e : unsigned char;   // rotationtables.h
 
 /**
@@ -207,6 +210,14 @@ private:
   /** called, when the problem gets changed */
   void editProblem(void);
 
+  friend class puzzle_c;
+
+  using preloadedSolutions_t = std::map<std::pair<size_t, size_t>, std::vector<std::unique_ptr<solution_c>>>;
+
+  /** internal constructor used by streaming-chunked puzzle_c::load() */
+  problem_c(puzzle_c & puz, const pugi::xml_node & node,
+            size_t problemIdx, preloadedSolutions_t * preloadedSolutions);
+
 public:
 
   /**
@@ -216,7 +227,7 @@ public:
   /**
    * constructor: load a problem from the given XML node for the given puzzle
    */
-  problem_c(puzzle_c & puz, xmlParser_c & pars);
+  problem_c(puzzle_c & puz, const pugi::xml_node & node);
   /**
    * constructor: copy the given problem, except for label and solutions
    */
@@ -228,9 +239,10 @@ public:
   ~problem_c(void);
 
   /**
-   * save the problem into the returned XML node
+   * save the problem into the returned XML node; with a model, as
+   * attributes play and bevel (version 3 files keep them per problem)
    */
-  void save(xmlWriter_c & xml) const;
+  void save(xmlWriter_c & xml, const rotationGeometry::model_t * model = nullptr) const;
 
   /**
    * return the puzzle that this problem belongs to

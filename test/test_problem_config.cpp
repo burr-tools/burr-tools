@@ -617,8 +617,7 @@ std::unique_ptr<puzzle_c> reloadEdited(const puzzle_c & puzzle,
   std::string text = saved.str();
   edit(text);
   std::istringstream in(text);
-  xmlParser_c pars(in);
-  return std::make_unique<puzzle_c>(pars);
+  return puzzle_c::load(in);
 }
 
 void replaceOnce(std::string & text, const std::string & from, const std::string & to) {
@@ -931,7 +930,7 @@ TEST_CASE("solution: the measured play is saved with the solution", "[problem][r
   s->setPlay({ 0.0616, 0.0348, 0.032 });
 
   auto p = reloadEdited(*f.puzzle, [](std::string & text) {
-    CHECK(text.find("<puzzle version=\"3\">") != std::string::npos);
+    CHECK(text.find("<burrtools version=\"3\">") != std::string::npos);
   });
   const problem_c * pr = p->getProblem(0);
   REQUIRE(pr->getNumberOfSavedSolutions() == 2);
