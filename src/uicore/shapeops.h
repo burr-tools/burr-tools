@@ -112,8 +112,11 @@ namespace btui {
   /* x2 and x3 make no axis longer than this, in the steppers' steps
    * ("Blocked: grid would exceed 60"): far below the steppers' own 1000,
    * which a few presses would otherwise reach, a grid too big to edit or
-   * draw. A grid sized past it by the steppers is not scaled at all. */
+   * draw. A grid sized past it by the steppers is not scaled at all. A step
+   * is one voxel on the described grids, and most voxels are no cells there,
+   * so they may be longer: about as many cells as 60 x 60 x 60 bricks. */
   constexpr int maxScaledSteps = 60;
+  constexpr int maxScaledStepsDescribed = 100;
 
   /* Run a checked task on the shapes; what to say afterwards (C05's "Filled
    * 3 interior voxels", Minimize's factor), empty when nothing is said. */
