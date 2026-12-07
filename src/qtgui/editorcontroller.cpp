@@ -173,8 +173,7 @@ bool EditorController::click3d(const btui::Target3d & t, Qt::KeyboardModifiers m
                       t.source != btui::TargetSource::Origin))
     return false;
   const int idx = m_shapeIndex;
-  const std::vector<btui::Cell3> cells =
-      btui::expand(t.cell, { int(s->getX()), int(s->getY()), int(s->getZ()) }, modifiers());
+  const std::vector<btui::Cell3> cells = btui::expand(*s, t.cell, modifiers());
   const unsigned colour = unsigned(drawColour());
   // a click that changes nothing costs nothing: tried on a copy, as the warning comes first
   const bool costs = guarded([&] {
@@ -399,6 +398,11 @@ void EditorController::setSize(int axis, int steps) {
 // --- strokes (C08 Drawing interactions) ---------------------------------------------
 
 QString EditorController::cursorText(int col, int row) const {
+  if (const voxel_c * s = shape(); s && s->getGridType()->isDescribed()) {
+    const btui::Cell3 v = btui::voxelAt(*s, planeValue(), m_layer, col, row);
+    if (v.x >= 0)
+      return tr("Cursor X%1 Y%2 · Z%3").arg(v.x).arg(v.y).arg(v.z);
+  }
   const btui::PlaneAxes a = btui::planeAxes(planeValue());
   return tr("Cursor %1%2 %3%4 · %5%6")
       .arg(QChar::fromLatin1(btui::axisLetter(a.col))).arg(col)
@@ -428,23 +432,21 @@ std::vector<btui::GhostCell> EditorController::preview(void) const {
     return guarded([&] { return btui::previewTool(*s, area(), m_strokeTool, unsigned(drawColour())); });
   if (!s || m_stroking)
     return {};
-  btui::Cell3 t;
+  std::vector<btui::Cell3> cells;
   btui::Tool tool;
   if (m_hoverCol >= 0 && m_hoverRow >= 0) {
-    t = btui::voxelAt(planeValue(), m_hoverCol, m_hoverRow, m_layer);
+    cells = btui::expandCell(*s, planeValue(), m_layer, m_hoverCol, m_hoverRow, modifiers());
     tool = btui::Tool(int(toolInEffect()));
   } else if (m_over3d) {
     const std::optional<btui::Tool> a = viewportAction(m_keys3d);
     const btui::TargetSource src = m_target3d.source;
     if (!a || (src != btui::TargetSource::Face && src != btui::TargetSource::Slab && src != btui::TargetSource::Origin))
       return {};
-    t = m_target3d.cell;
+    cells = btui::expand(*s, m_target3d.cell, modifiers());
     tool = *a;
   } else {
     return {};
   }
-  const std::vector<btui::Cell3> cells =
-      btui::expand(t, { int(s->getX()), int(s->getY()), int(s->getZ()) }, modifiers());
   return guarded([&] { return btui::previewTool(*s, cells, tool, unsigned(drawColour())); });
 }
 
@@ -501,8 +503,11 @@ void EditorController::dragTo(int col, int row) {
       return;
     m_areaCol1 = col;
     m_areaRow1 = row;
-    m_status->setCursorText(tr("Area %1 × %2").arg(std::abs(m_areaCol1 - m_areaCol0) + 1)
-                                               .arg(std::abs(m_areaRow1 - m_areaRow0) + 1));
+    if (const voxel_c * s = shape(); s && s->getGridType()->isDescribed())
+      m_status->setCursorText(tr("Area %1 cells").arg(int(area().size())));
+    else
+      m_status->setCursorText(tr("Area %1 × %2").arg(std::abs(m_areaCol1 - m_areaCol0) + 1)
+                                                 .arg(std::abs(m_areaRow1 - m_areaRow0) + 1));
     emit previewChanged();
     return;
   }
@@ -532,9 +537,7 @@ void EditorController::apply(int col, int row) {
   const voxel_c * s = shape();
   if (!s || col < 0 || row < 0)
     return;
-  const btui::Cell3 t = btui::voxelAt(planeValue(), col, row, m_layer);
-  const std::vector<btui::Cell3> cells =
-      btui::expand(t, { int(s->getX()), int(s->getY()), int(s->getZ()) }, modifiers());
+  const std::vector<btui::Cell3> cells = btui::expandCell(*s, planeValue(), m_layer, col, row, modifiers());
   const btui::Tool tool = m_strokeTool;
   const unsigned colour = unsigned(drawColour());
   const int idx = m_shapeIndex;

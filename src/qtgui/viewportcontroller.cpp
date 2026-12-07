@@ -861,7 +861,7 @@ SceneFrame ViewportController::frame(float devicePixelRatio) const {
       btui::addBoxFaces(f.overlayFaces, m_slab, rgba(t->accent(), 0.11f));
       btui::addBoxEdges(f.lines, m_slab, rgba(t->accent()), 1.8f);
     }
-    if (m_display.dim) {
+    if (m_display.dim && (!m_shape->getGridType()->isDescribed() || btui::layerCount(*m_shape, plane) == int(m_shape->getZ()))) {
       f.dimAxis = btui::layerAxis(plane);
       f.dimLayer = float(layer);
     }

@@ -89,7 +89,9 @@ namespace {
     explicit SaveFixture(gridType_c::gridType type) {
       makeApp();
       app->document()->newDocument(int(type));
-      const unsigned n = type == gridType_c::GT_RHOMBIC ? 15 : type == gridType_c::GT_TETRA_OCTA ? 12 : 4;
+      const unsigned n = type == gridType_c::GT_RHOMBIC ? 15
+                       : type == gridType_c::GT_TETRA_OCTA ? 12
+                       : gridType_c::isDescribed(type) ? 8 : 4;
       app->document()->editStructure(0, [&](puzzle_c & p) { p.addShape(n, n, n); return true; });
       app->shapes()->select(0);
       EditorController * e = app->editor();
@@ -227,6 +229,8 @@ void TestSaving::edits3dAreSaved() {
   SaveFixture f{ gridType_c::gridType(type) };
   ViewportController * v = f.app->viewport();
   EditorController * e = f.editor();
+  const int startLayer = gridType_c::isDescribed(gridType_c::gridType(type)) ? e->layerCount() / 2 : 0;
+  e->setLayer(startLayer);
   v->setViewportSize(320, 240);
   v->setProjection(QStringLiteral("orthographic"));
   v->frame(1);
@@ -279,7 +283,7 @@ void TestSaving::edits3dAreSaved() {
   clickAt(first, Qt::NoModifier);
 
   // the slab one layer up: a voxel there
-  e->setLayer(1);
+  e->setLayer(startLayer + 1);
   v->frame(1);
   e->setTool(EditorController::Fixed);
   pts = slabPoints();
