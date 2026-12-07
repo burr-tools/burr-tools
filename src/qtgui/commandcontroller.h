@@ -151,6 +151,7 @@ signals:
   void importAssembliesRequested(void);
   void statusRequested(void);
   void stlExportRequested(void);
+  void puzzleCadExportRequested(void);
   void vectorExportRequested(void);
   void imageExportRequested(void);
   /* a key of the 3D toolbar's modes ran (O, P, E, F): Minimal's auto-hiding
