@@ -5,6 +5,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "../src/uicore/camera.h"
+#include "../src/uicore/gridcells.h"
 #include "../src/uicore/scenemesh.h"
 #include "../src/uicore/voxeledit.h"
 
@@ -1032,4 +1033,29 @@ TEST_CASE("a layer past the last cells is one layer step thick", "[ui][scenemesh
   CHECK_THAT(s.min.z, WithinAbs(5, 1e-6));
   CHECK_THAT(s.max.z, WithinAbs(6, 1e-6));
   CHECK_THAT(s.max.x, WithinAbs(4, 1e-6));
+}
+
+TEST_CASE("a described grid's faces carry the layer of their voxel, for Dim other layers", "[ui][scenemesh]") {
+  for (gridType_c::gridType t : { gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM, gridType_c::GT_HEXAGONAL_PRISM,
+                                  gridType_c::GT_CAIRO_PRISM, gridType_c::GT_RHOMBIC_TETRAHEDRA,
+                                  gridType_c::GT_OCTAHEDRAL_TETRAHEDRA }) {
+    INFO(bttest::gridName(t));
+    gridType_c gt(t);
+    const int n = 6;
+    const int layers = layerCount(*bttest::makeVoxel(gt, n, n, n), Plane::XY);
+    REQUIRE(layers > 1);
+    for (VoxelStyle style : { VoxelStyle::Flat, VoxelStyle::Legacy, VoxelStyle::Stl })
+      for (int l = 0; l < layers; l++) {
+        auto v = bttest::makeVoxel(gt, n, n, n);
+        for (const GridCell & c : gridLayout(*v, Plane::XY, l).cells)
+          v->setState(unsigned(c.voxel.x), unsigned(c.voxel.y), unsigned(c.voxel.z), voxel_c::VX_FILLED);
+        MeshOptions opt;
+        opt.style = style;
+        const ShapeMesh m = buildShapeMesh(*v, opt);
+        REQUIRE(!m.opaque.empty());
+        for (const MeshVertex & vert : m.opaque)
+          if (vert.cell[0] >= 0)
+            REQUIRE(int(vert.cell[2]) == l);
+      }
+  }
 }

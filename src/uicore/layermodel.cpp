@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <utility>
 
 namespace btui {
@@ -432,11 +433,35 @@ namespace btui {
     return home[x + static_cast<size_t>(sx) * (y + static_cast<size_t>(sy) * z)];
   }
 
+  const LayerModel & cachedLayerModel(const gridType_c & gt, unsigned int sx, unsigned int sy, unsigned int sz) {
+    struct Entry {
+      gridType_c::gridType type = gridType_c::GT_NUM_GRIDS;
+      unsigned int sx = 0, sy = 0, sz = 0;
+      std::unique_ptr<LayerModel> model;
+    };
+    static constexpr size_t kMax = 8;
+    thread_local std::vector<Entry> cache;
+    const gridType_c::gridType t = gt.getType();
+    for (size_t i = 0; i < cache.size(); i++) {
+      if (cache[i].type == t && cache[i].sx == sx && cache[i].sy == sy && cache[i].sz == sz) {
+        if (i + 1 != cache.size()) {
+          Entry hit = std::move(cache[i]);
+          cache.erase(cache.begin() + ptrdiff_t(i));
+          cache.push_back(std::move(hit));
+        }
+        return *cache.back().model;
+      }
+    }
+    if (cache.size() >= kMax)
+      cache.erase(cache.begin());
+    cache.push_back({ t, sx, sy, sz, std::make_unique<LayerModel>(gt, sx, sy, sz) });
+    return *cache.back().model;
+  }
 
   unsigned int startLayer(const voxel_c & shape, unsigned int current) {
     if (!shape.getGridType()->isDescribed())
       return current;
-    const LayerModel m(*shape.getGridType(), shape.getX(), shape.getY(), shape.getZ());
+    const LayerModel & m = cachedLayerModel(*shape.getGridType(), shape.getX(), shape.getY(), shape.getZ());
     if (m.layerCount() == 0)
       return 0;
     auto filled = [&](unsigned int l) {

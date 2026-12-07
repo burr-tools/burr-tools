@@ -59,6 +59,9 @@ namespace btui {
     /* square cells, one per column and row: rulers can number them */
     bool squares = false;
     int cols = 0, rows = 0;
+    /* the smaller extent of the layer's smallest cell, for cellSize(): on
+     * described grids only, else 1 */
+    double cellUnits = 1;
     /* cellAt's index: the cells whose bounds reach each unit square of the
      * layout, row by row, in rising cell order -- square (bx, by)'s are
      * bucketCells[bucketStart[i] .. bucketStart[i + 1]), i = by * bucketCols + bx.

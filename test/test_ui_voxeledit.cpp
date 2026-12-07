@@ -6,6 +6,8 @@
 
 #include "test_helpers.h"
 
+#include "../src/uicore/gridcells.h"
+#include "../src/uicore/layermodel.h"
 #include "../src/uicore/voxeledit.h"
 
 #include "../src/lib/puzzle.h"
@@ -88,6 +90,20 @@ TEST_CASE("an area is every cell between the drag's two corners, in the type's o
   gridType_c prism(gridType_c::GT_TRIANGULAR_PRISM);
   auto pr = bttest::makeVoxel(prism, 4, 3, 2);
   CHECK(areaCells(*pr, Plane::XY, 0, 0, 0, 3, 1, {}).size() == 8);
+  // described grids: areaCells spans between cell indices in a LayerModel layer
+  for (gridType_c::gridType t : { gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM, gridType_c::GT_HEXAGONAL_PRISM,
+                                  gridType_c::GT_CAIRO_PRISM }) {
+    INFO(bttest::gridName(t));
+    gridType_c gt(t);
+    auto pr = bttest::makeVoxel(gt, 6, 6, 6);
+    const int mid = layerCount(*pr, Plane::XY) / 2;
+    const std::vector<Cell3> a0 = areaCells(*pr, Plane::XY, mid, 0, 0, 0, 0, {});
+    CHECK(a0.size() == 1);
+    const std::vector<Cell3> a1 = areaCells(*pr, Plane::XY, mid, 0, 0, 1, 0, {});
+    CHECK(a1.size() >= 2);
+    for (const Cell3 & c : a1)
+      CHECK(pr->validCoordinate(c.x, c.y, c.z));
+  }
 }
 
 TEST_CASE("expand drops a target outside the grid and an empty grid reaches nothing", "[ui][voxeledit]") {
@@ -384,6 +400,9 @@ TEST_CASE("the cell size fits the area, clamped to 16 ... 120", "[ui][voxeledit]
   CHECK(cellSize(5000, 5000, 2, 2) == 120);
   CHECK(cellSize(100, 100, 40, 40) == 16);
   CHECK(cellSize(0, 0, 0, 0) == 16);
+  CHECK(cellSize(100, 100, 40, 40, 0.5) == 16);
+  CHECK(cellSize(100, 100, 40, 40, 1.73) == 10);       // the cell is still 16 wide
+  CHECK(cellSize(360, 500, 4, 3, 1.73) == 72);
 }
 
 TEST_CASE("sizes count steps: 5 voxels rhombic, 3 tetra-octa, else 1", "[ui][voxeledit]") {
@@ -445,4 +464,58 @@ TEST_CASE("apply to all changes every shape by the same steps, leaving blocked o
   CHECK(p.getShape(0)->getX() == 1);
   CHECK(p.getShape(2)->getX() == 1);
   CHECK(resizeAllShapes(p, 0, 0).changed == 0);
+}
+
+TEST_CASE("a 2D cell is found again at its place in another layer", "[ui][voxeledit]") {
+  gridType_c bricks(gridType_c::GT_BRICKS);
+  auto b = bttest::makeVoxel(bricks, 4, 4, 4);
+  const CellNumber same = cellNear(*b, Plane::XZ, 3, cellPlace(*b, Plane::XZ, 0, 2, 1));
+  CHECK((same.col == 2 && same.row == 1));
+  CHECK(cellNear(*b, Plane::XY, 0, cellPlace(*b, Plane::XY, 0, -1, -1)).col == -1);
+
+  for (gridType_c::gridType t : { gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM, gridType_c::GT_HEXAGONAL_PRISM,
+                                  gridType_c::GT_CAIRO_PRISM, gridType_c::GT_RHOMBIC_TETRAHEDRA,
+                                  gridType_c::GT_OCTAHEDRAL_TETRAHEDRA }) {
+    INFO(bttest::gridName(t));
+    gridType_c gt(t);
+    auto v = bttest::makeVoxel(gt, 6, 6, 6);
+    const int layers = layerCount(*v, Plane::XY);
+    for (int l = 0; l < layers; l++) {
+      const GridLayout g = gridLayout(*v, Plane::XY, l);
+      for (const GridCell & c : g.cells) {
+        const CellPlace at = cellPlace(*v, Plane::XY, l, c.col, c.row);
+        const CellNumber back = cellNear(*v, Plane::XY, l, at);
+        CHECK((back.col == c.col && back.row == c.row));
+        // another layer: a cell there, and none nearer
+        const int other = (l + 1) % layers;
+        const CellNumber n = cellNear(*v, Plane::XY, other, at);
+        const CellPlace found = cellPlace(*v, Plane::XY, other, n.col, n.row);
+        for (int i = 0; i < int(gridLayout(*v, Plane::XY, other).cells.size()); i++) {
+          const CellPlace q = cellPlace(*v, Plane::XY, other, i, 0);
+          CHECK(std::hypot(found.x - at.x, found.y - at.y) <= std::hypot(q.x - at.x, q.y - at.y) + 1e-6);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("Mirror tells which images are missing", "[ui][voxeledit]") {
+  gridType_c bricks(gridType_c::GT_BRICKS), tri(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM);
+  Modifiers x;
+  x.mirror[0] = true;
+  auto b = bttest::makeVoxel(bricks, 4, 4, 4), v = bttest::makeVoxel(tri, 6, 6, 6);
+  for (int a = 0; a < 3; a++) {
+    CHECK(mirrorAvailable(*b, a));
+    CHECK(mirrorAvailable(*v, a) == !std::isnan(LayerModel(tri, 6, 6, 6).mirrorPlane(a)));
+  }
+  CHECK_FALSE(mirrorAvailable(*b, 3));
+  CHECK(missingMirrors(*b, Plane::XY, 0, 0, 0, x) == 0);
+  int missing = 0, without = 0;
+  for (int l = 0; l < layerCount(*v, Plane::XY); l++)
+    for (const GridCell & c : gridLayout(*v, Plane::XY, l).cells) {
+      missing += missingMirrors(*v, Plane::XY, l, c.col, c.row, x);
+      without += missingMirrors(*v, Plane::XY, l, c.col, c.row, {});
+    }
+  CHECK(missing == 12);
+  CHECK(without == 0);
 }

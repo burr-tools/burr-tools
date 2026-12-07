@@ -49,7 +49,7 @@ namespace btui {
       case gridType_c::GT_BRICKS:
       case gridType_c::GT_TRIANGULAR_PRISM:
       case gridType_c::GT_TETRA_OCTA:
-      // the described grids: the documents refuse them (DocumentSession::read)
+      // the described grids
       case gridType_c::GT_HEXAGONAL_PRISM:
       case gridType_c::GT_CAIRO_PRISM:
       case gridType_c::GT_RHOMBIC_TETRAHEDRA:

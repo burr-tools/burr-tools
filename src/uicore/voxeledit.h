@@ -72,6 +72,11 @@ namespace btui {
   /* the voxel a cell of a plane's layer is */
   Cell3 voxelAt(Plane p, int col, int row, int layer);
 
+  /* shape-aware lookup: on described grids (col is the cell index in LayerModel
+   * layer `layer`), returns the cell's 3D voxel or {-1, -1, -1} if out of range;
+   * on native grids, delegates to voxelAt(p, col, row, layer). */
+  Cell3 voxelAt(const voxel_c & shape, Plane p, int layer, int col, int row);
+
   /* Every voxel type but the triangular prism has a 2D grid in every
    * plane: bricks, spheres, rhombic and tetra-octa grids look the same along
    * X, Y and Z (their cells map onto each other when the axes are swapped),
@@ -108,6 +113,16 @@ namespace btui {
    * duplicates, inside dims. */
   std::vector<Cell3> expand(Cell3 t, std::array<int, 3> dims, const Modifiers & m);
 
+  /* Shape-aware expand: on described grids, mirrors and spans follow the
+   * lattice symmetries via LayerModel::region(); on native grids, delegates
+   * to expand(t, dims, m). */
+  std::vector<Cell3> expand(const voxel_c & shape, Cell3 t, const Modifiers & m);
+
+  /* Shape-aware expand from a 2D grid cell (col, row) in `layer`: on described
+   * grids, uses LayerModel::region() directly on cell `col` of `layer`; on
+   * native grids, expands voxelAt(p, col, row, layer). */
+  std::vector<Cell3> expandCell(const voxel_c & shape, Plane p, int layer, int col, int row, const Modifiers & m);
+
   /* Area mode (legacy's rubber band, EDT_RUBBER): the cells a drag from
    * cell (c0, r0) to (c1, r1) of a plane's layer covers -- every cell of
    * the voxel type whose column and row lie between them, so the area has
@@ -116,6 +131,25 @@ namespace btui {
    * duplicates, only cells of the voxel type inside the shape. */
   std::vector<Cell3> areaCells(const voxel_c & shape, Plane p, int layer, int c0, int r0, int c1, int r1,
                                const Modifiers & m);
+
+  /* Where a 2D cell is, to find the cell at the same place in another layer
+   * or after a change of size: on described grids `col` is a number within
+   * the layer and says nothing about another one, so the place is the cell's
+   * centre, and cellNear() the cell whose centre is nearest; on native grids
+   * the place is the column and row themselves. No cell has no valid place,
+   * and no valid place or no cell in the layer gives {-1, -1}. */
+  struct CellPlace { double x = 0, y = 0; bool valid = false; };
+  CellPlace cellPlace(const voxel_c & shape, Plane p, int layer, int col, int row);
+  struct CellNumber { int col = -1, row = -1; };
+  CellNumber cellNear(const voxel_c & shape, Plane p, int layer, CellPlace at);
+
+  /* Whether Mirror along an axis has an image for any cell: a described grid
+   * may have none. */
+  bool mirrorAvailable(const voxel_c & shape, int axis);
+
+  /* how many mirror images of a 2D cell are no cell of the shape (described
+   * grids; 0 on native ones, whose mirrors always have one) */
+  int missingMirrors(const voxel_c & shape, Plane p, int layer, int col, int row, const Modifiers & m);
 
   /* Apply a tool to cells of a shape (legacy setRecursive): Fixed and
    * Variable set the state and the colour, Erase empties (and clears the
@@ -173,8 +207,10 @@ namespace btui {
   // --- the 2D grid's cell size (C08) -----------------------------------------
 
   /* floor(min((areaW - 70) / unitsW, (areaH - 60) / unitsH)), clamped to
-   * 16 ... 120 dp: units are the grid's extent in cells (or super-cells) */
-  int cellSize(double areaW, double areaH, double unitsW, double unitsH);
+   * 16 ... 120 dp: units are the grid's extent in cells (or super-cells).
+   * cellUnits is a cell's smaller extent in units: where that is more than
+   * one (hexagons), a unit may be smaller, the cell still 16 dp */
+  int cellSize(double areaW, double areaH, double unitsW, double unitsH, double cellUnits = 1);
 
   // --- grid size (C02) --------------------------------------------------------
 

@@ -164,6 +164,31 @@ TEST_CASE("prism triangles alternate: base down where x+y is even", "[ui][gridce
   CHECK(cellAt(l, { 1.0, 0.75 }) == 1);
 }
 
+TEST_CASE("described grids lay out their horizontal layers via LayerModel", "[ui][gridcells]") {
+  for (gridType_c::gridType t : { gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM, gridType_c::GT_HEXAGONAL_PRISM,
+                                  gridType_c::GT_CAIRO_PRISM, gridType_c::GT_RHOMBIC_TETRAHEDRA,
+                                  gridType_c::GT_OCTAHEDRAL_TETRAHEDRA }) {
+    INFO(bttest::gridName(t));
+    gridType_c gt(t);
+    auto v = bttest::makeVoxel(gt, 6, 6, 3);
+    GridLayout l = gridLayout(*v, Plane::XY, 0);
+    CHECK(l.width > 0.0);
+    CHECK(l.height > 0.0);
+    REQUIRE(!l.cells.empty());
+    // every cell's centroid hits that cell, and its voxel is valid
+    for (size_t i = 0; i < l.cells.size(); i++) {
+      const GridCell & c = l.cells[i];
+      CHECK(c.col == int(i));
+      CHECK(c.row == 0);
+      CHECK(v->validCoordinate(c.voxel.x, c.voxel.y, c.voxel.z));
+      CHECK(cellAt(l, cellCentre(c)) == int(i));
+    }
+    // XZ and YZ are unavailable for described grids
+    CHECK(gridLayout(*v, Plane::XZ, 0).cells.empty());
+    CHECK(gridLayout(*v, Plane::YZ, 0).cells.empty());
+  }
+}
+
 TEST_CASE("sphere layers hold the voxels whose x+y+z is even, as touching circles", "[ui][gridcells]") {
   gridType_c gt(gridType_c::GT_SPHERES);
   auto v = bttest::makeVoxel(gt, 3, 3, 2);
@@ -217,6 +242,22 @@ TEST_CASE("arrow keys step to the next cell in their direction, for every voxel 
       for (unsigned int y = 1; y <= 6; y++) {
         auto w = bttest::makeVoxel(gt, x, y, 6);
         for (int layer = 0; layer < 6; layer++) {
+          const GridLayout g = gridLayout(*w, Plane::XY, layer);
+          INFO(x << " x " << y << ", layer " << layer);
+          if (!g.cells.empty())
+            CHECK(reached(g) == g.cells.size());
+        }
+      }
+  }
+  for (gridType_c::gridType t : { gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM, gridType_c::GT_HEXAGONAL_PRISM,
+                                  gridType_c::GT_CAIRO_PRISM, gridType_c::GT_RHOMBIC_TETRAHEDRA,
+                                  gridType_c::GT_OCTAHEDRAL_TETRAHEDRA }) {
+    INFO(bttest::gridName(t));
+    gridType_c gt(t);
+    for (unsigned int x = 1; x <= 6; x++)
+      for (unsigned int y = 1; y <= 6; y++) {
+        auto w = bttest::makeVoxel(gt, x, y, 6);
+        for (int layer = 0; layer < layerCount(*w, Plane::XY); layer++) {
           const GridLayout g = gridLayout(*w, Plane::XY, layer);
           INFO(x << " x " << y << ", layer " << layer);
           if (!g.cells.empty())
