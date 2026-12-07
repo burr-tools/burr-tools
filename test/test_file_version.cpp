@@ -21,7 +21,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include "test_helpers.h"
-#include "lib/assembler_0.h"
+#include "lib/assembler_1.h"
 #include "lib/assembly.h"
 #include "lib/gridtype.h"
 #include "lib/problem.h"
@@ -60,7 +60,7 @@ std::unique_ptr<puzzle_c> barPuzzle(bool play, const std::string & comment = "")
     pr->setResultId(r);
     pr->setShapeMaximum(a, 1);
     pr->setShapeMaximum(b, 1);
-    pr->setAssembler(std::make_unique<assembler_0_c>(*pr, bttest::settings()));
+    pr->setAssembler(std::make_unique<assembler_1_c>(*pr, bttest::settings()));
     assembly_c * as = new assembly_c(&gt);
     as->addPlacement(0, 0, 0, 0);
     as->addPlacement(0, 1, 0, 0);

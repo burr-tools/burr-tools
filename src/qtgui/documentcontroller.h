@@ -60,6 +60,8 @@ class DocumentController : public QObject {
   Q_PROPERTY(bool flowPending READ flowPending NOTIFY stateChanged FINAL)
   // the warning that edits remove solutions has been answered, this session
   Q_PROPERTY(bool solutionsWarned READ solutionsWarned WRITE setSolutionsWarned NOTIFY solutionsWarnedChanged FINAL)
+  // a solve or an analysis reads the puzzle: nothing may change or replace it
+  Q_PROPERTY(bool busy READ busy NOTIFY busyChanged FINAL)
 
 public:
 
@@ -81,6 +83,25 @@ public:
   bool flowPending(void) const { return m_pending != Pending::None; }
   bool solutionsWarned(void) const { return m_solutionsWarned; }
   void setSolutionsWarned(bool warned);
+
+  /* While a solve or an analysis reads the puzzle (SolverController), every
+   * path that would change or replace it refuses -- the edits, strokes,
+   * undo and redo, New, Open, Import, Convert, Save -- as legacy's
+   * threadStopped() does, with one message (busyRefused). Solver results
+   * change it through session().editWithoutUndo(), which is not gated. */
+  bool busy(void) const { return m_busy; }
+  /* `why`: what a refused action says ("Stop the solver first" when empty) */
+  void setBusy(bool busy, const QString & why = QString());
+  /* true, and the message, while busy: the caller does nothing */
+  bool refuseWhileBusy(void);
+  /* what asks the work that makes the document busy to stop, without
+   * waiting for it (SolverController::stop). Quit asks it, and goes on --
+   * the question about unsaved changes -- once the document is no longer
+   * busy (setBusy), so a Save there writes a puzzle nothing else writes;
+   * the window meanwhile draws on, the status bar saying why it waits */
+  void setBusyStopRequest(std::function<void()> stop) { m_requestStop = std::move(stop); }
+  /* Quit waits for the solver to stop */
+  bool quitWaiting(void) const { return m_quitAfterStop; }
 
   /* Any edit removes the solutions it makes wrong, and they leave the file
    * with the next save. They can be found again, so one warning a session
@@ -166,6 +187,16 @@ public:
     return edit(puzzleHistory_c::AK_ENTITIES_STRUCTURAL, selectedShape, std::forward<F>(f));
   }
 
+  /* The solver's results change the puzzle (SolverController): a finished
+   * run, removed solutions, deleted or analysed disassemblies. Not an undo
+   * step and not gated by busy -- the solver is what makes it busy -- but
+   * unsaved, and the views that count solutions are told (resultsChanged). */
+  template <class F> void editResults(F && f) {
+    m_session.editWithoutUndo(std::forward<F>(f));
+    emit resultsChanged();
+    emit stateChanged();
+  }
+
   /* What an edit changed, so that each view refreshes only what shows it
    * (puzzleEdited): a rename does not rebuild the 3D view's mesh. */
   enum class Change {
@@ -220,6 +251,8 @@ private:
 
   /* run an edit of the session (g), and tell the views what it changed */
   template <class G> bool tellEdit(Change change, int shape, int selectedShape, G && g) {
+    if (refuseWhileBusy())
+      return false;
     const bool wasStroke = m_session.inStroke();
     bool changed;
     try {
@@ -254,6 +287,8 @@ public:
    * unsaved and undoable at once (stateChanged), not at the release. */
   void beginStroke(puzzleHistory_c::actionKind_e kind, int shape);
   template <class F> bool strokeEdit(int shape, F && f) {
+    if (refuseWhileBusy())
+      return false;
     const bool clean = !m_session.strokeChanged();
     bool changed;
     try {
@@ -292,6 +327,13 @@ signals:
   void puzzleEdited(int selectedShape, DocumentController::Change change, int shape);
 
   void solutionsWarnedChanged(void);
+  void busyChanged(void);
+  /* editResults(): a problem's solutions or solve state changed */
+  void resultsChanged(void);
+  /* a change was refused while busy: the status bar says why */
+  void busyRefused(const QString & text);
+  /* for the status bar: Quit waits for the solver to stop */
+  void flashRequested(const QString & text);
   /* an edit would cost solutions, the first this session; or tooBigToKeep,
    * a voxel edit whose solutions the undo history has no room for: QML
    * warns, then resolveSolutionsWarning() */
@@ -317,11 +359,17 @@ private:
   void edited(int selectedShape, Change change, int shape);
   void finishLoad(const btui::DocumentSession::LoadResult & r, const QString & path);
   void setPending(Pending p);
+  /* the solver Quit waited for has stopped: the unsaved-changes question */
+  void continueQuit(void);
   /* the edit waits for the warning (mayCostSolutions, mayDropSolutions, mayDropProblemSolutions) */
   bool holdForWarning(std::function<void()> retry, bool tooBigToKeep);
 
   btui::DocumentSession m_session;
   Pending m_pending = Pending::None;
+  bool m_busy = false;
+  std::function<void()> m_requestStop;
+  bool m_quitAfterStop = false;          ///< Quit asked the solver to stop, and goes on when it has
+  QString m_busyText;                    ///< setBusy's why
   bool m_solutionsWarned = false;
   std::function<void()> m_heldEdit;      ///< the edit the solutions warning holds
   bool m_heldTooBig = false;             ///< ... warned of as too big to keep (mayDropSolutions)

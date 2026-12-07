@@ -30,6 +30,7 @@ import BurrTools.Ui
 //   ⑧ Minimal: the toolbar hidden, a handle where it is (density.md
 //     section 3); the pointer near the top, Tab, its menu or O P E F show it
 //   ⑨ Puzzle's view tag: [P1] Small · Result [S5]
+//   ⑪ Solver's view tag: [P1] Small · Solution 3 of 5
 Rectangle {
     id: root
     objectName: "entities.viewport"
@@ -117,6 +118,7 @@ Rectangle {
 
     readonly property bool entities: App.layout.workspace === LayoutController.Entities
     readonly property bool puzzle: App.layout.workspace === LayoutController.Puzzle
+    readonly property bool solver: App.layout.workspace === LayoutController.Solver
     readonly property bool focus2d: App.layout.focus === LayoutController.Focus2d
     readonly property bool compact: focus2d || Theme.minimal
 
@@ -345,6 +347,40 @@ Rectangle {
         }
     }
 
+    // --- the Solver's view tag (C21) ---
+    Row { // ⑪
+        objectName: "solver.viewport.tag"
+        visible: root.solver && App.solver.problem >= 0
+        anchors { left: parent.left; top: parent.top; margins: 14 }
+        spacing: 8
+        Chip {
+            anchors.verticalCenter: parent.verticalCenter
+            kind: Chip.Header
+            text: App.solver.problemIdText
+            fill: Theme.accent
+            textColor: Theme.onAccent
+        }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: text.length > 0
+            // a long label stops short of the toolbar
+            width: Math.min(implicitWidth, root.width * 0.25)
+            elide: Text.ElideRight
+            text: App.solver.problemLabel
+            textFormat: Text.PlainText
+            color: Theme.text
+            font.pixelSize: Theme.fontSecondary
+        }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: App.solver.tagText.length > 0
+            text: qsTr("· %1").arg(App.solver.tagText)
+            textFormat: Text.PlainText
+            color: Theme.muted
+            font.pixelSize: Theme.fontSecondary
+        }
+    }
+
     // --- view tag (top left) ---
     Row { // ②
         objectName: "entities.viewport.tag"
@@ -566,6 +602,7 @@ Rectangle {
         Accessible.role: Accessible.Graphic
         Accessible.name: App.layout.workspace === LayoutController.Puzzle && App.puzzle.sceneName.length > 0
                          ? qsTr("3D view of %1").arg(App.puzzle.sceneName)
+                         : root.solver ? (App.solver.tagText.length > 0 ? qsTr("3D view of %1 %2").arg(App.solver.problemIdText).arg(App.solver.tagText) : qsTr("3D view"))
                          : App.viewport.hasShape ? qsTr("3D view of %1 %2").arg(App.viewport.shapeId).arg(App.viewport.shapeLabel) : qsTr("3D view")
         Accessible.description: App.viewport.navMode === "orbit"
                                 ? qsTr("Drag to orbit, Shift-drag or middle-drag to pan, wheel to zoom. With the view focused: arrows orbit, Shift+arrows pan, + and − zoom. O orbit mode, P pan mode, Home home view, F fit.")
@@ -701,7 +738,7 @@ Rectangle {
         visible: text.length > 0
         text: root.puzzle ? (App.puzzle.problem < 0 ? (Theme.minimal ? qsTr("No problem yet — click + in Problems") : qsTr("No problem yet — click + New in Problems"))
                              : App.viewport.sceneObjects.count === 0 ? qsTr("Choose a result and add pieces") : "")
-             : !root.entities ? qsTr("The Solver scene arrives with the Solver phase")
+             : root.solver ? App.solver.sceneMessage
              : !App.viewport.hasShape ? qsTr("No shape — open a puzzle or add a shape")
              : !App.viewport.emptyShape ? ""
              : App.viewport.editorVisible && App.viewport.displayLayerSlab

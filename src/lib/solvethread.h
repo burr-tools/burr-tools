@@ -31,6 +31,7 @@
 #include <time.h>
 #include <atomic>
 #include <memory>
+#include <string>
 #include <thread>
 
 class problem_c;
@@ -232,9 +233,13 @@ class solveThread_c : public assembler_cb {
   private:
 
     assert_exception ae;
+    /* what another exception said (ae.expr points into it) */
+    std::string failure;
 
   public:
 
+    /* after ACT_ASSERT: the failed check, or what another exception that
+     * ended the run (std::bad_alloc, one a disassembler worker threw) said */
     const assert_exception & getAssertException(void) {
       return ae;
     }
@@ -315,6 +320,9 @@ private:
 
   // helper to stop without virtual dispatch in destructor
   void stopInternal(void);
+
+  // the run ended in an exception (ae says which): ACT_ASSERT, the results reset
+  void runFailed(void);
 
 protected:
 

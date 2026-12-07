@@ -21,6 +21,7 @@
 #ifndef __SOLUTION_H__
 #define __SOLUTION_H__
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 
@@ -152,6 +153,13 @@ public:
 
   /** add count not placed pieces starting at position start */
   void addNonPlacedPieces(unsigned int start, unsigned int count);
+
+  /** A count, over every solution of the process, of the changes to a
+   *  stored solution that can move it in a sorted list: its disassembly set,
+   *  replaced or removed, its pieces exchanged, removed or added. The
+   *  Solver's list (btui::SolutionList) checks it to know whether a solution
+   *  it shows changed since it read them. */
+  static uint64_t changeCount(void);
 };
 
 #endif

@@ -23,6 +23,7 @@
 #include "tools/gzstream.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -1750,4 +1751,51 @@ TEST_CASE("separation tree: movesText stops at its internal buffer instead of ov
   // and the tree really is the deep one, so 399 characters is what the
   // formatter was asked for
   CHECK(tree->sumMoves() == 400u);
+}
+
+TEST_CASE("A disassembler told to stop gives up, says so, and then disassembles as before", "[disasm][stop]") {
+  auto p = puzzle_c::load("examples/CubeInCage.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c * problem = p->getProblem(0);
+  REQUIRE(problem != nullptr);
+
+  std::unique_ptr<assembler_c> assm(p->getGridType()->findAssembler(*problem, bttest::settings()));
+  REQUIRE(assm->createMatrix(false) == assembler_c::ERR_NONE);
+
+  // the assemblies, each kept to be disassembled three times
+  struct Collect : public assembler_cb {
+    std::vector<std::unique_ptr<assembly_c>> found;
+    bool assembly(std::unique_ptr<assembly_c> a) override {
+      found.push_back(std::move(a));
+      return true;
+    }
+  } cb;
+  assm->assemble(&cb);
+  REQUIRE_FALSE(cb.found.empty());
+
+  disassembler_0_c plain(*problem, bttest::settings());
+  disassembler_0_c dis(*problem, bttest::settings());
+  std::atomic<bool> stop{ true };
+  dis.setStop(&stop);
+
+  bool someComeApart = false;
+  for (const auto & a : cb.found) {
+    const std::unique_ptr<separation_c> expected = plain.disassemble(a.get());
+    CHECK_FALSE(plain.stopped());
+    someComeApart = someComeApart || expected != nullptr;
+
+    // stopped: nothing, whatever the assembly, and stopped() tells why
+    stop = true;
+    CHECK(dis.disassemble(a.get()) == nullptr);
+    CHECK(dis.stopped());
+
+    // the same disassembler, the flag down: the search a plain one makes
+    stop = false;
+    const std::unique_ptr<separation_c> again = dis.disassemble(a.get());
+    CHECK_FALSE(dis.stopped());
+    REQUIRE((again != nullptr) == (expected != nullptr));
+    if (expected)
+      CHECK(again->compare(expected.get()) == 0);
+  }
+  CHECK(someComeApart);
 }

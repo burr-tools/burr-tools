@@ -32,6 +32,7 @@
 #include "test_puzzle.h"
 #include "test_builds.h"
 #include "test_saving.h"
+#include "test_solver.h"
 #include "test_viewport.h"
 
 #include "../../src/tools/httpget.h"
@@ -336,12 +337,14 @@ private slots:
       return missing;
     };
     // Selawik, which Linux and the other Unix desktops draw the UI in: all but
-    // the arrow and the minus sign, which come from the next family there
+    // the arrows, the sort triangles and the minus sign, which come from the
+    // next family there
     QVERIFY(App::registerBundledFonts());
     const QRawFont selawik = QRawFont::fromFont(QFont(QStringLiteral("Selawik")));
     QVERIFY(selawik.isValid());
     QCOMPARE(selawik.familyName(), QStringLiteral("Selawik"));
-    const QStringList selawikMissing = missingIn(selawik, { U'→', U'−' });   // → −
+    const QStringList selawikMissing =
+        missingIn(selawik, { U'←', U'↑', U'→', U'↓', U'▲', U'▼', U'−' });   // ← ↑ → ↓ ▲ ▼ −
     QVERIFY2(selawikMissing.isEmpty(), qPrintable(selawikMissing.join(QStringLiteral(", "))));
 #ifdef Q_OS_WIN
     // Segoe UI, alone on Windows: a fallback there costs the start-up a font scan
@@ -360,6 +363,7 @@ private slots:
     const QDir dir(QStringLiteral("src/qtgui/qml"));
     QStringList files = { "Main.qml", "WorkspaceRail.qml", "CollapsedRail.qml", "CollapsedShapes.qml", "ShapesCard.qml",
                           "CollapsedProblems.qml", "CollapsedSections.qml", "PuzzleLeftCard.qml", "PuzzleRightCard.qml",
+                          "SolverLeftCard.qml", "SolverRightCard.qml",
                           "ViewportCard.qml", "VoxelEditorCard.qml", "ColourFooter.qml", "Inspector.qml", "StatusBar.qml",
                           "AppMenuBar.qml", "DisplayMenu.qml" };
     for (const QString & f : dir.entryList({ QStringLiteral("*Dialog.qml") }))
@@ -516,6 +520,31 @@ class TestSettings : public QObject {
   Q_OBJECT
 
 private slots:
+
+  /* the word settings read back as their values; the same value again
+   * changes nothing and says nothing */
+  void wordSettingsReadBackAndRepeatsAreQuiet() {
+    QTemporaryDir dir;
+    SettingsController s(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("legacy.rc")));
+    s.setRotationMethod(QStringLiteral("drag"));
+    QCOMPARE(s.rotationMethod(), QStringLiteral("drag"));
+    QCOMPARE(s.rotationMethodValue(), btui::Camera::RotationMethod::Drag);
+    s.setTheme(QStringLiteral("dark"));
+    QCOMPARE(s.themeValue(), btui::ThemeChoice::Dark);
+    s.setAntialiasing(QStringLiteral("off"));
+    const btui::Antialiasing aa = s.antialiasingValue();
+    s.setAntialiasing(s.antialiasing());
+    QCOMPARE(s.antialiasingValue(), aa);
+
+    s.setUndoDepth(s.undoDepth());
+    s.setWorkerThreads(s.workerThreads());
+    QSignalSpy changed(&s, &SettingsController::changed);
+    s.setUndoDepth(s.undoDepth());
+    s.setWorkerThreads(s.workerThreads());
+    s.setRotationMethod(s.rotationMethod());
+    s.setTheme(s.theme());
+    QCOMPARE(changed.count(), 0);
+  }
 
   /* A settings file that is there but cannot be read (here a folder in its
    * place) is left as it is, for the user to look at: the session runs on
@@ -766,6 +795,52 @@ class TestDocument : public QObject {
   }
 
 private slots:
+
+  /* the flows that would replace the puzzle wait for the solver; a flow
+   * that is cancelled forgets where it was going */
+  void theDocumentsFlowsWaitForTheSolver() {
+    Fixture f;
+    f.make();
+    DocumentController * d = f.app->document();
+    // an unsaved puzzle's folder is the working directory's
+    QCOMPARE(d->folder(), QUrl::fromLocalFile(QDir::currentPath()));
+    QSignalSpy open(d, &DocumentController::openFileRequested);
+    d->requestOpen();
+    QCOMPARE(open.count(), 1);
+    QVERIFY(d->flowPending());
+    d->cancelFlow();
+    QVERIFY(!d->flowPending());
+
+    QSignalSpy refused(d, &DocumentController::busyRefused);
+    QSignalSpy replaced(d, &DocumentController::documentReplaced);
+    d->setBusy(true);
+    d->newDocument(int(gridType_c::GT_SPHERES));
+    QCOMPARE(replaced.count(), 0);
+    QVERIFY(!d->flowPending());
+    d->openFile(QUrl::fromLocalFile(QStringLiteral("examples/PelikanBurr.xmpuzzle")));
+    d->importFile(QUrl::fromLocalFile(QStringLiteral("examples/PelikanBurr.xmpuzzle")));
+    d->saveAsFile(QUrl::fromLocalFile(f.file("x.xmpuzzle")));
+    d->save();
+    d->requestOpenPath(QStringLiteral("examples/PelikanBurr.xmpuzzle"));
+    QVERIFY(!d->convertTo(int(gridType_c::GT_SPHERES)));
+    QCOMPARE(replaced.count(), 0);
+    QVERIFY(!QFile::exists(f.file("x.xmpuzzle")));
+    QVERIFY(refused.count() >= 7);
+    d->setBusy(false);
+    // quitting asks the solver to stop, and goes on once it has -- not
+    // waiting for it here, so the window draws on meanwhile
+    QSignalSpy quit(d, &DocumentController::quitApproved);
+    d->setBusy(true);
+    d->requestQuit();
+    QCOMPARE(quit.count(), 0);
+    QVERIFY(d->quitWaiting());
+    QVERIFY(d->flowPending());
+    d->requestQuit();                             // again: still the one Quit
+    QCOMPARE(quit.count(), 0);
+    d->setBusy(false);
+    QTRY_COMPARE(quit.count(), 1);
+    QVERIFY(!d->quitWaiting());
+  }
 
   /* guarded(): an internal error under an entry point QML calls -- a failed
    * check, or any other std::exception -- is reported (rescue-save, then
@@ -2939,9 +3014,11 @@ private slots:
     QCOMPARE(f.app->status()->text(),
              QStringLiteral("Shape <b>S2</b> has <b>%1</b> voxels (%2 fixed, %3 variable)").arg(fx + vr).arg(fx).arg(vr));
 
-    // the Solver has its own sentence (a later phase); Puzzle's is TestPuzzle's
+    // the Solver's own (C21): the file's results, found with the disassembly;
+    // Puzzle's is TestPuzzle's
     f.app->layout()->setWorkspace(LayoutController::Solver);
-    QCOMPARE(f.app->status()->text(), QString());
+    QCOMPARE(f.app->status()->text(),
+             QStringLiteral("Problem <b>P1</b> — 12 assemblies found, 1 can be disassembled · Activity: finished"));
   }
 
   void theCursorReadoutShowsWhatItIsGiven() {
@@ -3270,6 +3347,31 @@ private slots:
     QVERIFY(!s->hasMesh());
     QCOMPARE(s->parameterCount(), 0);
     QVERIFY(!s->frame(1).mesh);
+  }
+
+  void aSwitchTakesOnlyOnOrOffAndTheFolderIsThePuzzlesOwn() {
+    Fixture f;
+    f.make();
+    QVERIFY(f.app->document()->loadPath(QStringLiteral("examples/PelikanBurr.xmpuzzle")));
+    StlExportController * s = f.app->stl();
+    s->begin();
+    QCOMPARE(s->folder(), f.app->document()->folder());
+    int switches = 0, doubles = 0;
+    for (int i = 0; i < s->parameterCount(); i++) {
+      const QVariantMap p = s->parameter(i);
+      const QString type = p.value(QStringLiteral("type")).toString();
+      if (type == QLatin1String("switch")) {
+        switches++;
+        s->setParameter(i, 7);
+        QCOMPARE(s->parameter(i).value(QStringLiteral("value")).toDouble(), 1.0);
+        s->setParameter(i, 0);
+        QCOMPARE(s->parameter(i).value(QStringLiteral("value")).toDouble(), 0.0);
+      }
+      doubles += type == QLatin1String("double") ? 1 : 0;
+    }
+    QVERIFY(switches > 0);
+    QVERIFY(doubles + switches <= s->parameterCount());
+    s->end();
   }
 
   void parametersAreTypedAndRebuildThePreview() {
@@ -3738,6 +3840,30 @@ private slots:
     QVERIFY(e->writtenFiles().size() > 1);
   }
 
+  /* The pictures are drawn from the solution as it was when the export
+   * began: a solve that starts afresh meanwhile empties the list the
+   * export's later pictures would otherwise read */
+  void anExportDrawsTheSolutionItBeganWith() {
+    GPU_OR_SKIP(haveGraphics());
+    Fixture f;
+    f.make();
+    QVERIFY(f.app->document()->loadPath(QStringLiteral("examples/PelikanBurr.xmpuzzle")));
+    ImageExportController * e = f.app->images();
+    e->begin();
+    e->setSupersampling(1);
+    e->setPixelX(300);
+    e->setPixelY(100);
+    e->setMode(QStringLiteral("disassembly"));
+    e->setPages(50);
+    QSignalSpy done(e, &ImageExportController::finished);
+    e->start(QUrl::fromLocalFile(f.file("d.png")));
+    QVERIFY(e->busy());
+    f.app->document()->editResults([](puzzle_c & p) { p.getProblem(0)->removeAllSolutions(); });
+    e->finish();
+    QCOMPARE(done.count(), 1);
+    QVERIFY(e->writtenFiles().size() > 1);
+  }
+
   void aShapeBecomesOnePage() {
     GPU_OR_SKIP(haveGraphics());
     Fixture f;
@@ -3953,6 +4079,7 @@ int main(int argc, char ** argv) {
   run(TestSaving());
   run(TestPuzzle());
   run(TestBuilds());
+  run(TestSolver());
   run(TestViewCubePaint());
   run(TestViewInput());
   run(TestRender());

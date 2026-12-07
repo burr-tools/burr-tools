@@ -143,11 +143,16 @@ namespace btui {
       return false;
     const problem_c * pr = p.getProblem(unsigned(i));
     const solveState_e st = pr->getSolveState();
-    return pr->getNumberOfSavedSolutions() > 0 || st == SS_SOLVING || st == SS_SOLVED;
+    return problemSolutionCount(p, i) > 0 || st == SS_SOLVING || st == SS_SOLVED;
   }
 
   int problemSolutionCount(const puzzle_c & p, int i) {
-    return isProblem(p, i) ? int(p.getProblem(unsigned(i))->getNumberOfSavedSolutions()) : 0;
+    if (!isProblem(p, i))
+      return 0;
+    // under the list's lock: a solve may change it meanwhile
+    const problem_c * pr = p.getProblem(unsigned(i));
+    auto lock = pr->lockSolutions();
+    return int(pr->getNumberOfSavedSolutions());
   }
 
   void clearProblemSolutions(puzzle_c & p, int i) {

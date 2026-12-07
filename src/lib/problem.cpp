@@ -418,6 +418,7 @@ problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node,
           if (!s->getAssembly() || s->getAssembly()->placementCount() != pieces)
             xmlError(child, "not the right number of placements in assembly");
           solutions.push_back(std::move(s));
+          solutionsRev++;
         }
         preloadedSolutions->erase(it);
       }
@@ -428,7 +429,10 @@ problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node,
           if (sol.type() != pugi::node_element) continue;
 
           if (std::strcmp(sol.name(), "solution") == 0)
+          {
             solutions.push_back(std::make_unique<solution_c>(sol, pieces, puzzle.getGridType()));
+            solutionsRev++;
+          }
         }
       }
     }
@@ -673,6 +677,7 @@ void problem_c::setShapeMinimum(unsigned int shape, unsigned int count)
           if (!solutions[s]->getAssembly()->isPlaced(pieceIdx+count-1))
           {
             solutions.erase(solutions.begin()+s);
+            solutionsRev++;
           }
           else
           {
@@ -719,6 +724,7 @@ void problem_c::setShapeMaximum(unsigned int shape, unsigned int count)
           if (solutions[s]->getAssembly()->isPlaced(pieceIdx))
           {
             solutions.erase(solutions.begin()+s);
+            solutionsRev++;
           }
           else
           {
@@ -755,6 +761,7 @@ void problem_c::setShapeMaximum(unsigned int shape, unsigned int count)
           {
             // too many pieces placed -> delete solution
             solutions.erase(solutions.begin()+s);
+            solutionsRev++;
           }
           else
           {
@@ -870,6 +877,7 @@ void problem_c::addSolution(assembly_c * assm) {
 
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   solutions.push_back(std::make_unique<solution_c>(assm, numAssemblies));
+  solutionsRev++;
 }
 
 void problem_c::addSolution(assembly_c * assm, separation_c * disasm, unsigned int pos) {
@@ -883,6 +891,7 @@ void problem_c::addSolution(assembly_c * assm, separation_c * disasm, unsigned i
     solutions.insert(solutions.begin()+pos, std::make_unique<solution_c>(assm, numAssemblies, disasm, numSolutions));
   else
     solutions.push_back(std::make_unique<solution_c>(assm, numAssemblies, disasm, numSolutions));
+  solutionsRev++;
 }
 
 void problem_c::addSolution(assembly_c * assm, separationInfo_c * disasm, unsigned int pos) {
@@ -896,11 +905,13 @@ void problem_c::addSolution(assembly_c * assm, separationInfo_c * disasm, unsign
     solutions.insert(solutions.begin()+pos, std::make_unique<solution_c>(assm, numAssemblies, disasm, numSolutions));
   else
     solutions.push_back(std::make_unique<solution_c>(assm, numAssemblies, disasm, numSolutions));
+  solutionsRev++;
 }
 
 void problem_c::removeAllSolutions(void) {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   solutions.clear();
+  solutionsRev++;
   // the stash belongs to the resume state reset below (see stashedAssemblies)
   stashedAssemblies.clear();
   assm.reset();
@@ -968,6 +979,7 @@ size_t problem_c::solveRecordBytes(void) const {
 void problem_c::swapSolveRecord(solveRecord_t & r) {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   solutions.swap(r.solutions);
+  solutionsRev++;
   stashedAssemblies.swap(r.stashedAssemblies);
   assm.swap(r.assm);
   assemblerState.swap(r.assemblerState);
@@ -982,6 +994,7 @@ void problem_c::removeSolution(unsigned int sol) {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   bt_assert(sol < solutions.size());
   solutions.erase(solutions.begin()+sol);
+  solutionsRev++;
 }
 
 void problem_c::stashAssemblies(std::vector<std::unique_ptr<assembly_c>> v) {
@@ -1170,6 +1183,7 @@ static bool comp_3_pieces(const std::unique_ptr<solution_c> & s1, const std::uni
 
 void problem_c::sortSolutions(int by) {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  solutionsRev++;
   switch (by) {
     case 0: stable_sort(solutions.begin(), solutions.end(), comp_0_assembly); break;
     case 1: stable_sort(solutions.begin(), solutions.end(), comp_1_level   ); break;

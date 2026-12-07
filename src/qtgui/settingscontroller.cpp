@@ -48,6 +48,7 @@ namespace {
   const char * const kViewCube    = "view.cube";
   const char * const kReverse     = "view.reverseScroll";
   const char * const kRotation    = "view.rotationMethod";
+  const char * const kColourView  = "view.colourView";
   const char * const kVoxelStyle  = "view.voxelStyle";
   const char * const kAntialiasing = "view.antialiasing";
   const char * const kLighting    = "view.lighting";
@@ -321,6 +322,15 @@ QString SettingsController::voxelStyle(void) const {
 void SettingsController::setVoxelStyle(const QString & v) {
   if (setWordSetting(kVoxelStyle, btui::kVoxelStyles, btui::VoxelStyle::Flat, btui::kVoxelStyles.parse(v.toStdString())))
     emit changed();
+}
+
+btui::ColorMode SettingsController::colourViewValue(void) const {
+  return wordSetting(kColourView, btui::kColourViews, btui::ColorMode::Piece);
+}
+
+void SettingsController::setColourViewValue(btui::ColorMode v) {
+  if (setWordSetting(kColourView, btui::kColourViews, btui::ColorMode::Piece, v))
+    emit colourViewChanged();
 }
 
 /* 4x by default: 8x smooths little more and, for the 3D view's half-float

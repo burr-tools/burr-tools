@@ -1866,3 +1866,29 @@ TEST_CASE("a hole limit out of range loads as no limit", "[puzzle][file]") {
   CHECK(read(replaced(solvedFile(), "<problem ", "<problem maxHoles=\"2147483647\" "))->getProblem(0)->getMaxHoles()
         == 2147483647u);
 }
+
+TEST_CASE("problem model: the solution list's revision and the solutions' change count",
+          "[problem][solution]") {
+  // what the Solver's list (btui::SolutionList) reads to know whether what it
+  // shows went stale
+  auto p = puzzle_c::load("examples/SolidSixPieceBurrs.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c * pr = p->getProblem(0);
+  REQUIRE(pr->getNumberOfSavedSolutions() > 2);
+
+  uint64_t rev = pr->solutionsRevision();
+  pr->sortSolutions(1);
+  CHECK(pr->solutionsRevision() != rev);
+
+  rev = pr->solutionsRevision();
+  pr->removeSolution(0);
+  CHECK(pr->solutionsRevision() != rev);
+
+  const uint64_t before = solution_c::changeCount();
+  pr->getSavedSolution(0)->removeDisassembly();
+  CHECK(solution_c::changeCount() > before);
+
+  rev = pr->solutionsRevision();
+  pr->removeAllSolutions();
+  CHECK(pr->solutionsRevision() != rev);
+}

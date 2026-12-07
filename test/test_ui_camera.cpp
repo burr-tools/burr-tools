@@ -98,6 +98,35 @@ TEST_CASE("a scene that reaches further than it is framed keeps it inside the cl
   CHECK(n <= std::max(c.distance() - 30, c.distance() * 0.01f) + 1e-4f);
 }
 
+TEST_CASE("a shifted scene is framed below a band across the view's top", "[ui][camera]") {
+  // the Solver under the viewport's toolbar: the band's height reserved, half of it the shift
+  Camera c;
+  c.setViewport(800, 600);
+  c.setScene({ 1, 2, 3 }, 3, 0, 0, 100);
+  c.setSceneShift(50);
+  CHECK(c.project({ 1, 2, 3 }).y == Catch::Approx(350).margin(1e-2));
+  for (Vec3 dir : { Vec3{ 1, 0, 0 }, Vec3{ 0, 1, 0 }, Vec3{ -1, 0, 0 }, Vec3{ 0, -1, 0 } }) {
+    const Vec3 p = c.project(Vec3{ 1, 2, 3 } + rotate(conjugate(c.orientation()), dir) * c.sceneRadius());
+    CHECK(p.y >= 100 - 1e-2f);
+    CHECK(p.y <= 600 + 1e-2f);
+  }
+  // as many dp at every zoom, in both projections, and a pick finds the target there
+  for (const Camera::Projection proj : { Camera::Projection::Perspective, Camera::Projection::Orthographic }) {
+    c.setProjection(proj);
+    for (const float z : { 1.0f, 4.0f }) {
+      c.setZoom(z);
+      CHECK(c.project({ 1, 2, 3 }).y == Catch::Approx(350).margin(1e-2));
+      const Camera::Ray ray = c.rayAt(400, 350);
+      const Vec3 to = Vec3{ 1, 2, 3 } - ray.origin;
+      CHECK(length(to - ray.dir * dot(to, ray.dir)) < 1e-3f);
+    }
+  }
+  // setScene clears it
+  c.setScene({ 1, 2, 3 }, 3);
+  CHECK(c.sceneShift() == 0);
+  CHECK(c.project({ 1, 2, 3 }).y == Catch::Approx(300).margin(1e-2));
+}
+
 TEST_CASE("the scene sphere fits the view at zoom 1", "[ui][camera]") {
   Camera c = framed();
   // every point of the bounding sphere's silhouette lands inside the view

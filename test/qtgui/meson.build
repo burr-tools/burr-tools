@@ -41,12 +41,12 @@ if qt6_test_dep.found()
 
   test_qtgui = executable('test_qtgui',
     ['test_qtgui.cpp', 'test_viewport.cpp', 'test_editor.cpp', 'test_inspector.cpp', 'test_voxeltypes.cpp',
-     'test_saving.cpp', 'test_puzzle.cpp', 'test_builds.cpp',
+     'test_saving.cpp', 'test_puzzle.cpp', 'test_builds.cpp', 'test_solver.cpp',
      '../alloccount.cpp',
      qtgui_win_res,
      qt6.compile_moc(sources: 'test_qtgui.cpp',
                      headers: ['test_viewport.h', 'test_editor.h', 'test_inspector.h', 'test_voxeltypes.h',
-                               'test_saving.h', 'test_puzzle.h', 'test_builds.h'],
+                               'test_saving.h', 'test_puzzle.h', 'test_builds.h', 'test_solver.h'],
                      dependencies: qt6_test_dep)],
     include_directories: [inc, include_directories('../../src/qtgui')],
     link_whole: libburr_qtgui,
@@ -84,7 +84,8 @@ if qt6_test_dep.found()
     args: ['-input', meson.current_source_dir() / 'qml'],
     suite: 'fast',
     env: qt_snapshot_env,
-    timeout: 180,
+    # some 200 s on a Windows desktop (435 cases, 2026-12-02): room to grow
+    timeout: 300,
     workdir: meson.project_source_root())
 
   # the gallery again at the spec's other dp ratios (P0: 1.0 / 1.5 / 2.0)

@@ -110,6 +110,9 @@ private:
    */
   mutable std::recursive_mutex solutionMutex;
 
+  /* solutionsRevision(): one more for every change to the list itself */
+  uint64_t solutionsRev = 0;
+
   /**
    * Assemblies salvaged by disassemblerPool_c::requestStop(): found, never
    * disassembled, awaiting re-submission on the next run. Guarded by
@@ -624,6 +627,11 @@ public:
     return std::unique_lock<std::recursive_mutex>(solutionMutex);
   }
 
+  /** Grows with every change to the list of saved solutions: one added,
+   *  removed, the list sorted, cleared, loaded or swapped. Changes inside a
+   *  solution are solution_c::changeCount(). Read it under lockSolutions(). */
+  uint64_t solutionsRevision(void) const { return solutionsRev; }
+
   const solution_c * getSavedSolution(unsigned int sol) const { bt_assert(sol < solutions.size()); return solutions[sol].get(); }
   solution_c * getSavedSolution(unsigned int sol) { bt_assert(sol < solutions.size()); return solutions[sol].get(); }
   //@}
@@ -636,6 +644,7 @@ public:
 
   /** sort solutions by 0=assembly, 1=level, 2=sumMoves, 3=pieces */
   void sortSolutions(int by);
+
   //@}
 
   /** \name stashed assemblies (stop/continue support) */

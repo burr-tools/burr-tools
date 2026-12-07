@@ -251,6 +251,7 @@ std::unique_ptr<separation_c> disassembler_a_c::disassemble(const assembly_c * a
 
   bt_assert(puzzle.getNumberOfPieces() == assembly->placementCount());
   groups->reSet();
+  wasStopped = false;
 
   disassemblerNode_c * start = new disassemblerNode_c(assembly);
 
@@ -274,10 +275,15 @@ std::unique_ptr<separation_c> disassembler_a_c::disassemble(const assembly_c * a
   rotationContext_c * rotation = analyse->getRotationContext();
   const bool reoriented = rotation && rotation->canonicalize(start, pieces);
 
-  separation_c * s = disassemble_rec(pieces, start);
+  std::unique_ptr<separation_c> s(disassemble_rec(pieces, start));
 
   if (start->decRefCount())
     delete start;
+
+  /* cut short: a subproblem given up on can still read as solved (its
+   * pieces grouped, checkSubproblem), so nothing found is kept */
+  if (wasStopped)
+    s.reset();
 
   /* States record orientations because pieces may turn. When none did,
    * move the reoriented pieces back to the assembly's orientations and drop
@@ -292,6 +298,6 @@ std::unique_ptr<separation_c> disassembler_a_c::disassemble(const assembly_c * a
     s->clearTrans();
   }
 
-  return std::unique_ptr<separation_c>(s);
+  return s;
 }
 
