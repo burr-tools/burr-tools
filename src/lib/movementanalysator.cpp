@@ -989,12 +989,15 @@ void movementAnalysator_c::completeFind(disassemblerNode_c * searchnode, const s
 
   maxstep = 1;
 
-  std::vector<disassemblerNode_c*> toremove;
+  /* duplicates are freed only once the search is over, as find() may still
+   * merge with the node it returned last; owned here, so that they are
+   * freed too when find() throws (a bt_assert on a bad hotspot, say) */
+  std::vector<std::unique_ptr<disassemblerNode_c>> toremove;
 
   while ((nd = find()) != 0) {
     for (unsigned int i = 0; i < result->size(); i++) {
       if (*(*result)[i] == *nd) {
-        toremove.push_back(nd);
+        toremove.emplace_back(nd);
         nd = 0;
         break;
       }
@@ -1005,9 +1008,6 @@ void movementAnalysator_c::completeFind(disassemblerNode_c * searchnode, const s
   }
 
   maxstep = (unsigned int)-1;
-
-  for (unsigned int i = 0; i < toremove.size(); i++)
-    delete toremove[i];
 }
 
 
