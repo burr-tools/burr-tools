@@ -13,6 +13,9 @@ private slots:
   void aStrokeIsOneUndoStep();
   void anAreaIsPlacedOnReleaseAsOneStep();
   void theStatusLineFollowsTheAreaAndTheLayer();
+  void aCellKeepsItsPlaceWhenTheLayerChanges_data();
+  void aCellKeepsItsPlaceWhenTheLayerChanges();
+  void theStatusLineTellsOfMissingMirrorImages();
   void areaModeIsRememberedAndSeededFromLegacy();
   void anUndoDuringADragEndsIt();
   void anEditDuringADragEndsItsStroke();
@@ -25,6 +28,7 @@ private slots:
   void paintUsesTheDrawingColourAndLeavesEmptyCells();
   void theCursorReadoutNamesThePlanesAxes();
   void gridSizeStepsAndIsBlockedBeforeCuttingVoxels();
+  void anotherDocumentShowsItsShapesStartLayer();
   void applyToAllResizesEveryShape();
   void onlyBricksHaveTheXzAndYzPlanes();
   void layerDotsFollowTheVoxels();

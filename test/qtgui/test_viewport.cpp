@@ -39,6 +39,7 @@
 #include "../../src/lib/puzzle.h"
 #include "../../src/lib/voxel.h"
 #include "../../src/uicore/commands.h"
+#include "../../src/uicore/gridcells.h"
 #include "../alloccount.h"
 
 #include <QCoreApplication>
@@ -129,6 +130,24 @@ void TestViewportController::framesFollowTheDisplayOptions() {
   v->setDisplayDimOtherLayers(true);
   f.app->editor()->setPlane(EditorController::XZ);   // XZ: layers run along Y
   QCOMPARE(v->frame(1).dimAxis, 1);
+
+  // a described grid: the faces' cells carry their layer, whatever its z
+  f.app->document()->newDocument(gridType_c::GT_HEXAGONAL_PRISM);
+  f.app->document()->editStructure(0, [](puzzle_c & p) { p.addShape(6, 6, 6); return true; });
+  f.app->shapes()->select(0);
+  EditorController * e = f.app->editor();
+  const int layer = e->layerCount() / 2;
+  e->setLayer(layer);
+  for (const btui::GridCell & c : btui::gridLayout(*e->shape(), btui::Plane::XY, layer).cells) {
+    e->press(c.col, c.row, false, Qt::NoModifier);
+    e->release();
+  }
+  QTRY_VERIFY(v->frame(1).mesh && !v->frame(1).mesh->opaque.empty());
+  fr = v->frame(1);
+  QCOMPARE(fr.dimAxis, 2);
+  QCOMPARE(int(fr.dimLayer), layer);
+  for (const btui::MeshVertex & m : fr.mesh->opaque)
+    QCOMPARE(int(m.cell[2]), layer);
 }
 
 void TestViewportController::slabAndDimOnlyWithTheEditorVisible() {

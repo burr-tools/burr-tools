@@ -126,6 +126,14 @@ void VoxelGridItem::setEditor(EditorController * e) {
   if (e) {
     m_connections << connect(e, &EditorController::revisionChanged, this, [this] {
       relayout();
+      // the keyboard's cell at its place in the layer now shown
+      if (const voxel_c * s = m_editor->shape(); s && m_keyCol >= 0) {
+        const btui::CellNumber c = guarded([&] { return btui::cellNear(*s, m_editor->planeValue(), m_editor->layer(), m_keyAt); });
+        if (c.col >= 0) {
+          m_keyCol = c.col;
+          m_keyRow = c.row;
+        }
+      }
       update();
     });
     m_connections << connect(e, &EditorController::toolChanged, this, &VoxelGridItem::updateCursor);
@@ -164,7 +172,7 @@ void VoxelGridItem::relayout(void) {
     m_layout = s ? guarded([&] { return btui::gridLayout(*s, m_editor->planeValue(), m_editor->layer()); })
                  : btui::GridLayout{};
   }
-  const int cell = btui::cellSize(width(), height(), m_layout.width, m_layout.height);
+  const int cell = btui::cellSize(width(), height(), m_layout.width, m_layout.height, m_layout.cellUnits);
   // centred in the area left of and above the rulers
   const qreal gw = m_layout.width * cell, gh = m_layout.height * cell;
   m_origin = QPointF(std::round(kRulerLeft + (width() - kRulerLeft - gw) / 2),
@@ -506,8 +514,7 @@ void VoxelGridItem::mousePressEvent(QMouseEvent * e) {
   m_keysHold = false;
   m_last = e->position();
   m_pointer = e->scenePosition();
-  m_keyCol = c.x();                    // the keys go on from here
-  m_keyRow = c.y();
+  setKey(c.x(), c.y());                // the keys go on from here
   forceActiveFocus(Qt::MouseFocusReason);
   m_editor->hover(c.x(), c.y());
   m_editor->press(c.x(), c.y(), e->button() == Qt::RightButton, e->modifiers());
@@ -523,11 +530,20 @@ int VoxelGridItem::keyCell(void) const {
   return -1;
 }
 
+void VoxelGridItem::setKey(int col, int row) {
+  if (col == m_keyCol && row == m_keyRow)
+    return;                            // its place as it was: back in the first layer, the first cell
+  m_keyCol = col;
+  m_keyRow = row;
+  const voxel_c * s = m_editor ? m_editor->shape() : nullptr;
+  m_keyAt = s ? guarded([&] { return btui::cellPlace(*s, m_editor->planeValue(), m_editor->layer(), col, row); })
+              : btui::CellPlace{};
+}
+
 void VoxelGridItem::setKeyCell(int index) {
   if (!m_editor || index < 0 || size_t(index) >= m_layout.cells.size())
     return;
-  m_keyCol = m_layout.cells[size_t(index)].col;
-  m_keyRow = m_layout.cells[size_t(index)].row;
+  setKey(m_layout.cells[size_t(index)].col, m_layout.cells[size_t(index)].row);
   m_editor->hover(m_keyCol, m_keyRow);
   update();
 }
@@ -538,8 +554,7 @@ void VoxelGridItem::focusInEvent(QFocusEvent * e) {
   // the cell it had, else the hovered one, else the one in the middle
   int i = keyCell();
   if (i < 0 && m_editor && m_editor->hoverCol() >= 0) {
-    m_keyCol = m_editor->hoverCol();
-    m_keyRow = m_editor->hoverRow();
+    setKey(m_editor->hoverCol(), m_editor->hoverRow());
     i = keyCell();
   }
   if (i < 0)
@@ -565,10 +580,8 @@ void VoxelGridItem::focusOutEvent(QFocusEvent * e) {
 }
 
 void VoxelGridItem::takeKeys(void) {
-  if (!m_keysHold && m_hovered && m_editor && m_editor->hoverCol() >= 0) {
-    m_keyCol = m_editor->hoverCol();
-    m_keyRow = m_editor->hoverRow();
-  }
+  if (!m_keysHold && m_hovered && m_editor && m_editor->hoverCol() >= 0)
+    setKey(m_editor->hoverCol(), m_editor->hoverRow());
   m_keysHold = true;
 }
 

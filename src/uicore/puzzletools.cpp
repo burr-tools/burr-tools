@@ -77,7 +77,7 @@ namespace btui {
   std::vector<gridType_c::gridType> convertTargets(gridType_c::gridType from) {
     std::vector<gridType_c::gridType> out;
     for (int i = 0; i < gridType_c::GT_NUM_GRIDS; i++)
-      if (canConvert(from, gridType_c::gridType(i), cutCubeGrids_e::native))
+      if (canConvert(from, gridType_c::gridType(i)))
         out.push_back(gridType_c::gridType(i));
     return out;
   }

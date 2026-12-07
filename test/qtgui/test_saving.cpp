@@ -89,7 +89,8 @@ namespace {
     explicit SaveFixture(gridType_c::gridType type) {
       makeApp();
       app->document()->newDocument(int(type));
-      const unsigned n = type == gridType_c::GT_RHOMBIC ? 15 : type == gridType_c::GT_TETRA_OCTA ? 12 : 4;
+      QCOMPARE(app->document()->gridType(), int(type));   // newDocument() makes bricks of a type it does not offer
+      const unsigned n = gridType_c::isDescribed(type) ? 8 : 4;
       app->document()->editStructure(0, [&](puzzle_c & p) { p.addShape(n, n, n); return true; });
       app->shapes()->select(0);
       EditorController * e = app->editor();
@@ -149,8 +150,10 @@ namespace {
     QTest::newRow("bricks") << int(gridType_c::GT_BRICKS);
     QTest::newRow("prism") << int(gridType_c::GT_TRIANGULAR_PRISM);
     QTest::newRow("spheres") << int(gridType_c::GT_SPHERES);
-    QTest::newRow("rhombic") << int(gridType_c::GT_RHOMBIC);
-    QTest::newRow("tetra-octa") << int(gridType_c::GT_TETRA_OCTA);
+    QTest::newRow("hexagonal prism") << int(gridType_c::GT_HEXAGONAL_PRISM);
+    QTest::newRow("cairo prism") << int(gridType_c::GT_CAIRO_PRISM);
+    QTest::newRow("rhombic") << int(gridType_c::GT_RHOMBIC_TETRAHEDRA);
+    QTest::newRow("tetra-octa") << int(gridType_c::GT_OCTAHEDRAL_TETRAHEDRA);
   }
 }
 
@@ -170,7 +173,8 @@ void TestSaving::edits2dInEveryPlaneAreSaved() {
   g.setSize(QSizeF(480, 360));
   g.setEditor(e);
 
-  int layer = 0;
+  // NG's grids: the middle of the space, where the layers are largest
+  int layer = gridType_c::isDescribed(gridType_c::gridType(type)) ? e->layerCount() / 2 : 0;
   for (const EditorController::Plane plane : { EditorController::XY, EditorController::XZ, EditorController::YZ }) {
     if (!e->planeAvailable(int(plane)))
       continue;
@@ -227,6 +231,8 @@ void TestSaving::edits3dAreSaved() {
   SaveFixture f{ gridType_c::gridType(type) };
   ViewportController * v = f.app->viewport();
   EditorController * e = f.editor();
+  const int startLayer = gridType_c::isDescribed(gridType_c::gridType(type)) ? e->layerCount() / 2 : 0;
+  e->setLayer(startLayer);
   v->setViewportSize(320, 240);
   v->setProjection(QStringLiteral("orthographic"));
   v->frame(1);
@@ -279,7 +285,7 @@ void TestSaving::edits3dAreSaved() {
   clickAt(first, Qt::NoModifier);
 
   // the slab one layer up: a voxel there
-  e->setLayer(1);
+  e->setLayer(startLayer + 1);
   v->frame(1);
   e->setTool(EditorController::Fixed);
   pts = slabPoints();
