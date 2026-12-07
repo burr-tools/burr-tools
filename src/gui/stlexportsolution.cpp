@@ -114,20 +114,6 @@ namespace {
     return out;
   }
 
-  /* A menu item label that shows text as it is: Fl_Menu_::add() splits
-   * at '/' and takes '\\' as an escape, and the menu draws '&' as a
-   * shortcut underline.                                                 */
-  std::string menuLabel(const std::string & text)
-  {
-    std::string out;
-    for (char c : text) {
-      if (c == '/' || c == '\\') out += '\\';
-      else if (c == '&') out += '&';
-      out += c;
-    }
-    return out;
-  }
-
   /* Build a map of shapeId -> count for the pieces actually placed in
    * the given solution's assembly (not just the parts defined in the
    * problem with non-zero max counts).                                  */
@@ -411,7 +397,7 @@ stlExportSolution_c::stlExportSolution_c(puzzle_c * p,
         snprintf(line, 300, "S%u  \xc3\x97%u", shapeIds[i] + 1, shapeCounts[i]);
       else
         snprintf(line, 300, "S%u  %s  \xc3\x97%u", shapeIds[i] + 1, name.c_str(), shapeCounts[i]);
-      PieceSelect->add(menuLabel(line).c_str());
+      PieceSelect->addText(line);
       total += shapeCounts[i];
     }
     if (!shapeIds.empty()) PieceSelect->value(0);
