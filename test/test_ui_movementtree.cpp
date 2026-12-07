@@ -12,10 +12,10 @@
 #include "../src/lib/assembly.h"
 #include "../src/lib/disassembly.h"
 #include "../src/lib/problem.h"
+#include "../src/lib/problemsolve.h"
 #include "../src/lib/puzzle.h"
 #include "../src/lib/rotationtables.h"
 #include "../src/lib/solution.h"
-#include "../src/lib/solvethread.h"
 
 #include <algorithm>
 #include <chrono>
@@ -39,10 +39,15 @@ namespace {
       REQUIRE(p);
       problem_c & prob = *p->getProblem(0);
       prob.removeAllSolutions();
-      solveThread_c t(prob, solveThread_c::PAR_REDUCE | solveThread_c::PAR_DISASSM, bttest::withThreads(1));
-      REQUIRE(t.start());
-      while (t.currentAction() != solveThread_c::ACT_FINISHED && t.currentAction() != solveThread_c::ACT_ERROR)
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      solverOptions_t sopts;
+      sopts.reduce = true;
+      sopts.disassemble = true;
+      sopts.settings = bttest::withThreads(1);
+      problemCollectorOptions_t copts;
+      copts.disassemble = true;
+      problemSolve_c t(prob, std::move(sopts), copts, /*keepAssembler=*/false);
+      REQUIRE(t.run());
+      t.finish();
       REQUIRE(prob.getNumberOfSavedSolutions() == 1);
       REQUIRE(prob.getSavedSolution(0)->getDisassembly());
     }

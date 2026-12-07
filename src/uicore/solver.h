@@ -21,7 +21,9 @@
 #ifndef BTUI_SOLVER_H
 #define BTUI_SOLVER_H
 
+#include "../lib/problemcollector.h"
 #include "../lib/rotationtables.h"
+#include "../lib/solver/solversession.h"
 
 #include <functional>
 #include <memory>
@@ -99,16 +101,15 @@ namespace btui {
    * (problem_c::getRotations). */
   rotationMode_e rotationMode(const SolverOptions & o, bool rotates);
 
-  /* what solveThread_c is given: its PAR_* flags, its sort method (SRT_*),
-   * the live sort (problem_c::sortSolutions method, -1 none) and the
-   * limits. PAR_REDUCE always, as legacy; PAR_ROTATION_MOVES where the
-   * disassembly is checked and rotationMode() is not off. */
+  /* what solverSession_c and problemCollector_c are given: the session
+   * options, the collector options (sort method, limits, drop), and the
+   * live sort (problem_c::sortSolutions method, -1 none). reduce always, as
+   * legacy; rotationMoves where the disassembly is checked and
+   * rotationMode() is not off. */
   struct SolverParameters {
-    int flags = 0;
-    int sortMethod = 0;
+    solverOptions_t session;
+    problemCollectorOptions_t collector;
     int liveSort = -1;
-    unsigned int limit = 100;
-    unsigned int drop = 1;
   };
   SolverParameters solverParameters(const SolverOptions & o, bool rotates = false);
 
@@ -124,8 +125,8 @@ namespace btui {
     Finished,   ///< searched to the end
   };
 
-  /* What the solver thread and the problem say. `action` is the thread's
-   * solveThread_c::ACT_* while one runs for this problem, -1 otherwise. */
+  /* What the solver session and the problem say. `action` is the session's
+   * solverSession_c::ACT_* while one runs for this problem, -1 otherwise. */
   struct RunFacts {
     bool problem = false;          ///< a problem is selected
     bool solvable = false;         ///< it has pieces and a result, the grid an assembler
@@ -139,7 +140,7 @@ namespace btui {
     bool analysing = false;        ///< an analysis runs, of this problem or another, not told to stop yet: Stop stops it
     bool otherRotationMoves = false;  ///< the results come from another rotation search than the one chosen (!problem_c::solvedWithRotationMode)
     /** the last search of this problem this session skipped turns past its
-     *  tables' limits (solveThread_c::rotationsSkipped): while it runs, and
+     *  tables' limits (solverSession_c::rotationsSkipped): while it runs, and
      *  kept once its thread has ended, as legacy keeps its thread */
     bool turnsSkipped = false;
   };
