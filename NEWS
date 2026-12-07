@@ -11,6 +11,10 @@ Compatibility Notes:
   BURRTOOLS_THREAD_BUDGET=0. A number with a sign or blanks is refused, and
   so is a BURRTOOLS_VECTOR naming an instruction set the CPU doesn't have.
 
+Export:
+- The piece list of the assembly STL export previews the right piece when a
+  shape has a "|" in its name (Arne Köhn)
+
 ------------- Version 0.8.0 Oct 2026
 
 BurrTools 0.8 is the largest release in over a decade. The editor gains undo
