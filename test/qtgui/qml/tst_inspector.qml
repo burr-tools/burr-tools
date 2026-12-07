@@ -55,6 +55,7 @@ TestCase {
     // a new file of the type with one empty 3 x 3 x 3 shape, selected
     function newBricks(type) {
         App.document.newDocument(type)
+        compare(App.document.gridType, type)
         if (App.shapes.count === 0)
             App.shapes.addShape()
         App.shapes.select(0)
@@ -188,6 +189,10 @@ TestCase {
               ids: ["transform.flip.x", "transform.rotate.y.neg", "transform.nudge.z.pos"] },
             { tag: "prism", type: 1, pads: true, scale: true,
               ids: ["transform.rotate.x", "transform.rotate.z.pos", "transform.nudge.upLeft", "transform.nudge.z.neg"] },
+            { tag: "hexprism", type: 5, pads: false, scale: false,
+              ids: ["transform.flip.x", "transform.rotate.z.pos", "transform.nudge.x.pos", "transform.nudge.z.neg"] },
+            { tag: "cairoprism", type: 6, pads: false, scale: false,
+              ids: ["transform.rotate.z.pos", "transform.nudge.x.pos", "transform.nudge.z.neg"] },
             { tag: "spheres", type: 2, pads: true, scale: false,
               ids: ["transform.rotate.x.pos", "transform.nudge.up.px", "transform.nudge.in.nxny", "transform.nudge.down.ny"] },
         ]

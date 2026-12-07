@@ -10,12 +10,15 @@ Compatibility Notes:
   BURRTOOLS_DISASM_POOL=0 and BURRTOOLS_NO_BUDGET is
   BURRTOOLS_THREAD_BUDGET=0. A number with a sign or blanks is refused, and
   so is a BURRTOOLS_VECTOR naming an instruction set the CPU doesn't have.
-- burrTools, burrTxt, burrTxt2 and the Python module read rhombic and
-  tetra-octa puzzles onto the grids of BurrTools NG, and can disassemble
-  them there (the Qt preview keeps the old grids). A
-  rhombic piece has more positions on that grid, so solving a puzzle again
-  can find more assemblies than 0.8 did. Puzzles saved on these grids do not
-  open in 0.8 and older. burrTxt --native-grids solves on the old grids.
+- Rhombic and tetra-octa puzzles are read onto the grids of BurrTools NG,
+  and can be disassembled there. A rhombic piece has more positions on that
+  grid, so solving a puzzle again can find more assemblies than 0.8 did.
+  Puzzles saved on these grids do not open in 0.8 and older. burrTxt
+  --native-grids solves on the old grids.
+
+New Grids:
+- Hexagonal prisms and Cairo prisms (pentagons), from BurrTools NG: puzzles
+  on them can be made, solved and disassembled.
 
 ------------- Version 0.8.0 Oct 2026
 

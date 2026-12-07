@@ -28,6 +28,7 @@
 #include "../lib/puzzle.h"
 #include "../lib/voxel.h"
 
+#include "../uicore/layermodel.h"
 #include "../uicore/problemlist.h"
 
 #include <algorithm>
@@ -53,8 +54,7 @@ EditorController::EditorController(DocumentController * doc, ShapesModel * shape
   connect(m_doc, &DocumentController::documentReplaced, this, [this] {
     // the session dropped any stroke with the old puzzle
     m_stroking = m_rightDown = m_area = false;
-    refreshShape();
-    emit shapeChanged();         // another voxel type: the planes
+    refresh(true);               // the same index may be another shape
   });
   connect(m_doc, &DocumentController::strokeInterrupted, this, [this] {
     // an undo, redo or another edit mid-drag ended the stroke (DocumentSession):
@@ -173,8 +173,8 @@ bool EditorController::click3d(const btui::Target3d & t, Qt::KeyboardModifiers m
                       t.source != btui::TargetSource::Origin))
     return false;
   const int idx = m_shapeIndex;
-  const std::vector<btui::Cell3> cells =
-      btui::expand(t.cell, { int(s->getX()), int(s->getY()), int(s->getZ()) }, modifiers());
+  // on NG's grids these reach the library (the layer model): guarded
+  const std::vector<btui::Cell3> cells = guarded([&] { return btui::expand(*s, t.cell, modifiers()); });
   const unsigned colour = unsigned(drawColour());
   // a click that changes nothing costs nothing: tried on a copy, as the warning comes first
   const bool costs = guarded([&] {
@@ -199,6 +199,15 @@ void EditorController::setMirror(int bits) {
     return;
   m_mirror = bits;
   emit modifiersChanged();
+}
+
+int EditorController::mirrorable(void) const {
+  const voxel_c * s = shape();
+  int bits = 0;
+  for (int a = 0; a < 3; a++)
+    if (!s || guarded([&] { return btui::mirrorAvailable(*s, a); }))
+      bits |= 1 << a;
+  return bits;
 }
 
 void EditorController::setSpan(int bits) {
@@ -228,8 +237,11 @@ void EditorController::setAreaMode(bool on) {
 
 btui::Modifiers EditorController::modifiers(void) const {
   btui::Modifiers m;
+  // a mirror the shape has none along stays toggled, for the next shape,
+  // but takes no effect (its button is greyed and shown off)
+  const int mirrors = m_mirror ? m_mirror & mirrorable() : 0;
   for (int a = 0; a < 3; a++) {
-    m.mirror[size_t(a)] = m_mirror & (1 << a);
+    m.mirror[size_t(a)] = mirrors & (1 << a);
     m.span[size_t(a)] = m_span & (1 << a);
   }
   return m;
@@ -278,12 +290,35 @@ void EditorController::clampLayer(void) {
   m_layer = n > 0 ? std::clamp(m_layer, 0, n - 1) : 0;
 }
 
+btui::CellPlace EditorController::placeOf(int col, int row) const {
+  const voxel_c * s = shape();
+  return s ? guarded([&] { return btui::cellPlace(*s, planeValue(), m_layer, col, row); }) : btui::CellPlace{};
+}
+
+void EditorController::findCells(void) {
+  const voxel_c * s = shape();
+  if (!s)
+    return;
+  auto find = [&](btui::CellPlace at, int & col, int & row) {
+    const btui::CellNumber c = guarded([&] { return btui::cellNear(*s, planeValue(), m_layer, at); });
+    col = c.col;
+    row = c.row;
+  };
+  if (m_hoverCol >= 0)
+    find(m_hoverAt, m_hoverCol, m_hoverRow);
+  if (areaDragging()) {
+    find(m_areaAt0, m_areaCol0, m_areaRow0);
+    find(m_areaAt1, m_areaCol1, m_areaRow1);
+  }
+}
+
 void EditorController::setLayer(int l) {
   const int n = layerCount();
   l = n > 0 ? std::clamp(l, 0, n - 1) : 0;
   if (l == m_layer)
     return;
   m_layer = l;
+  findCells();
   if (m_hoverCol >= 0 && !areaDragging())
     m_status->setCursorText(cursorText(m_hoverCol, m_hoverRow));
   emit layerChanged();
@@ -313,26 +348,44 @@ void EditorController::bump(void) {
   emit revisionChanged();
 }
 
+void EditorController::enterShape(void) {
+  const voxel_c * s = shape();
+  if (!s || m_plane != XY)
+    return;
+  const int l = int(guarded([&] { return btui::startLayer(*s, unsigned(std::max(m_layer, 0))); }));
+  if (l != m_layer) {
+    m_layer = l;
+    emit layerChanged();
+  }
+}
+
 void EditorController::refreshShape(void) {
+  refresh(false);
+}
+
+void EditorController::refresh(bool replaced) {
   const int sel = m_shapes->selected();
   const puzzle_c & p = m_doc->session().puzzle();
   const int idx = sel >= 0 && unsigned(sel) < p.getNumberOfShapes() ? sel : -1;
-  if (idx != m_shapeIndex) {
+  // a voxel type without the plane (another document) falls back to XY,
+  // before enterShape, which picks a layer in XY only
+  if (!planeAvailable(m_plane))
+    m_plane = XY;
+  if (idx != m_shapeIndex || replaced) {
     if (m_stroking && m_area)
       cancelArea();              // an area belongs to its shape, as a stroke does
     else if (m_stroking)
       release();                 // a stroke belongs to its shape
     m_shapeIndex = idx;
-    emit shapeChanged();
+    enterShape();
+    emit shapeChanged();         // another document: another voxel type, the planes
   }
-  // a voxel type without the plane (another document) falls back to XY
-  if (!planeAvailable(m_plane))
-    m_plane = XY;
-  contentEdited();
+  contentEdited();               // the layer's cells and the 2D grid, after enterShape
 }
 
 void EditorController::contentEdited(void) {
   clampLayer();
+  findCells();
   emit layerChanged();
   emit layerDotsChanged();
   emit sizeChanged();
@@ -401,6 +454,16 @@ void EditorController::setSize(int axis, int steps) {
 // --- strokes (C08 Drawing interactions) ---------------------------------------------
 
 QString EditorController::cursorText(int col, int row) const {
+  if (const voxel_c * s = shape(); s && s->getGridType()->isDescribed()) {
+    const btui::Cell3 v = guarded([&] { return btui::voxelAt(*s, planeValue(), m_layer, col, row); });
+    if (v.x >= 0) {
+      const QString at = tr("Cursor X%1 Y%2 · Z%3").arg(v.x).arg(v.y).arg(v.z);
+      const int missing = guarded([&] { return btui::missingMirrors(*s, planeValue(), m_layer, col, row, modifiers()); });
+      return missing == 0 ? at
+             : missing == 1 ? tr("%1 · 1 mirror image is outside the grid").arg(at)
+                            : tr("%1 · %2 mirror images are outside the grid").arg(at).arg(missing);
+    }
+  }
   const btui::PlaneAxes a = btui::planeAxes(planeValue());
   return tr("Cursor %1%2 %3%4 · %5%6")
       .arg(QChar::fromLatin1(btui::axisLetter(a.col))).arg(col)
@@ -416,6 +479,7 @@ void EditorController::hover(int col, int row) {
   const Tool before = toolInEffect();
   m_hoverCol = col;
   m_hoverRow = row;
+  m_hoverAt = placeOf(col, row);
   if (!areaDragging())                 // dragTo() tells the area's size
     m_status->setCursorText(col >= 0 ? cursorText(col, row) : QString());
   if (toolInEffect() != before)
@@ -431,23 +495,21 @@ std::vector<btui::GhostCell> EditorController::preview(void) const {
     return guarded([&] { return btui::previewTool(*s, area(), m_strokeTool, unsigned(drawColour())); });
   if (!s || m_stroking)
     return {};
-  btui::Cell3 t;
+  std::vector<btui::Cell3> cells;
   btui::Tool tool;
   if (m_hoverCol >= 0 && m_hoverRow >= 0) {
-    t = btui::voxelAt(planeValue(), m_hoverCol, m_hoverRow, m_layer);
+    cells = guarded([&] { return btui::expandCell(*s, planeValue(), m_layer, m_hoverCol, m_hoverRow, modifiers()); });
     tool = btui::Tool(int(toolInEffect()));
   } else if (m_over3d) {
     const std::optional<btui::Tool> a = viewportAction(m_keys3d);
     const btui::TargetSource src = m_target3d.source;
     if (!a || (src != btui::TargetSource::Face && src != btui::TargetSource::Slab && src != btui::TargetSource::Origin))
       return {};
-    t = m_target3d.cell;
+    cells = guarded([&] { return btui::expand(*s, m_target3d.cell, modifiers()); });
     tool = *a;
   } else {
     return {};
   }
-  const std::vector<btui::Cell3> cells =
-      btui::expand(t, { int(s->getX()), int(s->getY()), int(s->getZ()) }, modifiers());
   return guarded([&] { return btui::previewTool(*s, cells, tool, unsigned(drawColour())); });
 }
 
@@ -486,6 +548,7 @@ bool EditorController::press(int col, int row, bool rightButton, Qt::KeyboardMod
     m_area = true;
     m_areaCol0 = m_areaCol1 = col;
     m_areaRow0 = m_areaRow1 = row;
+    m_areaAt0 = m_areaAt1 = placeOf(col, row);
     emit toolChanged();
     emit previewChanged();
     return true;
@@ -504,8 +567,12 @@ void EditorController::dragTo(int col, int row) {
       return;
     m_areaCol1 = col;
     m_areaRow1 = row;
-    m_status->setCursorText(tr("Area %1 × %2").arg(std::abs(m_areaCol1 - m_areaCol0) + 1)
-                                               .arg(std::abs(m_areaRow1 - m_areaRow0) + 1));
+    m_areaAt1 = placeOf(col, row);
+    if (const voxel_c * s = shape(); s && s->getGridType()->isDescribed())
+      m_status->setCursorText(tr("Area %1 cells").arg(int(area().size())));
+    else
+      m_status->setCursorText(tr("Area %1 × %2").arg(std::abs(m_areaCol1 - m_areaCol0) + 1)
+                                                 .arg(std::abs(m_areaRow1 - m_areaRow0) + 1));
     emit previewChanged();
     return;
   }
@@ -535,9 +602,7 @@ void EditorController::apply(int col, int row) {
   const voxel_c * s = shape();
   if (!s || col < 0 || row < 0)
     return;
-  const btui::Cell3 t = btui::voxelAt(planeValue(), col, row, m_layer);
-  const std::vector<btui::Cell3> cells =
-      btui::expand(t, { int(s->getX()), int(s->getY()), int(s->getZ()) }, modifiers());
+  const std::vector<btui::Cell3> cells = guarded([&] { return btui::expandCell(*s, planeValue(), m_layer, col, row, modifiers()); });
   const btui::Tool tool = m_strokeTool;
   const unsigned colour = unsigned(drawColour());
   const int idx = m_shapeIndex;
