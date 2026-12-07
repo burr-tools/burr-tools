@@ -38,7 +38,8 @@ namespace {
     explicit TypeFixture(gridType_c::gridType type) {
       app = std::make_unique<App>(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
       app->document()->newDocument(int(type));
-      const unsigned n = type == gridType_c::GT_RHOMBIC ? 15 : type == gridType_c::GT_TETRA_OCTA ? 12 : 4;
+      QCOMPARE(app->document()->gridType(), int(type));   // newDocument() makes bricks of a type it does not offer
+      const unsigned n = gridType_c::isDescribed(type) ? 8 : 4;
       app->document()->editStructure(0, [&](puzzle_c & p) { p.addShape(n, n, n); return true; });
       app->shapes()->select(0);
       EditorController * e = app->editor();
@@ -65,8 +66,10 @@ namespace {
     QTest::newRow("bricks") << int(gridType_c::GT_BRICKS);
     QTest::newRow("prism") << int(gridType_c::GT_TRIANGULAR_PRISM);
     QTest::newRow("spheres") << int(gridType_c::GT_SPHERES);
-    QTest::newRow("rhombic") << int(gridType_c::GT_RHOMBIC);
-    QTest::newRow("tetra-octa") << int(gridType_c::GT_TETRA_OCTA);
+    QTest::newRow("hexagonal prism") << int(gridType_c::GT_HEXAGONAL_PRISM);
+    QTest::newRow("cairo prism") << int(gridType_c::GT_CAIRO_PRISM);
+    QTest::newRow("rhombic") << int(gridType_c::GT_RHOMBIC_TETRAHEDRA);
+    QTest::newRow("tetra-octa") << int(gridType_c::GT_OCTAHEDRAL_TETRAHEDRA);
   }
 
   // Ctrl erases (Option on macOS)
@@ -92,7 +95,7 @@ void TestVoxelTypes::paintsEveryPlaneByPointerAndKeys() {
   int planes = 0;
   for (const EditorController::Plane plane : { EditorController::XY, EditorController::XZ, EditorController::YZ }) {
     if (!e->planeAvailable(int(plane))) {
-      QVERIFY(t == gridType_c::GT_TRIANGULAR_PRISM && plane != EditorController::XY);
+      QVERIFY((gridType_c::isDescribed(t) || t == gridType_c::GT_TRIANGULAR_PRISM) && plane != EditorController::XY);
       continue;
     }
     planes++;
@@ -150,7 +153,7 @@ void TestVoxelTypes::paintsEveryPlaneByPointerAndKeys() {
       f.app->document()->undo();
     QCOMPARE(f.filled(), before);
   }
-  QCOMPARE(planes, t == gridType_c::GT_TRIANGULAR_PRISM ? 1 : 3);
+  QCOMPARE(planes, gridType_c::isDescribed(t) || t == gridType_c::GT_TRIANGULAR_PRISM ? 1 : 3);
 }
 
 void TestVoxelTypes::anAreaCoversItsCellsInEveryType_data() {
@@ -168,6 +171,9 @@ void TestVoxelTypes::anAreaCoversItsCellsInEveryType() {
   InputGrid g;
   g.setSize(QSizeF(480, 360));
   g.setEditor(e);
+  // NG's grids: the middle of the space, where the layers are largest
+  const int layer = gridType_c::isDescribed(gridType_c::gridType(type)) ? e->layerCount() / 2 : 0;
+  e->setLayer(layer);
   // the first cell of the layer, and the cell farthest from it
   QPoint from(-1, -1), to(-1, -1);
   for (int row = 0; row < 16; row++)
@@ -178,7 +184,7 @@ void TestVoxelTypes::anAreaCoversItsCellsInEveryType() {
         to = QPoint(col, row);
       }
   QVERIFY(from.x() >= 0 && to != from);
-  const std::vector<btui::Cell3> expected = btui::areaCells(f.shape(), btui::Plane::XY, 0, from.x(), from.y(),
+  const std::vector<btui::Cell3> expected = btui::areaCells(f.shape(), btui::Plane::XY, layer, from.x(), from.y(),
                                                             to.x(), to.y(), {});
   QVERIFY(expected.size() >= 2);
   const QColor accent = Theme::instance()->accent();
@@ -295,7 +301,10 @@ void TestVoxelTypes::editsIn3dOnTheSlabAndOnAFace() {
   v->setProjection(QStringLiteral("orthographic"));
   v->frame(1);
   v->camera().setOrientation(btui::Camera::lookFrom({ 0, 0, 1 }, 0));
-  QCOMPARE(f.editor()->layer(), 0);
+  // the first layer, but the fullest on the hexagonal prisms, whose first is
+  // a corner of the box (btui::startLayer)
+  const int layer = f.editor()->layer();
+  QCOMPARE(layer, type == gridType_c::GT_HEXAGONAL_PRISM ? 3 : 0);
 
   // the point over a cell of the slab nearest the view's middle: a voxel at
   // the grid's edge has sloping faces (spheres) whose far side is outside,
@@ -320,7 +329,7 @@ void TestVoxelTypes::editsIn3dOnTheSlabAndOnAFace() {
 
   click(Qt::ShiftModifier);
   QCOMPARE(f.filled(), 1);
-  QVERIFY(f.editor()->layerDots().value(0));
+  QVERIFY(f.editor()->layerDots().value(layer));
   QCOMPARE(int(v->targetAt(float(at.x()), float(at.y()), Qt::ShiftModifier).source), int(btui::TargetSource::Face));
   click(Qt::ShiftModifier);                           // beyond the face under the pointer
   QCOMPARE(f.filled(), 2);

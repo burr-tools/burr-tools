@@ -31,7 +31,7 @@ it can replace it.
 | — 3D view | Camera, gestures with eased wheel zoom, view cube with animated snaps, Home / F, Display menu, three voxel styles, the layer slab and Dim other layers | Done; editing in it since P5 |
 | P2 Shapes sidebar (C01) | New, duplicate, delete (it asks only when solutions would be lost), inline rename, weight, reorder by drag, menu or `Alt+↑/↓`, the row context menu, the list's keys, the rail's `+` and keyboard, the Chip (PR-08) | Done (second cut) |
 | P3 Drawing colour (C09) | The voxel editor's footer: current colour and name, palette (one Tab stop, ← →), the colour menu (Edit, Remove), Add at once with the next preset colour (Edit changes it), the collapsed rail's swatch | Done; the 2D grid paints with it since P4, 3D editing with P5 |
-| P4 Voxel editor (C07, C08, C02) | The tools 1–4 (keys, a one-stop strip), the quick tools (Shift, Alt, Ctrl; right-click erases), Mirror and Span, the planes (XZ and YZ for all but prisms), the layer strip with its dots, the 2D grid of every voxel type with rulers, hover outline, readout and composed cursors, strokes as one undo step, Grid size with Apply to all and the blocked shrink, the GlyphButton and Stepper | Done (second cut) |
+| P4 Voxel editor (C07, C08, C02) | The tools 1–4 (keys, a one-stop strip), the quick tools (Shift, Alt, Ctrl; right-click erases), Mirror and Span, the planes (XZ and YZ for bricks and spheres), the layer strip with its dots, the 2D grid of every voxel type with rulers, hover outline, readout and composed cursors, strokes as one undo step, Grid size with Apply to all and the blocked shrink, the GlyphButton and Stepper | Done (second cut) |
 | P5 3D editing (rest of C06) | Edit mode (the Edit button, `E`) with its on and override states, the quick tools in 3D, picking: a voxel's face, the active layer's slab as a 2D grid, the origin of an empty shape; ghosts and the edit cursors under the 3D pointer, the rejected face outlined; the status line naming the target; the two-line hint; the canvas by keyboard (Tab, ring, orbit, pan, zoom, the cube's turns, rolls and faces); Settings ▸ Single-key shortcuts | Done |
 | P6 Inspector (C03, C04, C05) | Under the Shapes list: the selected shape's head, then three sections that remember whether they are open -- Transform (each voxel type's buttons: the brick matrix, the prism's and the spheres' nudge pads), Fit & scale (Prune, Center, To origin, Minimize, ×2, ×3), Repair & surface (Fill holes, the inner / outer table); each press one undo step, a blocked one saying why; a Transform button under the pointer or focus previews its result in 3D; the ActionButton and AccordionSection | Done |
 | — Entities review (2026-10-29) | The Shapes tab against the spec: every AC of C00–C14 and C22, the element ids both ways, the docs; saving after every kind of edit tested (`TestSaving`) | Done; findings in *Spec review of the Entities workspace* below |
@@ -426,13 +426,13 @@ the network.
   card (C09 put it beside the name, where it had room for one swatch); in
   a card with room for it (Focus 2D) it sits on the colour's line, between
   the name and the buttons.
-- **Voxel editor** (P4): **XZ and YZ for every voxel type but the
-  triangular prism** (product decisions 2026-10-27 and -28): spheres,
-  rhombic and tetra-octa grids look the same along X, Y and Z -- a test
-  maps every cell's corners onto each other under the six axis orders --
-  so their XZ and YZ layers are drawn as XY ones. Prisms are edited one XY
-  layer at a time, as legacy does; their XZ / YZ buttons are disabled with
-  a tooltip saying why (C08 offers all three planes for every type). The
+- **Voxel editor** (P4): **XZ and YZ for bricks and spheres** (product
+  decisions 2026-10-27 and -28): they look the same along X, Y and Z, so
+  their XZ and YZ layers are drawn as XY ones. All other voxel types are
+  edited one XY layer at a time, as in the FLTK GUI (`btui::LayerModel`: a
+  layer can be a slanted slice of the box); their XZ / YZ buttons are
+  disabled with a tooltip saying why (C08 offers all three planes for every
+  type). The
   tool strip and the plane row are **one Tab stop each** (the selected
   button, ← → move), as C07 asks of the strip. The layer chips are no Tab
   stops: PgUp / PgDn step the layer anywhere in Entities. The grid has no
@@ -840,10 +840,9 @@ would take; open questions are the product's to settle before it starts.
 - **The quick tools** follow C06 (Ctrl > Alt / ⌘ > Shift). On macOS,
   Command picks Variable and Option erases (product decision 2026-10-28:
   Control-click is macOS's secondary click, overview/04 §6).
-- **Grid size** counts in steps: 5 voxels for rhombic shapes, 3 for
-  tetra-octa ones (legacy's fields), 1 … 1000. A shrink that would cut
+- **Grid size** counts in voxels, 1 … 1000. A shrink that would cut
   voxels is refused (OQ-5); with Apply to all, every shape that allows it
-  changes by the same steps and the others are left as they are, one undo
+  changes by the same number and the others are left as they are, one undo
   step, with the message if any was refused.
 - **What an edit changed** is on `puzzleEdited` (`DocumentController::Change`:
   Structure, Voxels, Label, Palette): a rename re-reads one row and no
@@ -1500,7 +1499,7 @@ both ways, and this file against the code.
 decision* above, each with its date. In short: no top bar (the system's
 title bar, Settings in File, Light by default); C01's F2, delete
 confirmation, weight floor, chip text and drag gap; the Voxel editor's
-planes (XZ / YZ but prisms; below the grid), headings, fixed-width blocks
+planes (XZ / YZ for bricks and spheres; below the grid), headings, fixed-width blocks
 and two-block rows in a wide card, Area mode, the grid's keyboard cursor;
 C09's quick Add, Remove confirmation and palette placement; the 3D view's
 slab as a 2D grid, ghosts behind voxels, the Edit button's override look

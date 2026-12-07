@@ -77,12 +77,10 @@ namespace btui {
    * on native grids, delegates to voxelAt(p, col, row, layer). */
   Cell3 voxelAt(const voxel_c & shape, Plane p, int layer, int col, int row);
 
-  /* Every voxel type but the triangular prism has a 2D grid in every
-   * plane: bricks, spheres, rhombic and tetra-octa grids look the same along
-   * X, Y and Z (their cells map onto each other when the axes are swapped),
-   * so an XZ or YZ layer is drawn as an XY one (product decision 2026-10-28).
-   * Prisms are edited in the XY plane, one Z layer at a time, as legacy
-   * does: across the prisms their layers are not alike. */
+  /* Bricks and spheres have a 2D grid in every plane: they look the same
+   * along X, Y and Z, so an XZ or YZ layer is drawn as an XY one (product
+   * decision 2026-10-28). Prisms and the described grids are edited in the XY
+   * plane, one layer of the layer model at a time, as in the FLTK GUI. */
   bool planeAvailable(gridType_c::gridType type, Plane p);
 
   /* "X", "Y", "Z" for axis 0, 1, 2 */

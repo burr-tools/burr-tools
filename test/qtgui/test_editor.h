@@ -13,6 +13,9 @@ private slots:
   void aStrokeIsOneUndoStep();
   void anAreaIsPlacedOnReleaseAsOneStep();
   void theStatusLineFollowsTheAreaAndTheLayer();
+  void aCellKeepsItsPlaceWhenTheLayerChanges_data();
+  void aCellKeepsItsPlaceWhenTheLayerChanges();
+  void theStatusLineTellsOfMissingMirrorImages();
   void areaModeIsRememberedAndSeededFromLegacy();
   void anUndoDuringADragEndsIt();
   void anEditDuringADragEndsItsStroke();

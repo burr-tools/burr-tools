@@ -46,11 +46,15 @@ namespace btui {
     switch (type) {
       case gridType_c::GT_RHOMBIC: return 5;
       case gridType_c::GT_SPHERES: return 3;
+      /* the prisms lie along the labels' (1,1,1): a cube of 7 has 7 layers
+       * of 1, 10, 28, 37, 28, 10, 1 hexagons, the middle one a regular
+       * hexagon (a cube of 6: 1, 10, 25, 25, 10, 1) */
+      case gridType_c::GT_HEXAGONAL_PRISM:
+        return 7;
       case gridType_c::GT_BRICKS:
       case gridType_c::GT_TRIANGULAR_PRISM:
       case gridType_c::GT_TETRA_OCTA:
       // the described grids
-      case gridType_c::GT_HEXAGONAL_PRISM:
       case gridType_c::GT_CAIRO_PRISM:
       case gridType_c::GT_RHOMBIC_TETRAHEDRA:
       case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:

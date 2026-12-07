@@ -756,8 +756,12 @@ void ViewportController::pointerHover(float x, float y, Qt::KeyboardModifiers mo
       text = tr("Cursor %1").arg(cell(t.cell));
       break;
     case btui::TargetSource::Slab:
-      text = tr("Cursor %1 · in the active layer (%2%3)").arg(cell(t.cell))
-                 .arg(QChar::fromLatin1(btui::axisLetter(a.layer))).arg(m_editor->layer());
+      // a described grid's layer is no coordinate
+      if (m_shape && m_shape->getGridType()->isDescribed())
+        text = tr("Cursor %1 · in the active layer").arg(cell(t.cell));
+      else
+        text = tr("Cursor %1 · in the active layer (%2%3)").arg(cell(t.cell))
+                   .arg(QChar::fromLatin1(btui::axisLetter(a.layer))).arg(m_editor->layer());
       break;
     case btui::TargetSource::Origin:
       text = tr("Cursor %1 · the first voxel goes to the origin").arg(cell(t.cell));

@@ -343,9 +343,13 @@ Card {
                                             glyph: group.modelData.glyph + axis.toLowerCase()
                                             caption: axis
                                             captionColor: root.axisColours[index]
+                                            // an axis without a mirror image for any cell: grey, its tooltip says why
+                                            available: !group.mirror || (root.editor.mirrorable & (1 << index)) !== 0
                                             on: ((group.mirror ? root.editor.mirror : root.editor.span) & (1 << index)) !== 0
                                             // names the group too: Minimal hides its label
-                                            tip: group.mirror
+                                            tip: !available
+                                                 ? qsTr("Mirror %1: no voxel of this grid has its mirror image along %1 in the grid").arg(axis)
+                                                 : group.mirror
                                                  ? qsTr("Mirror %1: each voxel placed also places its mirror image across the %1 centre plane").arg(axis)
                                                  : qsTr("Span %1: each voxel placed fills the whole line along %1").arg(axis)
                                             onClicked: group.mirror ? root.editor.toggleMirror(index) : root.editor.toggleSpan(index)
@@ -599,7 +603,7 @@ Card {
                                 HoverHandler { id: planeHover; enabled: !planeCell.available }
                                 BtToolTip {
                                     shown: planeHover.hovered
-                                    text: qsTr("%1 shapes are edited one XY layer at a time: across the prisms their layers are not alike").arg(App.document.gridTypeName)
+                                    text: qsTr("%1 shapes are edited one XY layer at a time: across it their layers are not alike").arg(App.document.gridTypeName)
                                 }
                             }
                         }

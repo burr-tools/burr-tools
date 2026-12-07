@@ -80,8 +80,11 @@ TEST_CASE("a new shape copies the selected shape's size, else the grid's default
   CHECK(labels(*p) == std::vector<std::string>{ "0", "1", "2", "" });
 }
 
-TEST_CASE("legacy's default sizes: rhombic 5, spheres 3, the others 6", "[ui][shapelist]") {
+TEST_CASE("default sizes: rhombic 5, spheres 3, the hexagonal prisms 7, the others 6", "[ui][shapelist]") {
   CHECK(defaultShapeSize(gridType_c::GT_BRICKS) == 6);
+  // a regular hexagon in the middle layer (the prisms lie along (1,1,1))
+  CHECK(defaultShapeSize(gridType_c::GT_HEXAGONAL_PRISM) == 7);
+  CHECK(defaultShapeSize(gridType_c::GT_CAIRO_PRISM) == 6);
   CHECK(defaultShapeSize(gridType_c::GT_TRIANGULAR_PRISM) == 6);
   CHECK(defaultShapeSize(gridType_c::GT_SPHERES) == 3);
   CHECK(defaultShapeSize(gridType_c::GT_RHOMBIC) == 5);

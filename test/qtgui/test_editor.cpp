@@ -84,6 +84,7 @@ namespace {
     using VoxelGridItem::mousePressEvent;
     using VoxelGridItem::mouseMoveEvent;
     using VoxelGridItem::mouseReleaseEvent;
+    using VoxelGridItem::keyPressEvent;
     using VoxelGridItem::hoverEnterEvent;
     using VoxelGridItem::hoverMoveEvent;
     using VoxelGridItem::hoverLeaveEvent;
@@ -218,6 +219,83 @@ void TestEditor::theStatusLineFollowsTheAreaAndTheLayer() {
   QMouseEvent release = mouse(QEvent::MouseButtonRelease, g.cellCentre(4, 3));
   g.mouseReleaseEvent(&release);
   QCOMPARE(f.filled(), 12);
+}
+
+void TestEditor::aCellKeepsItsPlaceWhenTheLayerChanges_data() {
+  QTest::addColumn<int>("type");
+  QTest::newRow("bricks") << int(gridType_c::GT_BRICKS);
+  QTest::newRow("hexagonal prism") << int(gridType_c::GT_HEXAGONAL_PRISM);
+  QTest::newRow("Cairo prism") << int(gridType_c::GT_CAIRO_PRISM);
+  QTest::newRow("rhombic") << int(gridType_c::GT_RHOMBIC_TETRAHEDRA);
+  QTest::newRow("tetra-octa") << int(gridType_c::GT_OCTAHEDRAL_TETRAHEDRA);
+}
+
+void TestEditor::aCellKeepsItsPlaceWhenTheLayerChanges() {
+  QFETCH(int, type);
+  EditorFixture f(6, 6, 6, gridType_c::gridType(type));
+  QCOMPARE(int(f.shape().getGridType()->getType()), type);
+  EditorController * e = f.editor();
+  InputGrid g;
+  g.setSize(QSizeF(600, 600));
+  g.setEditor(e);
+  const int start = e->layerCount() / 2;
+  e->setLayer(start);
+
+  // the keyboard's cell: into the middle by one arrow, then through the layers and back
+  auto press = [&](int key, Qt::KeyboardModifiers m) {
+    QKeyEvent ev(QEvent::KeyPress, key, m);
+    g.keyPressEvent(&ev);
+  };
+  press(Qt::Key_Left, Qt::NoModifier);
+  const QPoint first(e->hoverCol(), e->hoverRow());
+  QVERIFY(first.x() >= 0);
+  const QPointF at = g.cellCentre(first.x(), first.y());
+  for (int step : { 1, 1, -1, -1 }) {
+    if (e->layer() + step >= e->layerCount())
+      break;
+    press(step > 0 ? Qt::Key_Up : Qt::Key_Down, Qt::ShiftModifier);
+    // a cell of this layer, and none is nearer to where it was
+    const QPointF now = g.cellCentre(e->hoverCol(), e->hoverRow());
+    QVERIFY(e->hoverCol() >= 0 && now.x() >= 0);
+    const std::vector<btui::GridCell> cells = btui::gridLayout(f.shape(), btui::Plane::XY, e->layer()).cells;
+    for (const btui::GridCell & c : cells) {
+      const QPointF other = g.cellCentre(c.col, c.row);
+      QVERIFY(std::hypot(now.x() - at.x(), now.y() - at.y()) <= std::hypot(other.x() - at.x(), other.y() - at.y()) + 2);
+    }
+  }
+  e->setLayer(start);
+  QCOMPARE(QPoint(e->hoverCol(), e->hoverRow()), first);
+
+  // the corners of an area: away and back gives the same area
+  e->setAreaMode(true);
+  QVERIFY(e->press(0, 0, false, Qt::NoModifier));
+  e->dragTo(first.x(), first.y());
+  const std::vector<btui::Cell3> area = e->area();
+  QVERIFY(!area.empty());
+  e->setLayer(start - 1);
+  QVERIFY(!e->area().empty());
+  e->setLayer(start);
+  QVERIFY(e->area() == area);
+  e->cancelArea();
+}
+
+void TestEditor::theStatusLineTellsOfMissingMirrorImages() {
+  EditorFixture f(6, 6, 6, gridType_c::GT_HEXAGONAL_PRISM);
+  EditorController * e = f.editor();
+  QCOMPARE(e->mirrorable() & 2, 2);
+  e->setMirror(2);
+  int told = 0, missing = 0;
+  for (int l = 0; l < e->layerCount(); l++) {
+    e->setLayer(l);
+    for (const btui::GridCell & c : btui::gridLayout(f.shape(), btui::Plane::XY, l).cells) {
+      e->hover(-1, -1);
+      e->hover(c.col, c.row);
+      told += f.app->status()->cursorText().contains(QStringLiteral("mirror image is outside"));
+      missing += e->preview().size() == 1 && btui::missingMirrors(f.shape(), btui::Plane::XY, l, c.col, c.row, { { false, true, false }, {} }) == 1;
+    }
+  }
+  QCOMPARE(told, 18);
+  QCOMPARE(missing, 18);
 }
 
 void TestEditor::areaModeIsRememberedAndSeededFromLegacy() {

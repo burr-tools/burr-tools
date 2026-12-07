@@ -82,6 +82,8 @@ private:
   Q_PROPERTY(int targetSource READ targetSource NOTIFY previewChanged FINAL)
   /* Mirror and Span: a bit per axis, X 1, Y 2, Z 4 */
   Q_PROPERTY(int mirror READ mirror WRITE setMirror NOTIFY modifiersChanged FINAL)
+  /* the axes along which any cell of the shape has a mirror image, as bits */
+  Q_PROPERTY(int mirrorable READ mirrorable NOTIFY sizeChanged FINAL)
   Q_PROPERTY(int span READ span WRITE setSpan NOTIFY modifiersChanged FINAL)
   /* Area mode (legacy's rubber band, EDT_RUBBER): a press and a drag on the
    * grid span an area of cells (btui::areaCells), applied on release as one
@@ -120,6 +122,7 @@ public:
   bool momentary(void) const { return toolInEffect() != m_tool || m_rightDown; }
   int mirror(void) const { return m_mirror; }
   void setMirror(int bits);
+  int mirrorable(void) const;
   int span(void) const { return m_span; }
   void setSpan(int bits);
   Q_INVOKABLE void toggleMirror(int axis);
@@ -244,8 +247,15 @@ signals:
 private:
 
   void refreshShape(void);
+  /* on coming to another shape: the layer with its cells on NG's grids
+   * (btui::startLayer), whose first layers can be corners of the box */
+  void enterShape(void);
   void contentEdited(void);
   void clampLayer(void);
+  /* the hovered cell and the dragged area's corners at their places in the
+   * layer now shown (btui::cellNear) */
+  void findCells(void);
+  btui::CellPlace placeOf(int col, int row) const;
   void bump(void);
   void apply(int col, int row);
   btui::Modifiers modifiers(void) const;
@@ -265,6 +275,7 @@ private:
   quint64 m_revision = 0;
 
   int m_hoverCol = -1, m_hoverRow = -1;
+  btui::CellPlace m_hoverAt;               ///< its place, to find it again in another layer or size
   btui::ModifierKeys m_keys;               ///< held over the grid
   bool m_editMode = false;
   bool m_over3d = false;                   ///< the pointer is over the 3D view
@@ -277,6 +288,7 @@ private:
   bool m_areaMode = false;
   bool m_area = false;                     ///< the stroke spans an area (Area mode at the press)
   int m_areaCol0 = 0, m_areaRow0 = 0, m_areaCol1 = 0, m_areaRow1 = 0;
+  btui::CellPlace m_areaAt0, m_areaAt1;    ///< the corners' places, as m_hoverAt
 };
 
 #endif

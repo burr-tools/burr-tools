@@ -103,8 +103,7 @@ namespace btui {
     std::unique_ptr<puzzle_c> np;
 
     try {
-      // rhombic and tetra-octa stay on the native grids, which the editor knows
-      np = puzzle_c::load(in, cutCubeGrids_e::native);
+      np = puzzle_c::load(in);
     }
     catch (newerFormatException_c & e) {
       r.error = e.what();   // a message for users already
@@ -112,16 +111,6 @@ namespace btui {
     }
     catch (xmlParserException_c & e) {
       r.error = std::string("load error: ") + e.what();
-      return r;
-    }
-
-    /* The described grids (BurrTools NG's grids as data) have no editor
-     * here yet: the 2D editor, the shape tools and the moves all assume a
-     * native grid, and a move that is not a lattice vector would damage a
-     * shape. Refuse the file, as the FLTK program does, until this program
-     * can edit them (design/2026-11-19-ng-merge-plan.md, C2). */
-    if (np->getGridType()->isDescribed()) {
-      r.error = "This puzzle uses a grid this program can not edit yet. Solve it with burrTxt.";
       return r;
     }
 
@@ -164,7 +153,7 @@ namespace btui {
   }
 
   bool DocumentSession::convert(gridType_c::gridType to) {
-    puzzle_c * p = doConvert(puz.get(), to, cutCubeGrids_e::native);
+    puzzle_c * p = doConvert(puz.get(), to);
     if (!p)
       return false;
     adopt(std::unique_ptr<puzzle_c>(p));

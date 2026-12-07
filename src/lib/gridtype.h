@@ -134,9 +134,8 @@ class gridType_c {
     bool isDescribed(void) const { return isDescribed(type); }
 
     /** the grids a user can create a puzzle on in the GUIs: bricks,
-     *  spheres, triangular prisms, hexagonal and Cairo prisms (NG's grids;
-     *  the Qt GUI leaves them out until it edits them); rhombic and
-     *  tetra-octa on the grids `cut` says. The cross-check grids
+     *  spheres, triangular prisms, hexagonal and Cairo prisms (NG's grids);
+     *  rhombic and tetra-octa on the grids `cut` says. The cross-check grids
      *  (GT_DESCRIBED_BRICKS, GT_DESCRIBED_TRIANGULAR_PRISM) are never
      *  offered. */
     static bool offeredForNewPuzzles(gridType t, cutCubeGrids_e cut = cutCubeGrids_e::ng) {

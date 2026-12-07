@@ -1228,8 +1228,10 @@ void TestPuzzle::everyVoxelTypeDrawsItsScene_data() {
   QTest::newRow("bricks") << int(gridType_c::GT_BRICKS);
   QTest::newRow("prisms") << int(gridType_c::GT_TRIANGULAR_PRISM);
   QTest::newRow("spheres") << int(gridType_c::GT_SPHERES);
-  QTest::newRow("rhombic") << int(gridType_c::GT_RHOMBIC);
-  QTest::newRow("tetra-octa") << int(gridType_c::GT_TETRA_OCTA);
+  QTest::newRow("hexagonal prism") << int(gridType_c::GT_HEXAGONAL_PRISM);
+  QTest::newRow("cairo prism") << int(gridType_c::GT_CAIRO_PRISM);
+  QTest::newRow("rhombic") << int(gridType_c::GT_RHOMBIC_TETRAHEDRA);
+  QTest::newRow("tetra-octa") << int(gridType_c::GT_OCTAHEDRAL_TETRAHEDRA);
 }
 
 void TestPuzzle::everyVoxelTypeDrawsItsScene() {
@@ -1237,9 +1239,11 @@ void TestPuzzle::everyVoxelTypeDrawsItsScene() {
   QFETCH(int, type);
   PuzzleFixture f;
   f.app->document()->newDocument(type);
+  QCOMPARE(f.app->document()->gridType(), type);
   f.app->document()->editStructure(0, [&](puzzle_c & p) {
     for (unsigned k = 0; k < 2; k++) {
-      const unsigned i = p.addShape(4 - k, 4 - k, 4 - k);
+      const unsigned n = (gridType_c::isDescribed(gridType_c::gridType(type)) ? 8 : 4) - k;
+      const unsigned i = p.addShape(n, n, n);
       voxel_c * s = p.getShape(i);
       for (unsigned z = 0; z < s->getZ(); z++)
         for (unsigned y = 0; y < s->getY(); y++)

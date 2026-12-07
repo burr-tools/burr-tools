@@ -308,15 +308,8 @@ TestCase {
 
     function test_theLayerChipsStandInOneColumn() {
         // every chip centred in the strip, whichever way the list built it
-        // (12 Piece Separation's 25 layers: chips made, scrolled out, reused)
-        App.document.openFile(Qt.resolvedUrl("../../../examples/12PieceSeparation.xmpuzzle"))
-        for (let i = 0; i < 5; i++) {
-            wait(50)
-            const m = findChild(win, "shell.message")
-            if (m !== null && m.visible)
-                m.close()
-        }
-        App.shapes.select(0)
+        // (25 layers: chips made, scrolled out, reused)
+        App.editor.setSize(2, 25)
         compare(App.editor.layerCount, 25)
         const list = item("entities.editor.layers.list")
         const strip = item("entities.editor.layers")
@@ -336,19 +329,24 @@ TestCase {
     }
 
     function test_prismsEditXyOnly() {
-        // product decision 2026-10-28: every plane but for prisms
-        App.document.newDocument(1)                          // triangular prisms
-        App.shapes.addShape()
-        App.shapes.select(0)
-        waitForRendering(win.contentItem)
-        verify(!item("entities.editor.plane.xz").enabled)
-        verify(!item("entities.editor.plane.yz").enabled)
-        verify(item("entities.editor.plane.xy").on)
-        mouseClick(item("entities.editor.plane.yz"))
-        compare(App.editor.plane, EditorController.XY)
-        // spheres, rhombic, tetra-octa: all three
-        for (const type of [2, 3, 4]) {
+        // product decision 2026-10-28: every plane on native symmetric grids,
+        // XY-only on triangular prisms and NG's grids
+        for (const type of [1, 5, 6, 7, 8]) {
             App.document.newDocument(type)
+            compare(App.document.gridType, type)
+            App.shapes.addShape()
+            App.shapes.select(0)
+            waitForRendering(win.contentItem)
+            verify(!item("entities.editor.plane.xz").enabled, type)
+            verify(!item("entities.editor.plane.yz").enabled, type)
+            verify(item("entities.editor.plane.xy").on, type)
+            mouseClick(item("entities.editor.plane.yz"))
+            compare(App.editor.plane, EditorController.XY)
+        }
+        // bricks and spheres: all three
+        for (const type of [0, 2]) {
+            App.document.newDocument(type)
+            compare(App.document.gridType, type)
             App.shapes.addShape()
             App.shapes.select(0)
             waitForRendering(win.contentItem)

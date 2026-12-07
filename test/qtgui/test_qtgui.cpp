@@ -1223,7 +1223,7 @@ private slots:
     Fixture f;
     f.make();
     const QVariantList offered = f.app->document()->newFileGridTypes();
-    QCOMPARE(offered.size(), 5);
+    QCOMPARE(offered.size(), 7);
     for (const QVariant & o : offered) {
       const int type = o.toMap().value(QStringLiteral("id")).toInt();
       f.app->document()->newDocument(type);

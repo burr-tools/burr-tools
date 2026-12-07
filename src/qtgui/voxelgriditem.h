@@ -114,6 +114,7 @@ private:
   /* the keyboard's cell, by index into m_layout.cells: shown as hovered */
   void setKeyCell(int index);
   int keyCell(void) const;
+  void setKey(int col, int row);
   /* the stroke from the last point to p, every cell on the way */
   void strokeTo(QPointF p);
   QPointF toItem(btui::Pt u) const;
@@ -132,7 +133,8 @@ private:
   Qt::MouseButton m_button = Qt::NoButton;   ///< the button the stroke began with: only its release ends it
   bool m_areaShown = false;           ///< the last paint drew a dragged area (Area mode)
   QPointF m_last;                     ///< the stroke's last point
-  int m_keyCol = -1, m_keyRow = -1;   ///< the keyboard's cell, kept across layers
+  int m_keyCol = -1, m_keyRow = -1;   ///< the keyboard's cell
+  btui::CellPlace m_keyAt;            ///< its place, which is kept across layers and sizes
   /* the keys hold the highlight: the pointer's hovers are ignored until it
    * moves off m_pointer. Qt Quick repeats a hover at a still pointer after
    * each frame, which would put the highlight back under it at once. */
