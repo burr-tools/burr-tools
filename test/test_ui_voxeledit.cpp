@@ -84,10 +84,20 @@ TEST_CASE("an area is every cell between the drag's two corners, in the type's o
   CHECK(sa.size() == 8);
   for (const Cell3 & c : sa)
     CHECK(s->validCoordinate(c.x, c.y, c.z));
-  // prisms: every triangle of the rows and columns, both ways up
-  gridType_c prism(gridType_c::GT_TRIANGULAR_PRISM);
-  auto pr = bttest::makeVoxel(prism, 4, 3, 2);
-  CHECK(areaCells(*pr, Plane::XY, 0, 0, 0, 3, 1, {}).size() == 8);
+  // described grids: areaCells spans between cell indices in a LayerModel layer
+  for (gridType_c::gridType t : { gridType_c::GT_TRIANGULAR_PRISM, gridType_c::GT_HEXAGONAL_PRISM,
+                                  gridType_c::GT_CAIRO_PRISM }) {
+    INFO(bttest::gridName(t));
+    gridType_c gt(t);
+    auto pr = bttest::makeVoxel(gt, 6, 6, 6);
+    const int mid = layerCount(*pr, Plane::XY) / 2;
+    const std::vector<Cell3> a0 = areaCells(*pr, Plane::XY, mid, 0, 0, 0, 0, {});
+    CHECK(a0.size() == 1);
+    const std::vector<Cell3> a1 = areaCells(*pr, Plane::XY, mid, 0, 0, 1, 0, {});
+    CHECK(a1.size() >= 2);
+    for (const Cell3 & c : a1)
+      CHECK(pr->validCoordinate(c.x, c.y, c.z));
+  }
 }
 
 TEST_CASE("expand drops a target outside the grid and an empty grid reaches nothing", "[ui][voxeledit]") {

@@ -22,12 +22,17 @@
 
 #include "voxeledit.h"
 
+#include "../lib/latticegridinfo.h"
 #include "../lib/puzzle.h"
+#include "../lib/symmetries.h"
 #include "../lib/voxel.h"
+#include "../lib/voxel_lattice.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <deque>
+#include <mutex>
 
 namespace btui {
 
@@ -55,15 +60,44 @@ namespace btui {
       };
     }
 
+    std::vector<Move> describedMoves(G t) {
+      std::vector<Move> out;
+      const latticeGridInfo_c & inf = latticeGridInfo_c::get(t);
+      for (int a = 0; a < 3; a++) {
+        int x, y, z;
+        if (inf.shiftVector(a, x, y, z)) {
+          out.push_back({ 2 * a,     -1,  x,  y,  z });
+          out.push_back({ 2 * a + 1, -1, -x, -y, -z });
+        }
+      }
+      static const int cw[3] = { 6, 9, 10 }, acw[3] = { 7, 8, 11 };
+      for (int a = 0; a < 3; a++) {
+        const unsigned char c = inf.turn(a, true);
+        if (c != TND) out.push_back({ cw[a], int(c), 0, 0, 0 });
+        const unsigned char ac = inf.turn(a, false);
+        if (ac != TND) out.push_back({ acw[a], int(ac), 0, 0, 0 });
+      }
+      for (int a = 0; a < 3; a++) {
+        const unsigned char fl = inf.flip(a);
+        if (fl != TND) out.push_back({ 12 + a, int(fl), 0, 0, 0 });
+      }
+      return out;
+    }
+
     const std::vector<Move> & moves(G t) {
+      if (gridType_c::isDescribed(t)) {
+        static std::mutex mu;
+        static std::array<std::vector<Move>, gridType_c::GT_NUM_GRIDS> cache;
+        static std::array<bool, gridType_c::GT_NUM_GRIDS> ready{};
+        std::lock_guard<std::mutex> lock(mu);
+        const size_t i = size_t(t);
+        if (!ready[i]) {
+          cache[i] = describedMoves(t);
+          ready[i] = true;
+        }
+        return cache[i];
+      }
       static const std::vector<Move> bricks = cubicMoves(1), rhombic = cubicMoves(5), tetra = cubicMoves(6);
-      // ToolTab_1
-      static const std::vector<Move> prism = {
-        { 0, -1, 1, 1, 0 }, { 1, -1, -1, 1, 0 }, { 2, -1, 2, 0, 0 }, { 3, -1, -2, 0, 0 },
-        { 4, -1, 0, 0, 1 }, { 5, -1, 0, 0, -1 }, { 27, -1, 1, -1, 0 }, { 28, -1, -1, -1, 0 },
-        { 6, 9, 0, 0, 0 }, { 9, 6, 0, 0, 0 }, { 10, 5, 0, 0, 0 }, { 11, 1, 0, 0, 0 },
-        { 12, 12, 0, 0, 0 }, { 13, 15, 0, 0, 0 }, { 14, 18, 0, 0, 0 },
-      };
       // ToolTab_2
       static const std::vector<Move> spheres = {
         { 0, -1, 1, 0, 1 }, { 1, -1, 0, 1, 1 }, { 2, -1, -1, 0, 1 }, { 3, -1, 0, -1, 1 },
@@ -74,13 +108,11 @@ namespace btui {
         { 12, 120, 0, 0, 0 }, { 13, 124, 0, 0, 0 }, { 14, 141, 0, 0, 0 },
       };
       switch (t) {
-        case gridType_c::GT_TRIANGULAR_PRISM: return prism;
         case gridType_c::GT_SPHERES: return spheres;
         case gridType_c::GT_RHOMBIC: return rhombic;
         case gridType_c::GT_TETRA_OCTA: return tetra;
         case gridType_c::GT_BRICKS:
-        /* the described grids, which the documents refuse (DocumentSession::read),
-         * and the legacy prism grid, which no loaded puzzle has */
+        case gridType_c::GT_TRIANGULAR_PRISM:
         case gridType_c::GT_HEXAGONAL_PRISM:
         case gridType_c::GT_CAIRO_PRISM:
         case gridType_c::GT_RHOMBIC_TETRAHEDRA:
@@ -115,6 +147,10 @@ namespace btui {
     // --- legacy's To origin and Center, per voxel type ---------------------
 
     void origin(voxel_c & s) {
+      if (auto * lv = dynamic_cast<voxel_lattice_c *>(&s)) {
+        lv->moveToOrigin();
+        return;
+      }
       int dx = -int(s.boundX1()), dy = -int(s.boundY1()), dz = -int(s.boundZ1());
       switch (typeOf(s)) {
         case gridType_c::GT_TRIANGULAR_PRISM:
@@ -150,6 +186,10 @@ namespace btui {
     }
 
     void center(voxel_c & s) {
+      if (auto * lv = dynamic_cast<voxel_lattice_c *>(&s)) {
+        lv->centreInBox();
+        return;
+      }
       const G t = typeOf(s);
       if (t == gridType_c::GT_RHOMBIC || t == gridType_c::GT_TETRA_OCTA) {
         // the nearest whole cell (5 or 6 units) that keeps the piece inside
@@ -245,23 +285,6 @@ namespace btui {
     static const OpsDescriptor bricks{ false, true, true, matrix };
     static const OpsDescriptor rhombic{ false, true, false, matrix };
     static const OpsDescriptor tetra{ false, true, false, matrix };
-    // ToolTab_1's TransformButtons type 1: 180° about X and Y, ±60° about Z;
-    // the nudge pad along the triangles' edges, then a layer down and up
-    static const OpsDescriptor prism{ true, true, false, {
-      matrix[0], matrix[1], matrix[2],
-      { 6, K::Rotate, 0, 0, "rotate-x-pos", 0, 0, "180°", "Rotate about X by 180°", "rotate.x" },
-      { 9, K::Rotate, 1, 0, "rotate-y-pos", 0, 0, "180°", "Rotate about Y by 180°", "rotate.y" },
-      { 10, K::Rotate, 2, -1, "rotate-z-neg", 0, 0, "−60°", "Rotate about Z by −60°", "rotate.z.neg" },
-      { 11, K::Rotate, 2, 1, "rotate-z-pos", 0, 0, "+60°", "Rotate about Z by +60°", "rotate.z.pos" },
-      { 1, K::Nudge, 0, 0, "", 120, 0, "", "Nudge up and left in the layer", "nudge.upLeft" },
-      { 0, K::Nudge, 0, 0, "", 60, 0, "", "Nudge up and right in the layer", "nudge.upRight" },
-      { 3, K::Nudge, 0, 0, "", 180, 0, "", "Nudge left in the layer", "nudge.left" },
-      { 2, K::Nudge, 0, 0, "", 0, 0, "", "Nudge right in the layer", "nudge.right" },
-      { 28, K::Nudge, 0, 0, "", 240, 0, "", "Nudge down and left in the layer", "nudge.downLeft" },
-      { 27, K::Nudge, 0, 0, "", 300, 0, "", "Nudge down and right in the layer", "nudge.downRight" },
-      { 5, K::Nudge, 2, -1, "nudge-z-neg", 0, -1, "−1", "Nudge a layer down (Z −1)", "nudge.z.neg" },
-      { 4, K::Nudge, 2, 1, "nudge-z-pos", 0, 1, "+1", "Nudge a layer up (Z +1)", "nudge.z.pos" },
-    } };
     // ToolTab_2's type 2: 12 nudges, four up a layer, four in it, four down
     static const OpsDescriptor spheres{ true, false, false, {
       matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5], matrix[6], matrix[7], matrix[8],
@@ -278,14 +301,91 @@ namespace btui {
       { 31, K::Nudge, 0, 0, "", 180, -1, "", "Nudge down one layer, towards −X", "nudge.down.nx" },
       { 32, K::Nudge, 0, 0, "", 270, -1, "", "Nudge down one layer, towards −Y", "nudge.down.ny" },
     } };
+    if (gridType_c::isDescribed(t)) {
+      struct DescribedCache {
+        std::deque<std::string> strings;
+        OpsDescriptor desc;
+      };
+      static std::mutex mu;
+      static std::array<DescribedCache, gridType_c::GT_NUM_GRIDS> cache;
+      static std::array<bool, gridType_c::GT_NUM_GRIDS> ready{};
+      std::lock_guard<std::mutex> lock(mu);
+      const size_t idx = size_t(t);
+      if (!ready[idx]) {
+        DescribedCache & dc = cache[idx];
+        auto intern = [&](std::string s) -> std::string_view {
+          dc.strings.push_back(std::move(s));
+          return dc.strings.back();
+        };
+        const latticeGridInfo_c & inf = latticeGridInfo_c::get(t);
+        gridType_c gt(t);
+        std::unique_ptr<voxel_c> probe(gt.getVoxel(1, 1, 1, voxel_c::VX_EMPTY));
+        const auto * lv = dynamic_cast<const voxel_lattice_c *>(probe.get());
+
+        dc.desc.pads = false;
+        dc.desc.scale = lv && (lv->canScale(2) || lv->canScale(3));
+        dc.desc.minimize = false;
+
+        static const char * const axisName[3] = { "X", "Y", "Z" };
+        static const char * const rotNegGlyph[3] = { "rotate-x-neg", "rotate-y-neg", "rotate-z-neg" };
+        static const char * const rotPosGlyph[3] = { "rotate-x-pos", "rotate-y-pos", "rotate-z-pos" };
+        static const char * const rotNegId[3] = { "rotate.x.neg", "rotate.y.neg", "rotate.z.neg" };
+        static const char * const rotPosId[3] = { "rotate.x.pos", "rotate.y.pos", "rotate.z.pos" };
+        static const int cw[3] = { 6, 9, 10 }, acw[3] = { 7, 8, 11 };
+
+        // flips
+        for (int a = 0; a < 3; a++)
+          if (inf.flip(a) != TND)
+            dc.desc.buttons.push_back(matrix[size_t(a)]);
+
+        // rotations
+        for (int a = 0; a < 3; a++) {
+          double degCw = 0, degAcw = 0;
+          const unsigned char c = inf.turn(a, true, &degCw);
+          const unsigned char ac = inf.turn(a, false, &degAcw);
+          if (c != TND) {
+            const int d = int(std::lround(degCw));
+            const std::string_view cap = intern("−" + std::to_string(d) + "°");
+            const std::string_view tip = intern("Rotate about " + std::string(axisName[a]) + " by −" + std::to_string(d) + "°");
+            dc.desc.buttons.push_back({ cw[a], K::Rotate, a, -1, rotNegGlyph[a], 0, 0, cap, tip, rotNegId[a] });
+          }
+          if (ac != TND) {
+            const int d = int(std::lround(degAcw));
+            const std::string_view cap = intern("+" + std::to_string(d) + "°");
+            const std::string_view tip = intern("Rotate about " + std::string(axisName[a]) + " by +" + std::to_string(d) + "°");
+            dc.desc.buttons.push_back({ acw[a], K::Rotate, a, 1, rotPosGlyph[a], 0, 0, cap, tip, rotPosId[a] });
+          }
+        }
+
+        // nudges along the lattice vector nearest each axis
+        for (int a = 0; a < 3; a++) {
+          int x, y, z;
+          if (!inf.shiftVector(a, x, y, z))
+            continue;
+          float p[3] = { float(x), float(y), float(z) };
+          inf.toPhysical(p[0], p[1], p[2]);
+          const bool straight = std::fabs(p[(a + 1) % 3]) < 1e-4f && std::fabs(p[(a + 2) % 3]) < 1e-4f;
+          const std::string suffix = straight ? "" : " (the nearest direction the grid has)";
+          TransformButton neg = matrix[size_t(9 + 2 * a)];
+          TransformButton pos = matrix[size_t(9 + 2 * a + 1)];
+          if (!straight) {
+            neg.tooltip = intern("Nudge along " + std::string(axisName[a]) + " by −1" + suffix);
+            pos.tooltip = intern("Nudge along " + std::string(axisName[a]) + " by +1" + suffix);
+          }
+          dc.desc.buttons.push_back(neg);
+          dc.desc.buttons.push_back(pos);
+        }
+        ready[idx] = true;
+      }
+      return cache[idx].desc;
+    }
+
     switch (t) {
-      case gridType_c::GT_TRIANGULAR_PRISM: return prism;
       case gridType_c::GT_SPHERES: return spheres;
       case gridType_c::GT_RHOMBIC: return rhombic;
       case gridType_c::GT_TETRA_OCTA: return tetra;
       case gridType_c::GT_BRICKS:
-      /* the described grids, which the documents refuse (DocumentSession::read),
-       * and the legacy prism grid, which no loaded puzzle has */
+      case gridType_c::GT_TRIANGULAR_PRISM:
       case gridType_c::GT_HEXAGONAL_PRISM:
       case gridType_c::GT_CAIRO_PRISM:
       case gridType_c::GT_RHOMBIC_TETRAHEDRA:
@@ -388,6 +488,9 @@ namespace btui {
       if (!d.scale)
         return { false, "Not available for this voxel type" };
       const int n = task == task::Scale2 ? 2 : 3;
+      if (const auto * lv = dynamic_cast<const voxel_lattice_c *>(vs.front()))
+        if (!lv->canScale(unsigned(n)))
+          return { false, "Not available for this voxel type" };
       const int step = sizeStep(t);
       for (const voxel_c * v : vs)
         for (unsigned int dim : { v->getX(), v->getY(), v->getZ() })

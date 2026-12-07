@@ -114,16 +114,6 @@ namespace btui {
       return r;
     }
 
-    /* The described grids (BurrTools NG's grids as data) have no editor
-     * here yet: the 2D editor, the shape tools and the moves all assume a
-     * native grid, and a move that is not a lattice vector would damage a
-     * shape. Refuse the file, as the FLTK program does, until this program
-     * can edit them (design/2026-11-19-ng-merge-plan.md, C2). */
-    if (np->getGridType()->isDescribed()) {
-      r.error = "This puzzle uses a grid this program can not edit yet. Solve it with burrTxt.";
-      return r;
-    }
-
     for (unsigned int p = 0; p < np->getNumberOfProblems(); p++)
       if (np->getProblem(p)->getSolveState() == SS_SOLVING)
         r.containsStartedSearch = true;

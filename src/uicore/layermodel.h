@@ -156,6 +156,11 @@ namespace btui {
    * counts) */
   bool inConvexPolygon(const std::vector<Point2> & poly, Point2 p);
 
+  /* a cached LayerModel for (gt.getType(), sx, sy, sz) — thread-local LRU so
+   * repeated queries (layerCount, layerDots, gridLayout, hover, areaCells)
+   * on the same shape do not rebuild the polygon sections */
+  const LayerModel & cachedLayerModel(const gridType_c & gt, unsigned int sx, unsigned int sy, unsigned int sz);
+
 }
 
 #endif

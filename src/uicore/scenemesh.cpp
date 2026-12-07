@@ -19,6 +19,7 @@
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 #include "scenemesh.h"
+#include "layermodel.h"
 
 #include "../lib/gridtype.h"
 #include "../lib/voxel.h"
@@ -559,16 +560,14 @@ namespace btui {
         case gridType_c::GT_TRIANGULAR_PRISM:
         case gridType_c::GT_RHOMBIC:
         case gridType_c::GT_TETRA_OCTA:
-          splitAtCellWalls(m.opaque, part);
-          break;
-        case gridType_c::GT_SPHERES:                    // a ball's faces are its own already
-        /* the described grids, which the documents refuse (DocumentSession::read),
-         * and the legacy prism grid, which no loaded puzzle has */
         case gridType_c::GT_HEXAGONAL_PRISM:
         case gridType_c::GT_CAIRO_PRISM:
         case gridType_c::GT_RHOMBIC_TETRAHEDRA:
         case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
         case gridType_c::GT_DESCRIBED_BRICKS:
+          splitAtCellWalls(m.opaque, part);
+          break;
+        case gridType_c::GT_SPHERES:                    // a ball's faces are its own already
         case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
         case gridType_c::GT_NUM_GRIDS:
           break;
@@ -784,6 +783,10 @@ namespace btui {
   }
 
   int layerCount(const voxel_c & shape, Plane p) {
+    if (shape.getGridType()->isDescribed())
+      return p == Plane::XY
+          ? int(cachedLayerModel(*shape.getGridType(), shape.getX(), shape.getY(), shape.getZ()).layerCount())
+          : 0;
     switch (layerAxis(p)) {
       case 0:  return int(shape.getX());
       case 1:  return int(shape.getY());
@@ -810,30 +813,48 @@ namespace btui {
     const bool spheres = shape.getGridType()->getType() == gridType_c::GT_SPHERES;
     float lo = 1e30f, hi = -1e30f;
     auto take = [&](float v) { lo = std::min(lo, v); hi = std::max(hi, v); };
-    int c[3];
     std::vector<float> fc;
-    const int a1 = (axis + 1) % 3, a2 = (axis + 2) % 3;
-    c[axis] = layer;
-    for (c[a1] = 0; c[a1] < std::min(dims[a1], 10); c[a1]++)
-      for (c[a2] = 0; c[a2] < std::min(dims[a2], 10); c[a2]++) {
-        if (!shape.validCoordinate(c[0], c[1], c[2]))
-          continue;
-        if (spheres) {
-          float m[3] = { float(c[0]), float(c[1]), float(c[2]) };
-          shape.recalcSpaceCoordinates(&m[0], &m[1], &m[2]);
-          // the centre is half a unit in from the mapped coordinate
-          take(m[axis]);
-          take(m[axis] + 1.0f);
-          continue;
-        }
-        int nx, ny, nz;
-        for (unsigned int n = 0; shape.getNeighbor(n, 0, c[0], c[1], c[2], &nx, &ny, &nz); n++) {
-          fc.clear();
-          shape.getConnectionFace(c[0], c[1], c[2], int(n), 0, 0, fc);
-          for (size_t i = 0; i + 2 < fc.size(); i += 3)
-            take(fc[i + size_t(axis)]);
+    if (shape.getGridType()->isDescribed()) {
+      const LayerModel & lm = cachedLayerModel(*shape.getGridType(), shape.getX(), shape.getY(), shape.getZ());
+      if (layer >= 0 && unsigned(layer) < lm.layerCount()) {
+        const auto & cs = lm.cells(unsigned(layer));
+        const size_t limit = std::min(cs.size(), size_t(64));
+        for (size_t idx = 0; idx < limit; idx++) {
+          const auto & v = cs[idx].voxel;
+          int nx, ny, nz;
+          for (unsigned int n = 0; shape.getNeighbor(n, 0, v[0], v[1], v[2], &nx, &ny, &nz); n++) {
+            fc.clear();
+            shape.getConnectionFace(v[0], v[1], v[2], int(n), 0, 0, fc);
+            for (size_t i = 0; i + 2 < fc.size(); i += 3)
+              take(fc[i + size_t(axis)]);
+          }
         }
       }
+    } else {
+      int c[3];
+      const int a1 = (axis + 1) % 3, a2 = (axis + 2) % 3;
+      c[axis] = layer;
+      for (c[a1] = 0; c[a1] < std::min(dims[a1], 10); c[a1]++)
+        for (c[a2] = 0; c[a2] < std::min(dims[a2], 10); c[a2]++) {
+          if (!shape.validCoordinate(c[0], c[1], c[2]))
+            continue;
+          if (spheres) {
+            float m[3] = { float(c[0]), float(c[1]), float(c[2]) };
+            shape.recalcSpaceCoordinates(&m[0], &m[1], &m[2]);
+            // the centre is half a unit in from the mapped coordinate
+            take(m[axis]);
+            take(m[axis] + 1.0f);
+            continue;
+          }
+          int nx, ny, nz;
+          for (unsigned int n = 0; shape.getNeighbor(n, 0, c[0], c[1], c[2], &nx, &ny, &nz); n++) {
+            fc.clear();
+            shape.getConnectionFace(c[0], c[1], c[2], int(n), 0, 0, fc);
+            for (size_t i = 0; i + 2 < fc.size(); i += 3)
+              take(fc[i + size_t(axis)]);
+          }
+        }
+    }
     if (lo > hi) {
       // no cell of the type in the layer: its step, mapped to drawing space
       float s[3] = { 0, 0, 0 }, e[3] = { 0, 0, 0 };

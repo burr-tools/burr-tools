@@ -153,15 +153,29 @@ TEST_CASE("cellAt finds what a scan of every cell would, through its buckets", "
   CHECK(cellAt(GridLayout{}, { 0.5, 0.5 }) == -1);
 }
 
-TEST_CASE("prism triangles alternate: base down where x+y is even", "[ui][gridcells]") {
-  gridType_c gt(gridType_c::GT_TRIANGULAR_PRISM);
-  auto v = bttest::makeVoxel(gt, 3, 2, 1);
-  GridLayout l = gridLayout(*v, Plane::XY, 0);
-  CHECK_THAT(l.width, WithinAbs(2.0, 1e-9));
-  REQUIRE(l.cells.size() == 6);
-  // (0,0): base on y=0, apex at the top; (1,0): apex at the bottom
-  CHECK(cellAt(l, { 0.5, 0.1 }) == 0);
-  CHECK(cellAt(l, { 1.0, 0.75 }) == 1);
+TEST_CASE("described grids lay out their horizontal layers via LayerModel", "[ui][gridcells]") {
+  for (gridType_c::gridType t : { gridType_c::GT_TRIANGULAR_PRISM, gridType_c::GT_HEXAGONAL_PRISM,
+                                  gridType_c::GT_CAIRO_PRISM, gridType_c::GT_RHOMBIC_TETRAHEDRA,
+                                  gridType_c::GT_OCTAHEDRAL_TETRAHEDRA }) {
+    INFO(bttest::gridName(t));
+    gridType_c gt(t);
+    auto v = bttest::makeVoxel(gt, 6, 6, 3);
+    GridLayout l = gridLayout(*v, Plane::XY, 0);
+    CHECK(l.width > 0.0);
+    CHECK(l.height > 0.0);
+    REQUIRE(!l.cells.empty());
+    // every cell's centroid hits that cell, and its voxel is valid
+    for (size_t i = 0; i < l.cells.size(); i++) {
+      const GridCell & c = l.cells[i];
+      CHECK(c.col == int(i));
+      CHECK(c.row == 0);
+      CHECK(v->validCoordinate(c.voxel.x, c.voxel.y, c.voxel.z));
+      CHECK(cellAt(l, cellCentre(c)) == int(i));
+    }
+    // XZ and YZ are unavailable for described grids
+    CHECK(gridLayout(*v, Plane::XZ, 0).cells.empty());
+    CHECK(gridLayout(*v, Plane::YZ, 0).cells.empty());
+  }
 }
 
 TEST_CASE("sphere layers hold the voxels whose x+y+z is even, as touching circles", "[ui][gridcells]") {

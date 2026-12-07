@@ -19,6 +19,7 @@
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 #include "voxeledit.h"
+#include "layermodel.h"
 
 #include "../lib/puzzle.h"
 #include "../lib/voxel.h"
@@ -68,15 +69,65 @@ namespace btui {
     return { c[0], c[1], c[2] };
   }
 
+  Cell3 voxelAt(const voxel_c & shape, Plane p, int layer, int col, int row) {
+    if (shape.getGridType()->isDescribed()) {
+      if (p != Plane::XY || layer < 0 || col < 0 || row != 0)
+        return { -1, -1, -1 };
+      const LayerModel & lm = cachedLayerModel(*shape.getGridType(), shape.getX(), shape.getY(), shape.getZ());
+      const auto & cs = lm.cells(unsigned(layer));
+      if (unsigned(col) >= cs.size())
+        return { -1, -1, -1 };
+      const auto & v = cs[size_t(col)].voxel;
+      return { v[0], v[1], v[2] };
+    }
+    return voxelAt(p, col, row, layer);
+  }
+
   bool planeAvailable(gridType_c::gridType type, Plane p) {
-    return p == Plane::XY || type != gridType_c::GT_TRIANGULAR_PRISM;
+    if (gridType_c::isDescribed(type) || type == gridType_c::GT_LEGACY_TRIANGULAR_PRISM)
+      return p == Plane::XY;
+    return true;
   }
 
   char axisLetter(int axis) {
     return axis == 0 ? 'X' : axis == 1 ? 'Y' : 'Z';
   }
 
+  namespace {
+    unsigned int layerTools(const Modifiers & m) {
+      unsigned int t = 0;
+      if (m.mirror[0]) t |= LayerModel::TOOL_MIRROR_X;
+      if (m.mirror[1]) t |= LayerModel::TOOL_MIRROR_Y;
+      if (m.mirror[2]) t |= LayerModel::TOOL_MIRROR_Z;
+      if (m.span[0])   t |= LayerModel::TOOL_STACK_X;
+      if (m.span[1])   t |= LayerModel::TOOL_STACK_Y;
+      if (m.span[2])   t |= LayerModel::TOOL_STACK_Z;
+      return t;
+    }
+
+    std::vector<Cell3> refsToCells(const LayerModel & lm, const std::vector<CellRef> & refs) {
+      std::vector<Cell3> out;
+      out.reserve(refs.size());
+      for (const CellRef & r : refs) {
+        const auto & v = lm.cells(r.layer)[r.index].voxel;
+        out.push_back({ v[0], v[1], v[2] });
+      }
+      std::sort(out.begin(), out.end());
+      out.erase(std::unique(out.begin(), out.end()), out.end());
+      return out;
+    }
+  }
+
   bool layerHasVoxels(const voxel_c & shape, Plane p, int layer) {
+    if (shape.getGridType()->isDescribed()) {
+      if (p != Plane::XY || layer < 0)
+        return false;
+      const LayerModel & lm = cachedLayerModel(*shape.getGridType(), shape.getX(), shape.getY(), shape.getZ());
+      for (const LayerCell & c : lm.cells(unsigned(layer)))
+        if (shape.getState(unsigned(c.voxel[0]), unsigned(c.voxel[1]), unsigned(c.voxel[2])) != voxel_c::VX_EMPTY)
+          return true;
+      return false;
+    }
     const PlaneAxes a = planeAxes(p);
     const std::array<int, 3> d = dimsOf(shape);
     if (layer < 0 || layer >= d[size_t(a.layer)])
@@ -113,6 +164,16 @@ namespace btui {
 
   std::vector<Cell3> areaCells(const voxel_c & shape, Plane p, int layer, int c0, int r0, int c1, int r1,
                                const Modifiers & m) {
+    if (shape.getGridType()->isDescribed()) {
+      if (p != Plane::XY || layer < 0 || c0 < 0 || c1 < 0)
+        return {};
+      const LayerModel & lm = cachedLayerModel(*shape.getGridType(), shape.getX(), shape.getY(), shape.getZ());
+      const unsigned int n = static_cast<unsigned int>(lm.cells(unsigned(layer)).size());
+      if (unsigned(c0) >= n || unsigned(c1) >= n)
+        return {};
+      return refsToCells(lm, lm.region(unsigned(layer), lm.centre(unsigned(layer), unsigned(c0)),
+                                       lm.centre(unsigned(layer), unsigned(c1)), layerTools(m)));
+    }
     const std::array<int, 3> dims{ int(shape.getX()), int(shape.getY()), int(shape.getZ()) };
     auto inside = [&](const Cell3 & c) {
       return c.x >= 0 && c.y >= 0 && c.z >= 0 && c.x < dims[0] && c.y < dims[1] && c.z < dims[2] &&
@@ -129,6 +190,36 @@ namespace btui {
             out.insert(c);
       }
     return { out.begin(), out.end() };
+  }
+
+  std::vector<Cell3> expand(const voxel_c & shape, Cell3 t, const Modifiers & m) {
+    if (shape.getGridType()->isDescribed()) {
+      const LayerModel & lm = cachedLayerModel(*shape.getGridType(), shape.getX(), shape.getY(), shape.getZ());
+      const int l = lm.layerOf(t.x, t.y, t.z);
+      if (l < 0)
+        return inside(shape, t) ? std::vector<Cell3>{ t } : std::vector<Cell3>{};
+      const auto & cs = lm.cells(unsigned(l));
+      for (unsigned int i = 0; i < cs.size(); i++)
+        if (cs[i].voxel[0] == t.x && cs[i].voxel[1] == t.y && cs[i].voxel[2] == t.z) {
+          const Point2 c = lm.centre(unsigned(l), i);
+          return refsToCells(lm, lm.region(unsigned(l), c, c, layerTools(m)));
+        }
+      return inside(shape, t) ? std::vector<Cell3>{ t } : std::vector<Cell3>{};
+    }
+    return expand(t, dimsOf(shape), m);
+  }
+
+  std::vector<Cell3> expandCell(const voxel_c & shape, Plane p, int layer, int col, int row, const Modifiers & m) {
+    if (shape.getGridType()->isDescribed()) {
+      if (p != Plane::XY || layer < 0 || col < 0 || row != 0)
+        return {};
+      const LayerModel & lm = cachedLayerModel(*shape.getGridType(), shape.getX(), shape.getY(), shape.getZ());
+      if (unsigned(col) >= lm.cells(unsigned(layer)).size())
+        return {};
+      const Point2 c = lm.centre(unsigned(layer), unsigned(col));
+      return refsToCells(lm, lm.region(unsigned(layer), c, c, layerTools(m)));
+    }
+    return expand(voxelAt(p, col, row, layer), dimsOf(shape), m);
   }
 
   std::vector<Cell3> expand(Cell3 t, std::array<int, 3> dims, const Modifiers & m) {
@@ -227,6 +318,14 @@ namespace btui {
 
   std::unique_ptr<voxel_c> layerCells(const voxel_c & shape, Plane p, int layer) {
     std::unique_ptr<voxel_c> v(shape.getGridType()->getVoxel(shape.getX(), shape.getY(), shape.getZ(), voxel_c::VX_EMPTY));
+    if (shape.getGridType()->isDescribed()) {
+      if (p != Plane::XY || layer < 0)
+        return v;
+      const LayerModel & lm = cachedLayerModel(*shape.getGridType(), shape.getX(), shape.getY(), shape.getZ());
+      for (const LayerCell & c : lm.cells(unsigned(layer)))
+        v->setState(unsigned(c.voxel[0]), unsigned(c.voxel[1]), unsigned(c.voxel[2]), voxel_c::VX_FILLED);
+      return v;
+    }
     const int axis = layerAxis(p);
     const int dims[3] = { int(shape.getX()), int(shape.getY()), int(shape.getZ()) };
     if (layer < 0 || layer >= dims[axis])

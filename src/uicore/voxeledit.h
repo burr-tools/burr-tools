@@ -72,6 +72,11 @@ namespace btui {
   /* the voxel a cell of a plane's layer is */
   Cell3 voxelAt(Plane p, int col, int row, int layer);
 
+  /* shape-aware lookup: on described grids (col is the cell index in LayerModel
+   * layer `layer`), returns the cell's 3D voxel or {-1, -1, -1} if out of range;
+   * on native grids, delegates to voxelAt(p, col, row, layer). */
+  Cell3 voxelAt(const voxel_c & shape, Plane p, int layer, int col, int row);
+
   /* Every voxel type but the triangular prism has a 2D grid in every
    * plane: bricks, spheres, rhombic and tetra-octa grids look the same along
    * X, Y and Z (their cells map onto each other when the axes are swapped),
@@ -107,6 +112,16 @@ namespace btui {
    * then Mirror about each mirrored axis's centre plane. Sorted, without
    * duplicates, inside dims. */
   std::vector<Cell3> expand(Cell3 t, std::array<int, 3> dims, const Modifiers & m);
+
+  /* Shape-aware expand: on described grids, mirrors and spans follow the
+   * lattice symmetries via LayerModel::region(); on native grids, delegates
+   * to expand(t, dims, m). */
+  std::vector<Cell3> expand(const voxel_c & shape, Cell3 t, const Modifiers & m);
+
+  /* Shape-aware expand from a 2D grid cell (col, row) in `layer`: on described
+   * grids, uses LayerModel::region() directly on cell `col` of `layer`; on
+   * native grids, expands voxelAt(p, col, row, layer). */
+  std::vector<Cell3> expandCell(const voxel_c & shape, Plane p, int layer, int col, int row, const Modifiers & m);
 
   /* Area mode (legacy's rubber band, EDT_RUBBER): the cells a drag from
    * cell (c0, r0) to (c1, r1) of a plane's layer covers -- every cell of
