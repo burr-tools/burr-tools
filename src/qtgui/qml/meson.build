@@ -71,6 +71,7 @@ qtgui_qml_files = files(
   'Stepper.qml',
   'StlExportDialog.qml',
   'SummaryStrip.qml',
+  'PuzzleCadExportDialog.qml',
   'ToolbarButton.qml',
   'UpdateDialog.qml',
   'VectorExportDialog.qml',

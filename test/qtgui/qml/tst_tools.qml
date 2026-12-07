@@ -29,7 +29,7 @@ TestCase {
     function cleanup() {
         App.settings.tooltips = true
         // leave no dialog open for the next case
-        for (const name of ["tools.convert.dialog", "tools.import.dialog", "tools.status.dialog", "export.stl.dialog", "export.vector.dialog", "export.image.dialog"]) {
+        for (const name of ["tools.convert.dialog", "tools.import.dialog", "tools.status.dialog", "export.stl.dialog", "export.puzzlecad.dialog", "export.vector.dialog", "export.image.dialog"]) {
             const d = findChild(win, name)
             if (d && d.visible)
                 d.close()
@@ -232,6 +232,28 @@ TestCase {
         mouseMove(field, 6, 6)
         wait(Theme.tooltipDelay + 200)
         verify(!tip.visible, "shown with tooltips off")
+    }
+
+    function test_puzzleCadDropdownsFollowTheExporterWhenReopened() {
+        load("PelikanBurr.xmpuzzle")
+        wait(0)
+        App.shapes.renameShape(0, "<b>a/b</b>")
+        let d = open("export.puzzlecad", "export.puzzlecad.dialog")
+        const mode = inside(d, "export.puzzlecad.mode")
+        compare(mode.currentIndex, 0)
+        // what a click on a row does (Dropdown.qml)
+        mode.currentIndex = 3
+        mode.activated(3)
+        compare(App.puzzleCad.selectionMode, 3)
+        const shape = inside(d, "export.puzzlecad.shape")
+        tryVerify(() => shape.visible)
+        compare(shape.contentItem.textFormat, Text.PlainText)
+        mouseClick(inside(d, "export.puzzlecad.cancel"))
+        tryVerify(() => !d.visible)
+
+        d = open("export.puzzlecad", "export.puzzlecad.dialog")
+        compare(App.puzzleCad.selectionMode, 0)
+        compare(mode.currentIndex, 0)
     }
 
     function test_stlExportIsOffForAnEmptyPuzzle() {

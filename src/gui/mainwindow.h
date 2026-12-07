@@ -135,6 +135,7 @@ class mainWindow_c : public LFl_Double_Window {
    * rebuilt when it actually changes */
   bool menuExportActive;
   bool menuSTLActive;
+  bool menuPuzzleCadActive;
   bool menuUndoActive;
   bool menuRedoActive;
 
@@ -431,6 +432,7 @@ public:
   void cb_ImageExport(void);
   void cb_ImageExportVector(void);
   void cb_STLExport(void);
+  void cb_PuzzleCadExport(void);
   void cb_StatusWindow(void);
 
   void cb_SortSolutions(unsigned int by);

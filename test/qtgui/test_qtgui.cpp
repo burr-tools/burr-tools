@@ -1721,6 +1721,47 @@ private slots:
     QCOMPARE(stl.count(), 1);
   }
 
+  void puzzleCadExportWritesTheSelectedProblem() {
+    Fixture f;
+    f.make();
+    CommandController * c = f.app->commands();
+    PuzzleCadExportController * e = f.app->puzzleCad();
+    QVERIFY(!c->isEnabled(QStringLiteral("export.puzzlecad")));       // no shape
+    QVERIFY(f.app->document()->loadPath(QStringLiteral("examples/PelikanBurr.xmpuzzle")));
+    QVERIFY(c->isEnabled(QStringLiteral("export.puzzlecad")));
+
+    f.app->shapes()->select(1);
+    e->begin();
+    QCOMPARE(e->selectionMode(), 0);
+    QCOMPARE(e->problemIndex(), f.app->puzzle()->problem());
+    QCOMPARE(e->shapeIndex(), 1);
+    QCOMPARE(e->suggestedName(), QStringLiteral("PelikanBurr.scad"));
+
+    const QString path = f.file("out.scad");
+    QSignalSpy exported(e, &PuzzleCadExportController::exported);
+    QSignalSpy failed(e, &PuzzleCadExportController::failed);
+    QVERIFY(e->exportTo(QUrl::fromLocalFile(path)));
+    QCOMPARE(exported.count(), 1);
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray text = file.readAll();
+    file.close();
+    QVERIFY(text.startsWith("include <puzzlecad.scad>"));
+
+    // a parameter that cannot be used leaves the file as it was
+    e->setBevelText(QStringLiteral("-1"));
+    QVERIFY(!e->exportTo(QUrl::fromLocalFile(path)));
+    QCOMPARE(failed.count(), 1);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), text);
+
+    // opening the dialog again starts from the defaults
+    e->setSelectionMode(2);
+    e->begin();
+    QCOMPARE(e->selectionMode(), 0);
+    QVERIFY(e->bevelText().isEmpty());
+  }
+
   void menuToolsOpenTheirDialogs() {
     Fixture f;
     f.make();

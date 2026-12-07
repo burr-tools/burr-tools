@@ -178,6 +178,7 @@ gui_src = [
   'src/gui/statuswindow.cpp',
   'src/gui/filechooser.cpp',
   'src/gui/stlexport.cpp',
+  'src/gui/puzzlecadexport.cpp',
   'src/gui/stlexportdialog.cpp',
   'src/gui/stlexportsolution.cpp',
   'src/gui/optimizeturns.cpp',
