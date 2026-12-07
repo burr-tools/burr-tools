@@ -51,8 +51,8 @@ class SettingsController;
 class assembly_c;
 class disasmToMoves_c;
 class problem_c;
+class problemSolve_c;
 class separation_c;
-class solveThread_c;
 
 /* The Solver workspace (C19, C20, C21): its problem and search options, the
  * one solver thread and its progress, the problem's solutions as the list and
@@ -423,7 +423,7 @@ private:
   std::map<const problem_c *, btui::SolverOptions> m_optionsOf;
   bool m_optionsOpen = false;
 
-  std::unique_ptr<solveThread_c> m_thread;
+  std::unique_ptr<problemSolve_c> m_thread;
   int m_threadProblem = -1;
   std::map<int, bool> m_prepared;                   ///< the last run of a problem was Prepare
   std::map<int, std::vector<unsigned>> m_cannot;    ///< per problem: assemblies found not to come apart, ascending

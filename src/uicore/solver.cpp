@@ -24,7 +24,6 @@
 #include "../lib/disassembly.h"
 #include "../lib/problem.h"
 #include "../lib/solution.h"
-#include "../lib/solvethread.h"
 
 #include <algorithm>
 #include <cmath>
@@ -85,19 +84,25 @@ namespace btui {
   SolverParameters solverParameters(const SolverOptions & opt) {
     const SolverOptions o = normalised(opt);
     SolverParameters p;
-    p.flags = solveThread_c::PAR_REDUCE;
-    if (o.dropDisassemblies) p.flags |= solveThread_c::PAR_DROP_DISASSEMBLIES;
-    if (checksDisassembly(o)) p.flags |= solveThread_c::PAR_DISASSM;
-    if (o.justCount) p.flags |= solveThread_c::PAR_JUST_COUNT;
-    if (o.thoroughRotation) p.flags |= solveThread_c::PAR_COMPLETE_ROTATIONS;
+    p.session.reduce            = true;
+    p.session.disassemble       = checksDisassembly(o);
+    p.session.completeRotations = o.thoroughRotation;
+    // With disassembly + JustCount, keep the session enqueuing so single-piece
+    // assemblies are still stored as solutions by problemCollector_c.
+    p.session.countOnly         = o.justCount && !p.session.disassemble;
+    p.session.queueCapacity     = 1024;
+
+    p.collector.disassemble       = p.session.disassemble;
+    p.collector.countOnly         = o.justCount;
+    p.collector.dropDisassemblies = o.dropDisassemblies;
     switch (effectiveSort(o)) {
-      case SearchSort::Id:     p.sortMethod = solveThread_c::SRT_UNSORT; break;
-      case SearchSort::Pieces: p.sortMethod = solveThread_c::SRT_UNSORT; p.liveSort = 3; break;
-      case SearchSort::Level:  p.sortMethod = solveThread_c::SRT_LEVEL; break;
-      case SearchSort::Moves:  p.sortMethod = solveThread_c::SRT_COMPLETE_MOVES; break;
+      case SearchSort::Id:     p.collector.sortMethod = problemCollectorOptions_t::SRT_UNSORT; break;
+      case SearchSort::Pieces: p.collector.sortMethod = problemCollectorOptions_t::SRT_UNSORT; p.liveSort = 3; break;
+      case SearchSort::Level:  p.collector.sortMethod = problemCollectorOptions_t::SRT_LEVEL; break;
+      case SearchSort::Moves:  p.collector.sortMethod = problemCollectorOptions_t::SRT_COMPLETE_MOVES; break;
     }
-    p.limit = unsigned(o.limit);
-    p.drop = unsigned(o.keepEvery);
+    p.collector.solutionLimit = unsigned(o.limit);
+    p.collector.solutionDrop  = unsigned(o.keepEvery);
     return p;
   }
 
@@ -108,17 +113,17 @@ namespace btui {
       return RunState::Idle;
     if (f.threadHere)
       switch (f.action) {
-        case solveThread_c::ACT_PREPARATION:
-        case solveThread_c::ACT_REDUCE:
+        case solverSession_c::ACT_PREPARATION:
+        case solverSession_c::ACT_REDUCE:
           return RunState::Preparing;
-        case solveThread_c::ACT_ASSEMBLING:
-        case solveThread_c::ACT_DISASSEMBLING:
+        case solverSession_c::ACT_ASSEMBLING:
+        case solverSession_c::ACT_DISASSEMBLING:
           return RunState::Running;
-        case solveThread_c::ACT_WAIT_TO_STOP:
+        case solverSession_c::ACT_WAIT_TO_STOP:
           return RunState::Stopping;
-        case solveThread_c::ACT_PAUSING:
+        case solverSession_c::ACT_PAUSING:
           return f.prepared ? RunState::Ready : RunState::Paused;
-        case solveThread_c::ACT_FINISHED:
+        case solverSession_c::ACT_FINISHED:
           return RunState::Finished;
         default:
           return RunState::Idle;       // an error: the run is over
@@ -164,14 +169,14 @@ namespace btui {
       return Activity::None;
     if (f.threadHere)
       switch (f.action) {
-        case solveThread_c::ACT_PREPARATION:   return Activity::Preparing;
-        case solveThread_c::ACT_REDUCE:        return Activity::Optimising;
-        case solveThread_c::ACT_ASSEMBLING:    return justCount ? Activity::Counting : Activity::Assembling;
-        case solveThread_c::ACT_DISASSEMBLING: return justCount ? Activity::Counting : Activity::Disassembling;
-        case solveThread_c::ACT_WAIT_TO_STOP:  return Activity::Stopping;
-        case solveThread_c::ACT_PAUSING:       return f.prepared ? Activity::Ready : Activity::Paused;
-        case solveThread_c::ACT_FINISHED:      return Activity::Finished;
-        default:                               return Activity::Error;
+        case solverSession_c::ACT_PREPARATION:   return Activity::Preparing;
+        case solverSession_c::ACT_REDUCE:        return Activity::Optimising;
+        case solverSession_c::ACT_ASSEMBLING:    return justCount ? Activity::Counting : Activity::Assembling;
+        case solverSession_c::ACT_DISASSEMBLING: return justCount ? Activity::Counting : Activity::Disassembling;
+        case solverSession_c::ACT_WAIT_TO_STOP:  return Activity::Stopping;
+        case solverSession_c::ACT_PAUSING:       return f.prepared ? Activity::Ready : Activity::Paused;
+        case solverSession_c::ACT_FINISHED:      return Activity::Finished;
+        default:                                 return Activity::Error;
       }
     switch (f.solveState) {
       case SS_SOLVING: return f.prepared ? Activity::Ready : Activity::Paused;

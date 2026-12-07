@@ -21,6 +21,9 @@
 #ifndef BTUI_SOLVER_H
 #define BTUI_SOLVER_H
 
+#include "../lib/problemcollector.h"
+#include "../lib/solver/solversession.h"
+
 #include <functional>
 #include <memory>
 #include <optional>
@@ -86,15 +89,14 @@ namespace btui {
    * "Don't keep" switching the check on */
   SolverOptions normalised(SolverOptions o);
 
-  /* what solveThread_c is given: its PAR_* flags, its sort method (SRT_*),
-   * the live sort (problem_c::sortSolutions method, -1 none) and the
-   * limits. PAR_REDUCE always, as legacy. */
+  /* what solverSession_c and problemCollector_c are given: the session
+   * options, the collector options (sort method, limits, drop), and the
+   * live sort (problem_c::sortSolutions method, -1 none). reduce always, as
+   * legacy. */
   struct SolverParameters {
-    int flags = 0;
-    int sortMethod = 0;
+    solverOptions_t session;
+    problemCollectorOptions_t collector;
     int liveSort = -1;
-    unsigned int limit = 100;
-    unsigned int drop = 1;
   };
   SolverParameters solverParameters(const SolverOptions & o);
 
@@ -110,8 +112,8 @@ namespace btui {
     Finished,   ///< searched to the end
   };
 
-  /* What the solver thread and the problem say. `action` is the thread's
-   * solveThread_c::ACT_* while one runs for this problem, -1 otherwise. */
+  /* What the solver session and the problem say. `action` is the session's
+   * solverSession_c::ACT_* while one runs for this problem, -1 otherwise. */
   struct RunFacts {
     bool problem = false;          ///< a problem is selected
     bool solvable = false;         ///< it has pieces and a result, the grid an assembler

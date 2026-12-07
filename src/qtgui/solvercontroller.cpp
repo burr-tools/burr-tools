@@ -36,10 +36,10 @@
 #include "../lib/disasmtomoves.h"
 #include "../lib/gridtype.h"
 #include "../lib/problem.h"
+#include "../lib/problemsolve.h"
 #include "../lib/puzzle.h"
 #include "../lib/solution.h"
 #include "../lib/solver/solverspec.h"
-#include "../lib/solvethread.h"
 #include "../lib/voxel.h"
 
 #include <algorithm>
@@ -220,8 +220,8 @@ void SolverController::stopAndWait(void) {
       m_analysis.reset();
     }
     if (m_thread) {
-      m_thread->stop();
-      m_thread->joinThread();
+      m_thread->requestPause();
+      m_thread->finish();
       retireThread(true);
     }
     m_poll.stop();
@@ -487,15 +487,13 @@ void SolverController::run(bool fresh, bool prepareOnly) {
       m_cannot.erase(m_problem);
       m_hasSelection = false;
     }
-    const btui::SolverParameters par = btui::solverParameters(m_options);
-    auto t = std::make_unique<solveThread_c>(*target, par.flags, *settings);
-    t->setSortMethod(par.sortMethod);
-    t->setSolutionLimits(par.limit, par.drop);
+    btui::SolverParameters par = btui::solverParameters(m_options);
+    par.session.settings = *settings;
+    auto t = std::make_unique<problemSolve_c>(*target, std::move(par.session), par.collector, /*keepAssembler=*/true);
     t->setLiveSort(par.liveSort);
-    if (!t->start(prepareOnly)) {
-      emit messageRequested(tr("Solver"), tr("Could not start the solving process, the thread creation failed, sorry."));
-      return;
-    }
+    // A start that fails (e.g. refused saved resume, unstartable problem)
+    // leaves the session in Error so poll() reports the exact message.
+    t->start(prepareOnly);
     m_thread = std::move(t);
     m_threadProblem = m_problem;
     // after the start: a failed one leaves Ready or Paused as they were
@@ -517,7 +515,7 @@ void SolverController::resume(void) { run(false, false); }
 void SolverController::stop(void) {
   guarded([&] {
     if (m_thread)
-      m_thread->stop();
+      m_thread->requestPause();
     if (m_analysis && !m_analysis->stopped) {
       stopAnalysis();
       emit announceRequested(tr("Stopping the analysis"));
@@ -537,69 +535,75 @@ void SolverController::stopAnalysis(void) {
 void SolverController::poll(void) {
   guarded([&] {
     if (m_thread) {
-      const unsigned a = m_thread->currentAction();
-      if (a == solveThread_c::ACT_ASSERT) {
-        const QString what = QString::fromLocal8Bit(m_thread->getAssertException().what());
-        retireThread(true);
-        emit messageRequested(tr("Solver"), tr("Because of an internal error the current puzzle\ncan not be solved\n\n%1").arg(what));
-      } else if (a == solveThread_c::ACT_PAUSING || a == solveThread_c::ACT_FINISHED) {
-        // read before the thread retires: retiring forgets its problem
-        const auto it = m_prepared.find(m_threadProblem);
-        const bool prepared = it != m_prepared.end() && it->second;
-        retireThread(true);
-        emit announceRequested(a == solveThread_c::ACT_FINISHED ? tr("Search finished")
-                               : prepared ? tr("Search prepared") : tr("Search stopped"));
-      } else if (a == solveThread_c::ACT_ERROR) {
-        const assembler_c::errState err = m_thread->getErrorState();
-        const int param = m_thread->getErrorParam();
-        /* LIFECYCLE-4: an error leaves the problem as it was, and the file
-         * saved -- but for a saved search that does not restore: its state
-         * is dropped (and an interrupted one's solutions with it,
-         * problem_c::setAssembler), a change the file has to keep */
-        const bool reset = err == assembler_c::ERR_CAN_NOT_RESTORE_VERSION ||
-                           err == assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX ||
-                           err == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED;
-        retireThread(reset);
-        QString text;
-        int shape = -1;
-        switch (err) {
-          case assembler_c::ERR_TOO_MANY_UNITS:
-            text = tr("Pieces contain %1 units too many").arg(param);
-            break;
-          case assembler_c::ERR_TOO_FEW_UNITS:
-            text = tr("Pieces contain %1 units less than required").arg(param);
-            break;
-          case assembler_c::ERR_CAN_NOT_PLACE:
-            text = tr("Piece %1 can be placed nowhere within the result").arg(param + 1);
-            shape = param;
-            break;
-          case assembler_c::ERR_CAN_NOT_RESTORE_VERSION:
-            text = tr("Impossible to restore the saved state because the internal format changed.\n"
-                      "You either have to start from the beginning or finish with the old version of BurrTools, sorry");
-            break;
-          case assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX:
-            text = tr("Impossible to restore the saved state because something with the data is wrong.\n"
-                      "You have to start from the beginning, sorry");
-            break;
-          case assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED:
-            text = tr("The saved search was stopped before it had any search state to save.\n"
-                      "It can not be continued, so it has been reset -- please start it again.");
-            break;
-          case assembler_c::ERR_CAN_NOT_START:
-            text = param == SS_SOLVED ? tr("The problem is already solved.\nUse Start, not Continue, to solve it again from the beginning.")
-                                      : tr("The problem can not be continued in its current state.\nUse Start to solve it from the beginning.");
-            break;
-          case assembler_c::ERR_PUZZLE_UNHANDABLE:
-            text = tr("Something went wrong the program can not solve your puzzle definitions.\n"
-                      "You should send the puzzle file to the programmer!");
-            break;
-          case assembler_c::ERR_NONE:
-            break;
+      m_thread->drain();
+      if (!m_thread->isRunning()) {
+        m_thread->finish();
+        const unsigned a = m_thread->currentAction();
+        if (a == solverSession_c::ACT_ASSERT || m_thread->exception()) {
+          const QString what = a == solverSession_c::ACT_ASSERT
+            ? QString::fromLocal8Bit(m_thread->getAssertException().what())
+            : QString::fromLocal8Bit(m_thread->exceptionMessage().c_str());
+          retireThread(true);
+          emit messageRequested(tr("Solver"), tr("Because of an internal error the current puzzle\ncan not be solved\n\n%1").arg(what));
+        } else if (a == solverSession_c::ACT_PAUSING || a == solverSession_c::ACT_FINISHED) {
+          // read before the thread retires: retiring forgets its problem
+          const auto it = m_prepared.find(m_threadProblem);
+          const bool prepared = it != m_prepared.end() && it->second;
+          retireThread(true);
+          emit announceRequested(a == solverSession_c::ACT_FINISHED ? tr("Search finished")
+                                 : prepared ? tr("Search prepared") : tr("Search stopped"));
+        } else if (a == solverSession_c::ACT_ERROR) {
+          const assembler_c::errState err = m_thread->getErrorState();
+          const int param = m_thread->getErrorParam();
+          /* LIFECYCLE-4: an error leaves the problem as it was, and the file
+           * saved -- but for a saved search that does not restore: its state
+           * is dropped (and an interrupted one's solutions with it,
+           * problemSolve_c::start), a change the file has to keep */
+          const bool reset = err == assembler_c::ERR_CAN_NOT_RESTORE_VERSION ||
+                             err == assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX ||
+                             err == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED;
+          retireThread(reset);
+          QString text;
+          int shape = -1;
+          switch (err) {
+            case assembler_c::ERR_TOO_MANY_UNITS:
+              text = tr("Pieces contain %1 units too many").arg(param);
+              break;
+            case assembler_c::ERR_TOO_FEW_UNITS:
+              text = tr("Pieces contain %1 units less than required").arg(param);
+              break;
+            case assembler_c::ERR_CAN_NOT_PLACE:
+              text = tr("Piece %1 can be placed nowhere within the result").arg(param + 1);
+              shape = param;
+              break;
+            case assembler_c::ERR_CAN_NOT_RESTORE_VERSION:
+              text = tr("Impossible to restore the saved state because the internal format changed.\n"
+                        "You either have to start from the beginning or finish with the old version of BurrTools, sorry");
+              break;
+            case assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX:
+              text = tr("Impossible to restore the saved state because something with the data is wrong.\n"
+                        "You have to start from the beginning, sorry");
+              break;
+            case assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED:
+              text = tr("The saved search was stopped before it had any search state to save.\n"
+                        "It can not be continued, so it has been reset -- please start it again.");
+              break;
+            case assembler_c::ERR_CAN_NOT_START:
+              text = param == SS_SOLVED ? tr("The problem is already solved.\nUse Start, not Continue, to solve it again from the beginning.")
+                                        : tr("The problem can not be continued in its current state.\nUse Start to solve it from the beginning.");
+              break;
+            case assembler_c::ERR_PUZZLE_UNHANDABLE:
+              text = tr("Something went wrong the program can not solve your puzzle definitions.\n"
+                        "You should send the puzzle file to the programmer!");
+              break;
+            case assembler_c::ERR_NONE:
+              break;
+          }
+          if (!text.isEmpty())
+            emit messageRequested(tr("Solver"), text);
+          if (shape >= 0)
+            emit shapeRequested(shape);
         }
-        if (!text.isEmpty())
-          emit messageRequested(tr("Solver"), text);
-        if (shape >= 0)
-          emit shapeRequested(shape);
       }
     }
     if (m_analysis)
@@ -665,7 +669,7 @@ void SolverController::refreshRun(void) {
   double progress = 0;
   QString assemblies, solutions, used, left;
   if (pr) {
-    if (f.threadHere && f.action != solveThread_c::ACT_FINISHED) {
+    if (f.threadHere && f.action != solverSession_c::ACT_FINISHED) {
       // never back while this problem's run goes on; another problem's bar is not its floor
       double & floor = m_floor[m_problem];
       floor = std::max(floor, double(m_thread->getProgress()));

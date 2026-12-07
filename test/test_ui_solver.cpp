@@ -13,9 +13,9 @@
 #include "../src/lib/disassembly.h"
 #include "../src/lib/disasmtomoves.h"
 #include "../src/lib/problem.h"
+#include "../src/lib/problemsolve.h"
 #include "../src/lib/puzzle.h"
 #include "../src/lib/solution.h"
-#include "../src/lib/solvethread.h"
 #include "../src/lib/voxel.h"
 
 #include <algorithm>
@@ -32,15 +32,15 @@ namespace {
 
   /* the problem solved to the end with these options, as the GUI would */
   void solve(problem_c & prob, const SolverOptions & o) {
-    const SolverParameters par = solverParameters(o);
-    solveThread_c t(prob, par.flags, bttest::withThreads(1));
-    t.setSortMethod(par.sortMethod);
-    t.setSolutionLimits(par.limit, par.drop);
+    SolverParameters par = solverParameters(o);
+    par.session.settings = bttest::withThreads(1);
+    problemSolve_c t(prob, std::move(par.session), par.collector, /*keepAssembler=*/true);
     t.setLiveSort(par.liveSort);
     REQUIRE(t.start());
-    while (t.currentAction() != solveThread_c::ACT_FINISHED && t.currentAction() != solveThread_c::ACT_ERROR)
-      std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    REQUIRE(t.currentAction() == solveThread_c::ACT_FINISHED);
+    while (t.isRunning())
+      t.drainFor(std::chrono::milliseconds(2));
+    t.finish();
+    REQUIRE(t.currentAction() == solverSession_c::ACT_FINISHED);
   }
 
   SolutionFacts fact(int index, unsigned assembly, int pieces, int moves = -1, std::vector<unsigned> level = {}) {
@@ -65,8 +65,9 @@ TEST_CASE("Don't keep the disassemblies implies the disassembly check", "[ui][so
   CHECK(checksDisassembly(o));
   CHECK(normalised(o).disassemble);
   const SolverParameters p = solverParameters(o);
-  CHECK((p.flags & solveThread_c::PAR_DISASSM) != 0);
-  CHECK((p.flags & solveThread_c::PAR_DROP_DISASSEMBLIES) != 0);
+  CHECK(p.session.disassemble);
+  CHECK(p.collector.disassemble);
+  CHECK(p.collector.dropDisassemblies);
 }
 
 TEST_CASE("Level and Moves need the disassembly and fall back to the search order", "[ui][solver]") {
@@ -77,28 +78,34 @@ TEST_CASE("Level and Moves need the disassembly and fall back to the search orde
   CHECK_FALSE(searchSortAvailable(o, SearchSort::Moves));
   CHECK(searchSortAvailable(o, SearchSort::Pieces));
   CHECK(effectiveSort(o) == SearchSort::Id);
-  CHECK(solverParameters(o).sortMethod == solveThread_c::SRT_UNSORT);
+  CHECK(solverParameters(o).collector.sortMethod == problemCollectorOptions_t::SRT_UNSORT);
   o.disassemble = true;
   CHECK(effectiveSort(o) == SearchSort::Moves);
-  CHECK(solverParameters(o).sortMethod == solveThread_c::SRT_COMPLETE_MOVES);
+  CHECK(solverParameters(o).collector.sortMethod == problemCollectorOptions_t::SRT_COMPLETE_MOVES);
   o.sort = SearchSort::Level;
-  CHECK(solverParameters(o).sortMethod == solveThread_c::SRT_LEVEL);
+  CHECK(solverParameters(o).collector.sortMethod == problemCollectorOptions_t::SRT_LEVEL);
   o.sort = SearchSort::Pieces;
-  CHECK(solverParameters(o).sortMethod == solveThread_c::SRT_UNSORT);
+  CHECK(solverParameters(o).collector.sortMethod == problemCollectorOptions_t::SRT_UNSORT);
   CHECK(solverParameters(o).liveSort == 3);
 }
 
 TEST_CASE("the options map onto the solver's flags and limits", "[ui][solver]") {
   SolverOptions o;
-  CHECK(solverParameters(o).flags == solveThread_c::PAR_REDUCE);
+  const SolverParameters d = solverParameters(o);
+  CHECK(d.session.reduce);
+  CHECK_FALSE(d.session.disassemble);
+  CHECK_FALSE(d.session.countOnly);
+  CHECK_FALSE(d.session.completeRotations);
   o.justCount = o.thoroughRotation = true;
   o.keepEvery = 3;
   o.limit = 0;                                         // below the solver's bounds
   const SolverParameters p = solverParameters(o);
-  CHECK(p.flags == (solveThread_c::PAR_REDUCE | solveThread_c::PAR_JUST_COUNT
-                    | solveThread_c::PAR_COMPLETE_ROTATIONS));
-  CHECK(p.drop == 3);
-  CHECK(p.limit == 1);
+  CHECK(p.session.reduce);
+  CHECK(p.session.countOnly);
+  CHECK(p.session.completeRotations);
+  CHECK(p.collector.countOnly);
+  CHECK(p.collector.solutionDrop == 3);
+  CHECK(p.collector.solutionLimit == 1);
 }
 
 TEST_CASE("the Search options count the rows changed from their defaults", "[ui][solver]") {
@@ -124,17 +131,17 @@ TEST_CASE("the Run buttons follow the state table", "[ui][solver]") {
   CHECK(runButtons(f) == RunButtons{ true, true, false, false, false });
 
   f.threadHere = true;
-  f.action = solveThread_c::ACT_PREPARATION;
+  f.action = solverSession_c::ACT_PREPARATION;
   CHECK(runState(f) == RunState::Preparing);
   CHECK(runButtons(f) == RunButtons{ false, false, false, true, false });
 
-  f.action = solveThread_c::ACT_ASSEMBLING;
+  f.action = solverSession_c::ACT_ASSEMBLING;
   CHECK(runState(f) == RunState::Running);
   CHECK(runButtons(f).stop);
   CHECK(activity(f, false) == Activity::Assembling);
   CHECK(activity(f, true) == Activity::Counting);
 
-  f.action = solveThread_c::ACT_WAIT_TO_STOP;
+  f.action = solverSession_c::ACT_WAIT_TO_STOP;
   CHECK(runState(f) == RunState::Stopping);
   CHECK(runButtons(f) == RunButtons{});
 
@@ -827,20 +834,20 @@ TEST_CASE("the thread's every action names the run and its activity", "[ui][solv
   f.problem = f.solvable = f.threadHere = true;
   f.solveState = SS_SOLVING;
 
-  f.action = solveThread_c::ACT_DISASSEMBLING;
+  f.action = solverSession_c::ACT_DISASSEMBLING;
   CHECK(runState(f) == RunState::Running);
   CHECK(activity(f, false) == Activity::Disassembling);
   CHECK(activity(f, true) == Activity::Counting);
 
-  f.action = solveThread_c::ACT_REDUCE;
+  f.action = solverSession_c::ACT_REDUCE;
   CHECK(runState(f) == RunState::Preparing);
   CHECK(activity(f, false) == Activity::Optimising);
 
-  f.action = solveThread_c::ACT_WAIT_TO_STOP;
+  f.action = solverSession_c::ACT_WAIT_TO_STOP;
   CHECK(activity(f, false) == Activity::Stopping);
 
   // the thread has stopped and not yet been retired
-  f.action = solveThread_c::ACT_PAUSING;
+  f.action = solverSession_c::ACT_PAUSING;
   CHECK(runState(f) == RunState::Paused);
   CHECK(activity(f, false) == Activity::Paused);
   f.prepared = true;
@@ -848,12 +855,12 @@ TEST_CASE("the thread's every action names the run and its activity", "[ui][solv
   CHECK(activity(f, false) == Activity::Ready);
   f.prepared = false;
 
-  f.action = solveThread_c::ACT_FINISHED;
+  f.action = solverSession_c::ACT_FINISHED;
   CHECK(runState(f) == RunState::Finished);
   CHECK(activity(f, false) == Activity::Finished);
 
   // an error or an internal error ends the run
-  for (int a : { int(solveThread_c::ACT_ERROR), int(solveThread_c::ACT_ASSERT) }) {
+  for (int a : { int(solverSession_c::ACT_ERROR), int(solverSession_c::ACT_ASSERT) }) {
     f.action = a;
     CHECK(runState(f) == RunState::Idle);
     CHECK(activity(f, false) == Activity::Error);
