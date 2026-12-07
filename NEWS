@@ -12,6 +12,11 @@ Compatibility Notes:
   so is a BURRTOOLS_VECTOR naming an instruction set the CPU doesn't have.
 
 Export:
+- Export the pieces of a puzzle on the brick or rhombic grid as an OpenSCAD
+  file for puzzlecad: Export > puzzlecad, or "burrTxt export puzzlecad" on
+  the command line. The pieces are those of a problem, all shapes that are
+  not a result, or a single shape. Inset and bevel follow the puzzle's play
+  and bevel when it stores them (Arne Köhn)
 - The piece list of the assembly STL export previews the right piece when a
   shape has a "|" in its name (Arne Köhn)
 
