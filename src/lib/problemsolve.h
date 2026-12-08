@@ -23,8 +23,8 @@
 
 /** @file
  * Solving a problem_c: what every front end that keeps its results in the
- * document does around a solverSession_c (the FLTK GUI, burrTxt2; Python with
- * step B7 of design/2026-11-19-ng-merge-plan.md). Where the search starts
+ * document does around a solverSession_c (the GUIs, burrTxt2, Python's
+ * solve(store=True)). Where the search starts
  * from (a prepared assembler the problem holds, its stored resume data, or
  * fresh), how a resume that can not be used is cleaned up in the problem,
  * results into the problem through problemCollector_c, and the outcome
@@ -97,6 +97,13 @@ public:
   /** after start(): results into the problem until the session leaves
    *  Running (count-only: the counters) */
   void collect(void);
+
+  /** \name Results one by one, for a front end that also hands them on
+   *  (Python): pop from session(), then store() */
+  //@{
+  solverSession_c & session(void) { return *session_; }
+  void store(solverResult_t && r) { collector_.consume(std::move(r)); }
+  //@}
 
   /** run(): until the outcome is in the problem; start(): until the session
    *  leaves Running */
