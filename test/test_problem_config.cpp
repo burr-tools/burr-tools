@@ -456,6 +456,7 @@ TEST_CASE("problem: exchangeParts swaps two adjacent parts and permutes every sa
   /* distinct x per piece, so the permutation is readable off the result
      rather than inferred */
   f.problem->addSolution(assemblyAtX(gt, {10, 11, 12}));
+  f.problem->finishedSolving();
 
   f.problem->exchangeParts(0, 1);
 
@@ -480,6 +481,21 @@ TEST_CASE("problem: exchangeParts swaps two adjacent parts and permutes every sa
   REQUIRE(a->getX(0) == 11);
   REQUIRE(a->getX(1) == 12);
   REQUIRE(a->getX(2) == 10);
+}
+
+TEST_CASE("problem: exchangeParts drops a search that could be continued", "[problem][parts][solutions]") {
+  /* its matrix has the parts in the old order: continued, it would report
+     assemblies with the pieces' placements mixed up */
+  SolvingFixture f = makeSolvingFixture(1, 2);
+  f.problem->addSolution(assemblyAtX(*f.puzzle->getGridType(), {10, 11, 12}));
+  REQUIRE(f.problem->getSolveState() == SS_SOLVING);
+
+  f.problem->exchangeParts(0, 1);
+
+  CHECK(f.problem->getShapeIdOfPart(0) == f.shapeB);
+  CHECK(f.problem->getSolveState() == SS_UNSOLVED);
+  CHECK(f.problem->getAssembler() == nullptr);
+  CHECK(f.problem->getNumberOfSavedSolutions() == 0);
 }
 
 TEST_CASE("problem: exchangeParts with both indices the same changes nothing",
