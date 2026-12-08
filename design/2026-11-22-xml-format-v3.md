@@ -258,7 +258,20 @@ Every grid of version 3 is a 3D lattice with translation group $T \cong \mathbb{
 | `octahedral-tetrahedra` | Cubic $\mathbb{Z}^3$ | 10 | `rot` | Octahedral $O$ (24 turns) |
 | `spheres` | FCC $\cong \mathbb{Z}^3$ | 1 | `rot` | Proper rational 3D rotations (cubic `O` names or primitive integer quaternions) |
 
-*Parameterized cylindrical and helical grids are tabled (section 3.10) until step C5 lands. Legacy approximated grids have no v3 grid ID and are converted on legacy import.*
+**Cylinders** are the one grid with parameters and without three lattice directions:
+
+```xml
+<grid id="cylinder" sectors="6" radii="0 1 2 3 3.25"/>
+```
+
+- `sectors` (required): $N \ge 2$ sectors to the full circle. Rings that need different numbers use a common multiple.
+- `radii` (required): the borders of the rings from the inside out, in units of the height of a layer; the first is not negative, each is larger than the one before by at least a millionth of the last, and the last is 0.001 to 10000. There are $K$ = (number of radii) − 1 rings.
+- Cells: `n` = `sector layer 0` with the sector in $[0, N)$, `k` = ring. Sector $s$ spans the angles $s \cdot 360°/N$ to $(s+1) \cdot 360°/N$, right-handed about the axis. A shape's `<workspace>` is whole rings: `n="0 l 0"`, `size="N layers 1"`.
+- Placements: `rot` is `id` or `flip`, the half turn about the horizontal axis through the middle of sector 0 of layer 0, which takes `(s, l)` to `(−s, −l)`; then `t` = `sectors layers 0` turns the piece about the axis and moves it along it. Sectors count modulo $N$, and `t` has them in $[0, N)$.
+- `<slide dn="s 0 0"/>` turns the pieces about the axis by $s$ sectors, $0 < |s| < N$, the sign saying which way round; `<slide dn="0 l 0"/>` moves them along it. One slide does one of the two. Neither counts as a turn in `turns` and `rotations`.
+- `<exit>` has `dn="0 1 0"` or `"0 -1 0"`, or `outward="h"` in place of `dn`: the pieces are pushed out straight, across the axis, in the direction $h \cdot 180°/N$, counted like the sectors' angles. $h$ is a whole number of half sectors in $[0, 2N)$, so the direction is exact.
+
+*Helical grids are tabled (section 3.10). Legacy approximated grids have no v3 grid ID and are converted on legacy import.*
 
 ---
 
@@ -584,7 +597,7 @@ Not in version 3, because nothing writes them yet; each comes with the version t
 
 - Continuous 6-DOF motion (`<path>` with keyframed poses), exits in non-lattice directions, and separations into more than two parts (general coordinated-motion puzzles beyond `<step>`).
 - Turns other than quarter turns about cube centres and corners on `bricks`, and turns on the other grids.
-- Cylindrical and helical grids (step C5).
+- Helical grids (cylinders are in section 3.3).
 
 ## 4. Complete Examples
 
@@ -959,7 +972,7 @@ A native orientation's turn name is found by matching (a shape without symmetrie
 - **Turns in memory:** `master` keeps a stage's first piece in place during a turn (`stateRotation_t::inverse`). `toV3` names the pieces that follow the certified polyline (the others when inverted) and tracks the resulting frame change for later steps; `fromV3` turns a `<turn>` that moves the stage's first piece back into the inverted form. Slides and exits are stored as they are (older files move any piece).
 - **Path families:** v3 stores polylines. A pure turn is written without `<waypoints>` and loads as `PATH_PURE`; every other path loads as `PATH_PLANNED` with the same polyline: the shifts bit for bit, the angles converted between `master`'s radians and the file's degrees (within about $10^{-16}$, far below any play; the ends are exact).
 - **Summaries:** `master`'s left and removed parts are written as `part="rest"` and `part="exit"`. `separationInfo_c` counts each node's turns when a disassembly is reduced to its summary, so `rotations` is always the real count; a summary with turns makes the file v3. (Summaries from released v1–v2 files have no turns.)
-- **Limits of BurrTools, not of the format.** It refuses a valid file that needs more, by name ("this program can not handle …"); another program may read it. A shape at most 4096 cells along an axis and $2^{30}$ voxels; a piece placed at most 30000 cells from the origin, and moved at most $2^{26}$ cells in a disassembly; an exit direction at most 10000 cells long; at most 10000 pieces in a problem, 65535 copies of a part, 65535 piece groups, 63 colours; a hole limit and sequence numbers below $2^{32}$; play at least 0.001, and a physical model only on `bricks`; turns only quarter turns about a cube centre or corner on `bricks`, one piece group at a time; sphere turns with quaternion components up to $2^{20}$.
+- **Limits of BurrTools, not of the format.** It refuses a valid file that needs more, by name ("this program can not handle …"); another program may read it. A shape at most 4096 cells along an axis and $2^{30}$ voxels; a piece placed at most 30000 cells from the origin, and moved at most $2^{26}$ cells in a disassembly; an exit direction at most 10000 cells long; at most 10000 pieces in a problem, 65535 copies of a part, 65535 piece groups, 63 colours; a hole limit and sequence numbers below $2^{32}$; play at least 0.001, and a physical model only on `bricks`; turns only quarter turns about a cube centre or corner on `bricks`, one piece group at a time; sphere turns with quaternion components up to $2^{20}$; cylinders of 2 to 96 sectors and at most 16 rings, pieces moved at most 10000 sectors or layers.
 - **Older files moving every piece at once** (both halves apart): the move is written relative to the stage's first piece; a step moving pieces in several directions is refused rather than written wrongly.
 - **Groups:** the "indivisible group" rule for a part without a child `<stage>` (and for 0-move disassemblies) is: all its pieces' parts share one group id. Counts are not checked (`master`'s disassembler does not check them either when it stops at a group).
 - **Parts with a maximum of 0** (which `master`'s editor removes) are not written.
