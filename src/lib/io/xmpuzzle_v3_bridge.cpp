@@ -170,6 +170,14 @@ class NativeGrid {
           id = GridId::TriangularPrism;
           period = latticePeriod(type);
           break;
+        case gridType_c::GT_HEXAGONAL_PRISM:
+          id = GridId::HexagonalPrism;
+          period = latticePeriod(type);
+          break;
+        case gridType_c::GT_CAIRO_PRISM:
+          id = GridId::CairoPrism;
+          period = latticePeriod(type);
+          break;
         case gridType_c::GT_SPHERES: id = GridId::Spheres; period = {2, 2, 2}; break;
         case gridType_c::GT_RHOMBIC: id = GridId::RhombicTetrahedra; period = {5, 5, 5}; break;
         case gridType_c::GT_RHOMBIC_TETRAHEDRA:
@@ -209,6 +217,8 @@ class NativeGrid {
         }
         case gridType_c::GT_TETRA_OCTA:
         case gridType_c::GT_TRIANGULAR_PRISM:
+        case gridType_c::GT_HEXAGONAL_PRISM:
+        case gridType_c::GT_CAIRO_PRISM:
         case gridType_c::GT_RHOMBIC_TETRAHEDRA:
         case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
           push({x, y, z}, out);
@@ -243,6 +253,8 @@ class NativeGrid {
           return grids::sphereCentre(c.n);
         case gridType_c::GT_TETRA_OCTA:
         case gridType_c::GT_TRIANGULAR_PRISM:
+        case gridType_c::GT_HEXAGONAL_PRISM:
+        case gridType_c::GT_CAIRO_PRISM:
         case gridType_c::GT_RHOMBIC_TETRAHEDRA:
         case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
           return grids::embedded(id, c);
@@ -1369,6 +1381,8 @@ std::unique_ptr<puzzle_c> FromV3::run(void)
   switch (doc.grid) {
     case GridId::Bricks: gt = gridType_c::GT_BRICKS; break;
     case GridId::TriangularPrism: gt = gridType_c::GT_TRIANGULAR_PRISM; break;
+    case GridId::HexagonalPrism: gt = gridType_c::GT_HEXAGONAL_PRISM; break;
+    case GridId::CairoPrism: gt = gridType_c::GT_CAIRO_PRISM; break;
     case GridId::Spheres: gt = gridType_c::GT_SPHERES; break;
     case GridId::RhombicTetrahedra: gt = gridType_c::GT_RHOMBIC_TETRAHEDRA; break;
     case GridId::OctahedralTetrahedra: gt = gridType_c::GT_OCTAHEDRAL_TETRAHEDRA; break;
@@ -1961,6 +1975,17 @@ std::unique_ptr<puzzle_c> fromV3(const Document & doc)
 
 bool needsV3(const puzzle_c & puzzle)
 {
+  /* NG's described grids do not exist in released BurrTools 0.8 */
+  switch (puzzle.getGridType()->getType()) {
+    case gridType_c::GT_HEXAGONAL_PRISM:
+    case gridType_c::GT_CAIRO_PRISM:
+    case gridType_c::GT_RHOMBIC_TETRAHEDRA:
+    case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
+    case gridType_c::GT_TRIANGULAR_PRISM:
+      return true;
+    default:
+      break;
+  }
   for (unsigned int i = 0; i < puzzle.getNumberOfProblems(); i++) {
     const problem_c & pr = *puzzle.getProblem(i);
     for (unsigned int s = 0; s < pr.getNumberOfSavedSolutions(); s++) {

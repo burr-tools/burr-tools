@@ -1026,6 +1026,95 @@ TEST_CASE("v3: the unreleased <puzzle version=\"3\"> is refused with the release
   }
 }
 
+TEST_CASE("v3: NG described grids (hexagonal, Cairo, single rhombic tetrahedron) round-trip", "[v3][bridge][lattice]")
+{
+  /* Hexagonal prism and Cairo prism: save(Auto) writes v3 and round-trips */
+  for (gridType_c::gridType gt : {gridType_c::GT_HEXAGONAL_PRISM, gridType_c::GT_CAIRO_PRISM}) {
+    INFO("grid " << gt);
+    puzzle_c p(std::make_unique<gridType_c>(gt));
+    REQUIRE(p.needsV3());
+
+    /* Add a 2-cell piece and a 2-cell result */
+    unsigned int s0 = p.addShape(6, 6, 6);
+    voxel_c * v = p.getShape(s0);
+    int added = 0;
+    for (unsigned int z = 0; z < 6 && added < 2; z++)
+      for (unsigned int y = 0; y < 6 && added < 2; y++)
+        for (unsigned int x = 0; x < 6 && added < 2; x++)
+          if (v->validCoordinate(x, y, z)) {
+            v->setState(x, y, z, voxel_c::VX_FILLED);
+            added++;
+          }
+    REQUIRE(added == 2);
+
+    unsigned int prIdx = p.addProblem();
+    problem_c * pr = p.getProblem(prIdx);
+    pr->setResultId(s0);
+    pr->setShapeMinimum(s0, 1);
+    pr->setShapeMaximum(s0, 1);
+
+    /* Save an assembly with every valid rotation of the grid */
+    const unsigned int nRot = p.getGridType()->getSymmetries()->getNumTransformations();
+    REQUIRE(nRot == (gt == gridType_c::GT_HEXAGONAL_PRISM ? 12u : 8u));
+    pr->setAssembler(std::unique_ptr<assembler_c>());
+    for (unsigned int rot = 0; rot < nRot; rot++) {
+      int hx = 0, hy = 0, hz = 0;
+      v->getHotspot(rot, &hx, &hy, &hz);
+      auto * assm = new assembly_c(p.getGridType());
+      assm->addPlacement(rot, hx, hy, hz);
+      pr->addSolution(assm);
+    }
+    pr->finishedSolving();
+
+    std::ostringstream out;
+    p.save(out);
+    REQUIRE(v3::detect(out.str()) == v3::FileKind::V3Wrapped);
+
+    std::istringstream in(out.str());
+    auto back = puzzle_c::load(in);
+    REQUIRE(back->getGridType()->getType() == gt);
+    REQUIRE(back->getNumberOfShapes() == 1);
+    /* the same box, not only the same cells */
+    const voxel_c * bv = back->getShape(0);
+    REQUIRE(bv->getX() == v->getX());
+    REQUIRE(bv->getY() == v->getY());
+    REQUIRE(bv->getZ() == v->getZ());
+    for (unsigned int i = 0; i < v->getXYZ(); i++)
+      CHECK(bv->getState(i) == v->getState(i));
+    REQUIRE(back->getNumberOfProblems() == 1);
+    REQUIRE(back->getProblem(0)->getNumberOfSavedSolutions() == nRot);
+    /* every piece where it was */
+    for (unsigned int s = 0; s < nRot; s++) {
+      const assembly_c * a = pr->getSavedSolution(s)->getAssembly();
+      const assembly_c * b = back->getProblem(0)->getSavedSolution(s)->getAssembly();
+      INFO("rotation " << s);
+      REQUIRE(b->placementCount() == a->placementCount());
+      CHECK(b->getTransformation(0) == a->getTransformation(0));
+      CHECK(b->getX(0) == a->getX(0));
+      CHECK(b->getY(0) == a->getY(0));
+      CHECK(b->getZ(0) == a->getZ(0));
+    }
+
+    /* Re-serialising is byte-identical */
+    std::ostringstream out2;
+    back->save(out2);
+    CHECK(firstDifference(out.str(), out2.str()) == "");
+  }
+
+  /* Single rhombic tetrahedron (not a 2-cell native rhombic pair) now loads
+   * directly onto GT_RHOMBIC_TETRAHEDRA */
+  Document d;
+  d.grid = GridId::RhombicTetrahedra;
+  Shape sh;
+  sh.id = "s1";
+  sh.cells.push_back({{0, 0, 0}, 0, CellState::Filled, std::nullopt});
+  d.shapes.push_back(sh);
+  auto back = fromV3(read(write(d)));
+  REQUIRE(back->getGridType()->getType() == gridType_c::GT_RHOMBIC_TETRAHEDRA);
+  REQUIRE(back->getNumberOfShapes() == 1);
+  CHECK(back->getShape(0)->countState(voxel_c::VX_FILLED) == 1);
+}
+
 TEST_CASE("v3: unified rot (named + quaternion), coordinated <step>, and extensible <workspace>",
           "[v3][codec][bridge]")
 {
@@ -1133,10 +1222,10 @@ TEST_CASE("v3: unified rot (named + quaternion), coordinated <step>, and extensi
     CHECK(firstDifference(xml, write(toV3(*back), Envelope::Standalone)) == "");
   }
 
-  /* 3. Extensible <workspace> with GUI <param> entries (non-box grids like triangular-prism) */
+  /* 3. Extensible <workspace> with GUI <param> entries (non-box grids like hexagonal-prism) */
   {
     Document hex;
-    hex.grid = GridId::TriangularPrism;
+    hex.grid = GridId::HexagonalPrism;
     Shape sh;
     sh.id = "s1";
     sh.workspace = Workspace{std::nullopt, std::nullopt, {{"radius", "4"}, {"layer", "0"}}};

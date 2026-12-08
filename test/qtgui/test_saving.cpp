@@ -44,13 +44,26 @@ namespace {
       p.getColor(c, &r, &g, &b);
       out << QStringLiteral("colour %1: %2 %3 %4").arg(c + 1).arg(r).arg(g).arg(b);
     }
+    const bool keepBox = !p.getGridType()->isDescribed();
     for (unsigned int s = 0; s < p.getNumberOfShapes(); s++) {
       const voxel_c & v = *p.getShape(s);
-      out << QStringLiteral("S%1 %2x%3x%4 '%5' weight %6").arg(s + 1).arg(v.getX()).arg(v.getY()).arg(v.getZ())
-                 .arg(QString::fromStdString(v.getName())).arg(v.getWeight());
-      for (unsigned int i = 0; i < v.getXYZ(); i++)
-        if (v.getState(i) != voxel_c::VX_EMPTY)
-          out << QStringLiteral("  S%1 voxel %2: state %3 colour %4").arg(s + 1).arg(i).arg(v.getState(i)).arg(v.getColor(i));
+      if (keepBox) {
+        out << QStringLiteral("S%1 %2x%3x%4 '%5' weight %6").arg(s + 1).arg(v.getX()).arg(v.getY()).arg(v.getZ())
+                   .arg(QString::fromStdString(v.getName())).arg(v.getWeight());
+        for (unsigned int i = 0; i < v.getXYZ(); i++)
+          if (v.getState(i) != voxel_c::VX_EMPTY)
+            out << QStringLiteral("  S%1 voxel %2: state %3 colour %4").arg(s + 1).arg(i).arg(v.getState(i)).arg(v.getColor(i));
+      } else {
+        /* v3 described grids store mathematical (n, k) cells without an editor box */
+        out << QStringLiteral("S%1 '%2' weight %3").arg(s + 1)
+                   .arg(QString::fromStdString(v.getName())).arg(v.getWeight());
+        for (unsigned int z = 0; z < v.getZ(); z++)
+          for (unsigned int y = 0; y < v.getY(); y++)
+            for (unsigned int x = 0; x < v.getX(); x++)
+              if (v.getState(x, y, z) != voxel_c::VX_EMPTY)
+                out << QStringLiteral("  S%1 voxel (%2,%3,%4): state %5 colour %6")
+                           .arg(s + 1).arg(x).arg(y).arg(z).arg(v.getState(x, y, z)).arg(v.getColor(x, y, z));
+      }
     }
     for (unsigned int i = 0; i < p.getNumberOfProblems(); i++) {
       const problem_c & q = *p.getProblem(i);

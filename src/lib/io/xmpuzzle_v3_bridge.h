@@ -45,7 +45,8 @@ Document toV3(const puzzle_c & puzzle);
 std::unique_ptr<puzzle_c> fromV3(const Document & doc);
 
 /** Whether the puzzle has something only a v3 file keeps: turns in a
- *  disassembly or a measured clearance (the trigger of SaveFormat::Auto). */
+ *  disassembly, a measured clearance, or one of NG's described grids, which
+ *  released BurrTools does not know (the trigger of SaveFormat::Auto). */
 bool needsV3(const puzzle_c & puzzle);
 
 /** Grants the bridge access to the solver classes' internals: their state

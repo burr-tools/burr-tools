@@ -372,10 +372,7 @@ TEST_CASE("puzzle: the roundtrip holds on every grid", "[roundtrip]") {
     original.addShape(original.getGridType()->getVoxel(*shape));
 
     std::ostringstream saved;
-    {
-      xmlWriter_c xml(saved);
-      original.save(xml);
-    }
+    original.save(saved);
 
     std::istringstream in(saved.str());
     auto restored_ptr = puzzle_c::load(in, cutCubeGrids_e::native);
@@ -703,8 +700,8 @@ TEST_CASE("puzzle: streaming-chunked load matches full-DOM load across all examp
     auto chunked = puzzle_c::load(*in2, 64);
 
     std::ostringstream outFull, outChunked;
-    { xmlWriter_c w(outFull); full->save(w); }
-    { xmlWriter_c w(outChunked); chunked->save(w); }
+    full->save(outFull);
+    chunked->save(outChunked);
     REQUIRE(outChunked.str() == outFull.str());
     tested++;
   }

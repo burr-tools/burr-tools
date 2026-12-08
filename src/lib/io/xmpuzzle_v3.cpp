@@ -53,6 +53,8 @@ struct GridInfo {
 constexpr GridInfo grids[] = {
   {GridId::Bricks, "bricks", 1, TurnGroup::O},
   {GridId::TriangularPrism, "triangular-prism", 2, TurnGroup::D6},
+  {GridId::HexagonalPrism, "hexagonal-prism", 1, TurnGroup::D6},
+  {GridId::CairoPrism, "cairo-prism", 4, TurnGroup::D4},
   {GridId::RhombicTetrahedra, "rhombic-tetrahedra", 24, TurnGroup::O},
   {GridId::OctahedralTetrahedra, "octahedral-tetrahedra", 10, TurnGroup::O},
   {GridId::Spheres, "spheres", 1, TurnGroup::Quaternion},
@@ -78,6 +80,11 @@ constexpr const char * turnsD6[] = {
   "f0", "f30", "f60", "f90", "f120", "f150",
 };
 
+constexpr const char * turnsD4[] = {
+  "id", "z90", "z180", "z270",
+  "f0", "f45", "f90", "f135",
+};
+
 } // namespace
 
 const char * gridName(GridId g) { return info(g).name; }
@@ -99,6 +106,7 @@ std::span<const char * const> turnNames(TurnGroup group)
   switch (group) {
     case TurnGroup::O: return turnsO;
     case TurnGroup::D6: return turnsD6;
+    case TurnGroup::D4: return turnsD4;
     case TurnGroup::Quaternion: break;
   }
   return {};
@@ -150,6 +158,13 @@ constexpr NamedQuat kNamedQuatsO[] = {
   {"-xyz120", {1, -1, 1, 1}}, {"-xyz240", {1, 1, -1, -1}},
 };
 
+constexpr NamedQuat kNamedQuatsD4[] = {
+  {"id", {1, 0, 0, 0}},
+  {"z90", {1, 0, 0, 1}}, {"z180", {0, 0, 0, 1}}, {"z270", {1, 0, 0, -1}},
+  {"f0", {0, 1, 0, 0}}, {"f45", {0, 1, 1, 0}},
+  {"f90", {0, 0, 1, 0}}, {"f135", {0, 1, -1, 0}},
+};
+
 constexpr NamedQuat kNamedQuatsD6[] = {
   {"id", {1, 0, 0, 0}}, {"z180", {0, 0, 0, 1}},
   {"f0", {0, 1, 0, 0}}, {"f90", {0, 0, 1, 0}},
@@ -162,7 +177,7 @@ std::optional<IntQuat> namedQuaternion(std::string_view name)
   for (const auto & e : kNamedQuatsO)
     if (name == e.name)
       return e.q;
-  for (const auto & e : kNamedQuatsD6)
+  for (const auto & e : kNamedQuatsD4)
     if (name == e.name)
       return e.q;
   return std::nullopt;
@@ -174,6 +189,11 @@ std::optional<std::string_view> quaternionName(GridId g, const IntQuat & q)
     case TurnGroup::O:
     case TurnGroup::Quaternion:
       for (const auto & e : kNamedQuatsO)
+        if (q == e.q)
+          return e.name;
+      return std::nullopt;
+    case TurnGroup::D4:
+      for (const auto & e : kNamedQuatsD4)
         if (q == e.q)
           return e.name;
       return std::nullopt;

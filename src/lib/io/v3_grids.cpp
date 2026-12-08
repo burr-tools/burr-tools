@@ -45,9 +45,13 @@ struct Description {
    *  physicalShapes; for prisms the bottom polygon, the prisms run from
    *  z = -0.5 to 0.5), and from them the vertex mean of each kind */
   std::vector<std::vector<DVec3>> vertices;
+  /** physical shift applied after horizontal flips (`f*`), nonzero for p4g
+   *  Cairo prisms whose 2-fold/mirror axes do not pass through the origin */
+  DVec3 flipShift = {0, 0, 0};
 };
 
 const double EQT = std::sqrt(0.75);
+const double CAIRO_OFS = 4.0 / 3.0 - std::sqrt(7.0) / 3.0;
 
 const std::vector<Description> & descriptions(void)
 {
@@ -57,6 +61,16 @@ const std::vector<Description> & descriptions(void)
     {GridId::TriangularPrism, {2, 1, 1, -1, 1, 1, -1, -2, 1}, {1, 0.5, 0, 0, EQT, 0, 0, 0, 1},
      {{1, 0, -1}, {2, 0, -2}},
      {{{0, 0, 0}, {0.5, EQT, 0}, {1, 0, 0}}, {{1, 0, 0}, {0.5, EQT, 0}, {1.5, EQT, 0}}}},
+    {GridId::HexagonalPrism, {1, 1, 1, -1, 0, 1, 0, -1, 1}, {2 * EQT, EQT, 0, 0, 1.5, 0, 0, 0, 1},
+     {{0, 0, 0}},
+     {{{EQT, 0.5, 0}, {EQT, -0.5, 0}, {0, -1, 0}, {-EQT, -0.5, 0}, {-EQT, 0.5, 0}, {0, 1, 0}}}},
+    {GridId::CairoPrism, {2, -2, 0, 2, 2, 0, 0, 0, 1}, {2, -2, 0, 2, 2, 0, 0, 0, 1},
+     {{0, -1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}},
+     {{{0, 0, 0}, {1, -CAIRO_OFS, 0}, {1, -2 + CAIRO_OFS, 0}, {0, -2, 0}, {-CAIRO_OFS, -1, 0}},
+      {{0, 0, 0}, {CAIRO_OFS, 1, 0}, {2 - CAIRO_OFS, 1, 0}, {2, 0, 0}, {1, -CAIRO_OFS, 0}},
+      {{0, 0, 0}, {-CAIRO_OFS, -1, 0}, {-2 + CAIRO_OFS, -1, 0}, {-2, 0, 0}, {-1, CAIRO_OFS, 0}},
+      {{0, 0, 0}, {-1, CAIRO_OFS, 0}, {-1, 2 - CAIRO_OFS, 0}, {0, 2, 0}, {CAIRO_OFS, 1, 0}}},
+     {2, 0, 0}},
     {GridId::RhombicTetrahedra, {6, 0, 3, 0, 6, 3, 0, 0, 3}, {2, 0, 1, 0, 2, 1, 0, 0, 1},
      {{1, 2, 0}, {1, 3, 0}, {2, 1, 0}, {2, 4, 0}, {3, 1, 0}, {3, 4, 0}, {4, 2, 0}, {4, 3, 0},
       {1, 0, 2}, {2, 0, 1}, {3, 0, 1}, {4, 0, 2}, {1, 5, 2}, {2, 5, 1}, {3, 5, 1}, {4, 5, 2},
@@ -261,11 +275,12 @@ const TurnTables & turnTables(GridId g)
     }
     t.nMatrix.push_back(Mi);
     std::vector<Cell> b;
+    const DVec3 shift = (name[0] == 'f') ? d.flipShift : DVec3{0, 0, 0};
     for (unsigned int k = 0; k < d.vertices.size(); k++) {
       const DVec3 m = centroid(d, k);
       DVec3 p;
       for (int i = 0; i < 3; i++)
-        p[i] = R[3 * i] * m[0] + R[3 * i + 1] * m[1] + R[3 * i + 2] * m[2];
+        p[i] = R[3 * i] * m[0] + R[3 * i + 1] * m[1] + R[3 * i + 2] * m[2] + shift[i];
       auto c = cellWithCentroid(d, Pinv, p);
       if (!c)
         throw FormatError(std::string("the turn ") + name + " does not map the " + gridName(g) + " cells onto cells");

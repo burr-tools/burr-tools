@@ -93,10 +93,7 @@ cell_t lowest(const std::set<cell_t> & cells) {
 
 std::string saved(const puzzle_c & p) {
   std::ostringstream out;
-  {
-    xmlWriter_c xml(out);
-    p.save(xml);
-  }
+  p.save(out);
   return out.str();
 }
 
