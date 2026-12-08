@@ -1885,29 +1885,38 @@ void voxelFrame_c::showPlacement(const problem_c * puz, unsigned int piece, tran
 }
 
 
+/* disassemblies with rotation moves change piece orientations: swap in the
+ * mesh for the orientation t of this step; -1 keeps the one there is */
+void voxelFrame_c::orientEntry(unsigned int p, int t) {
+  if (t < 0 || p >= entryBase.size() || !entryBase[p] || entryOrient[p] == t)
+    return;
+  voxel_c * vx = entryGrid->getVoxel(entryBase[p]);
+  bt_assert2(vx->transform(t));
+  shapeInfo & s = shapes[p];
+  if (s.list) {
+    glDeleteLists(s.list, 1);
+    s.list = 0;
+  }
+  if (s.listVar) {
+    glDeleteLists(s.listVar, 1);
+    s.listVar = 0;
+  }
+  delete s.shape;
+  delete s.poly;
+  s.poly = 0;
+  delete s.polyVar;
+  s.polyVar = 0;
+  delete s.pickPoly;
+  s.pickPoly = 0;
+  setEntryShape(s, vx);
+  entryOrient[p] = t;
+}
+
 void voxelFrame_c::updatePositions(piecePositions_c *shifting) {
 
   for (unsigned int p = 0; p < shapes.size()-1; p++) {
 
-    /* disassemblies with rotation moves change piece orientations: swap in
-     * the mesh for the orientation of this step */
-    int t = shifting->getTrans(p);
-    if (t >= 0 && p < entryBase.size() && entryBase[p] && entryOrient[p] != t) {
-      voxel_c * vx = entryGrid->getVoxel(entryBase[p]);
-      bt_assert2(vx->transform(t));
-      shapeInfo & s = shapes[p];
-      if (s.list) {
-        glDeleteLists(s.list, 1);
-        s.list = 0;
-      }
-      delete s.shape;
-      delete s.poly;
-      s.poly = 0;
-      delete s.pickPoly;
-      s.pickPoly = 0;
-      setEntryShape(s, vx);
-      entryOrient[p] = t;
-    }
+    orientEntry(p, shifting->getTrans(p));
 
     piecePositions_c::turn_t turn;
     shapes[p].turning = shifting->getTurn(p, &turn);
@@ -1939,6 +1948,9 @@ void voxelFrame_c::updatePositionsOverlap(piecePositions_c *shifting) {
       bt_assert(0);
     }
   }
+
+  for (unsigned int p = 0; p < shapes.size()-1; p++)
+    orientEntry(p, shifting->getTrans(p));
 
   /* first find the most negatively valued coordinates */
   int negx = 0;

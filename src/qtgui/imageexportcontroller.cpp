@@ -213,7 +213,9 @@ btui::SceneContent ImageExportController::sceneFor(const Job & j) const {
   const problem_c & pr = *p.getProblem(j.problem);
   if (j.step < 0 || !j.tree)
     return btui::buildAssemblyScene(pr, *j.pieces, colorMode(), nullptr, false, m_voxelStyle);
-  disasmToMoves_c dtm(j.tree.get(), 20, pr.getNumberOfPieces());
+  // 20 as ever; a cylinder as far as it is wide (from 10 layers on, 20 left the pieces inside)
+  const bool cylinder = pr.getPuzzle().getGridType()->getType() == gridType_c::GT_CYLINDER;
+  disasmToMoves_c dtm(j.tree.get(), cylinder ? disasmToMoves_c::reach(pr) : 20, pr);
   dtm.setStep(float(j.step), false, true);
   return btui::buildAssemblyScene(pr, *j.pieces, colorMode(), &dtm, j.dim, m_voxelStyle);
 }

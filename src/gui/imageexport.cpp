@@ -50,6 +50,12 @@
  * this information is the setup required to produce this image, also
  * the size
  */
+/* how far the pieces of a step image fly: 20 as ever, a cylinder's as far as
+ * it is wide (from 10 layers on, 20 left them inside the others) */
+static unsigned int exportReach(const problem_c & pr) {
+  return pr.getPuzzle().getGridType()->getType() == gridType_c::GT_CYLINDER ? disasmToMoves_c::reach(pr) : 20;
+}
+
 class ImageInfo {
 
   public:
@@ -462,7 +468,7 @@ void imageExport_c::cb_Export(void) {
     if (!t) return;
 
     for (unsigned int step = 0; step < t->sumMoves(); step++) {
-      auto dtm = std::make_unique<disasmToMoves_c>(t, 20, pr->getNumberOfPieces());
+      auto dtm = std::make_unique<disasmToMoves_c>(t, exportReach(*pr), *pr);
       dtm->setStep(step, false, true);
       images.push_back(std::make_unique<ImageInfo>(puzzle, getColorMode(),
            prob, s, view3D->getView(), std::move(dtm), DimStatic->value()));
@@ -479,13 +485,13 @@ void imageExport_c::cb_Export(void) {
     if (!t) return;
 
     for (unsigned int step = t->sumMoves() - 1; step > 0; step--) {
-      auto dtm = std::make_unique<disasmToMoves_c>(t, 20, pr->getNumberOfPieces());
+      auto dtm = std::make_unique<disasmToMoves_c>(t, exportReach(*pr), *pr);
       dtm->setStep(step, false, true);
       images.push_back(std::make_unique<ImageInfo>(puzzle, getColorMode(),
            prob, s, view3D->getView(), std::move(dtm), DimStatic->value()));
     }
 
-    auto dtm = std::make_unique<disasmToMoves_c>(t, 20, pr->getNumberOfPieces());
+    auto dtm = std::make_unique<disasmToMoves_c>(t, exportReach(*pr), *pr);
     dtm->setStep(0, false, true);
     images.push_back(std::make_unique<ImageInfo>(puzzle, getColorMode(),
           prob, s, view3D->getView(), std::move(dtm), false));

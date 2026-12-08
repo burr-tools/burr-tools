@@ -20,6 +20,8 @@
  */
 #include "assemblyscene.h"
 
+#include "piecemotion.h"
+
 #include "../lib/assembly.h"
 #include "../lib/disasmtomoves.h"
 #include "../lib/problem.h"
@@ -71,13 +73,11 @@ namespace btui {
       return std::uint8_t(255 - (255 - c) * 2 / 10);
     }
 
-    void append(ShapeMesh & dst, const ShapeMesh & src, Vec3 offset, float alpha, bool dim) {
+    void append(ShapeMesh & dst, const ShapeMesh & src, const PieceMotion & motion, float alpha, bool dim) {
       for (const auto * list : { &src.opaque, &src.translucent }) {
         const bool fromTranslucent = list == &src.translucent;
         for (MeshVertex v : *list) {
-          v.pos[0] += offset.x;
-          v.pos[1] += offset.y;
-          v.pos[2] += offset.z;
+          motion.apply(v);
           if (dim) {
             v.color.r = dimmed(v.color.r);
             v.color.g = dimmed(v.color.g);
@@ -92,8 +92,7 @@ namespace btui {
       }
       // the variable voxels' dashed edges move and fade with their piece
       for (LineSeg e : src.edges) {
-        e.a = e.a + offset;
-        e.b = e.b + offset;
+        motion.apply(e);
         if (alpha < 1.0f)
           e.color.a = std::uint8_t(std::clamp(e.color.a * alpha + 0.5f, 0.0f, 255.0f));
         dst.edges.push_back(e);
@@ -176,7 +175,8 @@ namespace btui {
         opt.piece = pieceColor(int(prob.getShapeIdOfPart(p)), int(q));
         opt.palette = palette;
         opt.stlModel = prob.getPuzzle().getRotationModel();
-        append(c.mesh, buildShapeMesh(*vx, opt), Vec3{ x - hx, y - hy, z - hz }, alpha, dim);
+        const Vec3 at{ x - hx, y - hy, z - hz };
+        append(c.mesh, buildShapeMesh(*vx, opt), positions ? PieceMotion(at, *positions, piece) : PieceMotion(at), alpha, dim);
       }
 
     frame(c);

@@ -2785,8 +2785,7 @@ void mainWindow_c::activateSolution(unsigned int prob, unsigned int num) {
       MovesInfo->copy_tooltip(movesTooltip(pr->getSavedSolution(num)).c_str());
 
       disassemble = std::make_unique<disasmToMoves_c>(pr->getSavedSolution(num)->getDisassembly(),
-                                      2*getResultShape(*pr)->getBiggestDimension(),
-                                      pr->getNumberOfPieces());
+                                      disasmToMoves_c::reach(*pr), *pr);
       disassemble->setStep(SolutionAnim->value(), config.useBlendedRemoving(), true);
 
       if (prob < puzzle->getNumberOfProblems()) View3D->getView()->showAssembly(puzzle->getProblem(prob), num);

@@ -257,7 +257,7 @@ void movementBrowser_c::cb_NodeChange(void) {
 
   nodeData_s * s = (nodeData_s *)(tree->first_selected_item()->user_data());
 
-  fixedPositions_c fp(s->node, s->pieces, puz->getNumberOfPieces());
+  fixedPositions_c fp(s->node, s->pieces, puz->getNumberOfPieces(), *puz->getPuzzle().getGridType());
 
   view3d->getView()->updatePositionsOverlap(&fp);
 }

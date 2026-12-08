@@ -22,9 +22,14 @@
 
 #include "disassembly.h"
 #include "disassemblernode.h"
+#include "gridtype.h"
+#include "problem.h"
+#include "puzzle.h"
 #include "rotationgeometry.h"
+#include "voxel.h"
 
 #include <algorithm>
+#include <cmath>
 #include <numbers>
 
 disasmToMoves_c::disasmToMoves_c(const separation_c * tr, unsigned int sz, unsigned int max)
@@ -39,7 +44,110 @@ disasmToMoves_c::disasmToMoves_c(const separation_c * tr, unsigned int sz, unsig
     turns(max) {
 }
 
+disasmToMoves_c::disasmToMoves_c(const separation_c * tr, unsigned int sz, const problem_c & problem)
+  : disasmToMoves_c(tr, sz, problem.getNumberOfPieces()) {
+  const gridType_c & gt = *problem.getPuzzle().getGridType();
+  if (gt.getType() == gridType_c::GT_CYLINDER)
+    cylinder = gt.cylinder();
+}
+
 disasmToMoves_c::~disasmToMoves_c() = default;
+
+unsigned int disasmToMoves_c::reach(const problem_c & problem) {
+  const voxel_c & result = *getResultShape(problem);
+  const gridType_c & gt = *problem.getPuzzle().getGridType();
+  if (gt.getType() != gridType_c::GT_CYLINDER)
+    return 2 * result.getBiggestDimension();
+  return 2 * std::max(result.getZ(), (unsigned int)std::ceil(2 * gt.cylinder().radii.back()));
+}
+
+void disasmToMoves_c::placeOnCylinder(const separation_c * tree, int step, std::vector<cylinderPos_t> & pos, std::vector<int> offset,
+                                      bool center_active, double cx, double cy, double cz) const {
+  bt_assert(tree);
+
+  const int moves = (int)tree->getMoves();
+  auto place = [&](const state_c & s, unsigned int i, double x, double y, double z, float alpha) {
+    const unsigned int p = tree->getPieceName(i);
+    pos[p] = { (double)(s.getX(i) + offset[p]), { x, y, z + s.getZ(i) }, alpha };
+  };
+
+  if (step < moves) {
+    for (unsigned int i = 0; i < tree->getPieceNumber(); i++)
+      place(*tree->getState(std::max(step, 0)), i, cx, cy, cz, 1);
+    return;
+  }
+
+  // apart: the removed pieces are away from the others, parts without a subtree vanish
+  const state_c & last = *tree->getState(moves), & prev = *tree->getState(moves - 1);
+  double d[3] = { 0, 0, 0 };
+  for (unsigned int i = 0; i < tree->getPieceNumber(); i++)
+    if (last.pieceRemoved(i)) {
+      const int exit = cylinderGrid_t::exitOfState(last.getY(i));
+      if (exit >= 0) {
+        d[0] = size * std::cos(exit * std::numbers::pi / cylinder->sectors);
+        d[1] = size * std::sin(exit * std::numbers::pi / cylinder->sectors);
+      } else
+        d[2] = last.getZ(i) > 0 ? (double)size : -(double)size;
+      break;
+    }
+
+  // a subtree's angles differ from the ones here by full turns
+  auto below = [&](const separation_c * sub) {
+    std::vector<int> o = offset;
+    for (unsigned int i = 0; i < tree->getPieceNumber(); i++)
+      for (unsigned int k = 0; k < sub->getPieceNumber(); k++)
+        if (sub->getPieceName(k) == tree->getPieceName(i))
+          o[tree->getPieceName(i)] += prev.getX(i) - sub->getState(0)->getX(k);
+    return o;
+  };
+
+  const separation_c * removed = tree->getRemoved(), * left = tree->getLeft();
+  const int steps = removed ? (int)removed->sumMoves() : 0;
+  const bool hideLeft = center_active && removed && step - moves < steps;
+
+  if (removed && center_active)
+    placeOnCylinder(removed, step - moves, pos, below(removed), center_active, cx, cy, cz);
+  else if (removed)
+    placeOnCylinder(removed, step - moves, pos, below(removed), center_active, cx + d[0], cy + d[1], cz + d[2]);
+
+  if (left && hideLeft)
+    placeOnCylinder(left, step - moves - steps, pos, below(left), center_active, cx - d[0], cy - d[1], cz - d[2]);
+  else if (left)
+    placeOnCylinder(left, step - moves - steps, pos, below(left), center_active, cx, cy, cz);
+
+  for (unsigned int i = 0; i < tree->getPieceNumber(); i++)
+    if (last.pieceRemoved(i)) {
+      if (!removed) place(prev, i, cx + d[0], cy + d[1], cz + d[2], 0);
+    } else if (!left)
+      place(prev, i, cx, cy, cz, 0);
+    else if (hideLeft)
+      pos[tree->getPieceName(i)].alpha = 0;
+}
+
+void disasmToMoves_c::setStepOnCylinder(int s, float frac, bool center_active) {
+
+  // the angles the pieces have in the assembly, which is how they are drawn
+  std::vector<int> start(maxPieceName, 0);
+  for (unsigned int i = 0; i < tree->getPieceNumber(); i++)
+    start[tree->getPieceName(i)] = -tree->getState(0)->getX(i);
+
+  std::vector<cylinderPos_t> a(maxPieceName), b(maxPieceName);
+  placeOnCylinder(tree.get(), s, a, start, center_active, 0, 0, 0);
+  placeOnCylinder(tree.get(), s + 1, b, start, center_active, 0, 0, 0);
+
+  const float axis = (float)cylinder->radii.back();    // cylindermesh.h
+  for (unsigned int i = 0; i < maxPieceName; i++) {
+    auto mix = [frac](double u, double v) { return (float)((1 - frac) * u + frac * v); };
+    mv[i] = a[i].turned != b[i].turned || !std::equal(a[i].at, a[i].at + 3, b[i].at);
+    fading[i] = a[i].alpha > b[i].alpha;
+    moves[4*i+2] = mix(a[i].at[2], b[i].at[2]);
+    moves[4*i+3] = mix(a[i].alpha, b[i].alpha);
+    trans[i] = -1;
+    turning[i] = true;
+    turns[i] = { mix(a[i].turned, b[i].turned) * 360 / cylinder->sectors, 2, { axis, axis, 0 },
+                 { mix(a[i].at[0], b[i].at[0]), mix(a[i].at[1], b[i].at[1]), 0 } };
+  }
+}
 
 void disasmToMoves_c::setStep(float step, bool fadeOut, bool center_active) {
 
@@ -56,7 +164,13 @@ void disasmToMoves_c::setStep(float step, bool fadeOut, bool center_active) {
    *
    * this is done with the weight value (1-frac and frac)
    */
-  if (tree) {
+  if (tree && cylinder) {
+    setStepOnCylinder(s, frac, center_active);
+    if (!fadeOut)
+      for (unsigned int i = 0; i < maxPieceName; i++)
+        if (moves[4*i+3] > 0) moves[4*i+3] = 1;
+
+  } else if (tree) {
 
     /* get the 2 possible positions between we have to interpolate */
     std::vector<pieceInfo_t> info(maxPieceName), info2(maxPieceName);
@@ -342,8 +456,8 @@ int disasmToMoves_c::doRecursive(const separation_c * tree, int step, float * ar
 
 
 
-fixedPositions_c::fixedPositions_c(const disassemblerNode_c * nd, const std::vector<unsigned int> & pc, unsigned int pcs)
-  : pieces(pcs), x(pcs, 0), y(pcs, 0), z(pcs, 0), visible(pcs, false) {
+fixedPositions_c::fixedPositions_c(const disassemblerNode_c * nd, const std::vector<unsigned int> & pc, unsigned int pcs, const gridType_c & grid)
+  : pieces(pcs), x(pcs, 0), y(pcs, 0), z(pcs, 0), trans(pcs, -1), visible(pcs, false) {
 
   for (unsigned int p = 0; p < pc.size(); p++) {
 
@@ -354,13 +468,20 @@ fixedPositions_c::fixedPositions_c(const disassemblerNode_c * nd, const std::vec
     x[pi] = (int)nd->getX(p);
     y[pi] = (int)nd->getY(p);
     z[pi] = (int)nd->getZ(p);
+    if (grid.getType() == gridType_c::GT_CYLINDER) {
+      /* the node's turn, then x sectors about the axis: for a turn with
+       * a flip that is no sum (the browser's first node comes straight
+       * from an assembly, whose turns may have one) */
+      trans[pi] = (int)grid.cylinder().product(nd->getTrans(p), (trans_t)grid.cylinder().wrap(x[pi]));
+      x[pi] = 0;
+    }
 
     visible[pi] = true;
   }
 }
 
 fixedPositions_c::fixedPositions_c(const fixedPositions_c * nd)
-  : pieces(nd->pieces), x(nd->x), y(nd->y), z(nd->z), visible(nd->visible) {
+  : pieces(nd->pieces), x(nd->x), y(nd->y), z(nd->z), trans(nd->trans), visible(nd->visible) {
 }
 
 fixedPositions_c::~fixedPositions_c(void) = default;
@@ -370,5 +491,6 @@ float fixedPositions_c::getY(unsigned int piece) { bt_assert(piece < pieces); re
 float fixedPositions_c::getZ(unsigned int piece) { bt_assert(piece < pieces); return z[piece]; }
 float fixedPositions_c::getA(unsigned int piece) { return visible[piece] ? 1 : 0; }
 bool fixedPositions_c::fadingOut(unsigned int /*piece*/) { return false; }
+int fixedPositions_c::getTrans(unsigned int piece) { bt_assert(piece < pieces); return trans[piece]; }
 bool fixedPositions_c::moving(unsigned int /*piece*/) { return false; }
 

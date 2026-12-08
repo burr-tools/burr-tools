@@ -6,6 +6,7 @@
 
 #include "../src/uicore/camera.h"
 #include "../src/uicore/gridcells.h"
+#include "../src/uicore/piecemotion.h"
 #include "../src/uicore/scenemesh.h"
 #include "../src/uicore/voxeledit.h"
 
@@ -1112,4 +1113,54 @@ TEST_CASE("scenemesh: round cells are outlined cell by cell", "[ui][scenemesh][c
   REQUIRE(hit.hit);
   CHECK(hit.voxel == std::uint32_t(v->getIndex(0, 0, 0)));
   CHECK(hit.face == 5);
+}
+
+namespace {
+/* one piece turning by 90 degrees about z through (1, 1, 0), then lifted by 2;
+ * the other only shifted */
+struct oneTurn_c : public piecePositions_c {
+  float getX(unsigned int) override { return 0; }
+  float getY(unsigned int) override { return 0; }
+  float getZ(unsigned int) override { return 0; }
+  float getA(unsigned int) override { return 1; }
+  bool moving(unsigned int) override { return true; }
+  bool fadingOut(unsigned int) override { return false; }
+  bool getTurn(unsigned int piece, turn_t * t) override {
+    if (piece != 0) return false;
+    *t = { 90, 2, { 1, 1, 0 }, { 0, 0, 2 } };
+    return true;
+  }
+};
+}
+
+TEST_CASE("a piece's motion: shifted, then turned about its pivot, normals turned too", "[ui][scenemesh][cylinder]") {
+  oneTurn_c pos;
+  using Catch::Matchers::WithinAbs;
+
+  const btui::PieceMotion turning({ 1, 0, 0 }, pos, 0);
+  btui::MeshVertex v;
+  v.pos[0] = 2; v.pos[1] = 1; v.pos[2] = 0;
+  v.normal[0] = 1; v.normal[1] = 0; v.normal[2] = 0;
+  turning.apply(v);
+  // (2,1,0) + (1,0,0) = (3,1,0); about (1,1,0) by 90 degrees: (1,3,0); lifted: (1,3,2)
+  CHECK_THAT(v.pos[0], WithinAbs(1, 1e-5));
+  CHECK_THAT(v.pos[1], WithinAbs(3, 1e-5));
+  CHECK_THAT(v.pos[2], WithinAbs(2, 1e-5));
+  CHECK_THAT(v.normal[0], WithinAbs(0, 1e-5));
+  CHECK_THAT(v.normal[1], WithinAbs(1, 1e-5));
+  CHECK_THAT(v.normal[2], WithinAbs(0, 1e-5));
+
+  const btui::PieceMotion shifting({ 1, 0, 0 }, pos, 1);
+  btui::MeshVertex w = v;
+  shifting.apply(w);
+  CHECK_THAT(w.pos[0], WithinAbs(2, 1e-5));
+  CHECK_THAT(w.normal[1], WithinAbs(1, 1e-5));
+
+  btui::LineSeg e;
+  e.a = { 3, 1, 0 };
+  e.b = { 1, 1, 0 };
+  btui::PieceMotion({}, pos, 0).apply(e);
+  CHECK_THAT(e.a.y, WithinAbs(3, 1e-5));       // turned
+  CHECK_THAT(e.b.x, WithinAbs(1, 1e-5));       // the pivot stays
+  CHECK_THAT(e.b.z, WithinAbs(2, 1e-5));
 }

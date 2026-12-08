@@ -21,9 +21,14 @@
 #ifndef __DISASSMTOMOVES_H__
 #define __DISASSMTOMOVES_H__
 
+#include "cylindergrid.h"
+
 #include <vector>
 #include <memory>
+#include <optional>
 
+class gridType_c;
+class problem_c;
 class separation_c;
 class disassemblerNode_c;
 struct stateRotation_t;
@@ -62,8 +67,9 @@ public:
   virtual int getTrans(unsigned int /*piece*/) { return -1; }
 
   /**
-   * A piece in the middle of a rotation move: on top of its position, turn
-   * it by angle degrees (right-handed) about the axis through pivot, then
+   * A piece in the middle of a rotation move, or on a cylinder any piece
+   * (the angle is how far it has turned since the assembly): on top of its
+   * position, turn it by angle degrees (right-handed) about the axis through pivot, then
    * shift it by shift. All in the drawing units of the positions.
    */
   struct turn_t {
@@ -125,6 +131,20 @@ class disasmToMoves_c : public piecePositions_c {
     int cx = 0, cy = 0, cz = 0;                    ///< display offset of the piece's subtree
   };
 
+  /** On a cylinder a state's x is an angle in sectors and its y an exit
+   *  (cylinderGrid_t::exitState): other positions than everywhere else */
+  std::optional<cylinderGrid_t> cylinder;
+  struct cylinderPos_t {
+    double turned = 0;          ///< sectors since the assembly
+    double at[3] = { 0, 0, 0 }; ///< a shift, its z from the axial position
+    float alpha = 0;
+  };
+  /** Like doRecursive, the positions being absolute and offset[piece] the
+   *  sectors to add to the states' angles: they start anew in every subtree */
+  void placeOnCylinder(const separation_c * tree, int step, std::vector<cylinderPos_t> & pos, std::vector<int> offset,
+                       bool center_active, double cx, double cy, double cz) const;
+  void setStepOnCylinder(int s, float frac, bool center_active);
+
   /** this function walks the tree and sets the piece positions and, if
    *  info is given, orientations and rotations */
   int doRecursive(const separation_c * tree, int step, float * array, pieceInfo_t * info,
@@ -138,6 +158,11 @@ public:
    * moved
    */
   disasmToMoves_c(const separation_c * tr, unsigned int sz, unsigned int maxPiece);
+  /** for a disassembly of the problem, on whatever grid it is */
+  disasmToMoves_c(const separation_c * tr, unsigned int sz, const problem_c & problem);
+
+  /** a good sz for the problem: twice as far as its result is large */
+  static unsigned int reach(const problem_c & problem);
 
   virtual ~disasmToMoves_c() override;
 
@@ -170,7 +195,7 @@ class fixedPositions_c : public piecePositions_c {
 
   public:
 
-    fixedPositions_c(const disassemblerNode_c * nd, const std::vector<unsigned int> & pc, unsigned int pcs);
+    fixedPositions_c(const disassemblerNode_c * nd, const std::vector<unsigned int> & pc, unsigned int pcs, const gridType_c & grid);
     fixedPositions_c(const fixedPositions_c * nd);
     virtual ~fixedPositions_c(void) override;
 
@@ -180,6 +205,7 @@ class fixedPositions_c : public piecePositions_c {
     virtual float getA(unsigned int piece) override;
     virtual bool moving(unsigned int piece) override;
     virtual bool fadingOut(unsigned int piece) override;
+    virtual int getTrans(unsigned int piece) override;
 
     // no copying and assigning
     fixedPositions_c(const fixedPositions_c&) = delete;
@@ -189,6 +215,7 @@ class fixedPositions_c : public piecePositions_c {
 
     unsigned int pieces;
     std::vector<int> x, y, z;
+    std::vector<int> trans;   ///< on a cylinder, where the angle is part of it, else -1
     std::vector<bool> visible;
 };
 

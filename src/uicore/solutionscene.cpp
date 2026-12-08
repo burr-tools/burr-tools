@@ -20,6 +20,8 @@
  */
 #include "solutionscene.h"
 
+#include "piecemotion.h"
+
 #include "../lib/assembly.h"
 #include "../lib/disasmtomoves.h"
 #include "../lib/gridtype.h"
@@ -152,7 +154,7 @@ namespace btui {
       if (state == PieceState::Hidden)
         continue;
 
-      Vec3 offset{ 0, 0, 0 };
+      PieceMotion motion;
       float alpha = 1;
       if (positions) {
         const unsigned n = unsigned(piece->number);
@@ -164,7 +166,7 @@ namespace btui {
         piece->voxel->recalcSpaceCoordinates(&x, &y, &z);
         // the mesh lies at the assembled place already: move by the difference
         const Vec3 now = Vec3{ x, y, z } - piece->hotspot;
-        offset = now - piece->at;
+        motion = PieceMotion(now - piece->at, *positions, n);
       }
 
       const bool wireframe = state == PieceState::Wireframe;
@@ -172,9 +174,7 @@ namespace btui {
       for (const auto * list : { &from.opaque, &from.translucent }) {
         const bool fromTranslucent = list == &from.translucent;
         for (MeshVertex v : *list) {
-          v.pos[0] += offset.x;
-          v.pos[1] += offset.y;
-          v.pos[2] += offset.z;
+          motion.apply(v);
           if (alpha < 1.0f)
             v.color.a = scaled(v.color.a, alpha);
           lo = { std::min(lo.x, v.pos[0]), std::min(lo.y, v.pos[1]), std::min(lo.z, v.pos[2]) };
@@ -184,8 +184,7 @@ namespace btui {
       }
       std::vector<LineSeg> & lines = wireframe && wireOnTop ? wire : mesh.edges;
       for (LineSeg e : from.edges) {
-        e.a = e.a + offset;
-        e.b = e.b + offset;
+        motion.apply(e);
         if (alpha < 1.0f)
           e.color.a = scaled(e.color.a, alpha);
         // a wireframe has no faces: its outline is its extent

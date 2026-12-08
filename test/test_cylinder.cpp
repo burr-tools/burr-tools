@@ -8,6 +8,7 @@
 #include "lib/assembly.h"
 #include "lib/cylindergrid.h"
 #include "lib/cylindermesh.h"
+#include "lib/disasmtomoves.h"
 #include "lib/disassembler_0.h"
 #include "lib/disassemblernode.h"
 #include "lib/disassembly.h"
@@ -690,6 +691,75 @@ void checkSame(const separation_c & a, const separation_c & b) {
   if (a.getRemoved()) checkSame(*a.getRemoved(), *b.getRemoved());
 }
 
+/* What the GUIs draw: step 0 is the assembly, nothing jumps between two steps
+ * (a turn is at most one full turn in a move), no two pieces are in the same
+ * cell at a step, and a piece on its way out of the wall is clear of the axis. */
+void checkAnimation(const problem_c & prob, const assembly_c & a, const separation_c & sep) {
+  const cylinderGrid_t & g = prob.getPuzzle().getGridType()->cylinder();
+  const unsigned int pieces = prob.getNumberOfPieces();
+  disasmToMoves_c anim(&sep, disasmToMoves_c::reach(prob), prob);
+  std::vector<std::unique_ptr<voxel_c>> shapes;
+  for (unsigned int p = 0; p < prob.getNumberOfParts(); p++)
+    for (unsigned int q = 0; q < prob.getPartMaximum(p); q++) {
+      shapes.emplace_back(prob.getPuzzle().getGridType()->getVoxel(prob.getPartShape(p)));
+      REQUIRE(shapes.back()->transform(a.getTransformation((unsigned int)shapes.size() - 1)));
+    }
+  REQUIRE(shapes.size() == pieces);
+
+  unsigned int out = 0;
+  bool turned = false;
+  for (unsigned int step = 0; step <= sep.sumMoves(); step++) {
+    anim.setStep((float)step, false, true);
+    cells_t used;
+    for (unsigned int p = 0; p < pieces; p++) {
+      piecePositions_c::turn_t t;
+      REQUIRE(anim.getTurn(p, &t));
+      CHECK(t.axis == 2);
+      CHECK(t.pivot[0] == (float)g.radii.back());
+      CHECK(t.pivot[1] == (float)g.radii.back());
+      CHECK(anim.getX(p) == 0);
+      CHECK(anim.getY(p) == 0);
+      const float sectors = t.angle * g.sectors / 360;
+      CHECK(std::fabs(sectors - std::round(sectors)) < 1e-3);
+      turned |= std::round(sectors) != 0;
+      if (step == 0) {
+        CHECK(t.angle == 0);
+        CHECK(anim.getZ(p) == a.getZ(p));
+        CHECK(anim.getA(p) == 1);
+      }
+      if (t.shift[0] != 0 || t.shift[1] != 0) {
+        out++;
+        CHECK(std::hypot(t.shift[0], t.shift[1]) > 2 * g.radii.back());
+        continue;
+      }
+      if (anim.getA(p) == 0) continue;
+      const voxel_c & v = *shapes[p];
+      for (int z = 0; z < (int)v.getZ(); z++)
+        for (int r = 0; r < (int)v.getY(); r++)
+          for (int s = 0; s < (int)v.getX(); s++)
+            if (v.isFilled(s, r, z))
+              CHECK(used.insert({ g.wrap(s + (int)std::lround(sectors)), r, z + (int)anim.getZ(p) - v.getHz() }).second);
+    }
+    // the same place whether a move ends or the next begins, in the middle in between
+    if (step < sep.sumMoves())
+      for (unsigned int p = 0; p < pieces; p++) {
+        piecePositions_c::turn_t t0, t1, t2;
+        anim.setStep((float)step, false, true);
+        anim.getTurn(p, &t0);
+        const bool moving = anim.moving(p);
+        anim.setStep(step + 0.5f, false, true);
+        anim.getTurn(p, &t1);
+        anim.setStep(step + 1.0f, false, true);
+        anim.getTurn(p, &t2);
+        CHECK(std::fabs(t0.angle + t2.angle - 2 * t1.angle) < 1e-2);
+        CHECK(std::fabs(t2.angle - t0.angle) < 360);
+        if (!moving) CHECK(t0.angle == t2.angle);
+      }
+  }
+  CHECK(out > 0);
+  CHECK(turned);
+}
+
 /* Bent Packing by Arne Koehn, https://github.com/akoehn/bent_packing. Which
  * cells have to be filled is from https://github.com/akoehn/circular_assembler
  * (cells there are sector, layer, ring). That program prints 4 assemblies, as
@@ -755,6 +825,30 @@ TEST_CASE("cylinder: Bent Packing has 8 assemblies, and 2 of them come apart", "
   });
   REQUIRE(found.size() == 8);
 
+  /* a piece turned by a sector from where an assembly has it, as the
+   * movement browser's first node does: drawn in the pose of the assembly
+   * turned on by that sector (the assemblies' turns have flips too) */
+  const gridType_c & gt = *puz.getGridType();
+  for (auto & a : found) {
+    disassemblerNode_c root(a.get());
+    std::vector<unsigned int> pcs;
+    for (unsigned int j = 0; j < a->placementCount(); j++)
+      if (a->isPlaced(j)) pcs.push_back(j);
+    for (int dx : { 1, -1 })
+      for (unsigned int p = 0; p < pcs.size(); p++) {
+        disassemblerNode_c moved((unsigned int)pcs.size(), &root, 0, 0);
+        for (unsigned int i = 0; i < pcs.size(); i++) moved.set(i, i == p ? dx : 0, 0, 0);
+        fixedPositions_c fp(&moved, pcs, prob.getNumberOfPieces(), gt);
+        const voxel_c * shape = prob.getPartShape(prob.getPartIdToPieceId(pcs[p]));
+        std::unique_ptr<voxel_c> want(gt.getVoxel(shape)), got(gt.getVoxel(shape));
+        REQUIRE(want->transform(a->getTransformation(pcs[p])));
+        REQUIRE(want->transform(g.wrap(dx)));
+        REQUIRE(fp.getTrans(pcs[p]) < (int)g.transformations());
+        REQUIRE(got->transform(fp.getTrans(pcs[p])));
+        CHECK(cellsOf(*got) == cellsOf(*want));
+      }
+  }
+
   // who is in the lid's layer, (sector, ring), in the two that come apart
   std::set<std::string> apart;
   prob.setAssembler(std::unique_ptr<assembler_c>());
@@ -777,6 +871,7 @@ TEST_CASE("cylinder: Bent Packing has 8 assemblies, and 2 of them come apart", "
     CHECK(replay.exits == 6);     // each piece by itself
     CHECK(replay.turns > 0);
     CHECK(replay.lifts > 0);
+    checkAnimation(prob, *a, *sep);
     prob.addSolution(a.release(), sep.release());
   }
   CHECK(apart == std::set<std::string>{ "11122V1v1v22", "22111V2v1v12" });

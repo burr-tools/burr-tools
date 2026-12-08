@@ -1310,8 +1310,8 @@ void SolverController::buildScene(void) {
           m_scene = btui::SolutionScene::build(*pr, s->getAssembly(), opt);
           m_chips = btui::pieceChips(*pr, s->getAssembly());
           if (const separation_c * d = s->getDisassembly()) {
-            const unsigned reach = 2 * getResultShape(*pr)->getBiggestDimension();
-            m_moves = std::make_unique<disasmToMoves_c>(d, reach, pr->getNumberOfPieces());
+            const unsigned reach = disasmToMoves_c::reach(*pr);
+            m_moves = std::make_unique<disasmToMoves_c>(d, reach, *pr);
             m_total = d->sumMoves();
             m_reach = float(reach);
           }
