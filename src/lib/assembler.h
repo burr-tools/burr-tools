@@ -28,6 +28,7 @@
 #include "solver_config.h"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 #include <mutex>
 #include <atomic>
@@ -58,6 +59,16 @@ inline bool drainedPoolComplete(bool stopped, size_t drainedTasks,
                                 size_t totalTasks, size_t completedTasks) {
   return stopped && drainedTasks == 0 && totalTasks > 0 &&
          completedTasks >= totalTasks;
+}
+
+/* The finished part of a search, done of total progress units, as getFinished()
+ * reports it. 1 means finished, and a stopped search that says so is never
+ * continued, so it is 1 only when really everything is done: a float would
+ * round up to it as soon as less than 1/2^25 of the work is open. */
+inline float finishedFraction(double done, size_t total) {
+  if (total == 0) return 0.0f;
+  if (done >= static_cast<double>(total)) return 1.0f;
+  return std::min(static_cast<float>(done / static_cast<double>(total)), std::nextafter(1.0f, 0.0f));
 }
 
 /**
