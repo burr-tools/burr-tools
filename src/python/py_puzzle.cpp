@@ -1,6 +1,7 @@
 #include "py_puzzle.h"
 #include "py_edit.h"
 #include "py_shape.h"
+#include "lib/cylindergrid.h"
 #include "lib/puzzle.h"
 #include "lib/rotationtables.h"
 #include "lib/problem.h"
@@ -13,7 +14,11 @@
 
 namespace {
 
+  const std::string cylinderName = gridType_c::idName(gridType_c::GT_CYLINDER);
+
   gridType_c::gridType gridNamed(const std::string & name) {
+    if (name == cylinderName)
+      throw std::invalid_argument("A cylinder needs sectors= and radii=");
     if (const auto t = gridType_c::fromIdName(name))
       return *t;
     std::string names;
@@ -22,10 +27,34 @@ namespace {
     throw std::invalid_argument("Unknown grid '" + name + "', the grids are: " + names);
   }
 
+  cylinderGrid_t cylinderOf(const std::string & name, unsigned int sectors, const std::vector<double> & radii) {
+    if (name != cylinderName)
+      throw std::invalid_argument("Only the grid 'cylinder' has sectors and radii");
+    cylinderGrid_t g;
+    g.sectors = sectors;
+    g.radii = radii;
+    if (const char * why = g.problem())
+      throw std::invalid_argument(why);
+    return g;
+  }
+
+  const cylinderGrid_t & cylinderOf(const puzzle_c & puzzle) {
+    if (puzzle.getGridType()->getType() != gridType_c::GT_CYLINDER)
+      throw std::invalid_argument("Only the grid 'cylinder' has sectors and radii");
+    return puzzle.getGridType()->cylinder();
+  }
+
 } // namespace
 
 PyPuzzle::PyPuzzle(const std::string & grid)
   : puzzle(std::make_shared<puzzle_c>(new gridType_c(gridNamed(grid)))) {}
+
+PyPuzzle::PyPuzzle(const std::string & grid, unsigned int sectors, const std::vector<double> & radii)
+  : puzzle(std::make_shared<puzzle_c>(new gridType_c(cylinderOf(grid, sectors, radii)))) {}
+
+unsigned int PyPuzzle::get_sectors() const { return cylinderOf(*puzzle).sectors; }
+
+std::vector<double> PyPuzzle::get_radii() const { return cylinderOf(*puzzle).radii; }
 
 std::string PyPuzzle::get_grid() const {
   return gridType_c::idName(puzzle->getGridType()->getType());
@@ -33,8 +62,9 @@ std::string PyPuzzle::get_grid() const {
 
 std::vector<std::string> PyPuzzle::grids() {
   std::vector<std::string> out;
+  // cylinders are not in the GUIs yet
   for (int i = 0; i < gridType_c::GT_NUM_GRIDS; i++)
-    if (gridType_c::offeredForNewPuzzles(static_cast<gridType_c::gridType>(i)))
+    if (i == gridType_c::GT_CYLINDER || gridType_c::offeredForNewPuzzles(static_cast<gridType_c::gridType>(i)))
       out.push_back(gridType_c::idName(static_cast<gridType_c::gridType>(i)));
   return out;
 }

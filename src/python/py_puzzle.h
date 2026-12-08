@@ -13,6 +13,7 @@ class puzzle_c;
 class PyPuzzle {
 public:
   explicit PyPuzzle(const std::string & grid);
+  PyPuzzle(const std::string & grid, unsigned int sectors, const std::vector<double> & radii);
   explicit PyPuzzle(std::shared_ptr<puzzle_c> puz);
 
   static std::shared_ptr<PyPuzzle> load(const std::string & filename, bool allowSkippedResults = false);
@@ -20,6 +21,8 @@ public:
 
   std::string get_grid() const;
   static std::vector<std::string> grids();
+  unsigned int get_sectors() const;
+  std::vector<double> get_radii() const;
   StlParameters stl_parameters() const { return stlParameters(*puzzle); }
 
   std::string get_comment() const;

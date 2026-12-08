@@ -312,9 +312,10 @@ class TestBurrTools(unittest.TestCase):
     @staticmethod
     def _row_puzzle(grid="bricks"):
         """A shape of two cells, assembled from two single cells."""
-        puzzle = burrtools.Puzzle(grid)
+        puzzle = (burrtools.Puzzle(grid, sectors=6, radii=[1, 2, 3]) if grid == "cylinder" else burrtools.Puzzle(grid))
         result = puzzle.add_shape(6, 6, 6, name="result")
-        cells = [(x, y, z) for x in range(6) for y in range(6) for z in range(6) if result.is_cell(x, y, z)]
+        nx, ny, nz = result.dimensions
+        cells = [(x, y, z) for x in range(nx) for y in range(ny) for z in range(nz) if result.is_cell(x, y, z)]
         result.fill(cells[:2])
         problem = puzzle.add_problem("two cells")
         problem.set_result(result)
@@ -335,7 +336,7 @@ class TestBurrTools(unittest.TestCase):
 
     def test_puzzle_on_every_grid(self):
         grids = burrtools.Puzzle.grids()
-        self.assertEqual(sorted(grids), ["bricks", "cairo-prism", "hexagonal-prism", "octahedral-tetrahedra",
+        self.assertEqual(sorted(grids), ["bricks", "cairo-prism", "cylinder", "hexagonal-prism", "octahedral-tetrahedra",
                                          "rhombic-tetrahedra", "spheres", "triangular-prism"])
         for grid in grids:
             with self.subTest(grid=grid), tempfile.TemporaryDirectory() as tmp:
@@ -360,6 +361,19 @@ class TestBurrTools(unittest.TestCase):
                 self.assertGreater(os.path.getsize(stl), 84)
                 loaded.problems[0].export_solution_stl(0, stl)
                 self.assertGreater(os.path.getsize(stl), 84)
+
+    def test_cylinder(self):
+        puzzle = burrtools.Puzzle("cylinder", sectors=7, radii=[0, 1.5, 2])
+        self.assertEqual((puzzle.sectors, puzzle.radii), (7, [0, 1.5, 2]))
+        # every shape is the full circle
+        self.assertEqual(puzzle.add_shape(1, 1, 4).dimensions, (7, 2, 4))
+        for args in ({"sectors": 1, "radii": [1, 2]}, {"sectors": 6, "radii": [2, 1]}, {"sectors": 6, "radii": [1]}, {}):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                burrtools.Puzzle("cylinder", **args)
+        with self.assertRaises(ValueError):
+            burrtools.Puzzle("bricks", sectors=6, radii=[1, 2])
+        with self.assertRaises(ValueError):
+            burrtools.Puzzle("bricks").sectors
 
     def test_grid_argument(self):
         self.assertEqual(burrtools.Puzzle().grid, "bricks")

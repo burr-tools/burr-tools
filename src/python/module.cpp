@@ -165,7 +165,14 @@ PYBIND11_MODULE(burrtools, m) {
   // Puzzle
   py::class_<PyPuzzle, std::shared_ptr<PyPuzzle>>(m, "Puzzle", "A BurrTools puzzle definition containing shapes and problems")
     .def(py::init<const std::string &>(), py::arg("grid") = "bricks", "Create a new empty puzzle on the grid of that name (see grids())")
-    .def_static("grids", &PyPuzzle::grids, "The names of the grids a puzzle can be created on")
+    .def(py::init<const std::string &, unsigned int, const std::vector<double> &>(), py::arg("grid"), py::kw_only(),
+         py::arg("sectors"), py::arg("radii"),
+         "Create a new empty puzzle on the grid 'cylinder': the sectors of a full circle, and the radii of the borders "
+         "between its rings from the inside out (one more than there are rings), in units of the height of a layer. "
+         "A shape's cells are (sector, ring, layer); every shape has all sectors and rings, whatever add_shape is told")
+    .def_static("grids", &PyPuzzle::grids, "The names of the grids a puzzle can be created on; \"cylinder\" also needs sectors= and radii=")
+    .def_property_readonly("sectors", &PyPuzzle::get_sectors, "The number of sectors of a cylinder")
+    .def_property_readonly("radii", &PyPuzzle::get_radii, "The radii of a cylinder")
     .def_property_readonly("grid", &PyPuzzle::get_grid, "Name of the puzzle's grid")
     .def("stl_parameters", &PyPuzzle::stl_parameters,
          "The parameters of this grid's STL export, by name, with the values used unless parameters= says otherwise")

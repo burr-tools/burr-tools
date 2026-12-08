@@ -12,9 +12,12 @@
 #include "lib/disassemblernode.h"
 #include "lib/disassembly.h"
 #include "lib/gridtype.h"
+#include "lib/io/xmpuzzle_v3.h"
+#include "lib/io/xmpuzzle_v3_bridge.h"
 #include "lib/movementanalysator.h"
 #include "lib/problem.h"
 #include "lib/puzzle.h"
+#include "lib/solution.h"
 #include "lib/solver/shape.h"
 #include "lib/symmetries_cylinder.h"
 #include "lib/voxel.h"
@@ -140,13 +143,92 @@ TEST_CASE("cylinder: parameters that describe no grid are refused", "[cylinder]"
   CHECK(g.problem() != nullptr);
 }
 
-TEST_CASE("cylinder: no file format holds one yet, so saving is refused", "[cylinder]") {
+TEST_CASE("cylinder: only v3 files hold one, with its parameters, layers and colours", "[cylinder][v3]") {
   CHECK_FALSE(gridType_c::offeredForNewPuzzles(gridType_c::GT_CYLINDER));
-  const puzzle_c puz(new gridType_c(cylinder(6, 2)));
-  for (auto format : { puzzleSaveFormat_e::Auto, puzzleSaveFormat_e::V3 }) {
-    std::ostringstream out;
-    CHECK_THROWS(puz.save(out, format));
+  cylinderGrid_t g;
+  g.sectors = 7;
+  g.radii = { 0, 1.1, 2.7 };
+  puzzle_c puz(new gridType_c(g));
+  puz.addColor(10, 20, 30);
+  const unsigned int id = puz.addShape(1, 1, 5);
+  puz.getShape(id)->set(6, 1, 2, voxel_c::VX_FILLED | (1 << 2));
+  puz.getShape(id)->set(0, 0, 1, voxel_c::VX_VARIABLE);
+  puz.addShape(1, 1, 3);
+
+  std::ostringstream v2;
+  CHECK_THROWS(puz.save(v2, puzzleSaveFormat_e::V2));
+  std::stringstream file;
+  puz.save(file);
+  const auto back = puzzle_c::load(file);
+  REQUIRE(back->getGridType()->getType() == gridType_c::GT_CYLINDER);
+  CHECK(back->getGridType()->cylinder() == g);
+  REQUIRE(back->getNumberOfShapes() == 2);
+  for (unsigned int i = 0; i < 2; i++) {
+    REQUIRE(back->getShape(i)->getZ() == puz.getShape(i)->getZ());
+    for (unsigned int c = 0; c < puz.getShape(i)->getXYZ(); c++)
+      CHECK(back->getShape(i)->get(c) == puz.getShape(i)->get(c));
   }
+}
+
+TEST_CASE("cylinder: files that break the rules are refused", "[cylinder][v3]") {
+  const std::string good = R"(<burrtools version="3"><grid id="cylinder" sectors="7" radii="0 1 2"/>
+    <shapes><shape id="s1"><workspace n="0 -2 0" size="7 2 1"/><cell n="0 -2 0" k="1"/><cell n="0 -1 0" k="1"/></shape></shapes>
+    <problems><problem id="prob1"><parts><part id="p1" shape="s1" count="2"/></parts><results version="3">
+      <solveStatus state="solved" assemblies="1" solutions="1" elapsedSeconds="0"/><solutions><solution><assembly>
+        <place id="p1.1" part="p1" rot="id" t="6 4 0"/><place id="p1.2" part="p1" rot="flip" t="2 1 0"/></assembly>
+      <disassembly><stage pieces="p1.1 p1.2"><slide pieces="p1.2" dn="-3 0 0"/><slide pieces="p1.2" dn="0 2 0"/>
+        <exit pieces="p1.2" outward="1"/></stage></disassembly>
+    </solution></solutions></results></problem></problems></burrtools>)";
+
+  const v3::Document d = v3::read(good);
+  CHECK(v3::write(v3::read(v3::write(d))) == v3::write(d));
+  // the shape starts at a negative layer; its placements are where they were
+  const auto puz = v3::fromV3(d);
+  const solution_c & sol = *puz->getProblem(0)->getSavedSolution(0);
+  const auto spaces = sol.getAssembly()->createPieceSpaces(*makeSolverSpec(*puz->getProblem(0)));
+  REQUIRE(spaces.size() == 2);
+  CHECK(cellsOf(*spaces[0]) == cells_t{ { 6, 1, 2 }, { 6, 1, 3 } });
+  CHECK(cellsOf(*spaces[1]) == cells_t{ { 2, 1, 2 }, { 2, 1, 3 } });
+  REQUIRE(sol.getDisassembly());
+  const state_c & last = *sol.getDisassembly()->getState(3);
+  CHECK(cylinderGrid_t::exitOfState(last.getY(1)) == 1);
+
+  const std::pair<std::string, std::string> edits[] = {
+    { "id=\"cylinder\" sectors=\"7\" radii=\"0 1 2\"", "id=\"cylinder\"" },
+    { "id=\"cylinder\" sectors=\"7\" radii=\"0 1 2\"", "id=\"bricks\" sectors=\"7\"" },
+    { "sectors=\"7\"", "sectors=\"1\"" },
+    { "radii=\"0 1 2\"", "radii=\"0 2 2\"" },
+    { "radii=\"0 1 2\"", "radii=\"-1 1 2\"" },
+    { "radii=\"0 1 2\"", "radii=\"1\"" },
+    { "n=\"0 -2 0\"", "n=\"7 -2 0\"" },
+    { "n=\"0 -2 0\"", "n=\"0 -2 1\"" },
+    { "k=\"1\"", "k=\"2\"" },
+    { "size=\"7 2 1\"", "size=\"6 2 1\"" },     // a workspace of whole rings only
+    { "size=\"7 2 1\"", "size=\"7 2 2\"" },
+    { "n=\"0 -2 0\" size", "n=\"1 -2 0\" size" },
+    { "rot=\"flip\"", "rot=\"z90\"" },
+    { "t=\"2 1 0\"", "t=\"-5 1 0\"" },
+    { "dn=\"-3 0 0\"", "dn=\"-7 0 0\"" },
+    { "dn=\"-3 0 0\"", "dn=\"-3 1 0\"" },
+    { "dn=\"-3 0 0\"", "dn=\"0 0 1\"" },
+    { "outward=\"1\"", "outward=\"14\"" },
+    { "outward=\"1\"", "outward=\"-1\"" },
+    { "outward=\"1\"", "outward=\"1.5\"" },
+    { "outward=\"1\"", "angle=\"25.714285714285715\"" },
+    { "outward=\"1\"", "dn=\"1 0 0\"" },
+    { "outward=\"1\"", "outward=\"0\" dn=\"0 1 0\"" },
+  };
+  for (const auto & [from, to] : edits) {
+    INFO(from << " -> " << to);
+    std::string bad = good;
+    REQUIRE(bad.find(from) != std::string::npos);
+    bad.replace(bad.find(from), from.size(), to);
+    CHECK_THROWS_AS(v3::read(bad), v3::FormatError);
+  }
+  // in the format, but more than this program has
+  std::string large = good;
+  large.replace(large.find("sectors=\"7\""), 11, "sectors=\"700\"");
+  CHECK_THROWS_AS(v3::fromV3(v3::read(large)), v3::FormatError);
 }
 
 TEST_CASE("cylinder: turns of cells, spaces and points in space agree", "[cylinder]") {
@@ -591,6 +673,23 @@ struct replay_c {
 
 } // namespace
 
+/* the same states, so also which way round each piece went */
+void checkSame(const separation_c & a, const separation_c & b) {
+  REQUIRE(a.getPieceNumber() == b.getPieceNumber());
+  REQUIRE(a.getMoves() == b.getMoves());
+  for (unsigned int p = 0; p < a.getPieceNumber(); p++) {
+    CHECK(a.getPieceName(p) == b.getPieceName(p));
+    for (unsigned int i = 0; i <= a.getMoves(); i++) {
+      const state_c & x = *a.getState(i), & y = *b.getState(i);
+      CHECK((x.getX(p) == y.getX(p) && x.getY(p) == y.getY(p) && x.getZ(p) == y.getZ(p)));
+    }
+  }
+  REQUIRE((a.getLeft() != nullptr) == (b.getLeft() != nullptr));
+  REQUIRE((a.getRemoved() != nullptr) == (b.getRemoved() != nullptr));
+  if (a.getLeft()) checkSame(*a.getLeft(), *b.getLeft());
+  if (a.getRemoved()) checkSame(*a.getRemoved(), *b.getRemoved());
+}
+
 /* Bent Packing by Arne Koehn, https://github.com/akoehn/bent_packing. Which
  * cells have to be filled is from https://github.com/akoehn/circular_assembler
  * (cells there are sector, layer, ring). That program prints 4 assemblies, as
@@ -658,9 +757,10 @@ TEST_CASE("cylinder: Bent Packing has 8 assemblies, and 2 of them come apart", "
 
   // who is in the lid's layer, (sector, ring), in the two that come apart
   std::set<std::string> apart;
-  for (const auto & a : found) {
+  prob.setAssembler(std::unique_ptr<assembler_c>());
+  for (auto & a : found) {
     disassembler_0_c dis(spec, bttest::settings());
-    const std::unique_ptr<separation_c> sep = dis.disassemble(a.get());
+    std::unique_ptr<separation_c> sep = dis.disassemble(a.get());
     if (!sep) continue;
 
     const auto spaces = a->createPieceSpaces(*spec);
@@ -677,8 +777,25 @@ TEST_CASE("cylinder: Bent Packing has 8 assemblies, and 2 of them come apart", "
     CHECK(replay.exits == 6);     // each piece by itself
     CHECK(replay.turns > 0);
     CHECK(replay.lifts > 0);
+    prob.addSolution(a.release(), sep.release());
   }
   CHECK(apart == std::set<std::string>{ "11122V1v1v22", "22111V2v1v12" });
+
+  std::stringstream file;
+  puz.save(file);
+  const auto loaded = puzzle_c::load(file);
+  const problem_c & back = *loaded->getProblem(0);
+  REQUIRE(back.getNumberOfSavedSolutions() == 2);
+  for (unsigned int i = 0; i < 2; i++) {
+    const solution_c & x = *prob.getSavedSolution(i), & y = *back.getSavedSolution(i);
+    REQUIRE(y.getAssembly()->placementCount() == x.getAssembly()->placementCount());
+    for (unsigned int p = 0; p < x.getAssembly()->placementCount(); p++) {
+      CHECK(x.getAssembly()->getTransformation(p) == y.getAssembly()->getTransformation(p));
+      CHECK(x.getAssembly()->getZ(p) == y.getAssembly()->getZ(p));
+    }
+    REQUIRE(y.getDisassembly());
+    checkSame(*x.getDisassembly(), *y.getDisassembly());
+  }
 }
 
 namespace {

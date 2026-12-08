@@ -58,6 +58,7 @@ constexpr GridInfo grids[] = {
   {GridId::RhombicTetrahedra, "rhombic-tetrahedra", 24, TurnGroup::O},
   {GridId::OctahedralTetrahedra, "octahedral-tetrahedra", 10, TurnGroup::O},
   {GridId::Spheres, "spheres", 1, TurnGroup::Quaternion},
+  {GridId::Cylinder, "cylinder", 0, TurnGroup::Flip},
 };
 
 const GridInfo & info(GridId g)
@@ -85,6 +86,8 @@ constexpr const char * turnsD4[] = {
   "f0", "f45", "f90", "f135",
 };
 
+constexpr const char * turnsFlip[] = {"id", "flip"};
+
 } // namespace
 
 const char * gridName(GridId g) { return info(g).name; }
@@ -107,6 +110,7 @@ std::span<const char * const> turnNames(TurnGroup group)
     case TurnGroup::O: return turnsO;
     case TurnGroup::D6: return turnsD6;
     case TurnGroup::D4: return turnsD4;
+    case TurnGroup::Flip: return turnsFlip;
     case TurnGroup::Quaternion: break;
   }
   return {};
@@ -202,6 +206,8 @@ std::optional<std::string_view> quaternionName(GridId g, const IntQuat & q)
         if (q == e.q)
           return e.name;
       return std::nullopt;
+    case TurnGroup::Flip:
+      return std::nullopt;   // its axis depends on the number of sectors
   }
   return std::nullopt;
 }
@@ -672,13 +678,22 @@ Document Reader::document(pugi::xml_node root)
 
   {
     auto g = c.req("grid");
-    attrs(g, {"id"});
     std::string_view gid = req(g, "id");
     auto gg = gridFromName(gid);
     if (!gg)
       fail(g, "unknown grid '" + std::string(gid) + "'");
     doc.grid = *gg;
     currentGrid = *gg;
+    if (*gg == GridId::Cylinder) {
+      attrs(g, {"id", "sectors", "radii"});
+      Cylinder cyl;
+      cyl.sectors = uint32(g, "sectors", req(g, "sectors"), 1);
+      for (auto r : splitWs(req(g, "radii")))
+        cyl.radii.push_back(number(g, "radii", r));
+      doc.cylinder = cyl;
+    } else {
+      attrs(g, {"id"});
+    }
     Children(*this, g).end();
   }
 
@@ -1080,9 +1095,14 @@ Stage Reader::stage(pugi::xml_node n)
     }
   }
   auto e = c.req("exit");
-  attrs(e, {"pieces", "dn"});
   s.exit.pieces = pieces(e, "pieces", 1);
-  s.exit.dn = ivec3(e, "dn", req(e, "dn"));
+  if (auto a = currentGrid == GridId::Cylinder ? opt(e, "outward") : std::nullopt) {
+    attrs(e, {"pieces", "outward"});
+    s.exit.outward = uint32(e, "outward", *a);
+  } else {
+    attrs(e, {"pieces", "dn"});
+    s.exit.dn = ivec3(e, "dn", req(e, "dn"));
+  }
   Children(*this, e).end();
   for (auto ch : c.many("stage"))
     s.children.push_back(stage(ch));
@@ -1288,6 +1308,15 @@ void Validator::run(void)
     if (doc.meta->comment)
       text(doc.meta->comment->text, "<comment>");
   }
+  if (doc.cylinder.has_value() != (doc.grid == GridId::Cylinder))
+    fail("<grid>", "sectors and radii belong to a cylinder, and it needs them");
+  if (doc.cylinder) {
+    const auto & r = doc.cylinder->radii;
+    if (doc.cylinder->sectors < 2 || doc.cylinder->sectors > 1000000)
+      fail("<grid>", "a cylinder needs at least 2 sectors");
+    if (r.size() < 2 || !(r[0] >= 0) || std::adjacent_find(r.begin(), r.end(), [](double a, double b) { return !(a < b); }) != r.end())
+      fail("<grid>", "a cylinder needs at least 2 radii, none negative, each larger than the one before");
+  }
   for (const auto & c : doc.colors)
     text(c.name, "colour '" + c.id + "'");
   for (const auto & s : doc.shapes)
@@ -1330,7 +1359,7 @@ void Validator::run(void)
 void Validator::shape(const Shape & s)
 {
   const std::string ctx = "shape '" + s.id + "'";
-  const unsigned int K = kindCount(doc.grid);
+  const unsigned int K = doc.cylinder ? doc.cylinder->rings() : kindCount(doc.grid);
 
   if (s.workspace) {
     const auto & ws = *s.workspace;
@@ -1342,6 +1371,11 @@ void Validator::shape(const Shape & s)
       for (int i = 0; i < 3; i++)
         if ((*ws.size)[i] < 1 || static_cast<long long>((*ws.n)[i]) + (*ws.size)[i] - 1 > INT_MAX)
           fail(ctx, "the workspace needs positive sizes within the coordinate range");
+      // a cylinder's workspace is whole rings: every sector, some layers
+      if (doc.cylinder && ((*ws.n)[0] != 0 || (*ws.n)[2] != 0 || (*ws.size)[2] != 1 ||
+                           (unsigned int)(*ws.size)[0] != doc.cylinder->sectors))
+        fail(ctx, "a cylinder's workspace is n=\"0 layer 0\" size=\"" + std::to_string(doc.cylinder->sectors) +
+                  " layers 1\": every sector");
     }
     std::set<std::string> paramNames;
     for (const auto & pm : ws.params) {
@@ -1361,6 +1395,9 @@ void Validator::shape(const Shape & s)
       fail(ctx, "unknown colour '" + *b.color + "'");
     if (b.k >= K)
       fail(ctx, "cell kinds must lie in [0, " + std::to_string(K) + ")");
+    if (doc.cylinder && (b.n[0] < 0 || (unsigned int)b.n[0] >= doc.cylinder->sectors || b.n[2] != 0))
+      fail(ctx, "a cylinder's cells are n=\"sector layer 0\" with the sector in [0, " +
+                std::to_string(doc.cylinder->sectors) + ")");
     if (++total > maxCells)
       fail(ctx, "too many cells");
     all.push_back({(long long)b.n[0], (long long)b.n[1], (long long)b.n[2], (long long)b.k});
@@ -1534,6 +1571,9 @@ void Validator::assembly(const Problem & p, const Assembly & a, const std::strin
       fail(ctx, "piece '" + pl.id + "' names the unknown part '" + pl.part + "'");
     count[pl.part]++;
     turnOrQuat(pl.rot, pl.q, ctx + ", piece '" + pl.id + "'", true);
+    if (doc.cylinder && (pl.t[0] < 0 || (unsigned int)pl.t[0] >= doc.cylinder->sectors || pl.t[2] != 0))
+      fail(ctx, "piece '" + pl.id + "': t on a cylinder is \"sectors layers 0\" with the sectors in [0, " +
+                std::to_string(doc.cylinder->sectors) + ")");
   }
   for (const auto & part : p.parts) {
     unsigned int c = count[part.id];
@@ -1608,6 +1648,9 @@ void Validator::stage(const Problem & p, const Stage & s, const std::string & ct
     auto m = movers(sl.pieces, "<slide>");
     if (sl.dn == IVec3{0, 0, 0})
       fail(sctx, "<slide> dn must not be zero");
+    if (doc.cylinder && ((sl.dn[0] != 0) == (sl.dn[1] != 0) || sl.dn[2] != 0 ||
+                         std::abs((long long)sl.dn[0]) >= (long long)doc.cylinder->sectors))
+      fail(sctx, "<slide> dn on a cylinder is \"sectors 0 0\", less than a full turn, or \"0 layers 0\"");
     return m;
   };
   auto validateTurn = [&](const Turn & t) {
@@ -1665,9 +1708,16 @@ void Validator::stage(const Problem & p, const Stage & s, const std::string & ct
 
   /* the exit and the rest: the two parts of the stage */
   const std::set<std::string> leaving = movers(s.exit.pieces, "<exit>");
-  if (s.exit.dn == IVec3{0, 0, 0})
+  if (s.exit.outward) {
+    if (!doc.cylinder || s.exit.dn != IVec3{0, 0, 0})
+      fail(sctx, "<exit> takes outward instead of dn, and only on a cylinder");
+    if (*s.exit.outward >= 2 * doc.cylinder->sectors)
+      fail(sctx, "<exit> outward counts half sectors, in [0, " + std::to_string(2 * doc.cylinder->sectors) + ")");
+  } else if (s.exit.dn == IVec3{0, 0, 0})
     fail(sctx, "<exit> dn must not be zero");
-  if (std::gcd(std::gcd(std::abs((long long)s.exit.dn[0]), std::abs((long long)s.exit.dn[1])),
+  else if (doc.cylinder && (s.exit.dn[0] != 0 || s.exit.dn[2] != 0))
+    fail(sctx, "<exit> dn on a cylinder is along the axis, \"0 1 0\" or \"0 -1 0\"");
+  else if (std::gcd(std::gcd(std::abs((long long)s.exit.dn[0]), std::abs((long long)s.exit.dn[1])),
                std::abs((long long)s.exit.dn[2])) != 1)
     fail(sctx, "<exit> dn must be primitive (its components' greatest common divisor 1)");
   std::set<std::string> rest;
@@ -1753,7 +1803,12 @@ void Writer::document(pugi::xml_node parent)
     }
   }
 
-  attr(root.append_child("grid"), "id", gridName(doc.grid));
+  auto grid = root.append_child("grid");
+  attr(grid, "id", gridName(doc.grid));
+  if (doc.cylinder) {
+    attr(grid, "sectors", std::to_string(doc.cylinder->sectors));
+    attr(grid, "radii", fmtList(doc.cylinder->radii));
+  }
 
   if (!doc.colors.empty()) {
     auto cs = root.append_child("colors");
@@ -1959,7 +2014,10 @@ void Writer::stage(pugi::xml_node parent, const Stage & s)
   }
   auto xe = e.append_child("exit");
   attr(xe, "pieces", joinIds(s.exit.pieces));
-  attr(xe, "dn", ivec(s.exit.dn));
+  if (s.exit.outward)
+    attr(xe, "outward", std::to_string(*s.exit.outward));
+  else
+    attr(xe, "dn", ivec(s.exit.dn));
   for (const auto & c : s.children)
     stage(e, c);
 }

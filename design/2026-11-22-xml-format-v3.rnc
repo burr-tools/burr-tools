@@ -129,7 +129,8 @@ Meta =
 
 # Exactly one <grid> element is required per puzzle.
 # All grids of version 3 are 3D lattices (T ~= Z^3, 3-integer coordinates).
-# More grids (hexagonal and Cairo prisms, cylinders, helices) come with later
+# `cylinder` is the exception: n = (sector, layer, 0), k = ring (see Cylinder).
+# More grids (helices) come with later
 # format versions.
 #
 # Built-in Grid Registry:
@@ -153,6 +154,20 @@ Grid =
       | "octahedral-tetrahedra"
       | "spheres"
     }
+  }
+  | Cylinder
+
+# Semantic invariants: sectors >= 2 (per full circle); radii >= 2 numbers, the
+# first not negative, strictly increasing, in units of the height of a layer;
+# K = number of radii - 1; a cell's and a placement's sector in [0, sectors);
+# a shape's <workspace n size> is whole rings: n = "0 layer 0",
+# size = "sectors layers 1".
+# Limits of BurrTools, not of the format: 2 to 96 sectors, at most 16 rings.
+Cylinder =
+  element grid {
+    attribute id { "cylinder" },
+    attribute sectors { PositiveInt },
+    attribute radii { list { FiniteDouble, FiniteDouble+ } }
   }
 
 
@@ -573,7 +588,9 @@ Step =
     ( Slide | Turn )+
   }
 
-# Translation of `pieces` by the non-zero lattice vector `dn`.
+# Translation of `pieces` by the non-zero lattice vector `dn`. On a cylinder
+# `s 0 0` turns them about the axis by s sectors (right-handed, |s| < sectors),
+# `0 l 0` moves them along it.
 Slide =
   element slide {
     attribute pieces { PieceIdList },
@@ -614,10 +631,14 @@ Waypoints =
 # The stage's separation: `pieces` leave along the lattice vector `dn`, the
 # rest of the stage stays. Semantic invariant: `dn` is primitive (the gcd of
 # its components is 1): only the direction counts.
+# On a cylinder `dn` is `0 1 0` or `0 -1 0`, or the pieces are pushed out
+# straight across the axis: `outward` in place of `dn`, the direction in half
+# sectors from where sector 0 starts (angle = outward * 180 / sectors
+# degrees). Semantic invariant: 0 <= outward < 2 * sectors; only on a cylinder.
 Exit =
   element exit {
     attribute pieces { PieceIdList },
-    attribute dn { IntVec3 }
+    ( attribute dn { IntVec3 } | attribute outward { NonNegativeInt } )
   }
 
 
@@ -667,7 +688,11 @@ SummaryCounts =
 #   - bricks, rhombic-tetrahedra, octahedral-tetrahedra -> TurnO  (24 turns)
 #   - triangular-prism, hexagonal-prism                 -> TurnD6 (12 turns)
 #   - cairo-prism                                       -> TurnD4 (8 turns)
-TurnToken = TurnO | TurnD6 | TurnD4
+#   - cylinder                                          -> TurnFlip (id, flip)
+TurnToken = TurnO | TurnD6 | TurnD4 | TurnFlip
+
+# Of a cylinder; turns about its axis are in `t`.
+TurnFlip = "id" | "flip"
 
 # Octahedral group O (24 right-handed 3D cube rotations).
 TurnO =

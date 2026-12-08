@@ -43,7 +43,7 @@ struct Cell {
   bool operator<(const Cell & o) const { return n != o.n ? n < o.n : k < o.k; }
 };
 
-/** NG's description of a periodic grid (not spheres). The embedded
+/** NG's description of a periodic grid (not spheres and cylinders). The embedded
  *  position of cell (n, k) is L n + base[k]; L's columns are
  *  translationalSymmetry, P's columns physicalTranslations. */
 struct Lattice {
@@ -52,7 +52,7 @@ struct Lattice {
   std::vector<IVec3> base;
 };
 
-/** The description of a grid; throws on spheres. */
+/** The description of a grid; throws on spheres and cylinders. */
 const Lattice & lattice(GridId g);
 
 /** The embedded position of a cell. */

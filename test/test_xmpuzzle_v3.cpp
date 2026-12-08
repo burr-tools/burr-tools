@@ -572,7 +572,7 @@ TEST_CASE("v3: a file of another format version is refused, naming its writer", 
   /* without a usable link, the release page; it is refused before anything
    * else in it is looked at */
   const std::string n = message(edit(edit(edit(base, "version=\"3\"", "version=\"5\""), "url=\"https://example.org/\"",
-                                          "url=\"javascript:x\""), "<grid id=\"bricks\"/>", "<grid id=\"cylinder\"/>"));
+                                          "url=\"javascript:x\""), "<grid id=\"bricks\"/>", "<grid id=\"helix\"/>"));
   CHECK(n.find("javascript") == std::string::npos);
   CHECK(n.find(releasesUrl) != std::string::npos);
   /* and through puzzle_c::load as well */
@@ -1315,7 +1315,6 @@ TEST_CASE("v3: the library's grid names are the format's", "[v3]") {
   for (int i = 0; i < gridType_c::GT_NUM_GRIDS; i++) {
     const auto t = static_cast<gridType_c::gridType>(i);
     INFO(gridType_c::idName(t));
-    if (t == gridType_c::GT_CYLINDER) continue;   // not in the format yet, and refused (test_cylinder.cpp)
     CHECK(v3::gridFromName(gridType_c::idName(t)).has_value());
     if (gridType_c::offeredForNewPuzzles(t)) {
       offered++;

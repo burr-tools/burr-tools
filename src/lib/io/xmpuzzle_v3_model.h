@@ -52,6 +52,7 @@ enum class GridId {
   RhombicTetrahedra,
   OctahedralTetrahedra,
   Spheres,
+  Cylinder,
 };
 
 /** How placements on a grid name their orientation. */
@@ -59,12 +60,14 @@ enum class TurnGroup {
   O,          ///< the 24 cube turns, `rot`
   D6,         ///< the 12 turns of a triangular or hexagonal prism, `rot`
   D4,         ///< the 8 turns of a Cairo prism, `rot`
+  Flip,       ///< the identity and the flip of a cylinder, `rot`; turns about the axis are in `t`
   Quaternion, ///< primitive integer quaternions, `q`
 };
 
 const char * gridName(GridId g);
 std::optional<GridId> gridFromName(std::string_view name);
-/** The number of cell kinds K: every cell's k is in [0, K). */
+/** The number of cell kinds K: every cell's k is in [0, K). 0 for a cylinder,
+ *  where it is the number of rings (Cylinder::rings). */
 unsigned int kindCount(GridId g);
 TurnGroup turnGroup(GridId g);
 
@@ -92,6 +95,16 @@ std::optional<IntQuat> namedQuaternion(std::string_view name);
  *  triangular/hexagonal prisms); nullopt when the turn has no symbolic name
  *  on `g`. */
 std::optional<std::string_view> quaternionName(GridId g, const IntQuat & q);
+
+/** The parameters of a cylinder. Its cells are n = (sector, layer, 0) with
+ *  the sector in [0, sectors), k = ring. */
+struct Cylinder {
+  unsigned int sectors = 6;
+  /** the borders of the rings from the inside out, in layer heights */
+  std::vector<double> radii;
+
+  unsigned int rings(void) const { return radii.empty() ? 0 : static_cast<unsigned int>(radii.size() - 1); }
+};
 
 /* ---- metadata (section 3.2) ---- */
 
@@ -267,10 +280,13 @@ struct CoordinatedStep {
 /** One move of a stage: a single slide, a single turn, or a coordinated step. */
 using Move = std::variant<Slide, Turn, CoordinatedStep>;
 
-/** The stage's last move: these pieces leave along dn, the rest stays. */
+/** The stage's last move: these pieces leave along dn, the rest stays. On a
+ *  cylinder they can also leave across the axis, outward: in the direction
+ *  of that many half sectors from where sector 0 starts; dn is then zero. */
 struct Exit {
   PieceList pieces;
   IVec3 dn = {0, 0, 0};
+  std::optional<unsigned int> outward = std::nullopt;
 };
 
 struct Stage {
@@ -333,6 +349,7 @@ struct Problem {
 struct Document {
   std::optional<Meta> meta;
   GridId grid = GridId::Bricks;
+  std::optional<Cylinder> cylinder;   ///< exactly with GridId::Cylinder
   std::vector<Color> colors;
   std::vector<Shape> shapes;
   std::vector<Problem> problems;

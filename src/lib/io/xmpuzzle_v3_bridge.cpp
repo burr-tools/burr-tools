@@ -25,6 +25,7 @@
 
 #include "../assembler.h"
 #include "../assembly.h"
+#include "../cylindergrid.h"
 #include "../disassembly.h"
 #include "../gridtype.h"
 #include "../latticegridinfo.h"
@@ -46,6 +47,7 @@
 #include <climits>
 #include <cstdint>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <numbers>
@@ -190,6 +192,7 @@ class NativeGrid {
           id = GridId::OctahedralTetrahedra;
           period = latticePeriod(type);
           break;
+        case gridType_c::GT_CYLINDER: id = GridId::Cylinder; period = {1, 1, 1}; break;
         default: throw FormatError("unknown grid type");
       }
     }
@@ -201,6 +204,7 @@ class NativeGrid {
 
     bool spheres(void) const { return id == GridId::Spheres; }
     bool bricks(void) const { return id == GridId::Bricks; }
+    bool cylinder(void) const { return id == GridId::Cylinder; }
 
     /* the v3 cells of a native cell (two for rhombic) */
     void cells(int x, int y, int z, std::vector<Cell> & out) const
@@ -209,6 +213,9 @@ class NativeGrid {
       switch (type) {
         case gridType_c::GT_BRICKS:
           out.push_back({{x, y, z}, 0});
+          return;
+        case gridType_c::GT_CYLINDER:
+          out.push_back({{gt->cylinder().wrap(x), z, 0}, (unsigned int)y});
           return;
         case gridType_c::GT_SPHERES: {
           auto n = grids::sphereCell({x, y, z});
@@ -250,6 +257,8 @@ class NativeGrid {
       switch (type) {
         case gridType_c::GT_BRICKS:
           return c.n;
+        case gridType_c::GT_CYLINDER:
+          return {c.n[0], (int)c.k, c.n[1]};
         case gridType_c::GT_SPHERES:
           return grids::sphereCentre(c.n);
         case gridType_c::GT_TETRA_OCTA:
@@ -531,6 +540,9 @@ class ShapeCache {
           for (int a = 0; a < 3; a++)
             if (w[j][a] != tc.cells[j][a] + d[a])
               ok = false;
+        /* pieces are only shifted along the axis of a cylinder */
+        if (grid.cylinder() && (d[0] != 0 || d[1] != 0))
+          ok = false;
         if (ok) {
           *trans = t;
           *pos = {d[0] + tc.hot[0], d[1] + tc.hot[1], d[2] + tc.hot[2]};
@@ -774,6 +786,11 @@ std::vector<Cell> placedCells(const NativeGrid & g, const std::vector<Cell> & sh
         unsupported("a sphere turn that does not keep the piece on the sphere packing");
       r.push_back({*n, 0});
     }
+  } else if (g.cylinder()) {
+    const cylinderGrid_t & cyl = g.gt->cylinder();
+    const int dir = *p.rot == "flip" ? -1 : 1;
+    for (const auto & c : shape)
+      r.push_back({{cyl.wrap(dir * c.n[0] + p.t[0]), dir * c.n[1] + p.t[1], 0}, c.k});
   } else {
     const unsigned int turn = *grids::turnIndex(g.id, *p.rot);
     for (const auto & c : shape) {
@@ -790,9 +807,21 @@ std::vector<Cell> placedCells(const NativeGrid & g, const std::vector<Cell> & sh
 /* the v3 orientation and t of a native placement */
 void toPlace(const NativeGrid & g, ShapeCache & sc, unsigned int shape, unsigned int trans, const N3 & pos, Place & out)
 {
-  const TurnMap & tm = turnMap(g);
   const std::vector<Cell> & cells = sc.cells(shape);
   const std::vector<Cell> w = toCells(g, sc.world(shape, trans, pos));
+  if (g.cylinder()) {
+    const cylinderGrid_t & cyl = g.gt->cylinder();
+    if (trans >= cyl.rotations())
+      throw FormatError("a mirrored placement on a cylinder cannot be written");
+    out.rot = trans >= cyl.sectors ? "flip" : "id";
+    out.q.reset();
+    out.t = {(int)(trans % cyl.sectors), 0, 0};
+    const auto d = translationBetween(placedCells(g, cells, out), w);
+    if (!d || (*d)[0] != 0)
+      throw FormatError("a placement that is no turn of its shape");
+    out.t[1] = (*d)[1];
+    return;
+  }
   if (g.spheres()) {
     const sphereTurn_t st = g.gt->sphereTurnOf(static_cast<trans_t>(trans));
     if (st.mirror)
@@ -812,7 +841,7 @@ void toPlace(const NativeGrid & g, ShapeCache & sc, unsigned int shape, unsigned
     out.t = *d;
     return;
   }
-  out.rot = turnNames(turnGroup(g.id))[tm.toTurn.at(trans)];
+  out.rot = turnNames(turnGroup(g.id))[turnMap(g).toTurn.at(trans)];
   out.q.reset();
   if (cells.empty()) {
     out.t = {0, 0, 0};
@@ -900,6 +929,9 @@ Shape toShape(const NativeGrid & g, const voxel_c & v, unsigned int idx)
                             {{std::string(kBoxParam), std::to_string(v.getX()) + " " + std::to_string(v.getY()) + " " +
                                                           std::to_string(v.getZ())}}};
 
+  if (g.cylinder())
+    s.workspace = Workspace{IVec3{0, 0, 0}, IVec3{(int)v.getX(), (int)v.getZ(), 1}, {}};
+
   std::vector<Cell> tmp;
   for (unsigned int z = 0; z < v.getZ(); z++)
     for (unsigned int y = 0; y < v.getY(); y++)
@@ -938,12 +970,15 @@ class ToV3 {
     Assembly assembly(const problem_c & pr, const assembly_c & a, const std::vector<std::string> & ids);
     Stage stage(const problem_c & pr, const assembly_c & a, const separation_c & s, Frame F,
                 const std::vector<std::string> & ids);
+    Stage cylinderStage(const separation_c & s, const std::vector<std::string> & ids);
 };
 
 Document ToV3::run(void)
 {
   Document doc;
   doc.grid = grid.id;
+  if (grid.cylinder())
+    doc.cylinder = Cylinder{grid.gt->cylinder().sectors, grid.gt->cylinder().radii};
 
   Meta m;
   m.generator = Generator{"BurrTools", burrToolsVersion(), std::string(releasesUrl)};
@@ -1187,6 +1222,60 @@ Stage ToV3::stage(const problem_c & pr, const assembly_c & a, const separation_c
   return st;
 }
 
+/* The states of a cylinder: x is the angle in sectors, unwrapped so that it
+ * says which way round a piece went, and z the layer. All stages are in one
+ * frame, the assembly's; only a multiple of a full turn can be between a
+ * stage's end and its child's start, and the cells are the same. */
+Stage ToV3::cylinderStage(const separation_c & s, const std::vector<std::string> & ids)
+{
+  const unsigned int np = s.getPieceNumber();
+  Stage st;
+  for (unsigned int j = 0; j < np; j++)
+    st.pieces.push_back(ids.at(s.getPieceName(j)));
+
+  const unsigned int moves = s.getMoves();
+  for (unsigned int i = 0; i + 1 < moves; i++) {
+    const state_c & a = *s.getState(i), & b = *s.getState(i + 1);
+    std::map<IVec3, PieceList> byDelta;
+    bool stays = false;
+    for (unsigned int j = 0; j < np; j++) {
+      const IVec3 d = {b.getX(j) - a.getX(j), b.getZ(j) - a.getZ(j), 0};
+      if (d == IVec3{0, 0, 0})
+        stays = true;
+      else
+        byDelta[d].push_back(st.pieces[j]);
+    }
+    if (!stays || byDelta.size() != 1)
+      throw FormatError("a step of a cylinder's disassembly that is not one movement of some of the pieces");
+    st.moves.emplace_back(Slide{byDelta.begin()->second, byDelta.begin()->first});
+  }
+
+  const state_c & last = *s.getState(moves), & prev = *s.getState(moves - 1);
+  std::optional<std::pair<int, int>> way;   // the exit or -1, the direction along the axis
+  for (unsigned int j = 0; j < np; j++) {
+    if (!last.pieceRemoved(j))
+      continue;
+    const int exit = cylinderGrid_t::exitOfState(last.getY(j)), dz = last.getZ(j) - prev.getZ(j);
+    const std::pair<int, int> w = {exit, exit >= 0 ? 0 : (dz > 0) - (dz < 0)};
+    if ((way && *way != w) || (exit < 0 && dz == 0) || exit >= (int)grid.gt->cylinder().exits())
+      throw FormatError("a separation without a direction or in several");
+    way = w;
+    st.exit.pieces.push_back(st.pieces[j]);
+  }
+  if (!way)
+    throw FormatError("a separation that removes nothing");
+  if (way->first >= 0)
+    st.exit.outward = (unsigned int)way->first;
+  else
+    st.exit.dn = {0, way->second, 0};
+
+  if (s.getRemoved())
+    st.children.push_back(cylinderStage(*s.getRemoved(), ids));
+  if (s.getLeft())
+    st.children.push_back(cylinderStage(*s.getLeft(), ids));
+  return st;
+}
+
 SummaryNode summaryNode(const std::vector<unsigned int> & v, const std::vector<unsigned int> & rot, size_t & i)
 {
   if (i >= v.size() || i >= rot.size() || v[i] < 2 || rot[i] > v[i] - 2)
@@ -1288,7 +1377,7 @@ Problem ToV3::problem(const problem_c & pr, unsigned int idx)
     s.assembly = assembly(pr, *sol.getAssembly(), ids);
     if (const separation_c * d = sol.getDisassembly()) {
       Disassembly dis;
-      dis.root = stage(pr, *sol.getAssembly(), *d, Frame(), ids);
+      dis.root = grid.cylinder() ? cylinderStage(*d, ids) : stage(pr, *sol.getAssembly(), *d, Frame(), ids);
       s.disassembly = std::move(dis);
     } else if (const auto * info = dynamic_cast<const separationInfo_c *>(sol.getDisassemblyInfo())) {
       DisassemblySummary sum;
@@ -1382,6 +1471,11 @@ class FromV3 {
     };
     std::unique_ptr<assembly_c> assembly(const Problem & p, const problem_c & pr, const Assembly & a, Pieces & pcs);
     std::unique_ptr<separation_c> stage(const Stage & s, Frame G, Pieces & pcs);
+    std::unique_ptr<separation_c> cylinderStage(const Stage & s, Pieces & pcs);
+    std::unique_ptr<separation_c> separation(const Stage & s, const std::vector<unsigned int> & glob,
+                                             const std::set<unsigned int> & removed,
+                                             std::vector<std::unique_ptr<state_c>> states,
+                                             const std::function<std::unique_ptr<separation_c>(const Stage &)> & child);
     void solveMaster(Pieces & pcs, unsigned int g, const Frame & G);
 };
 
@@ -1454,8 +1548,9 @@ trans_t FromV3::sphereTurnFor(unsigned int shape, const IntQuat & q)
 
 std::unique_ptr<puzzle_c> FromV3::run(void)
 {
-  gridType_c::gridType gt;
+  gridType_c::gridType gt = gridType_c::GT_CYLINDER;
   switch (doc.grid) {
+    case GridId::Cylinder: break;
     case GridId::Bricks: gt = gridType_c::GT_BRICKS; break;
     case GridId::TriangularPrism: gt = gridType_c::GT_TRIANGULAR_PRISM; break;
     case GridId::HexagonalPrism: gt = gridType_c::GT_HEXAGONAL_PRISM; break;
@@ -1465,7 +1560,16 @@ std::unique_ptr<puzzle_c> FromV3::run(void)
     case GridId::OctahedralTetrahedra: gt = gridType_c::GT_OCTAHEDRAL_TETRAHEDRA; break;
     default: unsupported(std::string("the ") + gridName(doc.grid) + " grid");
   }
-  puz = std::make_unique<puzzle_c>(std::make_unique<gridType_c>(gt));
+  if (doc.cylinder) {
+    cylinderGrid_t cyl;
+    cyl.sectors = doc.cylinder->sectors;
+    cyl.radii = doc.cylinder->radii;
+    if (const char * why = cyl.problem())
+      unsupported(std::string("this cylinder (") + why + ")");
+    puz = std::make_unique<puzzle_c>(std::make_unique<gridType_c>(cyl));
+  } else {
+    puz = std::make_unique<puzzle_c>(std::make_unique<gridType_c>(gt));
+  }
   grid = std::make_unique<NativeGrid>(puz->getGridType());
 
   /* BurrTools keeps one model for the puzzle: the first problem's that has one */
@@ -1535,6 +1639,12 @@ std::unique_ptr<puzzle_c> FromV3::run(void)
         mn[a] = sized ? std::min(mn[a], lo) : lo;
         mx[a] = sized ? std::max(mx[a], hi) : hi;
       }
+      sized = true;
+    }
+    if (s.workspace && s.workspace->n && s.workspace->size && grid->cylinder()) {
+      const int lo = (*s.workspace->n)[1], hi = lo + (*s.workspace->size)[1] - 1;
+      mn[2] = sized ? std::min(mn[2], lo) : lo;
+      mx[2] = sized ? std::max(mx[2], hi) : hi;
       sized = true;
     }
     /* keep the coordinates, shifted by whole periods where they are negative */
@@ -1655,15 +1765,16 @@ std::unique_ptr<assembly_c> FromV3::assembly(const Problem & p, const problem_c 
     const unsigned int sh = shapeIdx.at(part.shape);
     const size_t docShape = std::find_if(doc.shapes.begin(), doc.shapes.end(),
                                          [&](const Shape & s) { return s.id == part.shape; }) - doc.shapes.begin();
-    const TurnMap & tm = turnMap(*grid);
     for (size_t i = 0; i < mine.size(); i++) {
       const Place & pl = *mine[i];
       const unsigned int g = first[pi] + copy[i];
       unsigned int prefer;
       if (grid->spheres()) {
         prefer = sphereTurnFor(sh, *pl.q);
+      } else if (grid->cylinder()) {
+        prefer = (*pl.rot == "flip" ? grid->gt->cylinder().sectors : 0) + pl.t[0];
       } else {
-        prefer = tm.toTrans.at(*grids::turnIndex(grid->id, *pl.rot));
+        prefer = turnMap(*grid).toTrans.at(*grids::turnIndex(grid->id, *pl.rot));
       }
       PieceState ps;
       ps.cells = placedCells(*grid, docCells[docShape], pl);
@@ -1854,19 +1965,29 @@ std::unique_ptr<separation_c> FromV3::stage(const Stage & s, Frame G, Pieces & p
     states.push_back(std::move(st));
   }
 
+  return separation(s, glob, removed, std::move(states), [&](const Stage & ch) { return stage(ch, G, pcs); });
+}
+
+std::unique_ptr<separation_c> FromV3::separation(const Stage & s, const std::vector<unsigned int> & glob,
+                                                 const std::set<unsigned int> & removed,
+                                                 std::vector<std::unique_ptr<state_c>> states,
+                                                 const std::function<std::unique_ptr<separation_c>(const Stage &)> & child)
+{
   std::unique_ptr<separation_c> removedSep, leftSep;
   std::set<unsigned int> leftSet;
   for (unsigned int g : glob)
     if (!removed.count(g))
       leftSet.insert(g);
   for (const auto & ch : s.children) {
+    const std::set<std::string> ids(ch.pieces.begin(), ch.pieces.end());
     std::set<unsigned int> cs;
-    for (const auto & id : ch.pieces)
-      cs.insert(pcs.global.at(id));
+    for (size_t j = 0; j < glob.size(); j++)
+      if (ids.count(s.pieces[j]))
+        cs.insert(glob[j]);
     if (cs == removed)
-      removedSep = stage(ch, G, pcs);
+      removedSep = child(ch);
     else if (cs == leftSet)
-      leftSep = stage(ch, G, pcs);
+      leftSep = child(ch);
     else
       throw FormatError("a child stage that is no part of its separation");
   }
@@ -1874,10 +1995,77 @@ std::unique_ptr<separation_c> FromV3::stage(const Stage & s, Frame G, Pieces & p
   auto sep = std::make_unique<separation_c>(std::move(removedSep), std::move(leftSep), glob);
   std::vector<state_c> stateVec;
   stateVec.reserve(states.size());
-  for (auto & s : states)
-    stateVec.push_back(std::move(*s));
+  for (auto & st : states)
+    stateVec.push_back(std::move(*st));
   sep->addstates(std::move(stateVec));
   return sep;
+}
+
+/* The states as the disassembler writes them: at the start of a stage the
+ * angles are wrapped, the first piece's into [0, sectors) and the others'
+ * into the full turn from there, and then they count on. */
+std::unique_ptr<separation_c> FromV3::cylinderStage(const Stage & s, Pieces & pcs)
+{
+  const cylinderGrid_t & cyl = grid->gt->cylinder();
+  std::vector<unsigned int> glob;
+  std::map<std::string, unsigned int> local;
+  std::vector<int> x, z;
+  for (const auto & id : s.pieces) {
+    local[id] = static_cast<unsigned int>(glob.size());
+    glob.push_back(pcs.global.at(id));
+    const PieceState & ps = pcs.state.at(glob.back());
+    const int angle = (int)(ps.trans % cyl.sectors);
+    x.push_back(x.empty() ? angle : x[0] + cyl.wrap(angle - x[0]));
+    z.push_back(ps.pos[2]);
+  }
+
+  std::vector<std::unique_ptr<state_c>> states;
+  auto snapshot = [&](void) {
+    auto st = std::make_unique<state_c>(static_cast<unsigned int>(glob.size()));
+    for (unsigned int j = 0; j < glob.size(); j++)
+      st->set(j, x[j], 0, z[j]);
+    states.push_back(std::move(st));
+  };
+  auto slide = [&](const SubMove & m) {
+    const Slide & sl = std::get<Slide>(m);   // the validator refuses turns off the cube grid
+    for (const auto & id : sl.pieces) {
+      int & px = x[local.at(id)], & pz = z[local.at(id)];
+      // further away is where the states have the pieces that left
+      if (std::abs((long long)px + sl.dn[0]) > 10000 || std::abs((long long)pz + sl.dn[1]) > 10000)
+        unsupported("a piece moved by more than 10000 sectors or layers");
+      px += sl.dn[0];
+      pz += sl.dn[1];
+    }
+  };
+
+  snapshot();
+  for (const Move & mo : s.moves) {
+    if (const auto * cs = std::get_if<CoordinatedStep>(&mo))
+      for (const SubMove & sub : cs->moves)
+        slide(sub);
+    else
+      slide(std::get<Slide>(mo));
+    snapshot();
+  }
+
+  snapshot();
+  std::set<unsigned int> removed;
+  for (const auto & id : s.exit.pieces) {
+    const unsigned int j = local.at(id);
+    removed.insert(glob[j]);
+    if (s.exit.outward)
+      states.back()->set(j, x[j], cylinderGrid_t::exitState(*s.exit.outward), z[j]);
+    else
+      states.back()->set(j, x[j], 0, z[j] + 20000 * s.exit.dn[1]);
+  }
+
+  /* where the children start: the angle is part of a placement's turn */
+  for (unsigned int j = 0; j < glob.size(); j++) {
+    PieceState & ps = pcs.state.at(glob[j]);
+    ps.trans = ps.trans - ps.trans % cyl.sectors + cyl.wrap(x[j]);
+    ps.pos[2] = z[j];
+  }
+  return separation(s, glob, removed, std::move(states), [&](const Stage & ch) { return cylinderStage(ch, pcs); });
 }
 
 void FromV3::problem(const Problem & p)
@@ -1960,7 +2148,8 @@ void FromV3::problem(const Problem & p)
     std::unique_ptr<solution_c> s;
     if (sol.disassembly && sol.disassembly->root) {
       pcs.anyTurn = hasTurn(*sol.disassembly->root);
-      auto sep = stage(*sol.disassembly->root, Frame(), pcs);
+      auto sep = grid->cylinder() ? cylinderStage(*sol.disassembly->root, pcs)
+                                  : stage(*sol.disassembly->root, Frame(), pcs);
       s = std::make_unique<solution_c>(std::move(assm), seq(sol.assemblySeq), std::move(sep), seq(sol.solutionSeq));
     } else if (sol.summary && sol.summary->root) {
       std::vector<unsigned int> v, rot;

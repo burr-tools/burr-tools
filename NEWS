@@ -38,6 +38,10 @@ Python:
 New Grids:
 - Hexagonal prisms and Cairo prisms (pentagons), from BurrTools NG: puzzles
   on them can be made, solved and disassembled.
+- Cylinders: rings of sectors round an axis, with any number of sectors and
+  radii per puzzle. Pieces turn about the axis, slide along it and leave
+  sideways. They are saved in v3 files and made from Python with
+  Puzzle("cylinder", sectors=..., radii=...).
 
 ------------- Version 0.8.0 Oct 2026
 
