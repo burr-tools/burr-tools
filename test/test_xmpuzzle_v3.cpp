@@ -15,6 +15,7 @@
 #include "lib/problem.h"
 #include "lib/puzzle.h"
 #include "lib/solution.h"
+#include "lib/solver/sphereturns.h"
 #include "lib/voxel.h"
 #include "tools/gzstream.h"
 #include "tools/xml.h"
@@ -1267,4 +1268,44 @@ TEST_CASE("v3: write the examples as v3 files", "[.v3dump]")
     write(featureDocument(), out, e);
   }
   WARN("written to " << dir.string());
+}
+
+TEST_CASE("v3: a file can hold more sphere turns than fit into a byte", "[v3]") {
+  Document d;
+  d.grid = GridId::Spheres;
+  /* two balls at (0, 0, 0) and (5, 5, 0): 42 directions at that distance,
+   * most of them no turn of the table; a solution for each turn of the
+   * piece */
+  Shape s;
+  s.id = "s1";
+  ShapeCell far;
+  far.n = {0, 5, 0};
+  s.cells = {ShapeCell{}, far};
+  d.shapes = {s};
+  Problem p;
+  p.id = "prob1";
+  p.result = "s1";
+  p.parts = {{"p1", "s1", 1, 1, {}}};
+  p.solveStatus = SolveStatus{SolveState::Solved, 0, 0, 0, std::nullopt};
+  for (const sphereTurn_t & t : sphereShapeTurns({{0, 0, 0}, {5, 5, 0}}, false))
+    if (const IntQuat q = {t.q[0], t.q[1], t.q[2], t.q[3]}; canonicalQuaternion(q)) {
+      Solution sol;
+      sol.assembly.places = {{"p1", "p1", std::nullopt, q, {0, 0, 0}}};
+      p.solutions.push_back(std::move(sol));
+    }
+  p.solveStatus->assemblies = p.solutions.size();
+  REQUIRE(p.solutions.size() >= 42);
+  d.problems = {p};
+
+  const auto puz = fromV3(d);
+  trans_t most = 0;
+  for (unsigned int i = 0; i < puz->getProblem(0)->getNumberOfSavedSolutions(); i++)
+    most = std::max(most, puz->getProblem(0)->getSavedSolution(i)->getAssembly()->getTransformation(0));
+  CHECK(most > 255);
+  const Document back = toV3(*puz);
+  REQUIRE(back.problems.at(0).solutions.size() == p.solutions.size());
+  size_t same = 0;
+  for (size_t i = 0; i < p.solutions.size(); i++)
+    same += back.problems[0].solutions[i].assembly.places.at(0).q == p.solutions[i].assembly.places[0].q;
+  CHECK(same == p.solutions.size());
 }

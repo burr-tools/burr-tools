@@ -35,12 +35,14 @@
 #include "stl_0.h"
 #include "stl_2.h"
 #include "solver/solverspec.h"
+#include "solver/sphereturns.h"
 
 #include "../tools/xml.h"
 
 #include <pugixml.hpp>
 #include <array>
 #include <cmath>
+#include <map>
 #include <stdlib.h>
 
 using BurrTools::Maths::Vector;
@@ -55,7 +57,10 @@ Matrix<double> matrixFromArray(const double a[9]) {
 
 }
 
-gridType_c::gridType_c(const pugi::xml_node & node)
+/* every grid gets its registry when it is made (it is small): the sphere
+ * turn functions then read it under its lock, never a pointer that another
+ * thread may be setting */
+gridType_c::gridType_c(const pugi::xml_node & node) : sphereTurns(std::make_unique<sphereTurnRegistry_t>())
 {
   xmlRequireNode(node, "gridType");
 
@@ -76,8 +81,31 @@ gridType_c::gridType_c(const pugi::xml_node & node)
   type = gridType(number);
 }
 
-gridType_c::gridType_c(const gridType_c & orig) : type(orig.type), sym(nullptr)
+struct gridType_c::sphereTurnRegistry_t {
+  mutable std::mutex mtx;
+  std::vector<sphereTurn_t> extra;
+  std::map<sphereTurn_t, trans_t> extraMap;
+};
+
+namespace {
+
+struct tabs2SphereTurns_t {
+  std::array<sphereTurn_t, 240> turns;
+  std::map<sphereTurn_t, trans_t> byTurn;
+};
+
+const tabs2SphereTurns_t & tabs2SphereTurns(void);
+
+} // namespace
+
+gridType_c::gridType_c(const gridType_c & orig)
+  : type(orig.type), sym(nullptr), sphereTurns(std::make_unique<sphereTurnRegistry_t>())
 {
+  {
+    std::lock_guard<std::mutex> lock(orig.sphereTurns->mtx);
+    sphereTurns->extra = orig.sphereTurns->extra;
+    sphereTurns->extraMap = orig.sphereTurns->extraMap;
+  }
 }
 
 void gridType_c::save(xmlWriter_c & xml) const
@@ -89,11 +117,11 @@ void gridType_c::save(xmlWriter_c & xml) const
   xml.endTag("gridType");
 }
 
-gridType_c::gridType_c(void) {
+gridType_c::gridType_c(void) : sphereTurns(std::make_unique<sphereTurnRegistry_t>()) {
   type = GT_BRICKS;
 }
 
-gridType_c::gridType_c(gridType gt) {
+gridType_c::gridType_c(gridType gt) : sphereTurns(std::make_unique<sphereTurnRegistry_t>()) {
 
   type = gt;
 
@@ -294,6 +322,21 @@ static const double kSphereRotMatrices[][9] = {
 #include "tabs_2/rotmatrix.inc"
 };
 constexpr unsigned int kNumSphereTurns = sizeof(kSphereRotMatrices) / sizeof(kSphereRotMatrices[0]);
+
+const tabs2SphereTurns_t & tabs2SphereTurns(void) {
+  static const tabs2SphereTurns_t tbl = []() {
+    tabs2SphereTurns_t r;
+    for (unsigned int i = 0; i < kNumSphereTurns; i++) {
+      int64_t m[9];
+      for (int k = 0; k < 9; k++)
+        m[k] = static_cast<int64_t>(std::llround(kSphereRotMatrices[i][k] * 3.0));
+      r.turns[i] = sphereTurn_t::fromMatrix(m, 3);
+      r.byTurn.emplace(r.turns[i], static_cast<trans_t>(i));
+    }
+    return r;
+  }();
+  return tbl;
+}
 
 // Native rhombic (GT_RHOMBIC, period 5): 24 base positions in [0..4]^3
 struct rhombicBases_s {
@@ -594,7 +637,7 @@ std::optional<Vector<int>> gridType_c::voxelDeltaToLattice(Vector<int> dv) const
 }
 
 std::optional<cellAddr_t> gridType_c::transformCell(cellAddr_t c, unsigned int turn) const {
-  const unsigned int nt = getSymmetries()->getNumTransformationsMirror();
+  const unsigned int nt = (type == GT_SPHERES) ? sphereTurnCount() : getSymmetries()->getNumTransformationsMirror();
   if (turn >= nt)
     bt_te("gridType_c::transformCell: turn out of range");
   if (c.k >= kindCount())
@@ -602,6 +645,13 @@ std::optional<cellAddr_t> gridType_c::transformCell(cellAddr_t c, unsigned int t
 
   if (type == GT_SPHERES) {
     const Vector<int> v = cellToVoxel(c);
+    if (turn >= kNumSphereTurns) {
+      const sphereTurn_t st = sphereTurnOf(static_cast<trans_t>(turn));
+      const auto mapped = st.apply({ v.x(), v.y(), v.z() });
+      if (!mapped)
+        return std::nullopt;
+      return voxelToCell({ static_cast<int>(mapped->x()), static_cast<int>(mapped->y()), static_cast<int>(mapped->z()) });
+    }
     const double * rm = kSphereRotMatrices[turn];
     const double xpn = rm[0] * v.x() + rm[1] * v.y() + rm[2] * v.z();
     const double ypn = rm[3] * v.x() + rm[4] * v.y() + rm[5] * v.z();
@@ -624,7 +674,7 @@ std::optional<cellAddr_t> gridType_c::transformCell(cellAddr_t c, unsigned int t
 }
 
 bool gridType_c::transformCells(std::vector<cellEntry_t> & cells, unsigned int turn) const {
-  const unsigned int nt = getSymmetries()->getNumTransformationsMirror();
+  const unsigned int nt = (type == GT_SPHERES) ? sphereTurnCount() : getSymmetries()->getNumTransformationsMirror();
   if (turn >= nt)
     bt_te("gridType_c::transformCells: turn out of range");
   if (cells.empty())
@@ -633,8 +683,24 @@ bool gridType_c::transformCells(std::vector<cellEntry_t> & cells, unsigned int t
   if (type == GT_SPHERES) {
     // Rotate relative to the first cell, matching voxel_2_c::transform:
     // sphere turns are valid per shape depending on inter-ball difference vectors.
-    const double * rm = kSphereRotMatrices[turn];
     const Vector<int> v0 = cellToVoxel(cells[0].cell);
+    if (turn >= kNumSphereTurns) {
+      const sphereTurn_t st = sphereTurnOf(static_cast<trans_t>(turn));
+      for (auto & e : cells) {
+        if (e.cell.k != 0)
+          bt_te("gridType_c::transformCells: invalid sphere cell kind");
+        const Vector<int> dv = cellToVoxel(e.cell) - v0;
+        const auto mapped = st.apply({ dv.x(), dv.y(), dv.z() });
+        if (!mapped)
+          return false;
+        auto addr = voxelToCell({ static_cast<int>(mapped->x()), static_cast<int>(mapped->y()), static_cast<int>(mapped->z()) });
+        if (!addr)
+          return false;
+        e.cell = *addr;
+      }
+      return true;
+    }
+    const double * rm = kSphereRotMatrices[turn];
     for (auto & e : cells) {
       if (e.cell.k != 0)
         bt_te("gridType_c::transformCells: invalid sphere cell kind");
@@ -675,7 +741,7 @@ bool gridType_c::transformCells(std::vector<cellEntry_t> & cells, unsigned int t
 }
 
 std::optional<Vector<int>> gridType_c::transformVoxelOffset(Vector<int> p, Vector<int> ref, unsigned int turn) const {
-  const unsigned int nt = getSymmetries()->getNumTransformationsMirror();
+  const unsigned int nt = (type == GT_SPHERES) ? sphereTurnCount() : getSymmetries()->getNumTransformationsMirror();
   if (turn >= nt)
     bt_te("gridType_c::transformVoxelOffset: turn out of range");
 
@@ -692,12 +758,7 @@ std::optional<Vector<int>> gridType_c::transformVoxelOffset(Vector<int> p, Vecto
       };
     }
     case GT_SPHERES: {
-      const Vector<int> d = p - ref;
-      const double * rm = kSphereRotMatrices[turn];
-      const double xpn = rm[0] * d.x() + rm[1] * d.y() + rm[2] * d.z();
-      const double ypn = rm[3] * d.x() + rm[4] * d.y() + rm[5] * d.z();
-      const double zpn = rm[6] * d.x() + rm[7] * d.y() + rm[8] * d.z();
-      return Vector<int>{ roundNear(xpn), roundNear(ypn), roundNear(zpn) };
+      return sphereTransformOffset(p - ref, static_cast<trans_t>(turn));
     }
     default: {
       bt_assert(isDescribed(type));
@@ -712,7 +773,7 @@ std::optional<Vector<int>> gridType_c::transformVoxelOffset(Vector<int> p, Vecto
 }
 
 Matrix<double> gridType_c::physicalTransformMatrix(unsigned int turn) const {
-  const unsigned int nt = getSymmetries()->getNumTransformationsMirror();
+  const unsigned int nt = (type == GT_SPHERES) ? sphereTurnCount() : getSymmetries()->getNumTransformationsMirror();
   if (turn >= nt)
     bt_te("gridType_c::physicalTransformMatrix: turn out of range");
 
@@ -724,11 +785,100 @@ Matrix<double> gridType_c::physicalTransformMatrix(unsigned int turn) const {
       for (int i = 0; i < 9; i++) m[i] = static_cast<double>(kCubeRotMatrices[turn][i]);
       return matrixFromArray(m);
     case GT_SPHERES:
-      return matrixFromArray(kSphereRotMatrices[turn]);
+      sphereTransformMatrix(static_cast<trans_t>(turn), m);
+      return matrixFromArray(m);
     default:
       bt_assert(isDescribed(type));
       latticeGridInfo_c::get(type).physicalMatrix(turn, m);
       return matrixFromArray(m);
   }
+}
+
+std::optional<trans_t> gridType_c::tableSphereTurn(const sphereTurn_t & turn) const {
+  bt_assert(type == GT_SPHERES);
+  const auto & base = tabs2SphereTurns();
+  if (auto it = base.byTurn.find(turn); it != base.byTurn.end())
+    return it->second;
+  return std::nullopt;
+}
+
+trans_t gridType_c::registerSphereTurn(const sphereTurn_t & turn) const {
+  bt_assert(type == GT_SPHERES);
+  const auto & base = tabs2SphereTurns();
+  if (auto it = base.byTurn.find(turn); it != base.byTurn.end())
+    return it->second;
+  std::lock_guard<std::mutex> lock(sphereTurns->mtx);
+  if (auto it = sphereTurns->extraMap.find(turn); it != sphereTurns->extraMap.end())
+    return it->second;
+  const size_t idx = kNumSphereTurns + sphereTurns->extra.size();
+  if (idx >= TND)
+    bt_te("gridType_c::registerSphereTurn: sphere turn table full");
+  const trans_t t = static_cast<trans_t>(idx);
+  sphereTurns->extra.push_back(turn);
+  sphereTurns->extraMap.emplace(turn, t);
+  return t;
+}
+
+sphereTurn_t gridType_c::sphereTurnOf(trans_t t) const {
+  bt_assert(type == GT_SPHERES);
+  if (t < kNumSphereTurns)
+    return tabs2SphereTurns().turns[t];
+  std::lock_guard<std::mutex> lock(sphereTurns->mtx);
+  const size_t idx = t - kNumSphereTurns;
+  if (idx >= sphereTurns->extra.size())
+    bt_te("gridType_c::sphereTurnOf: turn out of range");
+  return sphereTurns->extra[idx];
+}
+
+unsigned int gridType_c::sphereTurnCount(void) const {
+  bt_assert(type == GT_SPHERES);
+  std::lock_guard<std::mutex> lock(sphereTurns->mtx);
+  return static_cast<unsigned int>(kNumSphereTurns + sphereTurns->extra.size());
+}
+
+void gridType_c::sphereTransformMatrix(trans_t t, double m[9]) const {
+  bt_assert(type == GT_SPHERES);
+  if (t < kNumSphereTurns) {
+    for (int i = 0; i < 9; i++)
+      m[i] = kSphereRotMatrices[t][i];
+    return;
+  }
+  const sphereTurn_t st = sphereTurnOf(t);
+  int64_t im[9];
+  int64_t den = 1;
+  st.matrix(im, den);
+  const double inv = 1.0 / static_cast<double>(den);
+  for (int i = 0; i < 9; i++)
+    m[i] = static_cast<double>(im[i]) * inv;
+}
+
+Vector<int> gridType_c::sphereTransformOffset(Vector<int> d, trans_t t) const {
+  bt_assert(type == GT_SPHERES);
+  double rm[9];
+  sphereTransformMatrix(t, rm);
+  const double xpn = rm[0] * d.x() + rm[1] * d.y() + rm[2] * d.z();
+  const double ypn = rm[3] * d.x() + rm[4] * d.y() + rm[5] * d.z();
+  const double zpn = rm[6] * d.x() + rm[7] * d.y() + rm[8] * d.z();
+  int r[3] = { roundNear(xpn), roundNear(ypn), roundNear(zpn) };
+  if (t >= kNumSphereTurns && ((r[0] + r[1] + r[2]) & 1) != 0) {
+    /* Snap to nearest even-parity FCC point so voxel_2_c::transform's hotspot
+     * always stays on the packing even when the hotspot is not a filled ball. */
+    const double exact[3] = { xpn, ypn, zpn };
+    int best = 0;
+    double bestCost = 1e9;
+    int bestDir = 1;
+    for (int a = 0; a < 3; a++) {
+      for (int dir : {-1, 1}) {
+        const double cost = std::fabs((r[a] + dir) - exact[a]);
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = a;
+          bestDir = dir;
+        }
+      }
+    }
+    r[best] += bestDir;
+  }
+  return Vector<int>{ r[0], r[1], r[2] };
 }
 

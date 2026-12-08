@@ -430,3 +430,19 @@ TEST_CASE("spheres: a result whose non-cubic symmetries are needed has the brute
     "</shapes><problems><problem><shapes><shape id=\"1\" count=\"2\"/><shape id=\"2\" count=\"2\"/>"
     "<shape id=\"3\" count=\"4\"/></shapes><result id=\"0\"/><bitmap/></problem></problems></puzzle>") == 6);
 }
+
+TEST_CASE("spheres: turns are about a ball, wherever the shapes are in their boxes", "[symmetries][spheres][solver]") {
+  /* A triangle of 10 balls in a (111) layer that does not go through the
+   * origin, with spread pieces. Its half turns have thirds in their matrices:
+   * about the origin they leave the packing, and then half of the symmetry
+   * was missing (4 assemblies). Count by bench/merge-checks/sphere_bruteforce.py. */
+  CHECK(countSphereAssemblies(
+    "<?xml version=\"1.0\"?>"
+    "<puzzle version=\"2\"><gridType type=\"2\"/><colors/><shapes>"
+    "<voxel x=\"5\" y=\"4\" z=\"4\" type=\"0\">____#___#___#___#______#___#___#__________#___#______________#__________________</voxel>"
+    "<voxel x=\"3\" y=\"1\" z=\"2\" type=\"0\">__#_#_</voxel>"
+    "<voxel x=\"5\" y=\"3\" z=\"3\" type=\"0\">____#_____________________#_________#________</voxel>"
+    "<voxel x=\"3\" y=\"3\" z=\"2\" type=\"0\">__#_#_#___#_______</voxel>"
+    "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>"
+    "</shapes><problems><problem><shapes><shape id=\"1\" count=\"1\"/><shape id=\"2\" count=\"1\"/><shape id=\"3\" count=\"1\"/><shape id=\"4\" count=\"1\"/></shapes><result id=\"0\"/><bitmap/></problem></problems><comment/></puzzle>") == 2);
+}

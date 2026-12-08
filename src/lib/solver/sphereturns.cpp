@@ -20,13 +20,20 @@
  */
 #include "sphereturns.h"
 
+#include "shape.h"
+#include "solverspec.h"
+#include "../assembly.h"
 #include "../bt_assert.h"
+#include "../gridtype.h"
+#include "../voxel.h"
 
 #include <algorithm>
 #include <cmath>
 #include <numeric>
 #include <set>
 #include <stdexcept>
+
+using BurrTools::Maths::Vector;
 
 namespace {
 
@@ -306,4 +313,422 @@ std::vector<sphereTurn_t> sphereShapeTurns(const std::vector<v3> & ballsIn, bool
     std::sort(out.begin(), out.end());
   }
   return out;
+}
+
+/* =========================================================================
+ * sphereProblem_c: per-problem sphere turns and exact duplicate check (C4)
+ * ========================================================================= */
+
+namespace {
+
+using CBall = sphereProblem_c::coloredBall_t;
+
+std::vector<CBall> extractColoredBalls(const voxel_c & v) {
+  std::vector<CBall> balls;
+  for (unsigned int z = 0; z < v.getZ(); z++)
+    for (unsigned int y = 0; y < v.getY(); y++)
+      for (unsigned int x = 0; x < v.getX(); x++)
+        if (!v.isEmpty(x, y, z))
+          balls.push_back({ static_cast<int64_t>(x), static_cast<int64_t>(y), static_cast<int64_t>(z),
+                            static_cast<uint8_t>(v.getState(x, y, z)),
+                            static_cast<uint8_t>(v.getColor(x, y, z)) });
+  std::sort(balls.begin(), balls.end());
+  return balls;
+}
+
+std::vector<CBall> extractColoredBalls(const shape_c & s, const gridType_c & g) {
+  std::vector<CBall> balls;
+  balls.reserve(s.cells().size());
+  for (const auto & e : s.cells()) {
+    const auto v = g.cellToVoxel(e.cell);
+    balls.push_back({ static_cast<int64_t>(v.x()), static_cast<int64_t>(v.y()), static_cast<int64_t>(v.z()),
+                      static_cast<uint8_t>(e.state), static_cast<uint8_t>(e.color) });
+  }
+  std::sort(balls.begin(), balls.end());
+  return balls;
+}
+
+std::vector<CBall> normalizeColoredBalls(std::vector<CBall> balls) {
+  if (balls.empty())
+    return balls;
+  std::sort(balls.begin(), balls.end());
+  const int64_t x0 = balls[0].x, y0 = balls[0].y, z0 = balls[0].z;
+  for (auto & b : balls) {
+    b.x -= x0;
+    b.y -= y0;
+    b.z -= z0;
+  }
+  return balls;
+}
+
+std::vector<Vector<int64_t>> positionsOf(const std::vector<CBall> & balls) {
+  std::vector<Vector<int64_t>> pos;
+  pos.reserve(balls.size());
+  for (const auto & b : balls)
+    pos.push_back({ b.x, b.y, b.z });
+  return pos;
+}
+
+/* p turned about a ball. About the origin of the coordinates a valid turn can
+ * take the balls off the packing: whether a turn by thirds keeps them on
+ * integers depends on where the shape is. Between two balls it does not. */
+std::optional<Vector<int64_t>> turnAbout(const sphereTurn_t & r, const Vector<int64_t> & centre, const Vector<int64_t> & p) {
+  const auto m = r.apply(p - centre);
+  if (!m || !onSpherePacking(*m))
+    return std::nullopt;
+  return *m + centre;
+}
+
+/* the balls turned about the first one */
+std::optional<std::vector<CBall>> applyTurnToBalls(const sphereTurn_t & r, const std::vector<CBall> & balls) {
+  std::vector<CBall> out;
+  out.reserve(balls.size());
+  for (const auto & b : balls) {
+    const auto m = turnAbout(r, { balls[0].x, balls[0].y, balls[0].z }, { b.x, b.y, b.z });
+    if (!m)
+      return std::nullopt;
+    out.push_back({ m->x(), m->y(), m->z(), b.state, b.color });
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+} // namespace
+
+sphereProblem_c::sphereProblem_c(const solverSpec_t & spec, bool rangeSymBreaker)
+  : grid_(spec.getGridType()) {
+  const voxel_c * res = spec.getResultShape();
+  resultBalls_ = extractColoredBalls(*res);
+  colorAllowed_.assign(64 * 64, false);
+  const unsigned int colours = std::min(spec.colorNumber(), 63u);
+  for (unsigned int p = 0; p <= colours; p++)
+    for (unsigned int r = 0; r <= colours; r++)
+      colorAllowed_[p * 64 + r] = spec.placementAllowed(p, r);
+  for (const auto & b : resultBalls_)
+    resultColor_[{ b.x, b.y, b.z }] = b.color;
+
+  // 1. Exact result symmetry group (including mirrors)
+  resultSyms_.push_back({ sphereTurn_t{}, { 0, 0, 0 } });
+  if (!resultBalls_.empty()) {
+    const auto rTurns = sphereShapeTurns(positionsOf(resultBalls_), /*mirrors=*/true);
+    for (const auto & r : rTurns) {
+      if (r == sphereTurn_t{})
+        continue;
+      const auto mapped = applyTurnToBalls(r, resultBalls_);
+      if (!mapped)
+        continue;
+      const Vector<int64_t> shift{
+        resultBalls_[0].x - (*mapped)[0].x,
+        resultBalls_[0].y - (*mapped)[0].y,
+        resultBalls_[0].z - (*mapped)[0].z
+      };
+      if (!onSpherePacking(shift))
+        continue;
+      bool match = true;
+      for (size_t i = 0; i < resultBalls_.size(); i++) {
+        if ((*mapped)[i].x + shift.x() != resultBalls_[i].x ||
+            (*mapped)[i].y + shift.y() != resultBalls_[i].y ||
+            (*mapped)[i].z + shift.z() != resultBalls_[i].z ||
+            (*mapped)[i].state != resultBalls_[i].state ||
+            (*mapped)[i].color != resultBalls_[i].color) {
+          match = false;
+          break;
+        }
+      }
+      if (match)
+        resultSyms_.push_back({ r, shift });
+    }
+  }
+
+  // 2. Per-part valid proper turns, registered on gridType_c
+  const unsigned int nParts = spec.getNumberOfParts();
+  parts_.resize(nParts);
+  bool hasRanges = false;
+  for (unsigned int pc = 0; pc < nParts; pc++) {
+    const voxel_c * pv = spec.getPartShape(pc);
+    partInfo_t & pi = parts_[pc];
+    pi.baseBalls = extractColoredBalls(*pv);
+    pi.baseHotspot = { pv->getHx(), pv->getHy(), pv->getHz() };
+    pi.minCount = spec.getPartMinimum(pc);
+    pi.maxCount = spec.getPartMaximum(pc);
+    if (pi.minCount != pi.maxCount)
+      hasRanges = true;
+
+    const shape_c partShape = shape_c::fromVoxel(*pv);
+    if (!partShape.empty()) {
+      pi.firstBall = grid_->cellToVoxel(partShape.cells().front().cell);
+      const auto pTurns = sphereShapeTurns(positionsOf(pi.baseBalls), /*mirrors=*/false);
+      /* in the order of the turns themselves (sphereShapeTurns sorts
+       * them), not of their numbers: those depend on what the puzzle
+       * registered before, and the matrix, its rows and the saved search
+       * state must not */
+      pi.turns.reserve(pTurns.size());
+      for (const auto & t : pTurns) {
+        const trans_t n = grid_->registerSphereTurn(t);
+        if (std::find(pi.turns.begin(), pi.turns.end(), n) == pi.turns.end()) {
+          pi.turns.push_back(n);
+          pi.turnInfo.emplace(n, std::make_pair(grid_->sphereTurnOf(n),
+                                                grid_->sphereTransformOffset(pi.baseHotspot - pi.firstBall, n)));
+        }
+      }
+    }
+  }
+
+  // 3. Mirror partners between parts (including self-mirroring)
+  std::vector<std::set<std::vector<CBall>>> normOrients(nParts);
+  for (unsigned int pc = 0; pc < nParts; pc++) {
+    for (trans_t t : parts_[pc].turns) {
+      const auto mapped = applyTurnToBalls(grid_->sphereTurnOf(t), parts_[pc].baseBalls);
+      if (mapped)
+        normOrients[pc].insert(normalizeColoredBalls(*mapped));
+    }
+  }
+  for (unsigned int i = 0; i < nParts; i++) {
+    std::vector<CBall> mirrored = parts_[i].baseBalls;
+    for (auto & b : mirrored) {
+      b.x = -b.x;
+      b.y = -b.y;
+      b.z = -b.z;
+    }
+    const auto normMir = normalizeColoredBalls(std::move(mirrored));
+    if (normOrients[i].count(normMir)) {
+      parts_[i].mirrorPartner = i;
+      continue;
+    }
+    for (unsigned int j = 0; j < nParts; j++) {
+      if (j != i && parts_[j].baseBalls.size() == parts_[i].baseBalls.size() &&
+          normOrients[j].count(normMir)) {
+        parts_[i].mirrorPartner = j;
+        break;
+      }
+    }
+  }
+
+  // 4. Symmetry breaker shape selection (only when result has symmetries)
+  if (resultSyms_.size() > 1 && (!hasRanges || rangeSymBreaker)) {
+    unsigned int bestOverlap = 0xFFFFFFFF;
+    for (unsigned int i = 0; i < nParts; i++) {
+      if (parts_[i].minCount != 1 || parts_[i].maxCount != 1)
+        continue;
+      const auto normBase = normalizeColoredBalls(parts_[i].baseBalls);
+      unsigned int overlap = 0;
+      for (const auto & op : resultSyms_) {
+        if (op.turn.mirror)
+          continue;
+        const auto mapped = applyTurnToBalls(op.turn, parts_[i].baseBalls);
+        if (mapped && normalizeColoredBalls(*mapped) == normBase)
+          overlap++;
+      }
+      if (symBreakerShape_ == 0xFFFFFFFF || overlap < bestOverlap) {
+        bestOverlap = overlap;
+        symBreakerShape_ = i;
+      }
+    }
+  }
+}
+
+void sphereProblem_c::noteBreakerOrient(const shape_c & rotShape) {
+  keptBreakerOrients_.insert(normalizeColoredBalls(extractColoredBalls(rotShape, *grid_)));
+}
+
+bool sphereProblem_c::applyResultTurn(const sphereTurn_t & r, shape_c & s) const {
+  if (s.empty())
+    return true;
+  auto cells = s.cells();
+  const auto v0 = grid_->cellToVoxel(cells[0].cell);
+  for (auto & e : cells) {
+    const auto v = grid_->cellToVoxel(e.cell);
+    const auto m = r.apply({ v.x() - v0.x(), v.y() - v0.y(), v.z() - v0.z() });
+    if (!m || !onSpherePacking(*m))
+      return false;
+    auto addr = grid_->voxelToCell({ static_cast<int>(m->x()), static_cast<int>(m->y()), static_cast<int>(m->z()) });
+    if (!addr)
+      return false;
+    e.cell = *addr;
+  }
+  s = shape_c(std::move(cells));
+  return true;
+}
+
+bool sphereProblem_c::isDuplicate(const assembly_c & assm, bool complete) const {
+  if (!complete && resultSyms_.size() <= 1)
+    return false;
+
+  const unsigned int nParts = static_cast<unsigned int>(parts_.size());
+  using PartPieces = std::vector<std::vector<CBall>>;
+  std::vector<PartPieces> worldByPart(nParts);
+
+  unsigned int pIdx = 0;
+  for (unsigned int pc = 0; pc < nParts; pc++) {
+    const partInfo_t & pi = parts_[pc];
+    for (unsigned int copy = 0; copy < pi.maxCount; copy++, pIdx++) {
+      if (!assm.isPlaced(pIdx))
+        continue;
+      const trans_t t = assm.getTransformation(pIdx);
+      const auto ti = pi.turnInfo.find(t);
+      const sphereTurn_t st = ti != pi.turnInfo.end() ? ti->second.first : grid_->sphereTurnOf(t);
+      const Vector<int> hotOff = ti != pi.turnInfo.end() ? ti->second.second
+                                                         : grid_->sphereTransformOffset(pi.baseHotspot - pi.firstBall, t);
+      const int64_t dx = static_cast<int64_t>(assm.getX(pIdx)) - hotOff.x();
+      const int64_t dy = static_cast<int64_t>(assm.getY(pIdx)) - hotOff.y();
+      const int64_t dz = static_cast<int64_t>(assm.getZ(pIdx)) - hotOff.z();
+
+      std::vector<CBall> w;
+      w.reserve(pi.baseBalls.size());
+      for (const auto & b : pi.baseBalls) {
+        const auto m = st.apply({ b.x - pi.firstBall.x(), b.y - pi.firstBall.y(), b.z - pi.firstBall.z() });
+        if (!m)
+          return false;
+        w.push_back({ m->x() + dx, m->y() + dy, m->z() + dz, b.state, b.color });
+      }
+      std::sort(w.begin(), w.end());
+      worldByPart[pc].push_back(std::move(w));
+    }
+    std::sort(worldByPart[pc].begin(), worldByPart[pc].end());
+  }
+
+  // an operation turns about the centre and then shifts
+  auto checkOps = [&](const std::vector<symOp_t> & ops, const Vector<int64_t> & centre) -> bool {
+    std::vector<PartPieces> mappedByPart(nParts);
+    for (const auto & op : ops) {
+      if (op.turn == sphereTurn_t{} && op.shift.x() == 0 && op.shift.y() == 0 && op.shift.z() == 0)
+        continue;
+      for (auto & mp : mappedByPart)
+        mp.clear();
+
+      bool valid = true;
+      for (unsigned int pc = 0; pc < nParts && valid; pc++) {
+        if (worldByPart[pc].empty())
+          continue;
+        const unsigned int dstPart = op.turn.mirror ? parts_[pc].mirrorPartner : pc;
+        if (dstPart == 0xFFFFFFFF) {
+          valid = false;
+          break;
+        }
+        for (const auto & w : worldByPart[pc]) {
+          std::vector<CBall> mw;
+          mw.reserve(w.size());
+          for (const auto & b : w) {
+            const auto m = turnAbout(op.turn, centre, { b.x, b.y, b.z });
+            if (!m) {
+              valid = false;
+              break;
+            }
+            const std::array<int64_t, 3> at{ m->x() + op.shift.x(), m->y() + op.shift.y(), m->z() + op.shift.z() };
+            /* an image that breaks a colour rule is no assembly, and so
+             * no reason to drop this one (the complete operations look at
+             * the cells only) */
+            const auto rc = resultColor_.find(at);
+            if (rc == resultColor_.end() || !colorAllowed_[b.color * 64u + rc->second]) {
+              valid = false;
+              break;
+            }
+            mw.push_back({ at[0], at[1], at[2], b.state, b.color });
+          }
+          if (!valid)
+            break;
+          std::sort(mw.begin(), mw.end());
+          mappedByPart[dstPart].push_back(std::move(mw));
+        }
+      }
+      if (!valid)
+        continue;
+
+      if (op.turn.mirror) {
+        for (unsigned int pc = 0; pc < nParts; pc++) {
+          const size_t cnt = mappedByPart[pc].size();
+          if (cnt < parts_[pc].minCount || cnt > parts_[pc].maxCount) {
+            valid = false;
+            break;
+          }
+        }
+        if (!valid)
+          continue;
+      }
+
+      if (symBreakerShape_ != 0xFFFFFFFF) {
+        if (mappedByPart[symBreakerShape_].empty())
+          continue;
+        const auto norm = normalizeColoredBalls(mappedByPart[symBreakerShape_][0]);
+        if (!keptBreakerOrients_.count(norm))
+          continue;
+      }
+
+      for (unsigned int pc = 0; pc < nParts; pc++)
+        std::sort(mappedByPart[pc].begin(), mappedByPart[pc].end());
+
+      if (mappedByPart < worldByPart)
+        return true;
+    }
+    return false;
+  };
+
+  if (!complete)
+    return checkOps(resultSyms_, { resultBalls_[0].x, resultBalls_[0].y, resultBalls_[0].z });
+
+  std::vector<Vector<int64_t>> filled;
+  for (const auto & pp : worldByPart)
+    for (const auto & w : pp)
+      for (const auto & b : w)
+        filled.push_back({ b.x, b.y, b.z });
+  if (filled.empty())
+    return false;
+  std::sort(filled.begin(), filled.end());
+  return checkOps(*completeOps(filled), filled[0]);
+}
+
+std::shared_ptr<const std::vector<sphereProblem_c::symOp_t>> sphereProblem_c::completeOps(const std::vector<Vector<int64_t>> & filled) const {
+  {
+    std::lock_guard<std::mutex> lock(opsMtx_);
+    if (auto it = opsCache_.find(filled); it != opsCache_.end())
+      return it->second;
+  }
+
+  std::set<std::array<int64_t, 3>> resAllowed, resFixed;
+  for (const auto & b : resultBalls_) {
+    resAllowed.insert({ b.x, b.y, b.z });
+    if (b.state == voxel_c::VX_FILLED)
+      resFixed.insert({ b.x, b.y, b.z });
+  }
+
+  auto completeOps = std::make_shared<std::vector<symOp_t>>();
+  const auto fTurns = sphereShapeTurns(filled, /*mirrors=*/true);
+  for (const auto & r : fTurns) {
+    std::vector<Vector<int64_t>> mf;
+    mf.reserve(filled.size());
+    bool ok = true;
+    for (const auto & p : filled) {
+      const auto m = turnAbout(r, filled[0], p);
+      if (!m) {
+        ok = false;
+        break;
+      }
+      mf.push_back(*m);
+    }
+    if (!ok)
+      continue;
+    std::sort(mf.begin(), mf.end());
+    for (const auto & rb : resultBalls_) {
+      const Vector<int64_t> sh{ rb.x - mf[0].x(), rb.y - mf[0].y(), rb.z - mf[0].z() };
+      if (!onSpherePacking(sh))
+        continue;
+      bool fits = true;
+      size_t fixedCovered = 0;
+      for (const auto & p : mf) {
+        const std::array<int64_t, 3> q{ p.x() + sh.x(), p.y() + sh.y(), p.z() + sh.z() };
+        if (!resAllowed.count(q)) {
+          fits = false;
+          break;
+        }
+        if (resFixed.count(q))
+          fixedCovered++;
+      }
+      if (fits && fixedCovered == resFixed.size())
+        completeOps->push_back({ r, sh });
+    }
+  }
+  std::lock_guard<std::mutex> lock(opsMtx_);
+  if (opsCache_.size() < kMaxCachedOps)
+    opsCache_.emplace(filled, completeOps);
+  return completeOps;
 }

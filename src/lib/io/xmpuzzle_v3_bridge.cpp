@@ -29,6 +29,7 @@
 #include "../gridtype.h"
 #include "../latticegridinfo.h"
 #include "../problem.h"
+#include "../solver/sphereturns.h"
 #include "../puzzle.h"
 #include "../rotationgeometry.h"
 #include "../rotationtables.h"
@@ -509,11 +510,12 @@ class ShapeCache {
     bool solve(unsigned int shape, const std::vector<N3> & w, unsigned int prefer, unsigned int * trans, N3 * pos)
     {
       const unsigned int nt = grid.gt->getSymmetries()->getNumTransformations();
+      const unsigned int maxPrefer = grid.spheres() ? grid.gt->sphereTurnCount() : nt;
       for (unsigned int i = 0; i <= nt; i++) {
         const unsigned int t = (i == 0) ? prefer : i - 1;
         if (i > 0 && t == prefer)
           continue;
-        if (t >= nt)
+        if (i == 0 ? t >= maxPrefer : t >= nt)
           continue;
         const Transformed & tc = transformed(shape, t);
         if (tc.cells.size() != w.size())
@@ -792,7 +794,10 @@ void toPlace(const NativeGrid & g, ShapeCache & sc, unsigned int shape, unsigned
   const std::vector<Cell> & cells = sc.cells(shape);
   const std::vector<Cell> w = toCells(g, sc.world(shape, trans, pos));
   if (g.spheres()) {
-    out.q = tm.toQuat.at(trans);
+    const sphereTurn_t st = g.gt->sphereTurnOf(static_cast<trans_t>(trans));
+    if (st.mirror)
+      throw FormatError("a mirrored sphere placement cannot be written");
+    out.q = IntQuat{ st.q[0], st.q[1], st.q[2], st.q[3] };
     out.rot.reset();
     if (cells.empty()) {
       out.t = {0, 0, 0};
@@ -1359,6 +1364,11 @@ class FromV3 {
     std::unique_ptr<ShapeCache> shapes;
     std::map<std::string, unsigned int> colorIdx;   ///< 1-based
     std::map<std::string, unsigned int> shapeIdx;
+    /* the image of each sphere shape's turns (its balls turned about the
+     * first, then moved to the origin), per shape; see sphereTurnFor() */
+    std::map<unsigned int, std::map<std::vector<std::array<int64_t, 3>>, sphereTurn_t>> sphereImages;
+    std::map<unsigned int, std::set<sphereTurn_t>> sphereTurnsOfShape;
+    trans_t sphereTurnFor(unsigned int shape, const IntQuat & q);
     std::vector<std::vector<Cell>> docCells;         ///< the document's cells of each shape
 
     void problem(const Problem & p);
@@ -1374,6 +1384,73 @@ class FromV3 {
     std::unique_ptr<separation_c> stage(const Stage & s, Frame G, Pieces & pcs);
     void solveMaster(Pieces & pcs, unsigned int g, const Frame & G);
 };
+
+namespace {
+
+using BurrTools::Maths::Vector;
+
+/* balls turned about the first one and moved to the origin, sorted; none
+ * when a ball leaves the packing */
+std::optional<std::vector<std::array<int64_t, 3>>> sphereImage(const sphereTurn_t & t,
+                                                               const std::vector<Vector<int64_t>> & balls)
+{
+  std::vector<std::array<int64_t, 3>> r;
+  for (const auto & b : balls) {
+    const auto m = t.apply({ b.x() - balls[0].x(), b.y() - balls[0].y(), b.z() - balls[0].z() });
+    if (!m || ((m->x() + m->y() + m->z()) & 1))
+      return std::nullopt;
+    r.push_back({ m->x(), m->y(), m->z() });
+  }
+  std::sort(r.begin(), r.end());
+  const auto o = r.front();
+  for (auto & p : r)
+    for (int a = 0; a < 3; a++)
+      p[a] -= o[a];
+  return r;
+}
+
+}
+
+/* the transformation of a sphere placement's quaternion: a turn of the
+ * fixed table keeps its number; any other must turn the piece as one of the
+ * piece's own turns (sphereShapeTurns) does, and that turn is registered.
+ * Not every quaternion is a turn of the packing, and large ones overflow
+ * the turn's arithmetic */
+trans_t FromV3::sphereTurnFor(unsigned int shape, const IntQuat & q)
+{
+  for (long long c : q)
+    if (c > (1 << 20) || c < -(1 << 20))
+      unsupported("a sphere turn with a quaternion component above 2^20");
+  const sphereTurn_t st{ { q[0], q[1], q[2], q[3] }, false };
+  const gridType_c * gt = puz->getGridType();
+  if (auto t = gt->tableSphereTurn(st))
+    return *t;
+
+  auto & images = sphereImages[shape];
+  const voxel_c & v = *puz->getShape(shape);
+  std::vector<Vector<int64_t>> balls;
+  for (unsigned int z = 0; z < v.getZ(); z++)
+    for (unsigned int y = 0; y < v.getY(); y++)
+      for (unsigned int x = 0; x < v.getX(); x++)
+        if (!v.isEmpty(x, y, z))
+          balls.push_back({ (int64_t)x, (int64_t)y, (int64_t)z });
+  if (balls.empty())
+    throw FormatError("a placement of an empty sphere shape");
+  auto & own = sphereTurnsOfShape[shape];
+  if (images.empty())
+    for (const auto & t : sphereShapeTurns(balls, false)) {
+      own.insert(t);
+      if (auto im = sphereImage(t, balls))
+        images.emplace(std::move(*im), t);   // the first turn of an image
+    }
+  if (own.count(st))
+    return gt->registerSphereTurn(st);       // as written
+  const auto im = sphereImage(st, balls);
+  const auto it = im ? images.find(*im) : images.end();
+  if (it == images.end())
+    throw FormatError("a sphere turn that is no turn of its piece");
+  return gt->registerSphereTurn(it->second);
+}
 
 std::unique_ptr<puzzle_c> FromV3::run(void)
 {
@@ -1584,10 +1661,7 @@ std::unique_ptr<assembly_c> FromV3::assembly(const Problem & p, const problem_c 
       const unsigned int g = first[pi] + copy[i];
       unsigned int prefer;
       if (grid->spheres()) {
-        auto it = tm.quatToTrans.find(*pl.q);
-        if (it == tm.quatToTrans.end())
-          unsupported("a sphere turn outside the 120 turns of the spheres grid");
-        prefer = it->second;
+        prefer = sphereTurnFor(sh, *pl.q);
       } else {
         prefer = tm.toTrans.at(*grids::turnIndex(grid->id, *pl.rot));
       }
@@ -1608,7 +1682,7 @@ std::unique_ptr<assembly_c> FromV3::assembly(const Problem & p, const problem_c 
   auto r = std::make_unique<assembly_c>(puz->getGridType());
   for (unsigned int g = 0; g < total; g++) {
     if (placed[g])
-      r->addPlacement(static_cast<unsigned char>(placed[g]->first), placed[g]->second[0], placed[g]->second[1],
+      r->addPlacement(static_cast<trans_t>(placed[g]->first), placed[g]->second[0], placed[g]->second[1],
                       placed[g]->second[2]);
     else
       r->addNonPlacement();
@@ -1986,10 +2060,17 @@ bool needsV3(const puzzle_c & puzzle)
     default:
       break;
   }
+  const bool isSpheres = puzzle.getGridType()->getType() == gridType_c::GT_SPHERES;
   for (unsigned int i = 0; i < puzzle.getNumberOfProblems(); i++) {
     const problem_c & pr = *puzzle.getProblem(i);
     for (unsigned int s = 0; s < pr.getNumberOfSavedSolutions(); s++) {
       const solution_c * sol = pr.getSavedSolution(s);
+      if (isSpheres && sol->getAssembly()) {
+        const assembly_c * a = sol->getAssembly();
+        for (unsigned int p = 0; p < a->placementCount(); p++)
+          if (a->isPlaced(p) && a->getTransformation(p) >= 120)
+            return true;
+      }
       if (sol->getPlay() || hasRotationData(sol->getDisassembly()))
         return true;
       if (const auto * info = dynamic_cast<const separationInfo_c *>(sol->getDisassemblyInfo()))

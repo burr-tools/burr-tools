@@ -26,6 +26,7 @@
 
 #include "bt_assert.h"
 #include "solver/solverspec.h"
+#include "solver/sphereturns.h"
 #include "voxel.h"
 #include "assembly.h"
 #include "gridtype.h"
@@ -407,15 +408,24 @@ int assembler_1_c::prepare(bool hasRange, unsigned int rangeMin, unsigned int ra
    * This depends on the symmetries that are present in the result and the symmetries
    * that are present in the piece
    */
-  symmetries_t resultSym = result->selfSymmetries();
   const gridType_c * gt = problem.getGridType();
   const symmetries_c * sym = problem.getGridType()->getSymmetries();
+  symmetries_t resultSym = 0;
   unsigned int symBreakerShape = 0xFFFFFFFF;
+
+  if (gt->getType() == gridType_c::GT_SPHERES) {
+    /* Spheres (C4): compute exact per-shape turns and per-problem result
+     * symmetries (including spread pieces and > 120 turns). */
+    sphereProblem = std::make_unique<sphereProblem_c>(problem, settings.rangeSymmetryBreaker);
+    symBreakerShape = sphereProblem->symBreakerShape();
+  } else {
+    resultSym = result->selfSymmetries();
+  }
 
   /* so, if we have just the self-symmetry in the result, everything needs to be tried
    * and not rotations can be removed
    */
-  if (!unSymmetric(resultSym)) {
+  if (!sphereProblem && !unSymmetric(resultSym)) {
 
     /* now we try to find the most "suitable" piece for our rotation removal. What is
      * suitable? Suitable is the piece shape that has the least common symmetries with
@@ -633,14 +643,16 @@ int assembler_1_c::prepare(bool hasRange, unsigned int rangeMin, unsigned int ra
 
       /* go through all possible rotations of the piece:
        * if shape is new to seenShapes, add it and emit all valid placements */
-      for (unsigned int rot = 0; rot < sym->getNumTransformations(); rot++) {
-
+      auto processRot = [&](unsigned int rot) {
         auto rotShape = partShape.transformed(*gt, rot);
         if (!rotShape)
-          continue;
+          return;
 
         if (!addIfNew(*rotShape))
-          continue;
+          return;
+
+        if (sphereProblem && pc == symBreakerShape)
+          sphereProblem->noteBreakerOrient(*rotShape);
 
         // Compute the piece hotspot in result voxel coordinates for dn = (0, 0, 0):
         // mappedFirstVox is where origFirst sits inside *rotShape before lattice
@@ -668,12 +680,31 @@ int assembler_1_c::prepare(bool hasRange, unsigned int rangeMin, unsigned int ra
         });
 
         /* for the symmetry breaker piece we also add all symmetries of the box */
-        if (pc == symBreakerShape)
-          for (unsigned int r = 1; r < sym->getNumTransformations(); r++)
-            if (sym->symmetrieContainsTransformation(resultSym, r)) {
-              if (auto symShape = rotShape->transformed(*gt, r))
-                addIfNew(*symShape);
+        if (pc == symBreakerShape) {
+          if (sphereProblem) {
+            for (const auto & op : sphereProblem->resultSyms()) {
+              if (op.turn.mirror || op.turn == sphereTurn_t{})
+                continue;
+              shape_c symShape = *rotShape;
+              if (sphereProblem->applyResultTurn(op.turn, symShape))
+                addIfNew(symShape);
             }
+          } else {
+            for (unsigned int r = 1; r < sym->getNumTransformations(); r++)
+              if (sym->symmetrieContainsTransformation(resultSym, r)) {
+                if (auto symShape = rotShape->transformed(*gt, r))
+                  addIfNew(*symShape);
+              }
+          }
+        }
+      };
+
+      if (sphereProblem) {
+        for (trans_t rot : sphereProblem->pieceTurns(pc))
+          processRot(rot);
+      } else {
+        for (unsigned int rot = 0; rot < sym->getNumTransformations(); rot++)
+          processRot(rot);
       }
     }
 
@@ -1214,7 +1245,12 @@ void assembler_1_c::search(unsigned int workers) {
 
         assembly->sort(problem);
 
-        if (avoidTransformedAssemblies &&
+        if (sphereProblem) {
+          if (sphereProblem->isDuplicate(*assembly, complete)) {
+            consumed = true;
+            return true;
+          }
+        } else if (avoidTransformedAssemblies &&
             assembly->smallerRotationExists(problem, avoidTransformedPivot,
                                             avoidTransformedMirror.get(), complete)) {
           consumed = true;
@@ -1799,6 +1835,7 @@ uint64_t assembler_1_c::matrixFingerprint(void) const {
       h *= 1099511628211ull;
     }
   };
+  const gridType_c * gt = problem.getGridType();
   mix(headerNodes);
   for (unsigned int c = right[0]; c != 0; c = right[c]) {
     mix(c);
@@ -1814,7 +1851,17 @@ uint64_t assembler_1_c::matrixFingerprint(void) const {
       int x = 0, y = 0, z = 0;
       getPieceInformation(r, &piece, &tran, &x, &y, &z);
       mix(piece);
-      mix(tran);
+      if (gt->getType() == gridType_c::GT_SPHERES) {
+        /* a sphere turn's number depends on the order the puzzle met its
+         * turns in (gridType_c::registerSphereTurn): the turn itself is
+         * what the row is */
+        const sphereTurn_t st = gt->sphereTurnOf(tran);
+        for (int64_t c : st.q)
+          mix(static_cast<uint64_t>(c));
+        mix(st.mirror);
+      } else {
+        mix(tran);
+      }
       mix((uint32_t)x);
       mix((uint32_t)y);
       mix((uint32_t)z);

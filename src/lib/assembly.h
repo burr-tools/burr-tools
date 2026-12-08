@@ -160,8 +160,9 @@ private:
    */
   std::vector<placement_c> placements;
 
-  /** pointer to the symmetry class for this puzzle */
+  /** pointer to the symmetry class and grid type for this puzzle */
   const symmetries_c * sym;
+  const gridType_c * gt;
 
   /**
    * returns true, if assembly b is smaller than this assembly.
@@ -205,7 +206,7 @@ private:
 
 public:
 
-  assembly_c(const gridType_c * gt) : sym(gt->getSymmetries()) {}
+  assembly_c(const gridType_c * g) : sym(g->getSymmetries()), gt(g) {}
 
   /**
    * copy constructor
@@ -224,7 +225,8 @@ public:
    * Pieces are added one after another with this function
    */
   void addPlacement(trans_t tran, int x, int y, int z) {
-    bt_assert(tran < sym->getNumTransformations());
+    bt_assert(tran < sym->getNumTransformations() ||
+              (gt->getType() == gridType_c::GT_SPHERES && tran < gt->sphereTurnCount()));
     bt_assert(tran != UNPLACED_TRANS);
     placements.push_back(placement_c(tran, x, y, z));
   }

@@ -42,11 +42,21 @@
  */
 
 #include "../maths/algebra.h"
+#include "../symmetries.h"
 
 #include <array>
 #include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
+#include <set>
 #include <vector>
+
+class assembly_c;
+class gridType_c;
+struct solverSpec_t;
+class shape_c;
 
 /* A turn of the sphere packing: a rational rotation, optionally followed by
  * the point reflection. */
@@ -85,5 +95,81 @@ inline bool onSpherePacking(const BurrTools::Maths::Vector<int64_t> & v) {
  * ball gets the identity (and, with mirrors, the point reflection).
  */
 std::vector<sphereTurn_t> sphereShapeTurns(const std::vector<BurrTools::Maths::Vector<int64_t>> & balls, bool mirrors);
+
+/* Per-problem sphere turn table and exact symmetry / duplicate check (step C4).
+ *
+ * Computes the result's exact symmetry group (including mirrors) and every
+ * piece's valid proper turns via sphereShapeTurns(), registers any extra turns
+ * on the puzzle's gridType_c, and performs exact orbit deduplication in
+ * assembly coordinates without any partial transAdd table or 120-turn limit. */
+class sphereProblem_c {
+  public:
+    struct coloredBall_t {
+      int64_t x, y, z;
+      uint8_t state;
+      uint8_t color;
+      constexpr bool operator==(const coloredBall_t &) const = default;
+      constexpr auto operator<=>(const coloredBall_t &) const = default;
+    };
+
+    struct symOp_t {
+      sphereTurn_t turn;
+      BurrTools::Maths::Vector<int64_t> shift;
+    };
+
+    sphereProblem_c(const solverSpec_t & spec, bool rangeSymBreaker);
+
+    const std::vector<symOp_t> & resultSyms(void) const { return resultSyms_; }
+    const std::vector<trans_t> & pieceTurns(unsigned int part) const { return parts_[part].turns; }
+    unsigned int symBreakerShape(void) const { return symBreakerShape_; }
+
+    /* Record a kept orientation of symBreakerShape during prepare() so that
+     * isDuplicate() only compares against assemblies that are actually in the
+     * solver's symmetry-broken search space. */
+    void noteBreakerOrient(const shape_c & rotShape);
+
+    /* Apply a result proper rotation r to a sphere shape_c (in place); returns
+     * false if any ball leaves the packing. */
+    bool applyResultTurn(const sphereTurn_t & r, shape_c & s) const;
+
+    /* True if another equivalent assembly (under resultSyms, including mirrors
+     * and variable-voxel symmetries when `complete`) is in the search space
+     * and lexicographically smaller. Thread-safe once prepare() finishes. */
+    bool isDuplicate(const assembly_c & assm, bool complete) const;
+
+  private:
+    struct partInfo_t {
+      std::vector<coloredBall_t> baseBalls;
+      BurrTools::Maths::Vector<int> baseHotspot{ 0, 0, 0 };
+      BurrTools::Maths::Vector<int> firstBall{ 0, 0, 0 };
+      std::vector<trans_t> turns;
+      /* each of turns with the offset of its hotspot, read without the
+       * grid's lock while the search runs */
+      std::map<trans_t, std::pair<sphereTurn_t, BurrTools::Maths::Vector<int>>> turnInfo;
+      unsigned int mirrorPartner = 0xFFFFFFFF;
+      unsigned int minCount = 0;
+      unsigned int maxCount = 0;
+    };
+
+    const gridType_c * grid_ = nullptr;
+    std::vector<coloredBall_t> resultBalls_;
+    /* the colour rules: may a piece cell of colour p (0 neutral, up to 63)
+     * fill a result cell of colour r, at [p * 64 + r]; and the colour of
+     * each result ball */
+    std::vector<bool> colorAllowed_;
+    std::map<std::array<int64_t, 3>, uint8_t> resultColor_;
+    std::vector<symOp_t> resultSyms_;
+    std::vector<partInfo_t> parts_;
+    unsigned int symBreakerShape_ = 0xFFFFFFFF;
+    std::set<std::vector<coloredBall_t>> keptBreakerOrients_;
+
+    /* the complete check's operations depend on the filled balls only, and
+     * they take few values (one without variable cells): computed once per
+     * set, up to kMaxCachedOps sets */
+    static constexpr size_t kMaxCachedOps = 4096;
+    std::shared_ptr<const std::vector<symOp_t>> completeOps(const std::vector<BurrTools::Maths::Vector<int64_t>> & filled) const;
+    mutable std::mutex opsMtx_;
+    mutable std::map<std::vector<BurrTools::Maths::Vector<int64_t>>, std::shared_ptr<const std::vector<symOp_t>>> opsCache_;
+};
 
 #endif

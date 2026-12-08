@@ -24,6 +24,7 @@
 #include "types.h"
 #include "bt_assert.h"
 #include "cutcubegrids.h"
+#include "symmetries.h"
 #include "solver/shape.h"
 
 struct solverSettings_t;
@@ -37,6 +38,7 @@ class assembler_c;
 class symmetries_c;
 class voxel_c;
 struct solverSpec_t;
+struct sphereTurn_t;
 class stlExporter_c;
 class movementCache_c;
 class xmlWriter_c;
@@ -102,6 +104,9 @@ class gridType_c {
     /** creates sym once (getSymmetries() may run on several threads); a
      * copy gets a fresh flag, as it gets no sym */
     mutable std::once_flag symOnce;
+
+    struct sphereTurnRegistry_t;
+    mutable std::unique_ptr<sphereTurnRegistry_t> sphereTurns;
 
   public:
 
@@ -209,6 +214,20 @@ class gridType_c {
 
     /** Physical 3x3 rotation/mirror matrix for turn g. */
     BurrTools::Maths::Matrix<double> physicalTransformMatrix(unsigned int turn) const;
+
+    /** \name Per-grid sphere turn registry (C4)
+     * Indices 0..119 are tabs_2 proper rotations, 120..239 tabs_2 mirrors,
+     * and >= 240 dynamically registered extra sphere turns (e.g. for spread
+     * pieces or loaded v3 files). Thread-safe. */
+    //@{
+    trans_t registerSphereTurn(const sphereTurn_t & turn) const;
+    /** the number of a turn of the fixed table (below 240), none for another turn */
+    std::optional<trans_t> tableSphereTurn(const sphereTurn_t & turn) const;
+    sphereTurn_t sphereTurnOf(trans_t t) const;
+    unsigned int sphereTurnCount(void) const;
+    void sphereTransformMatrix(trans_t t, double m[9]) const;
+    BurrTools::Maths::Vector<int> sphereTransformOffset(BurrTools::Maths::Vector<int> d, trans_t t) const;
+    //@}
     //@}
 
     /**

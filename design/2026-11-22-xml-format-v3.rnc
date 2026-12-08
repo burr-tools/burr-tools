@@ -507,7 +507,8 @@ ClearanceBevel =
 #     turn of the shape, Spec §3.8). A one-ball piece takes any turn.
 #   - Limits of BurrTools, not of the format (Spec Appendix B): a piece at
 #     most 30000 cells from the origin, at most 10000 pieces and 65535
-#     copies of a part in a problem; another program may read more.
+#     copies of a part in a problem, sphere quaternions with components up
+#     to 2^20; another program may read more.
 Assembly =
   element assembly {
     Place+

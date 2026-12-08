@@ -51,7 +51,7 @@ bool mirrorInfo_c::getPieceInfo(unsigned int p, unsigned int * p_out, trans_t * 
 }
 
 
-assembly_c::assembly_c(const pugi::xml_node & node, unsigned int pieces, const gridType_c * gt) : sym(gt->getSymmetries())
+assembly_c::assembly_c(const pugi::xml_node & node, unsigned int pieces, const gridType_c * g) : sym(g->getSymmetries()), gt(g)
 {
   xmlRequireNode(node, "assembly");
 
@@ -145,7 +145,7 @@ assembly_c::assembly_c(const pugi::xml_node & node, unsigned int pieces, const g
     xmlError(node, "not the right number of placements in assembly");
 }
 
-assembly_c::assembly_c(const assembly_c * orig) : placements(orig->placements), sym(orig->sym) {
+assembly_c::assembly_c(const assembly_c * orig) : placements(orig->placements), sym(orig->sym), gt(orig->gt) {
 }
 
 

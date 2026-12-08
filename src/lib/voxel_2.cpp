@@ -23,6 +23,7 @@
 #include <math.h>
 
 #include "tabs_2/tablesizes.inc"
+#include "solver/sphereturns.h"
 
 static double rotationMatrices[NUM_TRANSFORMATIONS_MIRROR][9] = {
 #include "tabs_2/rotmatrix.inc"
@@ -31,10 +32,12 @@ static double rotationMatrices[NUM_TRANSFORMATIONS_MIRROR][9] = {
 bool voxel_2_c::transform(unsigned int nr) {
 
   // Input validation, not a debug check: see voxel_0_c::transform.
-  if (nr >= NUM_TRANSFORMATIONS_MIRROR)
-    bt_te("nr < NUM_TRANSFORMATIONS_MIRROR");
+  if (nr >= gt->sphereTurnCount())
+    bt_te("nr < sphereTurnCount");
 
   if (nr == 0) return true;
+
+  const bool extra = (nr >= NUM_TRANSFORMATIONS_MIRROR);
 
   int minx = 100000;
   int miny = 100000;
@@ -46,6 +49,10 @@ bool voxel_2_c::transform(unsigned int nr) {
   bool first = true;
   double shx, shy, shz;
   shx = shy = shz = 0;
+  int firstX = 0, firstY = 0, firstZ = 0;
+  sphereTurn_t extraTurn;
+  if (extra)
+    extraTurn = gt->sphereTurnOf(static_cast<trans_t>(nr));
 
   unsigned int index = 0;
   for (unsigned int z = 0; z < sz; z++)
@@ -56,47 +63,70 @@ bool voxel_2_c::transform(unsigned int nr) {
 
           if (!isEmpty(index)) {
 
-            double xp = x * sqrt(0.5);
-            double yp = y * sqrt(0.5);
-            double zp = z * sqrt(0.5);
-
-            // rotate using the rotation matrices from the top
-
-            double xpn = rotationMatrices[nr][0]*xp + rotationMatrices[nr][1]*yp + rotationMatrices[nr][2]*zp;
-            double ypn = rotationMatrices[nr][3]*xp + rotationMatrices[nr][4]*yp + rotationMatrices[nr][5]*zp;
-            double zpn = rotationMatrices[nr][6]*xp + rotationMatrices[nr][7]*yp + rotationMatrices[nr][8]*zp;
-
-            xpn /= sqrt(0.5);
-            ypn /= sqrt(0.5);
-            zpn /= sqrt(0.5);
-
-            if (first) {
-              shx = xpn;
-              shy = ypn;
-              shz = zpn;
-              xpn = ypn = zpn = 0;
-              first = false;
+            int xn, yn, zn;
+            if (extra) {
+              if (first) {
+                firstX = static_cast<int>(x);
+                firstY = static_cast<int>(y);
+                firstZ = static_cast<int>(z);
+                xn = yn = zn = 0;
+                first = false;
+              } else {
+                const auto mapped = extraTurn.apply({
+                    static_cast<int64_t>(x) - firstX,
+                    static_cast<int64_t>(y) - firstY,
+                    static_cast<int64_t>(z) - firstZ });
+                if (!mapped)
+                  return false;
+                xn = static_cast<int>(mapped->x());
+                yn = static_cast<int>(mapped->y());
+                zn = static_cast<int>(mapped->z());
+                if (((xn + yn + zn) & 1) != 0)
+                  return false;
+              }
             } else {
-              xpn -= shx;
-              ypn -= shy;
-              zpn -= shz;
-            }
+              double xp = x * sqrt(0.5);
+              double yp = y * sqrt(0.5);
+              double zp = z * sqrt(0.5);
 
-            int xn = (int)(xpn+(xpn<0?-0.5:0.5));
-            int yn = (int)(ypn+(ypn<0?-0.5:0.5));
-            int zn = (int)(zpn+(zpn<0?-0.5:0.5));
+              // rotate using the rotation matrices from the top
 
-            // check errors, it should be small enough, so the calculated
-            // new position should fall on a grid position
-            if ((fabs(xpn-xn) > 0.01) ||
-                (fabs(ypn-yn) > 0.01) ||
-                (fabs(zpn-zn) > 0.01)) {
-              return false;
-            }
+              double xpn = rotationMatrices[nr][0]*xp + rotationMatrices[nr][1]*yp + rotationMatrices[nr][2]*zp;
+              double ypn = rotationMatrices[nr][3]*xp + rotationMatrices[nr][4]*yp + rotationMatrices[nr][5]*zp;
+              double zpn = rotationMatrices[nr][6]*xp + rotationMatrices[nr][7]*yp + rotationMatrices[nr][8]*zp;
 
-            // is should fall on a valid grid position
-            if (((xn+yn+zn) & 1) != 0) {
-              return false;
+              xpn /= sqrt(0.5);
+              ypn /= sqrt(0.5);
+              zpn /= sqrt(0.5);
+
+              if (first) {
+                shx = xpn;
+                shy = ypn;
+                shz = zpn;
+                xpn = ypn = zpn = 0;
+                first = false;
+              } else {
+                xpn -= shx;
+                ypn -= shy;
+                zpn -= shz;
+              }
+
+              xn = (int)(xpn+(xpn<0?-0.5:0.5));
+              yn = (int)(ypn+(ypn<0?-0.5:0.5));
+              zn = (int)(zpn+(zpn<0?-0.5:0.5));
+
+              // check errors, it should be small enough, so the calculated
+              // new position should fall on a grid position
+              if ((fabs(xpn-xn) > 0.01) ||
+                  (fabs(ypn-yn) > 0.01) ||
+                  (fabs(zpn-zn) > 0.01)) {
+                return false;
+              }
+
+              // is should fall on a valid grid position
+              if (((xn+yn+zn) & 1) != 0) {
+                return false;
+              }
             }
 
             if (xn > maxx) maxx = xn;
@@ -163,27 +193,38 @@ bool voxel_2_c::transform(unsigned int nr) {
 
           if (!isEmpty(index)) {
 
-            double xp = x * sqrt(0.5);
-            double yp = y * sqrt(0.5);
-            double zp = z * sqrt(0.5);
+            int xn, yn, zn;
+            if (extra) {
+              const auto mapped = extraTurn.apply({
+                  static_cast<int64_t>(x) - firstX,
+                  static_cast<int64_t>(y) - firstY,
+                  static_cast<int64_t>(z) - firstZ });
+              xn = static_cast<int>(mapped->x());
+              yn = static_cast<int>(mapped->y());
+              zn = static_cast<int>(mapped->z());
+            } else {
+              double xp = x * sqrt(0.5);
+              double yp = y * sqrt(0.5);
+              double zp = z * sqrt(0.5);
 
-            // rotate using the rotation matrices from the top
+              // rotate using the rotation matrices from the top
 
-            double xpn = rotationMatrices[nr][0]*xp + rotationMatrices[nr][1]*yp + rotationMatrices[nr][2]*zp;
-            double ypn = rotationMatrices[nr][3]*xp + rotationMatrices[nr][4]*yp + rotationMatrices[nr][5]*zp;
-            double zpn = rotationMatrices[nr][6]*xp + rotationMatrices[nr][7]*yp + rotationMatrices[nr][8]*zp;
+              double xpn = rotationMatrices[nr][0]*xp + rotationMatrices[nr][1]*yp + rotationMatrices[nr][2]*zp;
+              double ypn = rotationMatrices[nr][3]*xp + rotationMatrices[nr][4]*yp + rotationMatrices[nr][5]*zp;
+              double zpn = rotationMatrices[nr][6]*xp + rotationMatrices[nr][7]*yp + rotationMatrices[nr][8]*zp;
 
-            xpn /= sqrt(0.5);
-            ypn /= sqrt(0.5);
-            zpn /= sqrt(0.5);
+              xpn /= sqrt(0.5);
+              ypn /= sqrt(0.5);
+              zpn /= sqrt(0.5);
 
-            xpn -= shx;
-            ypn -= shy;
-            zpn -= shz;
+              xpn -= shx;
+              ypn -= shy;
+              zpn -= shz;
 
-            int xn = (int)(xpn+(xpn<0?-0.5:0.5));
-            int yn = (int)(ypn+(ypn<0?-0.5:0.5));
-            int zn = (int)(zpn+(zpn<0?-0.5:0.5));
+              xn = (int)(xpn+(xpn<0?-0.5:0.5));
+              yn = (int)(ypn+(ypn<0?-0.5:0.5));
+              zn = (int)(zpn+(zpn<0?-0.5:0.5));
+            }
 
             s[(xn-minx) + nsx*((yn-miny) + nsy*(zn-minz))] = space[index];
           }
@@ -195,29 +236,38 @@ bool voxel_2_c::transform(unsigned int nr) {
   // calculate the new hotspot position
   bt_assert(((hx+hy+hz) & 1) == 0);
 
-  double xp = hx * sqrt(0.5);
-  double yp = hy * sqrt(0.5);
-  double zp = hz * sqrt(0.5);
+  if (extra) {
+    const auto off = gt->sphereTransformOffset({ hx - firstX, hy - firstY, hz - firstZ }, static_cast<trans_t>(nr));
+    hx = off.x() - minx;
+    hy = off.y() - miny;
+    hz = off.z() - minz;
+  } else {
+    double xp = hx * sqrt(0.5);
+    double yp = hy * sqrt(0.5);
+    double zp = hz * sqrt(0.5);
 
-  double xpn = rotationMatrices[nr][0]*xp + rotationMatrices[nr][1]*yp + rotationMatrices[nr][2]*zp;
-  double ypn = rotationMatrices[nr][3]*xp + rotationMatrices[nr][4]*yp + rotationMatrices[nr][5]*zp;
-  double zpn = rotationMatrices[nr][6]*xp + rotationMatrices[nr][7]*yp + rotationMatrices[nr][8]*zp;
+    double xpn = rotationMatrices[nr][0]*xp + rotationMatrices[nr][1]*yp + rotationMatrices[nr][2]*zp;
+    double ypn = rotationMatrices[nr][3]*xp + rotationMatrices[nr][4]*yp + rotationMatrices[nr][5]*zp;
+    double zpn = rotationMatrices[nr][6]*xp + rotationMatrices[nr][7]*yp + rotationMatrices[nr][8]*zp;
 
-  xpn /= sqrt(0.5);
-  ypn /= sqrt(0.5);
-  zpn /= sqrt(0.5);
+    xpn /= sqrt(0.5);
+    ypn /= sqrt(0.5);
+    zpn /= sqrt(0.5);
 
-  xpn -= shx;
-  ypn -= shy;
-  zpn -= shz;
+    xpn -= shx;
+    ypn -= shy;
+    zpn -= shz;
 
-  hx = (int)(xpn+(xpn<0?-0.5:0.5)) - minx;
-  hy = (int)(ypn+(ypn<0?-0.5:0.5)) - miny;
-  hz = (int)(zpn+(zpn<0?-0.5:0.5)) - minz;
+    hx = (int)(xpn+(xpn<0?-0.5:0.5)) - minx;
+    hy = (int)(ypn+(ypn<0?-0.5:0.5)) - miny;
+    hz = (int)(zpn+(zpn<0?-0.5:0.5)) - minz;
+    /* a hotspot off the balls may leave the packing here (turns whose
+     * matrix has thirds): released versions placed pieces by exactly this
+     * rounding, so it stays, and no parity is asserted */
+  }
 
-  /* a hotspot off the balls may leave the packing here (turns whose
-   * matrix has thirds): released versions placed pieces by exactly this
-   * rounding, so it stays, and no parity is asserted */
+  if (extra)
+    bt_assert(((hx+hy+hz) & 1) == 0);
 
   // take over new space and new size
   sx = nsx;
@@ -240,18 +290,21 @@ void voxel_2_c::transformPoint(int * x, int * y, int * z, unsigned int trans) co
   // Input validation, not debug checks: callers (and the grid-invariants
   // test) rely on rejection in release builds too, so these deliberately
   // bypass bt_assert (which compiles away under NDEBUG).
-  if (trans >= NUM_TRANSFORMATIONS_MIRROR)
-    bt_te("trans < NUM_TRANSFORMATIONS_MIRROR");
+  if (trans >= gt->sphereTurnCount())
+    bt_te("trans < sphereTurnCount");
   if (((*x+*y+*z) & 1) != 0)
     bt_te("((*x+*y+*z) & 1) == 0");
+
+  double rm[9];
+  gt->sphereTransformMatrix(static_cast<trans_t>(trans), rm);
 
   double xp = *x * sqrt(0.5);
   double yp = *y * sqrt(0.5);
   double zp = *z * sqrt(0.5);
 
-  double xpn = rotationMatrices[trans][0]*xp + rotationMatrices[trans][1]*yp + rotationMatrices[trans][2]*zp;
-  double ypn = rotationMatrices[trans][3]*xp + rotationMatrices[trans][4]*yp + rotationMatrices[trans][5]*zp;
-  double zpn = rotationMatrices[trans][6]*xp + rotationMatrices[trans][7]*yp + rotationMatrices[trans][8]*zp;
+  double xpn = rm[0]*xp + rm[1]*yp + rm[2]*zp;
+  double ypn = rm[3]*xp + rm[4]*yp + rm[5]*zp;
+  double zpn = rm[6]*xp + rm[7]*yp + rm[8]*zp;
 
   xpn /= sqrt(0.5);
   ypn /= sqrt(0.5);
@@ -274,10 +327,9 @@ void voxel_2_c::transformPoint(int * x, int * y, int * z, unsigned int trans) co
 
 void voxel_2_c::getTransformMatrix(unsigned int trans, double m[9]) const {
 
-  bt_assert(trans < NUM_TRANSFORMATIONS_MIRROR);
+  bt_assert(trans < gt->sphereTurnCount());
 
-  for (int i = 0; i < 9; i++)
-    m[i] = rotationMatrices[trans][i];
+  gt->sphereTransformMatrix(static_cast<trans_t>(trans), m);
 }
 
 bool voxel_2_c::getNeighbor(unsigned int idx, unsigned int typ, int x, int y, int z, int * xn, int *yn, int *zn) const {

@@ -235,8 +235,19 @@ trans_t voxel_c::getMirrorTransform(const voxel_c * op) const {
 
 bool voxel_c::getHotspot(trans_t trans, int * x, int * y, int * z) const {
 
-  bt_assert(trans < gt->getSymmetries()->getNumTransformationsMirror());
   bt_assert(x && y && z);
+
+  const unsigned int nt = gt->getSymmetries()->getNumTransformationsMirror();
+  if (trans >= nt) {
+    bt_assert(gt->getType() == gridType_c::GT_SPHERES && trans < gt->sphereTurnCount());
+    auto tmp = std::unique_ptr<voxel_c>(gt->getVoxel(this));
+    if (!tmp->transform(trans))
+      return false;
+    *x = tmp->getHx();
+    *y = tmp->getHy();
+    *z = tmp->getHz();
+    return true;
+  }
 
   /* if the cache values don't exist calculate them */
   if (BbHsCache[9*trans] == BBHSCACHE_UNINIT) {
@@ -271,7 +282,20 @@ bool voxel_c::getHotspot(trans_t trans, int * x, int * y, int * z) const {
 
 bool voxel_c::getBoundingBox(trans_t trans, int * x1, int * y1, int * z1, int * x2, int * y2, int * z2) const {
 
-  bt_assert(trans < gt->getSymmetries()->getNumTransformationsMirror());
+  const unsigned int nt = gt->getSymmetries()->getNumTransformationsMirror();
+  if (trans >= nt) {
+    bt_assert(gt->getType() == gridType_c::GT_SPHERES && trans < gt->sphereTurnCount());
+    auto tmp = std::unique_ptr<voxel_c>(gt->getVoxel(this));
+    if (!tmp->transform(trans))
+      return false;
+    if (x1) *x1 = tmp->boundX1();
+    if (y1) *y1 = tmp->boundY1();
+    if (z1) *z1 = tmp->boundZ1();
+    if (x2) *x2 = tmp->boundX2();
+    if (y2) *y2 = tmp->boundY2();
+    if (z2) *z2 = tmp->boundZ2();
+    return true;
+  }
 
   /* if the cache values don't exist calculate them */
   if (BbHsCache[9*trans+3] == BBHSCACHE_UNINIT) {
