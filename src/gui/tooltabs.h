@@ -105,9 +105,11 @@ public:
  * button whose operation the grid lacks is greyed out */
 class ToolTab_lattice : public ToolTab {
 
+protected:
+
   ChangeSize * changeSize = nullptr;
 
-  void updateButtons(void);
+  virtual void updateButtons(void);
 
 public:
 
@@ -118,6 +120,19 @@ public:
   void cb_size(void);
   void cb_transform(long task);
   void applyTask(voxel_c * space, long task, TaskPreviewInfo * info = nullptr);
+};
+
+/* the tool tab of the cylinders: the same buttons, with the operations of the
+ * Qt GUI (btui::applyTask); only the number of layers can be changed */
+class ToolTab_cylinder : public ToolTab_lattice {
+
+  void updateButtons(void) override;
+
+public:
+
+  ToolTab_cylinder(int x, int y, int w, int h);
+
+  void applyTask(voxel_c * space, long task, TaskPreviewInfo * info = nullptr) override;
 };
 
 /* kind/axis/angleDeg describe, in the shape's own local coordinate frame, what

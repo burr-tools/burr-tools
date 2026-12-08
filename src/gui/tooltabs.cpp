@@ -29,6 +29,7 @@
 #include "../lib/voxel_lattice.h"
 #include "WindowWidgets.h"
 #include "guigridtype.h"
+#include "../uicore/shapeops.h"
 #include <stdlib.h>
 #include <math.h>
 
@@ -107,6 +108,9 @@ public:
   int getZ(void) const { return (int)SizeZ->value(); }
 
   void setXYZ(long x, long y, long z);
+
+  /* for grids whose shapes all have the same x and y size */
+  void onlyZ(void);
 };
 
 
@@ -525,6 +529,11 @@ void ChangeSize::setXYZ(long x, long y, long z) {
   snprintf(num, 20, "%li", z); SizeOutZ->value(num);
 }
 
+
+void ChangeSize::onlyZ(void) {
+  for (Fl_Widget * w : std::initializer_list<Fl_Widget *>{ SizeX, SizeY, SizeOutX, SizeOutY, ConnectX, ConnectY, ConnectZ })
+    w->deactivate();
+}
 
 static void resizeSpace(bool toAll, const ChangeSize *changeSize, puzzle_c * puzzle, unsigned int shape, unsigned int factor = 1) {
 
@@ -1082,7 +1091,7 @@ void ToolTab_lattice::setVoxelSpace(puzzle_c * puz, unsigned int sh) {
   puzzle = puz;
   shape = sh;
 
-  bt_assert(!puzzle || puzzle->getGridType()->isDescribed());
+  bt_assert(!puzzle || puzzle->getGridType()->isDescribed() || puzzle->getGridType()->getType() == gridType_c::GT_CYLINDER);
 
   if (puzzle && shape < puzzle->getNumberOfShapes())
     changeSize->setXYZ(puzzle->getShape(shape)->getX(),
@@ -1230,6 +1239,38 @@ void ToolTab_lattice::cb_transform(long task) {
 
     do_callback(this, user_data());
   }
+}
+
+ToolTab_cylinder::ToolTab_cylinder(int x, int y, int w, int h) : ToolTab_lattice(x, y, w, h) {
+  changeSize->onlyZ();
+}
+
+void ToolTab_cylinder::updateButtons(void) {
+
+  const btui::OpsDescriptor & ops = btui::opsDescriptor(gridType_c::GT_CYLINDER);
+
+  // the transformations 0 to 14, the scales 22, 23, 41 and 26
+  for (const long task : { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 22, 23, 26, 41 })
+    forTaskButtons(this, task, [&](Fl_Widget * w) {
+      w->deactivate();
+      for (const btui::TransformButton & b : ops.buttons)
+        if (b.task == task) {
+          w->activate();
+          w->copy_tooltip((" " + std::string(b.tooltip) + " ").c_str());
+        }
+    });
+}
+
+void ToolTab_cylinder::applyTask(voxel_c * space, long task, TaskPreviewInfo * info) {
+
+  if (info) {
+    info->transformIdx = btui::taskTransform(*space, (int)task);
+    if (task == 4 || task == 5) {
+      info->hasTranslate = true;
+      info->dz = task == 4 ? 1 : -1;
+    }
+  }
+  btui::applyTask(*space, (int)task);
 }
 
 void ToolTab::previewTransform(long task, bool on) {

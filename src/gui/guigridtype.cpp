@@ -22,6 +22,7 @@
 
 #include "grideditor_0.h"
 #include "grideditor_2.h"
+#include "grideditor_cylinder.h"
 #include "grideditor_layers.h"
 #include "gridtypegui.h"
 #include "tooltabs.h"
@@ -34,6 +35,7 @@ gridEditor_c * guiGridType_c::getGridEditor(int x, int y, int w, int h, puzzle_c
   switch(gt->getType()) {
     case gridType_c::GT_BRICKS: return new gridEditor_0_c(x, y, w, h, puzzle);
     case gridType_c::GT_SPHERES: return new gridEditor_2_c(x, y, w, h, puzzle);
+    case gridType_c::GT_CYLINDER: return new cylinderGridEditor_c(x, y, w, h, puzzle);
     default:
       // the described grids (NG's): one editor for all, from their layers
       if (gt->isDescribed()) return new layerGridEditor_c(x, y, w, h, puzzle);
@@ -77,6 +79,7 @@ const char * guiGridType_c::getName(void) const {
     case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA: return "Tetrahedra-Octahedra";
     case gridType_c::GT_DESCRIBED_BRICKS: return "Brick (described)";
     case gridType_c::GT_TRIANGULAR_PRISM: return "Triangular Prism";
+    case gridType_c::GT_CYLINDER: return "Cylinder";
     default: return 0;
   }
 }
@@ -85,6 +88,7 @@ ToolTab * guiGridType_c::getToolTab(int x, int y, int w, int h) const {
   switch(gt->getType()) {
     case gridType_c::GT_BRICKS: return new ToolTab_0(x, y, w, h);
     case gridType_c::GT_SPHERES: return new ToolTab_2(x, y, w, h);
+    case gridType_c::GT_CYLINDER: return new ToolTab_cylinder(x, y, w, h);
     default:
       // the described grids (NG's): one tab for all, from the grid's data
       if (gt->isDescribed()) return new ToolTab_lattice(x, y, w, h);

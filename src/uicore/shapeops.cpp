@@ -462,6 +462,11 @@ namespace btui {
     return ok;
   }
 
+  int taskTransform(const voxel_c & v, int task) {
+    const std::optional<Move> m = moveOf(*v.getGridType(), task);
+    return m ? m->transform : -1;
+  }
+
   int minimizeFactor(const puzzle_c & p, const std::vector<unsigned int> & shapes) {
     // legacy ToolTab_0::cb_transform: each prime that divides every shape, as often as it does.
     // Not the empty ones: an empty grid only divides while it is `prime` cells

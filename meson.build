@@ -174,6 +174,7 @@ gui_src = [
   'src/gui/grideditor.cpp',
   'src/gui/grideditor_0.cpp',
   'src/gui/grideditor_2.cpp',
+  'src/gui/grideditor_cylinder.cpp',
   'src/gui/grideditor_layers.cpp',
   'src/gui/gridtypegui.cpp',
   'src/gui/groupseditor.cpp',
@@ -218,6 +219,12 @@ gui_src = [
   'src/uicore/okhsl.cpp',
   # the layers of the described grids' editor (grideditor_layers.cpp)
   'src/uicore/layermodel.cpp',
+  # the cells of the cylinders' editor (grideditor_cylinder.cpp) and the
+  # operations of their tool tab, with what these need
+  'src/uicore/gridcells.cpp',
+  'src/uicore/scenemesh.cpp',
+  'src/uicore/shapeops.cpp',
+  'src/uicore/voxeledit.cpp',
 ]
 
 # Vendored third-party C sources, built separately so that their warnings can be

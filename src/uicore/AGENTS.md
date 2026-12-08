@@ -3,9 +3,10 @@
 The user interface's logic without a toolkit: everything that decides *what*
 the GUI does, kept free of Qt and FLTK so it is tested in plain C++ and could
 serve another front end. `src/qtgui` (burrtools-qt) turns it into Qt objects
-and pixels; the legacy FLTK GUI shares four parts of it, the undo history,
-the piece colours, the layer model of its editor for NG's grids, and the
-writing of puzzle files.
+and pixels; the legacy FLTK GUI shares parts of it: the undo history,
+the piece colours, the layer model of its editor for NG's grids, the
+writing of puzzle files, and the cells and shape operations of the
+cylinders.
 Namespace `btui`, built as `libburr_uicore` (root `meson.build`).
 
 `src/qtgui` uses it together with the library's classes, not instead of
