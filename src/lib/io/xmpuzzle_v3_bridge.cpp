@@ -2103,6 +2103,7 @@ bool needsV3(const puzzle_c & puzzle)
     case gridType_c::GT_RHOMBIC_TETRAHEDRA:
     case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
     case gridType_c::GT_TRIANGULAR_PRISM:
+    case gridType_c::GT_CYLINDER:
       return true;
     default:
       break;

@@ -231,6 +231,9 @@ std::unique_ptr<voxel_c> shape_c::toVoxel(const gridType_c & grid) const {
     case gridType_c::GT_BRICKS:
       vx = mx; vy = my; vz = mz;
       break;
+    case gridType_c::GT_CYLINDER:
+      vz = mz;
+      break;
     case gridType_c::GT_SPHERES:
       vx = mx; vy = my; vz = mz;
       if ((vx + vy + vz) & 1) vx--;

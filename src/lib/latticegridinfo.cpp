@@ -59,6 +59,7 @@ size_t ngIdOf(gridType_c::gridType type) {
     case gridType_c::GT_SPHERES:
     case gridType_c::GT_RHOMBIC:
     case gridType_c::GT_TETRA_OCTA:
+    case gridType_c::GT_CYLINDER:
     case gridType_c::GT_NUM_GRIDS:
       break;
   }
