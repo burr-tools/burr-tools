@@ -258,7 +258,15 @@ const voxel_c * EditorController::shape(void) const {
 bool EditorController::planeAvailable(int plane) const {
   if (plane < XY || plane > YZ)
     return false;
-  return btui::planeAvailable(m_doc->session().puzzle().getGridType()->getType(), btui::Plane(plane));
+  return btui::planeAvailable(gridType(), btui::Plane(plane));
+}
+
+gridType_c::gridType EditorController::gridType(void) const {
+  return m_doc->session().puzzle().getGridType()->getType();
+}
+
+int EditorController::planes(void) const {
+  return (planeAvailable(XY) ? 1 : 0) | (planeAvailable(XZ) ? 2 : 0) | (planeAvailable(YZ) ? 4 : 0);
 }
 
 void EditorController::setPlane(Plane p) {
@@ -283,6 +291,12 @@ int EditorController::layerAxis(void) const {
 
 QString EditorController::layerAxisName(void) const {
   return QString(QChar::fromLatin1(btui::axisLetter(layerAxis())));
+}
+
+QString EditorController::layerName(void) const {
+  if (cylinder())
+    return m_plane == XZ ? tr("Ring") : tr("Layer");
+  return tr("%1 layer").arg(layerAxisName());
 }
 
 void EditorController::clampLayer(void) {
@@ -380,6 +394,10 @@ void EditorController::refresh(bool replaced) {
     enterShape();
     emit shapeChanged();         // another document: another voxel type, the planes
   }
+  if (gridType() != m_gridType) {
+    m_gridType = gridType();
+    emit gridTypeChanged();
+  }
   contentEdited();               // the layer's cells and the 2D grid, after enterShape
 }
 
@@ -463,6 +481,10 @@ QString EditorController::cursorText(int col, int row) const {
              : missing == 1 ? tr("%1 · 1 mirror image is outside the grid").arg(at)
                             : tr("%1 · %2 mirror images are outside the grid").arg(at).arg(missing);
     }
+  }
+  if (cylinder()) {
+    const btui::Cell3 v = btui::voxelAt(planeValue(), col, row, m_layer);
+    return tr("Cursor sector %1 · ring %2 · layer %3").arg(v.x).arg(v.y).arg(v.z);
   }
   const btui::PlaneAxes a = btui::planeAxes(planeValue());
   return tr("Cursor %1%2 %3%4 · %5%6")
@@ -568,7 +590,7 @@ void EditorController::dragTo(int col, int row) {
     m_areaCol1 = col;
     m_areaRow1 = row;
     m_areaAt1 = placeOf(col, row);
-    if (const voxel_c * s = shape(); s && s->getGridType()->isDescribed())
+    if (const voxel_c * s = shape(); s && (s->getGridType()->isDescribed() || (cylinder() && m_plane == XY)))
       m_status->setCursorText(tr("Area %1 cells").arg(int(area().size())));
     else
       m_status->setCursorText(tr("Area %1 × %2").arg(std::abs(m_areaCol1 - m_areaCol0) + 1)

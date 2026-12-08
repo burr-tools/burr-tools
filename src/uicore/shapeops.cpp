@@ -22,6 +22,7 @@
 
 #include "voxeledit.h"
 
+#include "../lib/cylindergrid.h"
 #include "../lib/latticegridinfo.h"
 #include "../lib/puzzle.h"
 #include "../lib/symmetries.h"
@@ -33,6 +34,7 @@
 #include <cmath>
 #include <deque>
 #include <mutex>
+#include <optional>
 
 namespace btui {
 
@@ -125,11 +127,28 @@ namespace btui {
       return bricks;
     }
 
-    const Move * moveOf(G t, int task) {
-      for (const Move & m : moves(t))
+    /* a cylinder's: how many sectors there are decides the transforms' numbers (cylindergrid.h) */
+    std::optional<Move> cylinderMove(const cylinderGrid_t & g, int task) {
+      const int n = int(g.sectors);
+      switch (task) {
+        case 4:  return Move{ task, -1, 0, 0, 1 };
+        case 5:  return Move{ task, -1, 0, 0, -1 };
+        case 7:  return Move{ task, n + n - 1, 0, 0, 0 };       // the half turn about the x axis
+        case 10: return Move{ task, n - 1, 0, 0, 0 };
+        case 11: return Move{ task, 1, 0, 0, 0 };
+        case 13: return Move{ task, 2 * n + n - 1, 0, 0, 0 };   // y -> -y
+        case 14: return Move{ task, 3 * n, 0, 0, 0 };           // z -> -z
+        default: return std::nullopt;
+      }
+    }
+
+    std::optional<Move> moveOf(const gridType_c & gt, int task) {
+      if (gt.getType() == gridType_c::GT_CYLINDER)
+        return cylinderMove(gt.cylinder(), task);
+      for (const Move & m : moves(gt.getType()))
         if (m.task == task)
-          return &m;
-      return nullptr;
+          return m;
+      return std::nullopt;
     }
 
     G typeOf(const voxel_c & v) { return v.getGridType()->getType(); }
@@ -165,6 +184,9 @@ namespace btui {
         case gridType_c::GT_TETRA_OCTA:
           dx = -(int(s.boundX1()) / 6) * 6; dy = -(int(s.boundY1()) / 6) * 6; dz = -(int(s.boundZ1()) / 6) * 6;
           break;
+        case gridType_c::GT_CYLINDER:
+          dx = dy = 0;                 // only along the axis
+          break;
         case gridType_c::GT_BRICKS:
         // the described grids, and the legacy prism grid, which no loaded puzzle has
         case gridType_c::GT_TRIANGULAR_PRISM:
@@ -174,7 +196,6 @@ namespace btui {
         case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
         case gridType_c::GT_DESCRIBED_BRICKS:
         case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
-        case gridType_c::GT_CYLINDER:
         case gridType_c::GT_NUM_GRIDS:
           break;
       }
@@ -201,6 +222,14 @@ namespace btui {
         s.translate(step(int(s.getX()), int(s.boundX1()), int(s.boundX2())),
                     step(int(s.getY()), int(s.boundY1()), int(s.boundY2())),
                     step(int(s.getZ()), int(s.boundZ1()), int(s.boundZ2())), 0);
+        return;
+      }
+      if (t == gridType_c::GT_CYLINDER) {
+        // only along the axis; an odd margin: a layer more, as below
+        const int margin = int(s.getZ()) - (int(s.boundZ2()) - int(s.boundZ1()) + 1);
+        if (margin & 1)
+          s.resize(s.getX(), s.getY(), s.getZ() + 1, 0);
+        s.translate(0, 0, (margin + 1) / 2 - int(s.boundZ1()), 0);
         return;
       }
       int fx = int(s.getX()) - (int(s.boundX2()) - int(s.boundX1()) + 1);
@@ -246,7 +275,7 @@ namespace btui {
       return n;
     }
 
-    bool isTransform(G t, int task) { return moveOf(t, task) != nullptr; }
+    bool isTransform(const gridType_c & gt, int task) { return moveOf(gt, task).has_value(); }
 
     bool isFit(int task) {
       return task == task::Prune || task == task::Origin || task == task::Center;
@@ -279,6 +308,15 @@ namespace btui {
     static const OpsDescriptor bricks{ false, true, true, matrix };
     static const OpsDescriptor rhombic{ false, true, false, matrix };
     static const OpsDescriptor tetra{ false, true, false, matrix };
+    // turns by a sector, the half turn that swaps top and bottom, and moves along the axis
+    static const OpsDescriptor cylinder{ false, false, false, {
+      { 13, K::Flip, 1, 0, "flip-y", 0, 0, "Flip", "Mirror the piece: the sectors in the other order", "flip.y" },
+      { 14, K::Flip, 2, 0, "flip-z", 0, 0, "Flip", "Mirror the piece: the layers in the other order", "flip.z" },
+      { 7, K::Rotate, 0, 1, "rotate-x-pos", 0, 0, "180°", "Turn the piece over, top to bottom", "rotate.x.pos" },
+      { 10, K::Rotate, 2, -1, "rotate-z-neg", 0, 0, "−1", "Turn about the axis by one sector, clockwise", "rotate.z.neg" },
+      { 11, K::Rotate, 2, 1, "rotate-z-pos", 0, 0, "+1", "Turn about the axis by one sector, counter-clockwise", "rotate.z.pos" },
+      matrix[13], matrix[14],
+    } };
     // ToolTab_2's type 2: 12 nudges, four up a layer, four in it, four down
     static const OpsDescriptor spheres{ true, false, false, {
       matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5], matrix[6], matrix[7], matrix[8],
@@ -386,8 +424,8 @@ namespace btui {
       case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
       case gridType_c::GT_DESCRIBED_BRICKS:
       case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
-      case gridType_c::GT_CYLINDER:
       case gridType_c::GT_NUM_GRIDS: return bricks;
+      case gridType_c::GT_CYLINDER: return cylinder;
     }
     return bricks;
   }
@@ -396,8 +434,7 @@ namespace btui {
 
   bool applyTask(voxel_c & v, int task) {
     bool ok = true;
-    const G t = typeOf(v);
-    if (const Move * m = moveOf(t, task)) {
+    if (const std::optional<Move> m = moveOf(*v.getGridType(), task)) {
       if (auto * lv = m->transform >= 0 ? dynamic_cast<voxel_lattice_c *>(&v) : nullptr)
         lv->transformInBox(unsigned(m->transform));  // keeps the space, as the other grids do
       else if (m->transform >= 0)
@@ -464,7 +501,7 @@ namespace btui {
     const G t = p.getGridType()->getType();
     const OpsDescriptor & d = opsDescriptor(t);
 
-    if (isTransform(t, task)) {
+    if (isTransform(*p.getGridType(), task)) {
       // a transform that would lose voxels -- out of the grid -- is refused (C04, OQ-7)
       for (const voxel_c * v : vs) {
         if (empty(*v))
@@ -536,7 +573,7 @@ namespace btui {
     const bool inner = task == task::FixedInner || task == task::VariableInner || task == task::ClearInner;
     const bool surface = task >= task::FixedInner && task <= task::ClearOuter;
     int counted = 0;
-    const bool transform = isTransform(p.getGridType()->getType(), task);
+    const bool transform = isTransform(*p.getGridType(), task);
     for (voxel_c * v : vs) {
       // nothing to fit or move in an empty shape (C04: no-op, no flash)
       if ((isFit(task) || transform) && empty(*v))
@@ -639,7 +676,7 @@ namespace btui {
 
   TaskPreview previewTask(const voxel_c & v, int task) {
     TaskPreview out;
-    const Move * m = moveOf(typeOf(v), task);
+    const std::optional<Move> m = moveOf(*v.getGridType(), task);
     if (!m)
       return out;
     auto c = copyOf(v);
