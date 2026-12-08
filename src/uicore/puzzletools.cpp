@@ -66,6 +66,7 @@ namespace btui {
       { gridType_c::GT_OCTAHEDRAL_TETRAHEDRA, "tetoct",     "Tetrahedra-Octahedra", "Tetrahedra and octahedra, a cut cube grid." },
       { gridType_c::GT_HEXAGONAL_PRISM,       "hexprism",   "Hexagonal Prism",      "Hexagonal prisms stacked along Z." },
       { gridType_c::GT_CAIRO_PRISM,           "cairoprism", "Cairo Prism",          "Cairo pentagonal prisms stacked along Z." },
+      { gridType_c::GT_CYLINDER,              "cylinder",   "Cylinder",             "Sectors, rings and layers around an axis." },
     };
     std::vector<GridTypeChoice> out;
     for (const auto & entry : catalog) {

@@ -158,6 +158,14 @@ public:
 
   Q_INVOKABLE void resolveDiscard(int choice);
   Q_INVOKABLE void newDocument(int gridType);
+  /* a new puzzle on a cylinder, from the entries of the New dialog
+   * (btui::readCylinder); a message when they describe none */
+  Q_INVOKABLE void newCylinder(int sectors, const QString & radii);
+  /* why the entries describe no cylinder, empty when they do */
+  Q_INVOKABLE QString cylinderProblem(int sectors, const QString & radii) const;
+  Q_INVOKABLE QString radiiWithRings(const QString & radii, int rings) const;
+  /* how many rings the text has, 0 when it can not be read */
+  Q_INVOKABLE int ringsOf(const QString & radii) const;
   Q_INVOKABLE void openFile(const QUrl & file);
   Q_INVOKABLE void importFile(const QUrl & file);
   Q_INVOKABLE void saveAsFile(const QUrl & file);
@@ -360,6 +368,7 @@ private:
   void proceed(void);
   /* edit() changed the puzzle: the views repaint */
   void edited(int selectedShape, Change change, int shape);
+  void finishNew(void);
   void finishLoad(const btui::DocumentSession::LoadResult & r, const QString & path);
   void setPending(Pending p);
   /* the solver Quit waited for has stopped: the unsaved-changes question */

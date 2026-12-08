@@ -941,6 +941,37 @@ void TestEditor::onlyBricksHaveTheXzAndYzPlanes() {
   QVERIFY(!e->planeAvailable(EditorController::YZ));
 }
 
+void TestEditor::aCylinderHasADiscAndAWall() {
+  EditorFixture f;
+  f.app->document()->newCylinder(8, QStringLiteral("0, 1, 2, 3"));
+  f.app->document()->editStructure(0, [](puzzle_c & p) { p.addShape(1, 1, 4); return true; });
+  f.app->shapes()->select(0);
+  EditorController * e = f.editor();
+  QVERIFY(e->cylinder());
+  QVERIFY(e->planeAvailable(EditorController::XZ));
+  QVERIFY(!e->planeAvailable(EditorController::YZ));
+  QCOMPARE(e->size(0), 8);
+  QCOMPARE(e->size(1), 3);
+
+  // the disc: a layer's sector and ring
+  e->setPlane(EditorController::XY);
+  e->setLayer(3);
+  f.click(7, 2);
+  QCOMPARE(f.state(7, 2, 3), int(voxel_c::VX_FILLED));
+  // the wall: a ring's sector and layer
+  e->setPlane(EditorController::XZ);
+  e->setLayer(1);
+  f.click(5, 2);
+  QCOMPARE(f.state(5, 1, 2), int(voxel_c::VX_FILLED));
+  QCOMPARE(f.filled(), 2);
+
+  // entries that are no cylinder keep the document
+  QSignalSpy message(f.app->document(), &DocumentController::messageRequested);
+  f.app->document()->newCylinder(8, QStringLiteral("2, 1"));
+  QCOMPARE(message.count(), 1);
+  QCOMPARE(f.filled(), 2);
+}
+
 void TestEditor::layerDotsFollowTheVoxels() {
   // T-C08-3 / AC-C08-02
   EditorFixture f(3, 3, 3);

@@ -1322,6 +1322,6 @@ TEST_CASE("v3: the library's grid names are the format's", "[v3]") {
       CHECK(v3::toV3(puzzle_c(new gridType_c(t))).grid == v3::gridFromName(gridType_c::idName(t)));
     }
   }
-  CHECK(offered == 7);
+  CHECK(offered == 8);
   CHECK_FALSE(gridType_c::fromIdName("hexagons").has_value());
 }

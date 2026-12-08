@@ -145,7 +145,6 @@ TEST_CASE("cylinder: parameters that describe no grid are refused", "[cylinder]"
 }
 
 TEST_CASE("cylinder: only v3 files hold one, with its parameters, layers and colours", "[cylinder][v3]") {
-  CHECK_FALSE(gridType_c::offeredForNewPuzzles(gridType_c::GT_CYLINDER));
   cylinderGrid_t g;
   g.sectors = 7;
   g.radii = { 0, 1.1, 2.7 };

@@ -24,6 +24,7 @@
 | `shapelist` | the Shapes list's operations: new, duplicate, delete (and whether it loses solutions), rename, weight, reorder; positional ids |
 | `voxeledit` | the voxel editor's rules: tools 1–4 and the modifiers' quick tools, Mirror and Span, the 2D planes and layers, what a tool does to a voxel, the 2D cell size, grid size (steps, apply to all, the blocked shrink), Area mode's cells, where a 3D click acts (`target3d`) |
 | `shapeops` | the inspector's operations per voxel type (legacy's tool tabs): Transform, Fit & scale, Repair & surface, whether each may run and why not, the Transform buttons' descriptors |
+| `cylinderform` | a new puzzle's cylinder as the user enters it: sectors, rings, the radii as text, and why they are refused |
 | `gridcells` | the 2D grid's cells per voxel type (squares, prism triangles, sphere circles, a described grid's layer, a cylinder's disc or unrolled wall) and hit testing |
 | `layermodel` | the layers a 2D editor shows on a described grid (NG's grids): the cells a layer's plane meets, their 2D outlines, hit testing, the cells an edit takes (rubber band, mirror and stack tools) (plan 5.6); the FLTK GUI's `layerGridEditor_c` draws from it, the Qt GUI through `gridcells` and `voxeledit` |
 | `vocabulary` | the settings' and modes' fixed vocabularies (theme, density, voxel style, projection, colour view, image mode, …): one table of values and words each |

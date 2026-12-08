@@ -30,6 +30,7 @@ private slots:
   void gridSizeStepsAndIsBlockedBeforeCuttingVoxels();
   void applyToAllResizesEveryShape();
   void onlyBricksHaveTheXzAndYzPlanes();
+  void aCylinderHasADiscAndAWall();
   void layerDotsFollowTheVoxels();
   void editsThatChangeNoGeometryKeepTheMesh();
   void theCursorsAreComposedPerToolColourAndTheme();

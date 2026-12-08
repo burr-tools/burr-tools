@@ -989,6 +989,43 @@ TestCase {
         return d
     }
 
+    function test_newFileDialogMakesACylinder() {
+        App.document.newDocument(0)
+        App.commands.trigger("file.new")
+        const d = dialog("shell.newfile.dialog")
+        tryCompare(d, "opened", true)
+        const settings = findChild(d.contentItem, "shell.newfile.cylinder")
+        const radii = findChild(d.contentItem, "shell.newfile.radii")
+        const ok = findChild(d.footer, "shell.newfile.ok")
+        verify(!settings.visible)
+        mouseClick(findChild(d.contentItem, "shell.newfile.type.cylinder"))
+        verify(settings.visible)
+
+        // more rings keep the width, and a typed radius counts the rings
+        const sectors = findChild(d.contentItem, "shell.newfile.sectors")
+        const rings = findChild(d.contentItem, "shell.newfile.rings")
+        compare(sectors.axis, "Sectors")      // their names, for screen readers too
+        compare(rings.axis, "Rings")
+        sectors.committed(8)
+        compare(rings.value, 2)
+        rings.committed(4)
+        compare(radii.text, "1, 2, 3, 4, 5")
+        radii.text = "2, 1"
+        verify(!ok.enabled)
+        radii.text = "0, 1, 2.5, 3"
+        compare(rings.value, 3)
+        verify(ok.enabled)
+
+        mouseClick(ok)
+        tryCompare(d, "visible", false)
+        compare(App.document.gridTypeName, "Cylinder")
+        App.shapes.addShape()
+        App.shapes.select(0)
+        compare(App.editor.sizeX, 8)
+        compare(App.editor.sizeY, 3)
+        App.document.newDocument(0)
+    }
+
     function test_newFileDialogMakesTheChosenType() {
         App.document.newDocument(0)                // unmodified: no question first
         App.commands.trigger("file.new")
