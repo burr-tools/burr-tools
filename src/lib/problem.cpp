@@ -557,6 +557,11 @@ void problem_c::exchangeParts(unsigned int partId1, unsigned int partId2) {
 
   if (partId1 == partId2) return;
 
+  /* a search that could be continued has the parts in their old order, in its
+   * matrix and in its saved state: start over, as after any other change */
+  if (solveState == SS_SOLVING && canStartSolving())
+    removeAllSolutions();
+
   if (partId1 > partId2) {
     unsigned int s = partId1;
     partId1 = partId2;
