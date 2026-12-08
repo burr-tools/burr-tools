@@ -29,6 +29,7 @@
 
 struct solverSettings_t;
 
+#include <string_view>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -149,6 +150,15 @@ class gridType_c {
       if (cut != cutCubeGrids_e::ng) return t == GT_RHOMBIC || t == GT_TETRA_OCTA;
       return t == GT_RHOMBIC_TETRAHEDRA || t == GT_OCTAHEDRAL_TETRAHEDRA;
     }
+
+    /** The grid's name in files of version 3 and in the Python library
+     *  ("bricks", "hexagonal-prism", ...). The native rhombic and tetra-octa
+     *  grids have the names of NG's, onto which they are converted. */
+    static const char * idName(gridType t);
+
+    /** The grid a new puzzle of that name is created on (offeredForNewPuzzles),
+     *  nullopt for any other name. */
+    static std::optional<gridType> fromIdName(std::string_view name);
 
     unsigned int getCapabilities(void) const;
 
