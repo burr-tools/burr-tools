@@ -29,6 +29,8 @@
 
 #include <pugixml.hpp>
 
+#include <climits>
+
 void mirrorInfo_c::addPieces(unsigned int p1, unsigned int p2, unsigned char trans) {
   entry e;
   e.pc1 = p1;
@@ -279,9 +281,30 @@ bool assembly_c::transform(unsigned char trans, const problem_c & puz, const mir
     if (!getResultShape(puz)->getBoundingBox(trans, &cx, &cy, &cz)) return false;
     if (!getResultShape(puz)->getBoundingBox(0, &dx, &dy, &dz)) return false;
 
-    rx += dx - cx;
-    ry += dy - cy;
-    rz += dz - cz;
+    /* for a symmetry of the result this shift is one the grid allows. The
+     * complete check in smallerRotationExists() also asks for other
+     * transformations, and there it need not be: then take the next larger
+     * one that is, or the pieces end up between the cells. Every grid repeats
+     * after at most 6 steps along each axis.
+     */
+    int sx = dx - cx, sy = dy - cy, sz = dz - cz;
+
+    if (!getResultShape(puz)->onGrid(sx, sy, sz)) {
+      int best = INT_MAX, bx = 0, by = 0, bz = 0;
+      for (int x = 0; x < 6; x++)
+        for (int y = 0; y < 6; y++)
+          for (int z = 0; z < 6; z++)
+            if (x + y + z < best && getResultShape(puz)->onGrid(sx + x, sy + y, sz + z)) {
+              best = x + y + z;
+              bx = x; by = y; bz = z;
+            }
+      bt_assert(best != INT_MAX);
+      sx += bx; sy += by; sz += bz;
+    }
+
+    rx += sx;
+    ry += sy;
+    rz += sz;
   }
 
   unsigned int p = 0;
