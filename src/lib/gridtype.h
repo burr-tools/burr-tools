@@ -24,6 +24,7 @@
 #include "types.h"
 #include "bt_assert.h"
 #include "cutcubegrids.h"
+#include "cylindergrid.h"
 #include "symmetries.h"
 #include "solver/shape.h"
 
@@ -79,6 +80,8 @@ class gridType_c {
       GT_DESCRIBED_BRICKS,         ///< cubes as a described grid, for cross-checks (NG grid 0)
       GT_TRIANGULAR_PRISM,         ///< triangular prisms (NG grid 4), the grid of every triangular prism puzzle since C3
 
+      GT_CYLINDER,                 ///< sectors, rings and layers about an axis, with parameters (cylindergrid.h, C5)
+
       GT_NUM_GRIDS                 ///< always the last entry, the number of different grids
     } gridType;
 
@@ -93,6 +96,9 @@ class gridType_c {
 
     /// the grid type of this instance
     gridType type;
+
+    /// the parameters of GT_CYLINDER, unused on the other grids
+    cylinderGrid_t cyl;
 
     /**
      * The symmetry object for this grid type.
@@ -130,19 +136,25 @@ class gridType_c {
     /** create a grid of the given type with its standard parameters */
     gridType_c(gridType gt);
 
+    /** create a cylindrical grid; throws when the parameters describe none */
+    explicit gridType_c(const cylinderGrid_t & cylinder);
+
     ~gridType_c(void);
 
     /** get the grid type */
     gridType getType(void) const { return type; }
 
+    /** the parameters of a cylindrical grid */
+    const cylinderGrid_t & cylinder(void) const { bt_assert(type == GT_CYLINDER); return cyl; }
+
     /** is this one of the described grids (NG's grids as data) */
-    static bool isDescribed(gridType t) { return t >= GT_HEXAGONAL_PRISM && t < GT_NUM_GRIDS; }
+    static bool isDescribed(gridType t) { return t >= GT_HEXAGONAL_PRISM && t <= GT_TRIANGULAR_PRISM; }
     bool isDescribed(void) const { return isDescribed(type); }
 
     /** the grids a user can create a puzzle on in the GUIs: bricks,
      *  spheres, and triangular, hexagonal and Cairo prisms (NG's grids,
      *  which every GUI edits); rhombic and tetra-octa on the grids `cut`
-     *  says (NG's for every GUI). The cross-check grid
+     *  says (NG's for every GUI). Cylinders have no editor yet. The cross-check grid
      *  GT_DESCRIBED_BRICKS is never offered. */
     static bool offeredForNewPuzzles(gridType t, cutCubeGrids_e cut = cutCubeGrids_e::ng) {
       if (t == GT_BRICKS || t == GT_SPHERES || t == GT_TRIANGULAR_PRISM ||

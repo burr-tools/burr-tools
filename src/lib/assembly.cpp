@@ -288,6 +288,10 @@ bool assembly_c::transform(trans_t trans, const solverSpec_t & puz, const mirror
      */
     int sx = dx - cx, sy = dy - cy, sz = dz - cz;
 
+    // on a cylinder sectors are turned, not shifted, and placements stay on the axis
+    const bool onAxis = gt->getType() == gridType_c::GT_CYLINDER;
+    if (onAxis) sx = sy = 0;
+
     if (!getResultShape(puz)->onGrid(sx, sy, sz)) {
       int best = INT_MAX, bx = 0, by = 0, bz = 0;
       for (int x = 0; x < 6; x++)
@@ -304,6 +308,7 @@ bool assembly_c::transform(trans_t trans, const solverSpec_t & puz, const mirror
     rx += sx;
     ry += sy;
     rz += sz;
+    if (onAxis) rx = ry = 0;
   }
 
   unsigned int p = 0;

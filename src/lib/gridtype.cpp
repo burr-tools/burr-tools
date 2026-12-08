@@ -26,8 +26,10 @@
 #include "voxel_2.h"
 #include "voxel_3.h"
 #include "voxel_4.h"
+#include "voxel_cylinder.h"
 #include "voxel_lattice.h"
 #include "latticegridinfo.h"
+#include "symmetries_cylinder.h"
 #include "symmetries_lattice.h"
 #include "movementcache_lattice.h"
 #include "symmetries_0.h"
@@ -76,7 +78,9 @@ gridType_c::gridType_c(const pugi::xml_node & node) : sphereTurns(std::make_uniq
   if (number < GT_BRICKS || number >= GT_NUM_GRIDS
       /* cubes as a described grid exist to cross-check the described grids
        * against the native ones (burrTxt -D); no file holds them */
-      || number == GT_DESCRIBED_BRICKS)
+      || number == GT_DESCRIBED_BRICKS
+      /* this tag has no room for the parameters */
+      || number == GT_CYLINDER)
     xmlError(node, "puzzle with unknown grid type");
   type = gridType(number);
 }
@@ -99,7 +103,7 @@ const tabs2SphereTurns_t & tabs2SphereTurns(void);
 } // namespace
 
 gridType_c::gridType_c(const gridType_c & orig)
-  : type(orig.type), sym(nullptr), sphereTurns(std::make_unique<sphereTurnRegistry_t>())
+  : type(orig.type), cyl(orig.cyl), sym(nullptr), sphereTurns(std::make_unique<sphereTurnRegistry_t>())
 {
   {
     std::lock_guard<std::mutex> lock(orig.sphereTurns->mtx);
@@ -110,6 +114,9 @@ gridType_c::gridType_c(const gridType_c & orig)
 
 void gridType_c::save(xmlWriter_c & xml) const
 {
+  if (type == GT_CYLINDER)
+    bt_te("gridType_c::save: this file format can not hold a cylindrical grid");
+
   xml.newTag("gridType");
 
   xml.newAttrib("type", (unsigned long)type);
@@ -141,10 +148,18 @@ gridType_c::gridType_c(gridType gt) : sphereTurns(std::make_unique<sphereTurnReg
     case GT_TETRA_OCTA:
       break;
 
+    case GT_CYLINDER:
+      break;
+
     default:
       bt_assert(isDescribed(type));
       break;
   }
+}
+
+gridType_c::gridType_c(const cylinderGrid_t & cylinder) : type(GT_CYLINDER), cyl(cylinder), sphereTurns(std::make_unique<sphereTurnRegistry_t>()) {
+  if (const char * why = cyl.problem())
+    bt_te(why);
 }
 
 gridType_c::~gridType_c(void) = default;
@@ -169,6 +184,7 @@ voxel_c * gridType_c::getVoxel(unsigned int x, unsigned int y, unsigned int z, v
     case GT_SPHERES:          return new voxel_2_c(x, y, z, this, init);
     case GT_RHOMBIC:          return new voxel_3_c(x, y, z, this, init);
     case GT_TETRA_OCTA:       return new voxel_4_c(x, y, z, this, init);
+    case GT_CYLINDER:         return new voxel_cylinder_c(x, y, z, this, init);
     default:
       if (isDescribed(type)) return new voxel_lattice_c(x, y, z, this, init);
       return 0;
@@ -197,6 +213,7 @@ voxel_c * gridType_c::getVoxel(const voxel_c & orig) const
     case GT_SPHERES:          return new voxel_2_c(orig);
     case GT_RHOMBIC:          return new voxel_3_c(orig);
     case GT_TETRA_OCTA:       return new voxel_4_c(orig);
+    case GT_CYLINDER:         return new voxel_cylinder_c(orig);
     default:
       if (isDescribed(type)) return new voxel_lattice_c(orig);
       return 0;
@@ -211,6 +228,7 @@ voxel_c * gridType_c::getVoxel(const voxel_c * orig) const
     case GT_SPHERES:          return new voxel_2_c(orig);
     case GT_RHOMBIC:          return new voxel_3_c(orig);
     case GT_TETRA_OCTA:       return new voxel_4_c(orig);
+    case GT_CYLINDER:         return new voxel_cylinder_c(orig);
     default:
       if (isDescribed(type)) return new voxel_lattice_c(orig);
       return 0;
@@ -233,6 +251,9 @@ const symmetries_c * gridType_c::getSymmetries(void) const
         break;
       case GT_SPHERES:
         sym = std::make_unique<symmetries_2_c>();
+        break;
+      case GT_CYLINDER:
+        sym = std::make_unique<symmetries_cylinder_c>(cyl);
         break;
       default:
         if (isDescribed(type))
@@ -258,6 +279,7 @@ const char * gridType_c::idName(gridType t)
     case GT_OCTAHEDRAL_TETRAHEDRA:   return "octahedral-tetrahedra";
     case GT_HEXAGONAL_PRISM:         return "hexagonal-prism";
     case GT_CAIRO_PRISM:             return "cairo-prism";
+    case GT_CYLINDER:                return "cylinder";
     case GT_NUM_GRIDS:               break;
   }
   bt_te("gridType_c::idName: not a grid");
@@ -295,6 +317,8 @@ unsigned int gridType_c::getCapabilities(void) const
     case GT_TETRA_OCTA:       return CAP_ASSEMBLE
                                    | CAP_STLEXPORT
                                    ;
+    case GT_CYLINDER:         return CAP_ASSEMBLE;
+
     /* described grids: assembly; disassembly where the grid has movement
      * directions that are lattice vectors; STL export through the
      * Minkowski mesher with the cells' polyhedra (minkmesh.h) */
@@ -500,9 +524,15 @@ struct periodicCellTable_s {
 const periodicCellTable_s & periodicCellTable(gridType_c::gridType t) {
   static std::once_flag once[gridType_c::GT_NUM_GRIDS];
   static std::unique_ptr<periodicCellTable_s> tables[gridType_c::GT_NUM_GRIDS];
-  bt_assert(t != gridType_c::GT_SPHERES && t < gridType_c::GT_NUM_GRIDS);
+  bt_assert(t != gridType_c::GT_SPHERES && t != gridType_c::GT_CYLINDER && t < gridType_c::GT_NUM_GRIDS);
   std::call_once(once[t], [t] { tables[t] = std::make_unique<periodicCellTable_s>(t); });
   return *tables[t];
+}
+
+cellAddr_t cylinderCell(const cylinderGrid_t & cyl, cellAddr_t c, unsigned int turn) {
+  const int sector = cyl.turnSector(turn, c.k % cyl.sectors);
+  return { { 0, 0, cyl.turnReversesLayers(turn) ? -c.n.z() : c.n.z() },
+           static_cast<uint16_t>(c.k - c.k % cyl.sectors + sector) };
 }
 
 } // namespace
@@ -513,6 +543,10 @@ unsigned int gridType_c::kindCount(void) const {
     case GT_SPHERES:          return 1;
     case GT_RHOMBIC:          return 24;
     case GT_TETRA_OCTA:       return 10;
+    /* Only the axis has translations: every sector of every ring is a kind
+     * of its own, so shapes that are equal up to a translation are so along
+     * the axis, and a turn about it is a turn */
+    case GT_CYLINDER:         return cyl.sectors * cyl.rings();
     default:
       if (isDescribed(type))
         return latticeGridInfo_c::get(type).baseCount();
@@ -530,6 +564,10 @@ Vector<int> gridType_c::cellToVoxel(cellAddr_t c) const {
 
     case GT_SPHERES:
       return { 2 * c.n.x() + c.n.y() + c.n.z(), c.n.y(), c.n.z() };
+
+    case GT_CYLINDER:
+      bt_assert(c.n.x() == 0 && c.n.y() == 0);
+      return { (int)(c.k % cyl.sectors), (int)(c.k / cyl.sectors), c.n.z() };
 
     case GT_RHOMBIC: {
       const Vector<int> & b = rhombicBases().pos[c.k];
@@ -566,6 +604,11 @@ std::optional<cellAddr_t> gridType_c::voxelToCell(Vector<int> v) const {
   switch (type) {
     case GT_BRICKS:
       return cellAddr_t{ v, 0 };
+
+    case GT_CYLINDER:
+      if (v.x() < 0 || v.x() >= (int)cyl.sectors || v.y() < 0 || v.y() >= (int)cyl.rings())
+        return std::nullopt;
+      return cellAddr_t{ { 0, 0, v.z() }, static_cast<uint16_t>(v.x() + cyl.sectors * v.y()) };
 
     case GT_SPHERES: {
       if (((v.x() + v.y() + v.z()) & 1) != 0)
@@ -619,6 +662,9 @@ Vector<int> gridType_c::latticeToVoxelDelta(Vector<int> dn) const {
       return dn;
     case GT_SPHERES:
       return { 2 * dn.x() + dn.y() + dn.z(), dn.y(), dn.z() };
+    case GT_CYLINDER:
+      bt_assert(dn.x() == 0 && dn.y() == 0);
+      return dn;
     case GT_RHOMBIC:
       return { 5 * dn.x(), 5 * dn.y(), 5 * dn.z() };
     case GT_TETRA_OCTA:
@@ -646,6 +692,9 @@ std::optional<Vector<int>> gridType_c::voxelDeltaToLattice(Vector<int> dv) const
     case GT_SPHERES:
       if ((dv.x() + dv.y() + dv.z()) & 1) return std::nullopt;
       return Vector<int>{ (dv.x() - dv.y() - dv.z()) / 2, dv.y(), dv.z() };
+    case GT_CYLINDER:
+      if (dv.x() != 0 || dv.y() != 0) return std::nullopt;
+      return dv;
     case GT_RHOMBIC:
       if (dv.x() % 5 != 0 || dv.y() % 5 != 0 || dv.z() % 5 != 0) return std::nullopt;
       return Vector<int>{ dv.x() / 5, dv.y() / 5, dv.z() / 5 };
@@ -692,6 +741,9 @@ std::optional<cellAddr_t> gridType_c::transformCell(cellAddr_t c, unsigned int t
       return std::nullopt;
     return voxelToCell({ xn, yn, zn });
   }
+
+  if (type == GT_CYLINDER)
+    return cylinderCell(cyl, c, turn);
 
   const auto & tm = periodicCellTable(type).turns[turn];
   const Vector<int> n = {
@@ -751,6 +803,16 @@ bool gridType_c::transformCells(std::vector<cellEntry_t> & cells, unsigned int t
   }
 
   const unsigned int K = kindCount();
+
+  if (type == GT_CYLINDER) {
+    for (auto & e : cells) {
+      if (e.cell.k >= K)
+        bt_te("gridType_c::transformCells: cell kind out of range");
+      e.cell = cylinderCell(cyl, e.cell, turn);
+    }
+    return true;
+  }
+
   const auto & tm = periodicCellTable(type).turns[turn];
   for (auto & e : cells) {
     if (e.cell.k >= K)
@@ -789,6 +851,11 @@ std::optional<Vector<int>> gridType_c::transformVoxelOffset(Vector<int> p, Vecto
     case GT_SPHERES: {
       return sphereTransformOffset(p - ref, static_cast<trans_t>(turn));
     }
+    case GT_CYLINDER: {
+      // p is a hotspot, which is on the axis and stays there, ref a cell
+      const int dir = cyl.turnReversesLayers(turn) ? -1 : 1;
+      return Vector<int>{ p.x() - cyl.turnSector(turn, ref.x()), p.y() - ref.y(), dir * (p.z() - ref.z()) };
+    }
     default: {
       bt_assert(isDescribed(type));
       const latticeGridInfo_c & inf = latticeGridInfo_c::get(type);
@@ -815,6 +882,9 @@ Matrix<double> gridType_c::physicalTransformMatrix(unsigned int turn) const {
       return matrixFromArray(m);
     case GT_SPHERES:
       sphereTransformMatrix(static_cast<trans_t>(turn), m);
+      return matrixFromArray(m);
+    case GT_CYLINDER:
+      cyl.physicalMatrix(turn, m);
       return matrixFromArray(m);
     default:
       bt_assert(isDescribed(type));

@@ -119,6 +119,7 @@ namespace btui {
         case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
         case gridType_c::GT_DESCRIBED_BRICKS:
         case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
+        case gridType_c::GT_CYLINDER:
         case gridType_c::GT_NUM_GRIDS: return bricks;
       }
       return bricks;
@@ -173,6 +174,7 @@ namespace btui {
         case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
         case gridType_c::GT_DESCRIBED_BRICKS:
         case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
+        case gridType_c::GT_CYLINDER:
         case gridType_c::GT_NUM_GRIDS:
           break;
       }
@@ -384,6 +386,7 @@ namespace btui {
       case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
       case gridType_c::GT_DESCRIBED_BRICKS:
       case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
+      case gridType_c::GT_CYLINDER:
       case gridType_c::GT_NUM_GRIDS: return bricks;
     }
     return bricks;

@@ -1315,6 +1315,7 @@ TEST_CASE("v3: the library's grid names are the format's", "[v3]") {
   for (int i = 0; i < gridType_c::GT_NUM_GRIDS; i++) {
     const auto t = static_cast<gridType_c::gridType>(i);
     INFO(gridType_c::idName(t));
+    if (t == gridType_c::GT_CYLINDER) continue;   // not in the format yet, and refused (test_cylinder.cpp)
     CHECK(v3::gridFromName(gridType_c::idName(t)).has_value());
     if (gridType_c::offeredForNewPuzzles(t)) {
       offered++;

@@ -49,6 +49,7 @@ namespace btui {
       case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:      return "Tetrahedra-Octahedra";
       case gridType_c::GT_DESCRIBED_BRICKS:           return "Brick (described)";
       case gridType_c::GT_TRIANGULAR_PRISM:           return "Triangular Prism";
+      case gridType_c::GT_CYLINDER:                   return "Cylinder";
       case gridType_c::GT_NUM_GRIDS:                  break;
     }
     return "";
