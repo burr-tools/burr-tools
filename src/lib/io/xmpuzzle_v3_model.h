@@ -47,6 +47,8 @@ namespace v3 {
 enum class GridId {
   Bricks,
   TriangularPrism,
+  HexagonalPrism,
+  CairoPrism,
   RhombicTetrahedra,
   OctahedralTetrahedra,
   Spheres,
@@ -55,7 +57,8 @@ enum class GridId {
 /** How placements on a grid name their orientation. */
 enum class TurnGroup {
   O,          ///< the 24 cube turns, `rot`
-  D6,         ///< the 12 turns of a hexagonal prism, `rot`
+  D6,         ///< the 12 turns of a triangular or hexagonal prism, `rot`
+  D4,         ///< the 8 turns of a Cairo prism, `rot`
   Quaternion, ///< primitive integer quaternions, `q`
 };
 
@@ -79,14 +82,15 @@ using IntQuat = std::array<long long, 4>;
 /** Primitive (gcd 1), non-zero and with its first non-zero component positive. */
 bool canonicalQuaternion(const IntQuat & q);
 
-/** Exact canonical primitive integer quaternion for a named rotation (TurnO,
- *  plus the rational turns of TurnD6); nullopt if unknown or irrational
- *  (such as z60). */
+/** Exact canonical primitive integer quaternion for a named rotation (TurnO
+ *  and TurnD4, plus the rational turns of TurnD6); nullopt if unknown or
+ *  irrational (such as z60). */
 std::optional<IntQuat> namedQuaternion(std::string_view name);
 
 /** Canonical symbolic name of an integer quaternion on grid `g` (TurnO on
- *  bricks/rhombic/tetra-octa/spheres, rational TurnD6 on triangular
- *  prisms); nullopt when the turn has no symbolic name on `g`. */
+ *  bricks/rhombic/tetra-octa/spheres, TurnD4 on Cairo, rational TurnD6 on
+ *  triangular/hexagonal prisms); nullopt when the turn has no symbolic name
+ *  on `g`. */
 std::optional<std::string_view> quaternionName(GridId g, const IntQuat & q);
 
 /* ---- metadata (section 3.2) ---- */

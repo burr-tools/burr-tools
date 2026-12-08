@@ -785,7 +785,7 @@ void puzzle_c::save(std::ostream & out, puzzleSaveFormat_e format) const
     v3::write(v3::toV3(*this), out, v3::Envelope::V2);
   } else {
     if (needsV3())
-      throw std::runtime_error("this puzzle has turns or measured clearances, which only the v3 format keeps");
+      throw std::runtime_error("this puzzle has turns, measured clearances or a grid that only the v3 format keeps");
     xmlWriter_c xml(out);
     save(xml);
   }

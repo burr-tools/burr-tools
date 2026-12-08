@@ -207,8 +207,8 @@ void usage(bool full = false) {
   cout << "        tries works below the lower\n";
   cout << "  -w file  write the puzzle to file: the solutions found (or with -x, those\n";
   cout << "        disassembled again), the model they are for and with -P the measured play\n";
-  cout << "  --v3  with -w: write the v3 file format (else v3 only when the puzzle has turns\n";
-  cout << "        or measured play, which only v3 keeps)\n";
+  cout << "  --v3  with -w: write the v3 file format (else v3 only when the puzzle has turns,\n";
+  cout << "        measured play or one of NG's grids, which only v3 keeps)\n";
   cout << "  -D    solve the puzzle converted to the described grid (BurrTools NG's grid as data)\n";
   cout << "        its grid corresponds to: bricks, triangular prisms, rhombic, tetra-octa (cross-checks)\n";
   cout << "  --native-grids  keep rhombic and tetra-octa puzzles on their native grids (cross-checks\n";
