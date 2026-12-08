@@ -134,6 +134,8 @@ private:
 
   // --- the Movements explorer (C19 §5), in the right card under the solutions ----------
   Q_PROPERTY(bool canMovements READ canMovements NOTIFY selectionChanged FINAL)
+  // a cylinder, which Movements can not show yet
+  Q_PROPERTY(bool onCylinder READ onCylinder NOTIFY selectionChanged FINAL)
   /* "" or "movements". Legacy's placement browser is not ported, nor its
    * assembler Step (product decisions 2026-12-10, 2026-12-12) */
   Q_PROPERTY(QString explorer READ explorer NOTIFY explorerChanged FINAL)
@@ -241,6 +243,7 @@ public:
   QString timeLeftText(void) const { return m_timeLeftText; }
 
   bool canMovements(void) const;
+  bool onCylinder(void) const;
   QString explorer(void) const { return m_explorer; }
   MovementsController * movements(void) const { return m_movements; }
   /* the Movements button: opens the tree of the selected solution, or shuts it */

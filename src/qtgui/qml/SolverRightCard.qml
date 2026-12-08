@@ -379,6 +379,8 @@ Card {
                     Accessible.checked: root.movementsOpen
                     Accessible.description: App.solver.canMovements
                         ? qsTr("Explore how the selected solution comes apart, move by move, below the solutions")
+                        : App.solver.onCylinder
+                        ? qsTr("Movements can not show pieces on a cylinder yet")
                         : qsTr("Needs a selected solution, while no search runs")
                     onClicked: App.solver.toggleExplorer("movements")
                 }
