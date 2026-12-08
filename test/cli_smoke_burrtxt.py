@@ -88,6 +88,12 @@ def main():
         check(label, rc == 0, f"exited {rc}\n{out}")
         check(label, "assemblies" in out, f"did not finish\n{out}")
 
+    # Printing a disassembly where a piece range leaves pieces unplaced.
+    label = "burrTxt -d -p with unplaced pieces"
+    rc, out = run(binary, ["-d", "-p", "-n"], f"{source_root}/examples/DemoMirrorParadox.xmpuzzle", label)
+    if rc is not None:
+        check(label, rc == 0 and "puzzle separates into" in out, f"exited {rc}\n{out[-2000:]}")
+
     # -m sets the physical model of rotation moves; nonsense is refused.
     aaa = f"{source_root}/examples/AAA_most_rotations.xmpuzzle"
     for model in ("0", "0.1", "0.1,0.5", "0.1,0,0.05", "0.1,0.05x"):

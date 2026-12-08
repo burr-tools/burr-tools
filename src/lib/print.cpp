@@ -212,24 +212,27 @@ void print(const separation_c * s, const assembly_c * a, const problem_c * p) {
 
   const voxel_c * res = getResultShape(*p);
 
-  std::vector<std::unique_ptr<voxel_c>> pieces(a->placementCount());
-  std::vector<std::unique_ptr<voxel_c>> basePieces(a->placementCount());
+  /* the placed pieces only: the separation has no others, and print() of the
+   * assembly gives them the same letters */
+  std::vector<std::unique_ptr<voxel_c>> pieces;
+  std::vector<std::unique_ptr<voxel_c>> basePieces;
+  std::vector<unsigned int> pieceNum;
   const gridType_c * gt = p->getPuzzle().getGridType();
 
   unsigned int pc = 0;
 
   for (unsigned int i = 0; i < p->getNumberOfParts(); i++)
-    for (unsigned int j = 0; j < p->getPartMaximum(i); j++) {
+    for (unsigned int j = 0; j < p->getPartMaximum(i); j++, pc++) {
 
-      pieces[pc] = std::unique_ptr<voxel_c>(gt->getVoxel(p->getPartShape(i)));
-      bt_assert2(pieces[pc]->transform(a->getTransformation(pc)));
-      basePieces[pc] = std::unique_ptr<voxel_c>(gt->getVoxel(p->getPartShape(i)));
-      pc++;
+      if (!a->isPlaced(pc)) continue;
+
+      pieceNum.push_back(pieces.size());
+      pieces.push_back(std::unique_ptr<voxel_c>(gt->getVoxel(p->getPartShape(i))));
+      bt_assert2(pieces.back()->transform(a->getTransformation(pc)));
+      basePieces.push_back(std::unique_ptr<voxel_c>(gt->getVoxel(p->getPartShape(i))));
     }
 
-  std::vector<unsigned int> pieceNum(a->placementCount());
-  for (unsigned int i = 0; i < a->placementCount(); i++)
-    pieceNum[i] = i;
+  bt_assert(pieces.size() == s->getPieceNumber());
 
   print_rec(s, pieces, basePieces, gt, res->getX(), res->getY(), res->getZ(), pieceNum);
 }
