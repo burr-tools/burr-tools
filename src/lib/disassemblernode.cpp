@@ -146,6 +146,20 @@ bool disassemblerNode_c::operator == (const disassemblerNode_c &b) const
   return true;
 }
 
+void disassemblerNode_c::wrapX(int period) {
+  bt_assert(period > 0);
+  if (is_separation())
+    return;
+
+  auto mod = [period](int v) { return ((v % period) + period) % period; };
+
+  const int x0 = dat[0];
+  const int base = mod(x0);
+  for (unsigned int i = 0; i < piecenumber; i++)
+    dat[4*i+0] = (int16_t)(base + mod(dat[4*i+0] - x0));
+  hashValue = 0;
+}
+
 bool disassemblerNode_c::is_separation() const {
   for (unsigned int i = 0; i < piecenumber; i++)
     if (is_piece_removed(i))

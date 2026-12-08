@@ -94,6 +94,7 @@ separation_c * disassembler_a_c::checkSubproblem(int pieceCount, const std::vect
     disassemblerNode_c *n;
     std::vector<unsigned int> pn;
     create_new_params(st, &n, pn, pieces, pieceCount, left);
+    analyse->normalise(n);
     res = disassemble_rec(pn, n);
 
     if (n->decRefCount())
@@ -198,6 +199,25 @@ separation_c * disassembler_a_c::checkSubproblems(const disassemblerNode_c * st,
     } while (st2);
 
     std::reverse(revStates.begin(), revStates.end());
+
+    /* The nodes hold the cyclic coordinate wrapped; a disassembly goes on
+     * counting, so that it says which way round a piece went */
+    if (analyse->isCyclic()) {
+      std::vector<const disassemblerNode_c *> path;
+      for (const disassemblerNode_c * n = st; n; n = n->getComefrom())
+        path.push_back(n);
+      std::reverse(path.begin(), path.end());
+
+      for (unsigned int i = 0; i < pieces.size(); i++) {
+        int x = path[0]->getX(i);
+        for (size_t k = 1; k < path.size(); k++) {
+          x += analyse->unwrappedStepX(path[k], i);
+          revStates[k].set(i, path[k]->is_piece_removed(i) ? x + 20000*path[k]->getX(i) : x,
+                           revStates[k].getY(i), revStates[k].getZ(i));
+        }
+      }
+    }
+
     erg->addstates(std::move(revStates));
 
   } else {
@@ -276,6 +296,8 @@ std::unique_ptr<separation_c> disassembler_a_c::disassemble(const assembly_c * a
    * orientation, so that symmetric pieces do not double the states */
   rotationContext_c * rotation = analyse->getRotationContext();
   const bool reoriented = rotation && rotation->canonicalize(start, pieces);
+
+  analyse->normalise(start);
 
   std::unique_ptr<separation_c> s(disassemble_rec(pieces, start));
 
