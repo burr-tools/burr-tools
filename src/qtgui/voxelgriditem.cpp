@@ -173,10 +173,12 @@ void VoxelGridItem::relayout(void) {
                  : btui::GridLayout{};
   }
   const int cell = btui::cellSize(width(), height(), m_layout.width, m_layout.height, m_layout.cellUnits);
-  // centred in the area left of and above the rulers
+  // centred in the area left of and above the rulers; a disc has none, its
+  // sector numbers go round it
   const qreal gw = m_layout.width * cell, gh = m_layout.height * cell;
-  m_origin = QPointF(std::round(kRulerLeft + (width() - kRulerLeft - gw) / 2),
-                     std::round((height() - kRulerBottom - gh) / 2));
+  const qreal left = m_layout.disc ? 0 : kRulerLeft, bottom = m_layout.disc ? 0 : kRulerBottom;
+  m_origin = QPointF(std::round(left + (width() - left - gw) / 2),
+                     std::round((height() - bottom - gh) / 2));
   if (cell != m_cell) {
     m_cell = cell;
     emit cellSizeChanged();
@@ -381,6 +383,23 @@ void VoxelGridItem::paint(QPainter * p) {
         p->restore();
         break;
       }
+
+  // a disc: its sectors' numbers round the rim, what rulers are to squares
+  if (m_layout.disc) {
+    QFont f = p->font();
+    f.setPixelSize(11);
+    p->setFont(f);
+    p->setPen(t->muted());
+    const QPointF centre = toItem({ m_layout.width / 2, m_layout.height / 2 });
+    const qreal r = gw / 2 + 9;
+    const int step = std::max(1, qCeil(18 * m_layout.cols / (2 * M_PI * r)));      // where they would touch, fewer
+    for (int c = 0; c < m_layout.cols; c += step) {
+      const qreal w = 2 * M_PI * (c + 0.5) / m_layout.cols;
+      p->drawText(QRectF(centre.x() + r * std::cos(w) - 12, centre.y() - r * std::sin(w) - 8, 24, 16), Qt::AlignCenter,
+                  QString::number(c));
+    }
+    return;
+  }
 
   // axis lines: the row axis at the left, the column axis at the bottom
   const btui::PlaneAxes a = btui::planeAxes(m_editor->planeValue());

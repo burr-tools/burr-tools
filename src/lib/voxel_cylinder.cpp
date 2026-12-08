@@ -88,7 +88,8 @@ bool voxel_cylinder_c::getNeighbor(unsigned int idx, unsigned int typ, int x, in
       for (int dx = -1; dx <= 1; dx++)
         if ((unsigned int)((dx != 0) + (dy != 0) + (dz != 0)) == typ + 1 && idx-- == 0) {
           *xn = grid().wrap(x + dx);
-          *yn = y + dy;
+          // at the axis a cell has no inside to border on: it is its own neighbour there
+          *yn = y == 0 && dy < 0 && grid().radii[0] == 0 ? 0 : y + dy;
           *zn = z + dz;
           return true;
         }

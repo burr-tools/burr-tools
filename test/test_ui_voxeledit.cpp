@@ -515,3 +515,41 @@ TEST_CASE("Mirror tells which images are missing", "[ui][voxeledit]") {
   CHECK(missing == 12);
   CHECK(without == 0);
 }
+
+TEST_CASE("on a cylinder the tools know sectors, rings and layers", "[ui][voxeledit][cylinder]") {
+  cylinderGrid_t g;
+  g.sectors = 6;
+  g.radii = { 0, 1, 2, 3 };
+  const gridType_c gt(g);
+  std::unique_ptr<voxel_c> v(gt.getVoxel(0, 0, 4, voxel_c::VX_EMPTY));
+  const auto t = gridType_c::GT_CYLINDER;
+
+  CHECK(planeAvailable(t, Plane::XY));
+  CHECK(planeAvailable(t, Plane::XZ));
+  CHECK_FALSE(planeAvailable(t, Plane::YZ));
+  CHECK(layerCount(*v, Plane::XY) == 4);
+  CHECK(layerCount(*v, Plane::XZ) == 3);
+
+  // only the layers can be more or fewer
+  CHECK(resizeShape(*v, 0, 8) == ResizeResult::Unchanged);
+  CHECK(resizeShape(*v, 1, 2) == ResizeResult::Unchanged);
+  CHECK(resizeShape(*v, 2, 5) == ResizeResult::Changed);
+  CHECK(v->getX() == 6);
+  CHECK(v->getY() == 3);
+  CHECK(v->getZ() == 5);
+
+  // no mirror from the inside to the outside, whatever is switched on
+  Modifiers all;
+  all.mirror = { true, true, true };
+  CHECK(expand(*v, { 1, 0, 0 }, all) == std::vector<Cell3>{ { 1, 0, 0 }, { 1, 0, 4 }, { 4, 0, 0 }, { 4, 0, 4 } });
+  CHECK(expandCell(*v, Plane::XZ, 0, 1, 0, all).size() == 4);
+  Modifiers round;
+  round.span = { true, false, false };
+  CHECK(expand(*v, { 1, 2, 0 }, round).size() == 6);
+
+  // an area on the disc goes the shorter way round, on the wall as it is seen
+  CHECK(areaCells(*v, Plane::XY, 1, 5, 0, 1, 1, {}) ==
+        std::vector<Cell3>{ { 0, 0, 1 }, { 0, 1, 1 }, { 1, 0, 1 }, { 1, 1, 1 }, { 5, 0, 1 }, { 5, 1, 1 } });
+  CHECK(areaCells(*v, Plane::XY, 1, 1, 0, 3, 0, {}).size() == 3);
+  CHECK(areaCells(*v, Plane::XZ, 1, 5, 0, 1, 1, {}).size() == 10);
+}
