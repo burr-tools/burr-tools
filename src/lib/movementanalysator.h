@@ -106,6 +106,9 @@ class movementAnalysator_c {
     const std::vector<unsigned int> * pieces = nullptr;
 
     void prepare(void);
+    /** how far piece i of the search node gets before it hits piece j, per direction */
+    void getMoValue(unsigned int i, unsigned int j, unsigned int * values);
+    void getMoValueCyclic(unsigned int i, unsigned int j, unsigned int * values);
     /* Query the movement cache for all pairwise piece movements */
     void prepareFill(void);
     /* Compute transitive closure of the movement matrix to fixpoint */
@@ -207,14 +210,13 @@ class movementAnalysator_c {
 
     /** The rotation tables in use, nullptr when rotation moves are off. */
     rotationContext_c * getRotationContext(void) const { return rotation.get(); }
-    /** The same with the given movement cache instead of the grid's, for tests. */
-    movementAnalysator_c(std::shared_ptr<const solverSpec_t> puz, const solverSettings_t & settings,
-                         std::shared_ptr<rotationContext_c> rotationContext, std::unique_ptr<movementCache_c> movementCache);
     ~movementAnalysator_c(void);
 
-    /** Bring a start node into the form the nodes of find() have
-     *  (disassemblerNode_c::wrapX). Nothing to do on grids without an axis. */
-    void normalise(disassemblerNode_c * start) const;
+    /** Bring a start node, made from an assembly or from another node, into
+     *  the form the nodes of find() have: on a grid with an axis the turn
+     *  about it is in the x coordinate, not in the orientation, and wrapped
+     *  (disassemblerNode_c::wrapX). Nothing to do on other grids. */
+    void normaliseStart(disassemblerNode_c * start) const;
 
     /** whether the grid has an axis, so that nodes hold x coordinates wrapped */
     bool isCyclic(void) const { return cyclicX != 0; }

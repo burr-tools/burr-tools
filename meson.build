@@ -99,6 +99,7 @@ libburr_src = [
   'src/lib/cylindergrid.cpp',
   'src/lib/symmetries_cylinder.cpp',
   'src/lib/symmetries_lattice.cpp',
+  'src/lib/movementcache_cylinder.cpp',
   'src/lib/voxel_cylinder.cpp',
   'src/lib/voxel_lattice.cpp',
   'src/lib/latticegrid/grid.cpp',

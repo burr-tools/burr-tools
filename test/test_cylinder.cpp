@@ -7,7 +7,11 @@
 #include "lib/assembler_1.h"
 #include "lib/assembly.h"
 #include "lib/cylindergrid.h"
+#include "lib/disassembler_0.h"
+#include "lib/disassemblernode.h"
+#include "lib/disassembly.h"
 #include "lib/gridtype.h"
+#include "lib/movementanalysator.h"
 #include "lib/problem.h"
 #include "lib/puzzle.h"
 #include "lib/solver/shape.h"
@@ -18,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <numbers>
 #include <random>
@@ -359,37 +364,315 @@ TEST_CASE("cylinder: the assembler finds what brute force finds, each assembly o
   CHECK(twice > 5);
 }
 
+namespace {
+
+/* The cells a push passes, by walking along
+ * the push from points of the cell, which are closer together at its edges:
+ * a corner may cut off only a sliver of a cell */
+std::set<std::pair<int, int>> sampledSweep(const cylinderGrid_t & g, int ring, unsigned int exit) {
+  const double sector = 2 * std::numbers::pi / g.sectors, dir = std::numbers::pi / g.sectors * exit;
+  std::set<std::pair<int, int>> hit;
+  for (int i = 0; i < 40; i++)
+    for (int j = 0; j < 12; j++) {
+      auto spread = [](double f) { return 0.5 - 0.5 * std::cos(std::numbers::pi * f); };
+      const double w = sector * spread((i + 0.5) / 40);
+      const double r = g.radii[ring] + (g.radii[ring+1] - g.radii[ring]) * spread((j + 0.5) / 12);
+      for (double t = 0; t < 2.5 * g.radii.back(); t += 0.04) {
+        const double x = r * std::cos(w) + t * std::cos(dir), y = r * std::sin(w) + t * std::sin(dir);
+        const double rr = std::hypot(x, y);
+        for (unsigned int k = 0; k < g.rings(); k++)
+          if (rr > g.radii[k] + 1e-6 && rr < g.radii[k+1] - 1e-6) {
+            double a = std::atan2(y, x) / sector;
+            if (a < 0) a += g.sectors;
+            if (std::fabs(a - std::round(a)) > 1e-6)
+              hit.insert({ (int)a % (int)g.sectors, (int)k });
+          }
+      }
+    }
+  return hit;
+}
+
+} // namespace
+
+TEST_CASE("cylinder: the cells an exit passes are those that sampled points pass", "[cylinder][disasm]") {
+  cylinderGrid_t uneven = cylinder(5, 3);
+  uneven.radii = { 0, 0.7, 2.5, 2.8 };
+  for (const cylinderGrid_t & g : { cylinder(6, 2), cylinder(3, 2), cylinder(8, 1), cylinder(2, 2), uneven }) {
+    const cylinderSweeps_c sweeps(g);
+    for (unsigned int ring = 0; ring < g.rings(); ring++)
+      for (unsigned int e = 0; e < g.exits(); e++) {
+        std::set<std::pair<int, int>> cells;
+        for (const auto & c : sweeps.swept(ring, e)) cells.insert({ c.sector, c.ring });
+        INFO("sectors " << g.sectors << " ring " << ring << " exit " << e);
+        CHECK(cells == sampledSweep(g, ring, e));
+      }
+  }
+}
+
+TEST_CASE("cylinder: a movement search reaches exactly the states a brute-force search reaches", "[cylinder][disasm]") {
+  constexpr int rings = 2, layers = 3, inner = 3;
+  std::mt19937 rng(20261208);
+  size_t states = 0, turnedAround = 0;
+
+  // sector relative to piece 0, and layer, of every piece
+  using state_t = std::vector<std::pair<int, int>>;
+
+  for (int round = 0; round < 15; round++) {
+    const int N = 3 + round % 5;
+    auto at = [N](int s, int r, int z) { return cell_t{ ((s % N) + N) % N, r, z }; };
+
+    // piece 0 is a closed can, so nothing is ever removed; the others are
+    // grown at random inside
+    std::vector<cells_t> cells(1 + inner);
+    for (int s = 0; s < N; s++)
+      for (int z = 0; z < layers + 2; z++)
+        for (int r = 0; r <= rings; r++)
+          if (r == rings || z == 0 || z == layers + 1)
+            cells[0].insert({ s, r, z });
+    cells_t used = cells[0];
+    for (int p = 1; p <= inner; p++) {
+      cell_t c;
+      do c = { (int)(rng() % N), (int)(rng() % rings), 1 + (int)(rng() % layers) }; while (used.count(c));
+      for (unsigned int size = 1 + rng() % 4; size; size--) {
+        cells[p].insert(c);
+        used.insert(c);
+        const int d = rng() % 6;
+        const cell_t next = at(c[0] + (d == 0) - (d == 1), c[1] + (d == 2) - (d == 3), c[2] + (d == 4) - (d == 5));
+        if (next[1] < 0 || used.count(next)) break;
+        c = next;
+      }
+    }
+
+    puzzle_c puz(new gridType_c(cylinder(N, rings + 1)));
+    problem_c & prob = *puz.getProblem(puz.addProblem());
+    for (const cells_t & piece : cells) {
+      const unsigned int s = addShape(puz, piece, layers + 2);
+      prob.setShapeMaximum(s, 1);
+      prob.setShapeMinimum(s, 1);
+    }
+    prob.setResultId(0);
+
+    auto free = [&](const state_t & st) {
+      cells_t taken;
+      for (size_t p = 0; p < st.size(); p++)
+        for (const cell_t & c : cells[p])
+          if (!taken.insert(at(c[0] + st[p].first, c[1], c[2] + st[p].second)).second) return false;
+      return true;
+    };
+
+    // every subset of the pieces in the can, one step at a time
+    const state_t start(1 + inner, { 0, 0 });
+    std::set<state_t> expected{ start };
+    std::vector<state_t> todo{ start };
+    while (!todo.empty()) {
+      const state_t st = todo.back();
+      todo.pop_back();
+      for (unsigned int group = 1; group < (1u << inner); group++)
+        for (int d = 0; d < 4; d++) {
+          state_t next = st;
+          for (int p = 1; p <= inner; p++)
+            if (group & (1u << (p - 1))) {
+              if (d < 2) next[p].first = (next[p].first + (d ? 1 : N - 1)) % N;
+              else next[p].second += d == 2 ? 1 : -1;
+            }
+          if (free(next) && expected.insert(next).second) todo.push_back(next);
+        }
+    }
+
+    movementAnalysator_c mv(makeSolverSpec(prob), bttest::settings(), nullptr);
+    std::vector<unsigned int> pieces;
+    for (unsigned int p = 0; p <= inner; p++) pieces.push_back(p);
+
+    auto stateOf = [&](const disassemblerNode_c & n) {
+      state_t st;
+      for (unsigned int p = 0; p <= inner; p++)
+        st.push_back({ at(n.getX(p) - n.getX(0), 0, 0)[0], n.getZ(p) - n.getZ(0) });
+      return st;
+    };
+
+    auto release = [](disassemblerNode_c * n) { if (n->decRefCount()) delete n; };
+    disassemblerNode_c * root = new disassemblerNode_c(1 + inner);
+    for (unsigned int p = 0; p <= inner; p++) root->set(p, 0, 0, 0, 0);
+    mv.normaliseStart(root);
+    std::set<state_t> found{ stateOf(*root) };
+    std::vector<disassemblerNode_c *> nodes{ root };
+    bool removed = false, stepsRight = true;
+    for (size_t i = 0; i < nodes.size(); i++) {
+      mv.init_find(nodes[i], pieces);
+      std::vector<disassemblerNode_c *> next;
+      while (disassemblerNode_c * n = mv.find()) next.push_back(n);
+      for (disassemblerNode_c * n : next) {
+        removed = removed || n->is_separation();
+        for (unsigned int p = 0; p <= inner; p++) {
+          const int step = mv.unwrappedStepX(n, p);
+          stepsRight = stepsRight && at(step, 0, 0) == at(n->getX(p) - nodes[i]->getX(p), 0, 0) && abs(step) < N;
+        }
+        if (n->getX(0) == 0 && n->getAmount() == N - 1) turnedAround++;
+        if (!n->is_separation() && found.insert(stateOf(*n)).second) nodes.push_back(n);
+        else release(n);
+      }
+    }
+    for (auto it = nodes.rbegin(); it != nodes.rend(); ++it) release(*it);
+
+    INFO("round " << round << " with " << N << " sectors");
+    CHECK_FALSE(removed);
+    CHECK(stepsRight);
+    CHECK(found == expected);
+    states += expected.size();
+  }
+  // not all of them stuck, and some pieces free to turn all the way
+  CHECK(states > 1000);
+  CHECK(turnedAround > 0);
+}
+
+namespace {
+
+/* Walks through a disassembly and checks every step of it on the cells: a
+ * step moves the pieces that move together by one kind of movement, never
+ * through others; a piece that leaves does so along the axis or by an exit
+ * with nothing in its way. */
+struct replay_c {
+
+  const solverSpec_t & spec;
+  const cylinderGrid_t & g;
+  const assembly_c & assm;
+  cylinderSweeps_c sweeps;
+  unsigned int turns = 0, lifts = 0, exits = 0;
+
+  replay_c(const solverSpec_t & s, const assembly_c & a) : spec(s), g(s.getGridType()->cylinder()), assm(a), sweeps(g) {}
+
+  cells_t cellsAt(unsigned int piece, int x, int z) const {
+    std::unique_ptr<voxel_c> v(spec.getGridType()->getVoxel(spec.getPartShape(spec.getPartIdToPieceId(piece))));
+    const unsigned int t = assm.getTransformation(piece);
+    REQUIRE(v->transform(t - t % g.sectors));
+    cells_t r;
+    for (const auto & [s, ring, l] : cellsOf(*v)) r.insert({ g.wrap(s + x), ring, l + z - v->getHz() });
+    return r;
+  }
+
+  void run(const separation_c & sep) {
+    const unsigned int n = sep.getPieceNumber();
+    for (unsigned int i = 0; i < sep.getMoves(); i++) {
+      const state_c & a = *sep.getState(i), & b = *sep.getState(i + 1);
+      int dx = 0, dz = 0, exit = -1;
+      std::vector<bool> moves(n);
+      for (unsigned int p = 0; p < n; p++) {
+        const int e = b.pieceRemoved(p) ? cylinderGrid_t::exitOfState(b.getY(p)) : -1;
+        const int x = b.getX(p) - a.getX(p), z = b.getZ(p) - a.getZ(p);
+        if (!x && !z && e < 0) continue;
+        if (dx || dz || exit >= 0) REQUIRE((x == dx && z == dz && e == exit));
+        dx = x; dz = z; exit = e;
+        moves[p] = true;
+      }
+      REQUIRE((dx != 0) + (dz != 0) + (exit >= 0) == 1);
+      (dx ? turns : dz ? lifts : exits)++;
+
+      cells_t moving, still;
+      for (unsigned int p = 0; p < n; p++)
+        for (const cell_t & c : cellsAt(sep.getPieceName(p), a.getX(p), a.getZ(p)))
+          REQUIRE((moves[p] ? moving : still).insert(c).second);
+
+      for (const auto & [s, ring, z] : moving) {
+        if (exit >= 0)
+          for (const auto & c : sweeps.swept(ring, (exit + 2 * (g.exits() - s)) % g.exits()))
+            CHECK_FALSE(still.count({ g.wrap(s + c.sector), c.ring, z }));
+        for (int k = 1; k <= std::min(abs(dx) + abs(dz), 50); k++)
+          CHECK_FALSE(still.count({ g.wrap(s + (dx > 0 ? k : dx < 0 ? -k : 0)), ring, z + (dz > 0 ? k : dz < 0 ? -k : 0) }));
+      }
+    }
+    if (sep.getLeft()) run(*sep.getLeft());
+    if (sep.getRemoved()) run(*sep.getRemoved());
+  }
+};
+
+} // namespace
+
 /* Bent Packing by Arne Koehn, https://github.com/akoehn/bent_packing. Which
  * cells have to be filled is from https://github.com/akoehn/circular_assembler
  * (cells there are sector, layer, ring). That program prints 4 assemblies, as
- * it leaves out the last position of every piece; there are 8. */
-TEST_CASE("cylinder: Bent Packing has 8 assemblies", "[cylinder]") {
-  puzzle_c puz(new gridType_c(cylinder(6, 2)));
+ * it leaves out the last position of every piece; there are 8. Two come
+ * apart, one of them is among the 4. Both start with a piece that drops into
+ * the hole in the bottom, and every piece leaves through the openings in the
+ * wall. */
+TEST_CASE("cylinder: Bent Packing has 8 assemblies, and 2 of them come apart", "[cylinder][disasm]") {
+
+  // the post, the two rings of the puzzle, the wall, as in bent_packing.scad in units of a layer
+  cylinderGrid_t g;
+  g.sectors = 6;
+  g.radii = { 0, 1, 2, 3, 3.25 };
+  puzzle_c puz(new gridType_c(g));
   problem_c & prob = *puz.getProblem(puz.addProblem());
 
+  // the pieces, in the rings 1 and 2
   const std::pair<cells_t, unsigned int> parts[] = {
-    { { {0,0,0}, {0,1,0}, {1,0,0}, {2,0,0}, {2,1,0} }, 1 },   // h1
-    { { {0,0,0}, {1,0,0}, {1,1,0}, {2,1,0} }, 1 },            // h2
-    { { {0,1,0}, {1,1,0}, {2,0,0}, {2,1,0} }, 1 },            // h3
-    { { {0,0,2}, {0,0,1}, {0,1,1}, {0,1,0} }, 2 },            // v1
-    { { {0,0,0}, {0,1,0}, {0,0,1}, {0,1,1}, {0,0,2} }, 1 },   // v2
+    { { {0,1,0}, {0,2,0}, {1,1,0}, {2,1,0}, {2,2,0} }, 1 },   // h1
+    { { {0,1,0}, {1,1,0}, {1,2,0}, {2,2,0} }, 1 },            // h2
+    { { {0,2,0}, {1,2,0}, {2,1,0}, {2,2,0} }, 1 },            // h3
+    { { {0,1,2}, {0,1,1}, {0,2,1}, {0,2,0} }, 2 },            // v1
+    { { {0,1,0}, {0,2,0}, {0,1,1}, {0,2,1}, {0,1,2} }, 1 },   // v2
   };
-  for (const auto & [cells, n] : parts) {
-    const unsigned int id = addShape(puz, cells, 3);
+
+  // the closed box, its bottom is layer 0 and its lid layer 4
+  cells_t box;
+  for (int s = 0; s < 6; s++)
+    for (int z = 0; z < 5; z++)
+      for (int r = 0; r < 4; r++)
+        if (z == 0 || z == 4 || r == 0 || r == 3) box.insert({ s, r, z });
+  box.insert({ 0, 2, 1 });                                      // the blocker
+  box.insert({ 0, 2, 2 });
+  box.erase({ 1, 1, 0 });                                       // the hole in the bottom
+  for (int z = 1; z <= 3; z++) box.erase({ 5, 3, z });          // the openings in the wall
+  for (int s = 0; s < 3; s++) box.erase({ s, 3, 3 });
+
+  auto add = [&](const cells_t & cells, int layers, unsigned int n) {
+    const unsigned int id = addShape(puz, cells, layers);
     prob.setShapeMaximum(id, n);
     prob.setShapeMinimum(id, n);
-  }
+  };
+  add(box, 5, 1);
+  for (const auto & [cells, n] : parts) add(cells, 3, n);
 
-  const unsigned int res = puz.addShape(1, 1, 3);
+  const unsigned int res = addShape(puz, box, 5);
   voxel_c & r = *puz.getShape(res);
-  r.setAll(voxel_c::VX_VARIABLE);
-  r.set(0, 1, 0, voxel_c::VX_EMPTY);       // the blocker
-  r.set(0, 1, 1, voxel_c::VX_EMPTY);
-  for (const auto & [s, ring, z] : cells_t{ {1,0,0}, {3,1,1}, {0,1,2}, {1,1,2}, {2,1,2}, {5,1,0}, {5,1,1}, {5,1,2} })
+  for (int s = 0; s < 6; s++)
+    for (int ring = 1; ring <= 2; ring++)
+      for (int z = 1; z <= 3; z++)
+        if (r.isEmpty(s, ring, z)) r.set(s, ring, z, voxel_c::VX_VARIABLE);
+  for (const auto & [s, ring, z] : cells_t{ {1,1,1}, {3,2,2}, {0,2,3}, {1,2,3}, {2,2,3}, {5,2,1}, {5,2,2}, {5,2,3} })
     r.set(s, ring, z, voxel_c::VX_FILLED);
   prob.setResultId(res);
 
-  const found_s found = assemble(prob);
-  CHECK(found.count == 8);
-  CHECK(found.assemblies.size() == 8);
+  const auto spec = makeSolverSpec(prob);
+  assembler_1_c assm(spec, bttest::settings());
+  REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
+  std::vector<std::unique_ptr<assembly_c>> found;
+  assm.assemble([&](std::unique_ptr<assembly_c> a) -> bool {
+    found.push_back(std::move(a));
+    return true;
+  });
+  REQUIRE(found.size() == 8);
+
+  // who is in the lid's layer, (sector, ring), in the two that come apart
+  std::set<std::string> apart;
+  for (const auto & a : found) {
+    disassembler_0_c dis(spec, bttest::settings());
+    const std::unique_ptr<separation_c> sep = dis.disassemble(a.get());
+    if (!sep) continue;
+
+    const auto spaces = a->createPieceSpaces(*spec);
+    REQUIRE(spaces.size() == 7);
+    std::string lid;
+    for (int ring = 1; ring <= 2; ring++)
+      for (int s = 0; s < 6; s++)
+        for (unsigned int p = 1; p < spaces.size(); p++)
+          if (spaces[p]->getState2(s, ring, 3) == voxel_c::VX_FILLED) lid += "?123vvV"[p];
+    apart.insert(lid);
+
+    replay_c replay(*spec, *a);
+    replay.run(*sep);
+    CHECK(replay.exits == 6);     // each piece by itself
+    CHECK(replay.turns > 0);
+    CHECK(replay.lifts > 0);
+  }
+  CHECK(apart == std::set<std::string>{ "11122V1v1v22", "22111V2v1v12" });
 }

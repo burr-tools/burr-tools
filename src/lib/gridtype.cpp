@@ -31,6 +31,7 @@
 #include "latticegridinfo.h"
 #include "symmetries_cylinder.h"
 #include "symmetries_lattice.h"
+#include "movementcache_cylinder.h"
 #include "movementcache_lattice.h"
 #include "symmetries_0.h"
 #include "symmetries_2.h"
@@ -168,6 +169,9 @@ std::unique_ptr<movementCache_c> gridType_c::getMovementCache(std::shared_ptr<co
 {
   switch (type) {
     case GT_BRICKS:           return std::make_unique<movementCache_0_c>(puz);
+    case GT_CYLINDER:
+      std::call_once(sweepsOnce, [this] { sweeps = std::make_unique<cylinderSweeps_c>(cyl); });
+      return std::make_unique<movementCache_cylinder_c>(puz, cyl, *sweeps);
     default:
       if (isDescribed(type) && latticeGridInfo_c::get(type).canDisassemble())
         return std::make_unique<movementCache_lattice_c>(puz, latticeGridInfo_c::get(type));
@@ -317,7 +321,7 @@ unsigned int gridType_c::getCapabilities(void) const
     case GT_TETRA_OCTA:       return CAP_ASSEMBLE
                                    | CAP_STLEXPORT
                                    ;
-    case GT_CYLINDER:         return CAP_ASSEMBLE;
+    case GT_CYLINDER:         return CAP_ASSEMBLE | CAP_DISASSEMBLE;
 
     /* described grids: assembly; disassembly where the grid has movement
      * directions that are lattice vectors; STL export through the
