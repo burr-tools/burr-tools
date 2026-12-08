@@ -12,6 +12,7 @@
 #include "test_helpers.h"
 
 #include "../src/halfedge/polyhedron.h"
+#include "../src/lib/cylindergrid.h"
 #include "../src/lib/stl.h"
 #include "../src/tools/gzstream.h"
 #include "../src/tools/xml.h"
@@ -1067,4 +1068,48 @@ TEST_CASE("a described grid's faces carry the layer of their voxel, for Dim othe
             REQUIRE(int(vert.cell[2]) == l);
       }
   }
+}
+
+TEST_CASE("scenemesh: round cells are outlined cell by cell", "[ui][scenemesh][cylinder]") {
+  cylinderGrid_t g;
+  g.sectors = 6;
+  g.radii = { 1, 2, 3 };
+  const gridType_c gt(g);
+  std::unique_ptr<voxel_c> v(gt.getVoxel(1, 1, 1, voxel_c::VX_EMPTY));
+  v->setState(0, 0, 0, voxel_c::VX_FILLED);
+  v->setState(1, 0, 0, voxel_c::VX_VARIABLE);
+
+  btui::MeshOptions opt;
+  opt.style = btui::VoxelStyle::Flat;
+  opt.variableAlpha = 0.5f;
+  const btui::ShapeMesh m = btui::buildShapeMesh(*v, opt);
+
+  // the fixed cell is closed: each of its faces is there, also towards the variable one
+  const auto inCell = [](const btui::MeshVertex & p, float sector) { return p.cell[0] == sector && p.cell[1] == 0 && p.cell[2] == 0; };
+  REQUIRE_FALSE(m.opaque.empty());
+  REQUIRE_FALSE(m.translucent.empty());
+  CHECK(std::all_of(m.opaque.begin(), m.opaque.end(), [&](const auto & p) { return inCell(p, 0); }));
+  CHECK(std::all_of(m.translucent.begin(), m.translucent.end(), [&](const auto & p) { return inCell(p, 1); }));
+
+  // on the border between the two, at 60 degrees, only the fixed cell has a face
+  const auto onBorder = [](const std::vector<btui::MeshVertex> & t) {
+    int n = 0;
+    for (size_t i = 0; i + 2 < t.size(); i += 3) {
+      bool all = true;
+      for (size_t k = i; k < i + 3; k++)
+        all = all && std::fabs(std::atan2(t[k].pos[1] - 3, t[k].pos[0] - 3) - 1.0471976f) < 1e-3f;
+      n += all;
+    }
+    return n;
+  };
+  CHECK(onBorder(m.opaque) == 2);
+  CHECK(onBorder(m.translucent) == 0);
+
+  // the variable cell's dashed lines: 4 arcs of 12 pieces, 4 upright edges and 4 from ring to ring
+  CHECK(m.edges.size() == 4 * 12 + 4 + 4);
+
+  const auto hit = btui::pick(btui::buildPickMesh(*v), { 4.3f, 3.75f, 5 }, { 0, 0, -1 });
+  REQUIRE(hit.hit);
+  CHECK(hit.voxel == std::uint32_t(v->getIndex(0, 0, 0)));
+  CHECK(hit.face == 5);
 }

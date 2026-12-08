@@ -37,6 +37,7 @@
 #include "symmetries_2.h"
 #include "stl_0.h"
 #include "stl_2.h"
+#include "stl_cylinder.h"
 #include "solver/solverspec.h"
 #include "solver/sphereturns.h"
 
@@ -321,7 +322,7 @@ unsigned int gridType_c::getCapabilities(void) const
     case GT_TETRA_OCTA:       return CAP_ASSEMBLE
                                    | CAP_STLEXPORT
                                    ;
-    case GT_CYLINDER:         return CAP_ASSEMBLE | CAP_DISASSEMBLE;
+    case GT_CYLINDER:         return CAP_ASSEMBLE | CAP_DISASSEMBLE | CAP_STLEXPORT;
 
     /* described grids: assembly; disassembly where the grid has movement
      * directions that are lattice vectors; STL export through the
@@ -347,6 +348,7 @@ stlExporter_c * gridType_c::getStlExporter(void) const
   switch (type) {
     case GT_BRICKS:           return new stlExporter_0_c(true);
     case GT_SPHERES:          return new stlExporter_2_c();
+    case GT_CYLINDER:         return new stlExporter_cylinder_c();
     case GT_RHOMBIC:          return new stlExporter_0_c();
     case GT_TETRA_OCTA:       return new stlExporter_0_c();
     default: return isDescribed(type) ? new stlExporter_0_c() : 0;

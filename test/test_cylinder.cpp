@@ -7,6 +7,7 @@
 #include "lib/assembler_1.h"
 #include "lib/assembly.h"
 #include "lib/cylindergrid.h"
+#include "lib/cylindermesh.h"
 #include "lib/disassembler_0.h"
 #include "lib/disassemblernode.h"
 #include "lib/disassembly.h"
@@ -17,6 +18,9 @@
 #include "lib/solver/shape.h"
 #include "lib/symmetries_cylinder.h"
 #include "lib/voxel.h"
+#include "halfedge/halfedge.h"
+#include "halfedge/polyhedron.h"
+#include "halfedge/volume.h"
 #include "test_helpers.h"
 
 #include <algorithm>
@@ -675,4 +679,106 @@ TEST_CASE("cylinder: Bent Packing has 8 assemblies, and 2 of them come apart", "
     CHECK(replay.lifts > 0);
   }
   CHECK(apart == std::set<std::string>{ "11122V1v1v22", "22111V2v1v12" });
+}
+
+namespace {
+
+/* every edge has a face on both sides, and none is a hole */
+bool closed(const Polyhedron & p) {
+  for (Polyhedron::const_edge_iterator it = p.eBegin(); it != p.eEnd(); ++it)
+    if (!(*it)->twin() || !(*it)->twin()->face() || (*it)->twin()->face()->hole()) return false;
+  return p.numFaces() > 0;
+}
+
+double sectorArea(double angle, double in, double out) { return angle / 2 * (out * out - in * in); }
+
+} // namespace
+
+TEST_CASE("cylinder: the mesh is closed, and as large as the cells", "[cylinder][mesh]") {
+  std::mt19937 rng(5);
+  for (int round = 0; round < 40; round++) {
+    cylinderGrid_t g = cylinder(2 + rng() % 8, 1 + rng() % 3);
+    if (rng() % 2) g.radii[0] = 0;
+    const gridType_c gt(g);
+    std::unique_ptr<voxel_c> v(gt.getVoxel(1, 1, 1 + rng() % 3, voxel_c::VX_EMPTY));
+    double cells = 0;
+    for (unsigned int i = 0; i < v->getXYZ(); i++)
+      if (rng() % 3) {
+        unsigned int x, y, z;
+        v->indexToXYZ(i, &x, &y, &z);
+        v->setState(i, voxel_c::VX_FILLED);
+        cells += sectorArea(2 * std::numbers::pi / g.sectors, g.radii[y], g.radii[y+1]);
+      }
+    if (cells == 0) continue;
+    INFO("round " << round << ", " << g.sectors << " sectors, " << g.rings() << " rings");
+
+    std::string why;
+    std::unique_ptr<Polyhedron> flat(cylinderPolyhedron(*v, 0, 720, why));
+    REQUIRE(flat);
+    CHECK(closed(*flat));
+    CHECK(volume(*flat) == Catch::Approx(cells).epsilon(0.002));
+
+    std::unique_ptr<Polyhedron> inset(cylinderPolyhedron(*v, 0.02, 720, why));
+    REQUIRE(inset);
+    CHECK(closed(*inset));
+    CHECK(volume(*inset) < volume(*flat));
+    CHECK(volume(*inset) > 0.6 * volume(*flat));
+
+    // where the other grids have theirs
+    float size[3];
+    v->calculateSize(&size[0], &size[1], &size[2]);
+    for (Polyhedron::const_vertex_iterator it = inset->vBegin(); it != inset->vEnd(); ++it)
+      for (int a = 0; a < 3; a++) {
+        const float c = a == 0 ? (*it)->position().x() : a == 1 ? (*it)->position().y() : (*it)->position().z();
+        REQUIRE((c > 0 && c < size[a]));
+      }
+  }
+}
+
+TEST_CASE("cylinder: an offset moves every face in by as much", "[cylinder][mesh]") {
+  const double o = 0.05, h = 1 - 2 * o;
+  cylinderGrid_t g;
+  g.sectors = 6;
+  g.radii = { 0, 1, 2, 3 };
+  const gridType_c gt(g);
+  std::string why;
+  auto volumeOf = [&](const cells_t & cells, int layers) {
+    std::unique_ptr<voxel_c> v(gt.getVoxel(1, 1, layers, voxel_c::VX_EMPTY));
+    for (const auto & [s, r, z] : cells) v->set(s, r, z, voxel_c::VX_FILLED);
+    std::unique_ptr<Polyhedron> p(cylinderPolyhedron(*v, o, 1440, why));
+    REQUIRE(p);
+    return volume(*p);
+  };
+  // between two planes at distance o from the sides: an integral over the radius
+  auto wedge = [&](double sectors, double in, double out) {
+    double area = 0;
+    const int n = 20000;
+    for (int i = 0; i < n; i++) {
+      const double r = in + (out - in) * (i + 0.5) / n;
+      area += r * (sectors * std::numbers::pi / 3 - 2 * std::asin(o / r)) * (out - in) / n;
+    }
+    return area;
+  };
+  CHECK(volumeOf({ {2,1,0} }, 1) == Catch::Approx(h * wedge(1, 1 + o, 2 - o)).epsilon(0.001));
+  CHECK(volumeOf({ {5,1,0}, {0,1,0} }, 1) == Catch::Approx(h * wedge(2, 1 + o, 2 - o)).epsilon(0.001));
+  CHECK(volumeOf({ {2,1,0}, {2,2,0} }, 1) == Catch::Approx(h * wedge(1, 1 + o, 3 - o)).epsilon(0.001));
+  CHECK(volumeOf({ {2,1,0}, {2,1,1} }, 2) == Catch::Approx((1 + h) * wedge(1, 1 + o, 2 - o)).epsilon(0.001));
+  cells_t post;
+  for (int s = 0; s < 6; s++) post.insert({ s, 0, 0 });
+  CHECK(volumeOf(post, 1) == Catch::Approx(h * std::numbers::pi * (1 - o) * (1 - o)).epsilon(0.001));
+
+  std::unique_ptr<voxel_c> v(gt.getVoxel(1, 1, 1, voxel_c::VX_FILLED));
+  CHECK(cylinderPolyhedron(*v, 0.5, 72, why) == nullptr);
+  CHECK_FALSE(why.empty());
+
+  /* a ring twice as wide as the offset: its two borders meet up to
+   * rounding (2 + 0.05 against 2.1 - 0.05), which is no mesh */
+  cylinderGrid_t thin;
+  thin.sectors = 6;
+  thin.radii = { 0, 2, 2.1, 3 };
+  const gridType_c tgt(thin);
+  std::unique_ptr<voxel_c> t(tgt.getVoxel(1, 1, 1, voxel_c::VX_FILLED));
+  why.clear();
+  CHECK(cylinderPolyhedron(*t, 0.05, 72, why) == nullptr);
+  CHECK(why == "The offset is too large for the rings");
 }

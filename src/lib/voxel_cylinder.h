@@ -57,7 +57,14 @@ class voxel_cylinder_c : public voxel_c {
     bool onGrid(int x, int y, int z) const override;
 
     void calculateSize(float * x, float * y, float * z) const override;
-    void drawingBounds(float lo[3], float hi[3]) const override;
+    Polyhedron * getSTLMesh(void) const override;
+    /** straight where the cell is round, for cursors and the like */
+    void getConnectionFace(int x, int y, int z, int n, double bevel, double offset, std::vector<float> & faceCorners) const override;
+
+  protected:
+
+    /** cylinderPolyhedron (cylindermesh.h), without a bevel */
+    Polyhedron * getMeshInternal(double bevel, double offset, bool fast) const override;
 
   private:
 

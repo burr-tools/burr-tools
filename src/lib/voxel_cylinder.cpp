@@ -22,9 +22,13 @@
 
 #include "bt_assert.h"
 #include "cylindergrid.h"
+#include "cylindermesh.h"
 #include "gridtype.h"
 
 #include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <string>
 
 voxel_cylinder_c::voxel_cylinder_c(unsigned int /*x*/, unsigned int /*y*/, unsigned int z, const gridType_c * g, voxel_type init)
   : voxel_c(g->cylinder().sectors, g->cylinder().rings(), std::max(z, 1u), g, init) { }
@@ -128,15 +132,43 @@ bool voxel_cylinder_c::onGrid(int x, int y, int /*z*/) const {
   return x == 0 && y == 0;
 }
 
-void voxel_cylinder_c::drawingBounds(float lo[3], float hi[3]) const {
-  const float r = (float)grid().radii.back();
-  lo[0] = lo[1] = -r;
-  hi[0] = hi[1] = r;
-  lo[2] = 0;
-  hi[2] = (float)sz;
-}
-
 void voxel_cylinder_c::calculateSize(float * x, float * y, float * z) const {
   *x = *y = 2 * (float)grid().radii.back();
   *z = (float)sz;
+}
+
+Polyhedron * voxel_cylinder_c::getMeshInternal(double /*bevel*/, double offset, bool /*fast*/) const {
+  constexpr unsigned int segments = 72;
+  std::string why;
+  if (Polyhedron * p = cylinderPolyhedron(*this, offset, segments, why)) return p;
+  return cylinderPolyhedron(*this, 0, segments, why);    // rings or sectors too thin for the offset
+}
+
+Polyhedron * voxel_cylinder_c::getSTLMesh(void) const {
+  return getMeshInternal(0, 0.02, false);
+}
+
+void voxel_cylinder_c::getConnectionFace(int x, int y, int z, int n, double /*bevel*/, double /*offset*/, std::vector<float> & faceCorners) const {
+
+  const double centre = grid().radii.back();
+  // the corners as (sector, radius, height) steps from the cell, the faces as getNeighbor counts them
+  static constexpr int corners[6][4][3] = {
+    { {0,0,0}, {1,0,0}, {1,1,0}, {0,1,0} },
+    { {0,0,0}, {0,0,1}, {1,0,1}, {1,0,0} },
+    { {0,0,0}, {0,1,0}, {0,1,1}, {0,0,1} },
+    { {1,0,0}, {1,0,1}, {1,1,1}, {1,1,0} },
+    { {0,1,0}, {1,1,0}, {1,1,1}, {0,1,1} },
+    { {0,0,1}, {0,1,1}, {1,1,1}, {1,0,1} },
+  };
+  if (n < 0 || n > 5) return;
+  const bool axis = grid().radii[y] == 0;
+  if (axis && n == 1) return;
+  for (int i = 0; i < 4; i++) {
+    const int * c = corners[n][i];
+    if (axis && (n == 0 || n == 5) && c[0] == 1 && c[1] == 0) continue;     // a triangle
+    const double w = 2 * std::numbers::pi / grid().sectors * (x + c[0]), r = grid().radii[y + c[1]];
+    faceCorners.push_back((float)(centre + r * std::cos(w)));
+    faceCorners.push_back((float)(centre + r * std::sin(w)));
+    faceCorners.push_back((float)(z + c[2]));
+  }
 }

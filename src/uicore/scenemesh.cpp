@@ -68,6 +68,9 @@ namespace btui {
       return ic + (p2 - ic) * k + n * MY;
     }
 
+    std::unique_ptr<voxel_c> fixedVoxels(const voxel_c & shape);
+    std::unique_ptr<voxel_c> variableVoxels(const voxel_c & shape);
+
     struct Builder {
       const voxel_c & shape;
       const MeshOptions & opt;
@@ -137,6 +140,43 @@ namespace btui {
         std::vector<float> outline(corners.size(), kNoOutline);
         addFlatPolygon(corners.data(), corners.size(), toVec(f->normal()), flatColor(f->_color, variable),
                        cellOf(f->_fb_index), variable, outline.data());
+      }
+
+      /* The flat style on cylinders: the round cells are many small faces, so
+       * the faces come from the library's mesh, and an outline is drawn
+       * where the next face is another cell's or another side of it. The
+       * fixed and the variable cells are two solids, as in addFlatVoxels. */
+      void addFlatCylinder(void) {
+        const std::unique_ptr<voxel_c> solids[2] = { fixedVoxels(shape), variableVoxels(shape) };
+        for (const auto & solid : solids) {
+          const std::unique_ptr<Polyhedron> poly(solid->getFlatMesh());
+          for (Polyhedron::const_face_iterator it = poly->fBegin(); it != poly->fEnd(); ++it) {
+            const Face * f = *it;
+            if (f->hole())
+              continue;
+            const bool variable = shape.getState(f->_fb_index) == voxel_c::VX_VARIABLE;
+            unsigned int x, y, z;
+            int nx, ny, nz;
+            shape.indexToXYZ(f->_fb_index, &x, &y, &z);
+            if (variable && shape.getNeighbor(unsigned(f->_fb_face), 0, int(x), int(y), int(z), &nx, &ny, &nz) &&
+                shape.getState2(nx, ny, nz) == voxel_c::VX_FILLED)
+              continue;
+            std::vector<Vec3> corners;
+            std::vector<float> outline;
+            Face::const_edge_circulator e = f->begin();
+            const Face::const_edge_circulator sentinel = e;
+            do {
+              // side i runs from corner i to corner i+1, the edge after the one that ends at corner i
+              corners.push_back(toVec((*e)->dst()->position()));
+              const HalfEdge * side = (*e)->next();
+              const Face * other = side->twin() ? side->twin()->face() : nullptr;
+              outline.push_back(other && other->_fb_index == f->_fb_index && other->_fb_face == f->_fb_face ? kNoOutline : 0.0f);
+              ++e;
+            } while (e != sentinel);
+            addFlatPolygon(corners.data(), corners.size(), toVec(f->normal()), flatColor(shape.getColor(f->_fb_index), variable),
+                           cellOf(f->_fb_index), variable, outline.data());
+          }
+        }
       }
 
       /* Every voxel's faces in the flat style. A face is drawn where the
@@ -628,7 +668,10 @@ namespace btui {
           b.addFlatFace(*it);
       return out;
     }
-    b.addFlatVoxels();
+    if (shape.getGridType()->getType() == gridType_c::GT_CYLINDER)
+      b.addFlatCylinder();
+    else
+      b.addFlatVoxels();
     return out;
   }
 
@@ -703,7 +746,7 @@ namespace btui {
   }
 
   std::vector<PickTriangle> buildPickMesh(const voxel_c & shape) {
-    if (shape.getGridType()->getType() == gridType_c::GT_SPHERES)
+    if (shape.getGridType()->getType() == gridType_c::GT_SPHERES || shape.getGridType()->getType() == gridType_c::GT_CYLINDER)
       return buildPickMeshFromFlatMesh(shape);
     std::vector<PickTriangle> out;
     std::vector<float> fc;
