@@ -71,6 +71,23 @@ def main():
         check(label, rc == 0, f"exited {rc}\n{out}")
         check(label, "assemblies" in out, f"did not finish\n{out}")
 
+    # export puzzlecad writes OpenSCAD text, and solves nothing.
+    pelikan = f"{source_root}/examples/PelikanBurr.xmpuzzle"
+    label = "burrTxt export puzzlecad to standard output"
+    rc, out = run(binary, ["export", "puzzlecad", "-o", "-"], pelikan, label)
+    if rc is not None:
+        check(label, rc == 0 and out.startswith("include <puzzlecad.scad>") and "burr_plate([" in out,
+              f"exited {rc}\n{out}")
+    for args in (["--problem", "0"], ["--shape", "x"], ["--scale", "-1"], ["--bogus"]):
+        label = f"burrTxt export puzzlecad {' '.join(args)}"
+        rc, out = run(binary, ["export", "puzzlecad", "-o", "-"] + args, pelikan, label)
+        if rc is not None:
+            check(label, rc == 2, f"was not refused (rc={rc})\n{out}")
+    label = "burrTxt export puzzlecad with a problem the puzzle does not have"
+    rc, out = run(binary, ["export", "puzzlecad", "-o", "-", "-p", "999"], pelikan, label)
+    if rc is not None:
+        check(label, rc == 1 and "out of range" in out, f"was not refused (rc={rc})\n{out}")
+
     # -m sets the physical model of rotation moves; nonsense is refused.
     aaa = f"{source_root}/examples/AAA_most_rotations.xmpuzzle"
     for model in ("0", "0.1", "0.1,0.5", "0.1,0,0.05", "0.1,0.05x"):

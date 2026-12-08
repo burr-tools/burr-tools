@@ -34,6 +34,7 @@
 #include "movementbrowser.h"
 #include "imageexport.h"
 #include "stlexport.h"
+#include "puzzlecadexport.h"
 #include "guigridtype.h"
 #include "grideditor.h"
 #include "gridtypegui.h"
@@ -2233,6 +2234,18 @@ void mainWindow_c::cb_STLExport(void) {
   }
 }
 
+void cb_PuzzleCadExport_stub(Fl_Widget* /*o*/, void* v) { ((mainWindow_c*)v)->cb_PuzzleCadExport(); }
+void mainWindow_c::cb_PuzzleCadExport(void) {
+  const unsigned int prob = problemSelector ? problemSelector->getSelection() : 0;
+  const unsigned int shape = PcSel ? PcSel->getSelection() : 0;
+  puzzleCadExport_c w(puzzle.get(), fname, prob, shape);
+  w.show();
+
+  while (w.visible()) {
+    Fl::wait();
+  }
+}
+
 void cb_StatusWindow_stub(Fl_Widget* /*o*/, void* v) { ((mainWindow_c*)v)->cb_StatusWindow(); }
 void mainWindow_c::cb_StatusWindow(void) {
 
@@ -2915,11 +2928,13 @@ void mainWindow_c::updateInterface(void) {
   // update the menu items activate state
 
   // there must be at least one shape before there is something to export...
-  const bool exportActive = puzzle->getNumberOfShapes() > 0;
-  const bool stlActive    = (ggt->getGridType()->getCapabilities() & gridType_c::CAP_STLEXPORT)
-                            && puzzle->getNumberOfShapes() > 0;
+  const bool exportActive    = puzzle->getNumberOfShapes() > 0;
+  const bool stlActive       = (ggt->getGridType()->getCapabilities() & gridType_c::CAP_STLEXPORT)
+                               && puzzle->getNumberOfShapes() > 0;
+  const bool puzzleCadActive = (ggt->getGridType()->getCapabilities() & gridType_c::CAP_PUZZLECADEXPORT)
+                               && puzzle->getNumberOfShapes() > 0;
 
-  if (exportActive != menuExportActive || stlActive != menuSTLActive) {
+  if (exportActive != menuExportActive || stlActive != menuSTLActive || puzzleCadActive != menuPuzzleCadActive) {
 
     /* Flip the flags in MainMenu's own LIVE array rather than re-copying our
      * static table over it. On macOS, FLTK inserts a "Window" item straight
@@ -2929,10 +2944,11 @@ void mainWindow_c::updateInterface(void) {
      * installed. A copy() here would silently discard that entry -- and
      * with it Cmd-M and the window list -- for the rest of the process.
      */
-    const int imageIndex = liveMenuIndex(MainMenu, cb_ImageExport_stub);
-    const int stlIndex   = liveMenuIndex(MainMenu, cb_STLExport_stub);
+    const int imageIndex     = liveMenuIndex(MainMenu, cb_ImageExport_stub);
+    const int stlIndex       = liveMenuIndex(MainMenu, cb_STLExport_stub);
+    const int puzzleCadIndex = liveMenuIndex(MainMenu, cb_PuzzleCadExport_stub);
 
-    /* Both lookups are resolved, and asserted, before anything is written.
+    /* All lookups are resolved, and asserted, before anything is written.
      * A miss means the export items are no longer reachable by these
      * callbacks -- e.g. Export was rerouted through a different stub -- and
      * the consequence is that Export silently stops greying out on an empty
@@ -2943,16 +2959,19 @@ void mainWindow_c::updateInterface(void) {
      */
     bt_assert(imageIndex >= 0);
     bt_assert(stlIndex >= 0);
+    bt_assert(puzzleCadIndex >= 0);
 
-    if (imageIndex >= 0 && stlIndex >= 0) {
+    if (imageIndex >= 0 && stlIndex >= 0 && puzzleCadIndex >= 0) {
 
       setLiveMenuActive(MainMenu, imageIndex, exportActive);
       setLiveMenuActive(MainMenu, stlIndex, stlActive);
+      setLiveMenuActive(MainMenu, puzzleCadIndex, puzzleCadActive);
 
       MainMenu->update();
 
-      menuExportActive = exportActive;
-      menuSTLActive    = stlActive;
+      menuExportActive    = exportActive;
+      menuSTLActive       = stlActive;
+      menuPuzzleCadActive = puzzleCadActive;
     }
   }
 
@@ -4813,6 +4832,7 @@ mainWindow_c::mainWindow_c(gridType_c * gt)
      */
     menuExportActive(true),
     menuSTLActive(true),
+    menuPuzzleCadActive(true),
     menuUndoActive(true),
     menuRedoActive(true),
     expertMode(true) {

@@ -54,6 +54,7 @@
 
 #pragma GCC diagnostic pop
 
+#include <string>
 #include <vector>
 
 class layoutable_c {
@@ -327,6 +328,11 @@ class LFl_Slider : public Fl_Slider, public layoutable_c {
 class LFl_Choice : public Fl_Choice, public layoutable_c {
 
   public:
+
+  /* Append an item that shows text as it is. Fl_Menu_::add(const char *)
+   * would split it at '|' into several items and at '/' into submenus, take
+   * '\\' as an escape, and the menu draws '&' as a shortcut underline. */
+  void addText(const std::string & text);
 
   LFl_Choice(int x = 0, int y = 0, int w = 1, int h = 1) : Fl_Choice(0, 0, 0, 0), layoutable_c(x, y, w, h) {
     stretchVCenter();

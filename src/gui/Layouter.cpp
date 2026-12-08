@@ -20,6 +20,18 @@
  */
 #include "Layouter.h"
 
+void LFl_Choice::addText(const std::string & text)
+{
+  std::string label;
+  for (char c : text) {
+    if (c == '/' || c == '\\') label += '\\';
+    else if (c == '&') label += '&';
+    label += c;
+  }
+  // the overload with a shortcut takes '|' as it is
+  add(label.c_str(), 0, nullptr);
+}
+
 /* task      what we want to do with the endresult
  * widths    the widths of the different columns of the endgrid
  * heights   the heights of the rows in the calculated grid

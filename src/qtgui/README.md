@@ -126,7 +126,7 @@ editor); it is not a stable interface yet.
 | `PuzzleController` | the Puzzle workspace (C16, C17): the selected problem and piece, the lists as `RowsModel`s, every change to a problem through `btui::problemlist` as one undo step, the status sentence |
 | `RowsModel` | a list of rows handed over whole, keeping delegates through a change; what a controller works out from the puzzle |
 | `InspectorController` | the inspector: its sections' open state, the voxel type's Transform buttons, whether each operation may run and why not, running it (one undo step) through `btui::shapeops`, the 3D preview of a Transform button |
-| `StlExportController`, `ImageExportController`, `ToolsController` | the export dialogs and the puzzle tools |
+| `StlExportController`, `PuzzleCadExportController`, `ImageExportController`, `ToolsController` | the export dialogs and the puzzle tools |
 | `KeyboardCues`, `PopupWindowStyle` | Windows' access-key underlines; Windows 11 menu corners and borders |
 | `UpdateController` | Help ▸ Check for updates and the launch check (GitHub Releases, as legacy) |
 

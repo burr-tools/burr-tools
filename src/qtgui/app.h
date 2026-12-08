@@ -40,6 +40,7 @@
 #include "statuscontroller.h"
 #include "pieceviewcontroller.h"
 #include "stlexportcontroller.h"
+#include "puzzlecadexportcontroller.h"
 #include "toolscontroller.h"
 #include "viewportcontroller.h"
 
@@ -82,6 +83,7 @@ class App : public QObject {
   Q_PROPERTY(PuzzleController * puzzle READ puzzle CONSTANT FINAL)
   Q_PROPERTY(ToolsController * tools READ tools CONSTANT FINAL)
   Q_PROPERTY(StlExportController * stl READ stl CONSTANT FINAL)
+  Q_PROPERTY(PuzzleCadExportController * puzzleCad READ puzzleCad CONSTANT FINAL)
   Q_PROPERTY(ImageExportController * images READ images CONSTANT FINAL)
   Q_PROPERTY(KeyboardCues * keyboardCues READ keyboardCues CONSTANT FINAL)
   Q_PROPERTY(UpdateController * updates READ updates CONSTANT FINAL)
@@ -122,6 +124,7 @@ public:
   PuzzleController * puzzle(void) const { return m_puzzle; }
   ToolsController * tools(void) const { return m_tools; }
   StlExportController * stl(void) const { return m_stl; }
+  PuzzleCadExportController * puzzleCad(void) const { return m_puzzleCad; }
   ImageExportController * images(void) const { return m_images; }
   KeyboardCues * keyboardCues(void) const { return m_cues; }
   UpdateController * updates(void) const { return m_updates; }
@@ -180,6 +183,7 @@ private:
   PuzzleController * m_puzzle;
   ToolsController * m_tools;
   StlExportController * m_stl;
+  PuzzleCadExportController * m_puzzleCad;
   ImageExportController * m_images;
   KeyboardCues * m_cues;
   UpdateController * m_updates;

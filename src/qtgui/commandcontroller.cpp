@@ -27,6 +27,7 @@
 #include "settingscontroller.h"
 #include "shapesmodel.h"
 #include "stlexportcontroller.h"
+#include "puzzlecadexportcontroller.h"
 #include "viewportcontroller.h"
 
 #include "../uicore/shapelist.h"
@@ -243,6 +244,7 @@ bool CommandController::isEnabled(const QString & key) const {
     // only from a grid that has an exporter
     case Command::ExportImage: return m_doc->session().puzzle().getNumberOfShapes() > 0;
     case Command::ExportStl: return StlExportController::available(m_doc);
+    case Command::ExportPuzzleCad: return PuzzleCadExportController::available(m_doc);
     // Entities-only keys do nothing in Puzzle and Solver (input map scoping rule)
     case Command::LayerUp:
     case Command::LayerDown:
@@ -528,6 +530,7 @@ void CommandController::run(Command c) {
     case Command::Status:           emit statusRequested(); break;
     case Command::ToggleMenuBar:    m_settings->setShowMenuBar(!m_settings->showMenuBar()); break;
     case Command::ExportStl:        emit stlExportRequested(); break;
+    case Command::ExportPuzzleCad:  emit puzzleCadExportRequested(); break;
     case Command::ExportVector:     emit vectorExportRequested(); break;
 
     case Command::ExportImage:      emit imageExportRequested(); break;

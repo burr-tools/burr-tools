@@ -39,6 +39,7 @@ AbstractButton {
         Text {
             anchors { left: parent.left; leftMargin: 30; verticalCenter: parent.verticalCenter }
             text: root.text
+            textFormat: Text.PlainText
             Accessible.ignored: true
             color: Theme.text
             font.pixelSize: Theme.fontBody

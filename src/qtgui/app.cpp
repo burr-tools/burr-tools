@@ -125,6 +125,7 @@ App::App(const QString & settingsFile, const QString & legacySettingsFile, QObje
   connect(m_document, &DocumentController::documentReplaced, m_status, &StatusController::endFlash);
   m_tools = new ToolsController(m_document, this);
   m_stl = new StlExportController(m_settings, m_document, m_shapes, this);
+  m_puzzleCad = new PuzzleCadExportController(m_document, m_shapes, m_puzzle, this);
   m_images = new ImageExportController(m_settings, m_document, m_shapes, this);
   m_cues = new KeyboardCues(this);
   m_builds = new BuildQueue(this);

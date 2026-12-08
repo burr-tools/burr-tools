@@ -50,6 +50,7 @@
     "PieceTile.qml": 1,
     "PlaceholderCard.qml": 0,
     "ProblemList.qml": 11,
+    "PuzzleCadExportDialog.qml": 5,
     "PuzzleLeftCard.qml": 73,
     "PuzzleRightCard.qml": 38,
     "RadioCard.qml": 0,
@@ -75,5 +76,5 @@
     "WorkspaceRail.qml": 10
   },
   "qt": "6.11",
-  "total": 918
+  "total": 923
 }

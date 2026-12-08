@@ -117,7 +117,7 @@ ApplicationWindow {
     readonly property bool modalOpen: shown(newDialog) || shown(commentDialog) || shown(aboutDialog)
                                       || shown(settingsDialog) || shown(noticeDialog)
                                       || shown(convertDialog) || shown(importAssembliesDialog)
-                                      || shown(statusDialog) || shown(stlDialog)
+                                      || shown(statusDialog) || shown(stlDialog) || shown(puzzleCadDialog)
                                       || shown(vectorDialog) || shown(imageDialog)
                                       || shown(shortcutsDialog) || shown(updateDialog)
                                       || shown(solutionsDialog) || shown(setRangeDialog)
@@ -510,6 +510,7 @@ ApplicationWindow {
     Loader { id: importAssembliesDialog; active: false; source: "ImportAssembliesDialog.qml" }
     Loader { id: statusDialog; active: false; source: "StatusDialog.qml" }
     Loader { id: stlDialog; active: false; source: "StlExportDialog.qml" }
+    Loader { id: puzzleCadDialog; active: false; source: "PuzzleCadExportDialog.qml" }
     Loader { id: vectorDialog; active: false; source: "VectorExportDialog.qml" }
     Loader { id: imageDialog; active: false; source: "ImageExportDialog.qml" }
     Loader { id: shortcutsDialog; active: false; source: "KeyboardShortcutsDialog.qml" }
@@ -752,6 +753,7 @@ ApplicationWindow {
         function onImportAssembliesRequested() { win.showDialog(importAssembliesDialog) }
         function onStatusRequested() { win.showDialog(statusDialog) }
         function onStlExportRequested() { win.showDialog(stlDialog) }
+        function onPuzzleCadExportRequested() { win.showDialog(puzzleCadDialog) }
         function onVectorExportRequested() { win.showDialog(vectorDialog) }
         function onImageExportRequested() { win.showDialog(imageDialog) }
         function onShortcutsHelpRequested() { win.showDialog(shortcutsDialog) }

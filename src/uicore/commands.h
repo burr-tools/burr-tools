@@ -47,7 +47,7 @@ namespace btui {
     WorkspaceEntities, WorkspacePuzzle, WorkspaceSolver,
     ToggleLeftCard, ToggleRightCard,
     // Export
-    ExportImage, ExportVector, ExportStl,
+    ExportImage, ExportVector, ExportStl, ExportPuzzleCad,
     // Help
     HelpGuide, HelpShortcuts, CheckForUpdates, About,
     // not in a menu: the 3D view (every workspace); the voxel editor's tools and layer (Entities)
