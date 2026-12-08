@@ -3,6 +3,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "lib/puzzle.h"
+#include "lib/solution.h"
 #include "lib/solvethread.h"
 #include "lib/voxel.h"
 #include "lib/problem.h"
@@ -3854,4 +3855,27 @@ TEST_CASE("The complete rotation check finds every turned copy", "[solver][assem
   checkCompleteRotations(GENERATE(gridType_c::GT_BRICKS, gridType_c::GT_TRIANGULAR_PRISM,
                                   gridType_c::GT_HEXAGONAL_PRISM, gridType_c::GT_CAIRO_PRISM,
                                   gridType_c::GT_DESCRIBED_BRICKS, gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM));
+}
+
+TEST_CASE("Sorting by moves keeps the hardest solutions, with or without their moves", "[solver][solvethread]") {
+  auto puzzle = puzzle_c::load("examples/SolidSixPieceBurrs.xmpuzzle");
+  REQUIRE(puzzle);
+  problem_c & problem = *puzzle->getProblem(0);
+  auto kept = [&](int flags) {
+    problem.removeAllSolutions();
+    solveThread_c thread(problem, solveThread_c::PAR_REDUCE | solveThread_c::PAR_DISASSM | flags,
+                         bttest::settings());
+    thread.setSortMethod(solveThread_c::SRT_COMPLETE_MOVES);
+    thread.setSolutionLimits(5);
+    thread.start();
+    while (!thread.stopped())
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    std::vector<unsigned int> moves;
+    for (unsigned int i = 0; i < problem.getNumberOfSavedSolutions(); i++)
+      moves.push_back(problem.getSavedSolution(i)->getDisassemblyInfo()->sumMoves());
+    return moves;
+  };
+  const auto full = kept(0);
+  REQUIRE(full.size() == 5);
+  CHECK(kept(solveThread_c::PAR_DROP_DISASSEMBLIES) == full);
 }

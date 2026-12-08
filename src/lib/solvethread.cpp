@@ -405,7 +405,7 @@ void solveThread_c::onDisassemblyResult(uint64_t /*seqNo*/, std::unique_ptr<asse
 
             for (unsigned int i = 0; i < puzzle.getNumberOfSavedSolutions(); i++) {
 
-              const disassembly_c * s2 = puzzle.getSavedSolution(i)->getDisassembly();
+              const disassembly_c * s2 = puzzle.getSavedSolution(i)->getDisassemblyInfo();
 
               if (s2 && s2->sumMoves() > lev) {
                 if (parameters & PAR_DROP_DISASSEMBLIES) {
