@@ -22,6 +22,7 @@
 #include "test_helpers.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -31,6 +32,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <sstream>
 #include <set>
 #include <string>
@@ -3650,4 +3652,130 @@ TEST_CASE("a resumed solve keeps the assembly cost basis alive",
    */
   CHECK(second.getProgress() >= 0.0f);
   CHECK(second.getProgress() < solveThread_c::runningCap);
+}
+
+namespace {
+
+/* the assemblies of a problem that stay different when the whole assembly may
+ * be turned and moved, counted from the placed cells alone */
+size_t assembliesUpToRotation(problem_c & problem) {
+  const gridType_c * gt = problem.getPuzzle().getGridType();
+  std::unique_ptr<assembler_c> assm = gt->findAssembler(problem, bttest::settings());
+  REQUIRE(assm->createMatrix(false) == assembler_c::ERR_NONE);
+
+  std::set<std::vector<std::array<unsigned int, 4>>> classes;
+  assm->assemble([&](std::unique_ptr<assembly_c> a) {
+    const auto pieces = a->createPieceSpaces(problem);
+
+    // one space with the number of the piece as the colour of its cells
+    std::unique_ptr<voxel_c> all(gt->getVoxel(pieces[0].get()));
+    all->setAll(voxel_c::VX_EMPTY);
+    for (unsigned int p = 0; p < pieces.size(); p++)
+      for (unsigned int z = 0; z < all->getZ(); z++)
+        for (unsigned int y = 0; y < all->getY(); y++)
+          for (unsigned int x = 0; x < all->getX(); x++)
+            if (!pieces[p]->isEmpty(x, y, z)) {
+              all->setState(x, y, z, voxel_c::VX_FILLED);
+              all->setColor(x, y, z, p + 1);
+            }
+
+    std::vector<std::array<unsigned int, 4>> smallest;
+    for (unsigned int t = 0; t < gt->getSymmetries()->getNumTransformationsMirror(); t++) {
+      std::unique_ptr<voxel_c> turned(gt->getVoxel(all.get()));
+      if (!turned->transform(t)) continue;
+      turned->minimizePiece();
+      std::vector<std::array<unsigned int, 4>> cells;
+      for (unsigned int z = 0; z < turned->getZ(); z++)
+        for (unsigned int y = 0; y < turned->getY(); y++)
+          for (unsigned int x = 0; x < turned->getX(); x++)
+            if (!turned->isEmpty(x, y, z)) cells.push_back({x, y, z, turned->getColor(x, y, z)});
+      if (smallest.empty() || cells < smallest) smallest = cells;
+    }
+    classes.insert(smallest);
+    return true;
+  });
+  return classes.size();
+}
+
+/* a random walk of `size` cells in the layer of the cell `start` */
+std::vector<std::array<int, 3>> layerCells(const voxel_c & space, std::array<int, 3> start, size_t size, std::mt19937 & rng) {
+  auto height = [&space](const std::array<int, 3> & c) {
+    float x = (float)c[0], y = (float)c[1], z = (float)c[2];
+    space.recalcSpaceCoordinates(&x, &y, &z);
+    return z;
+  };
+  std::vector<std::array<int, 3>> cells{start};
+  for (int tries = 0; tries < 10000 && cells.size() < size; tries++) {
+    const std::array<int, 3> from = cells[rng() % cells.size()];
+    std::vector<std::array<int, 3>> next;
+    std::array<int, 3> c;
+    for (unsigned int n = 0; space.getNeighbor(n, 0, from[0], from[1], from[2], &c[0], &c[1], &c[2]); n++)
+      if (c[0] >= 0 && c[1] >= 0 && c[2] >= 0 && c[0] < (int)space.getX() && c[1] < (int)space.getY() &&
+          c[2] < (int)space.getZ() && std::fabs(height(c) - height(start)) < 1e-3f)
+        next.push_back(c);
+    if (next.empty()) continue;
+    c = next[rng() % next.size()];
+    if (std::find(cells.begin(), cells.end(), c) == cells.end()) cells.push_back(c);
+  }
+  REQUIRE(cells.size() == size);
+  return cells;
+}
+
+/* The result has optional cells, so an assembly can be turned in ways that are
+ * no symmetry of the result and still fit into it. Everything is one layer
+ * thick: mirroring is then the same as turning over, and it does not matter
+ * that the helper above also mirrors. */
+void checkCompleteRotations(gridType_c::gridType type) {
+  INFO("grid " << bttest::gridName(type));
+  const int S = 30;
+  std::mt19937 rng(5);
+  size_t merged = 0;
+
+  for (int round = 0; round < 12; round++) {
+    INFO("round " << round);
+    puzzle_c puzzle(new gridType_c(type));
+    const gridType_c & gt = *puzzle.getGridType();
+
+    auto shape = [&](const std::vector<std::array<int, 3>> & cells, voxel_type state) {
+      std::unique_ptr<voxel_c> v(gt.getVoxel(S, S, S, voxel_c::VX_EMPTY));
+      for (const auto & c : cells) v->setState(c[0], c[1], c[2], state);
+      v->minimizePiece();
+      v->initHotspot();
+      return puzzle.addShape(std::move(v));
+    };
+
+    std::unique_ptr<voxel_c> space(gt.getVoxel(S, S, S, voxel_c::VX_EMPTY));
+    std::array<int, 3> start{S/2, S/2, S/2};
+    while (!space->validCoordinate(start[0], start[1], start[2])) start[rng() % 3]++;
+
+    const auto cells = layerCells(*space, start, 12, rng);
+    const unsigned int resultId = shape(cells, voxel_c::VX_VARIABLE);
+    problem_c & problem = *puzzle.getProblem(puzzle.addProblem());
+    problem.setResultId(resultId);
+    for (size_t size = 2; size <= 3; size++) {
+      const unsigned int id = shape(layerCells(*space, cells[rng() % cells.size()], size, rng), voxel_c::VX_FILLED);
+      problem.setShapeMinimum(id, 1);
+      problem.setShapeMaximum(id, 1);
+    }
+
+    auto count = [&](bool complete) {
+      std::unique_ptr<assembler_c> assm = gt.findAssembler(problem, bttest::settings());
+      REQUIRE(assm->createMatrix(complete) == assembler_c::ERR_NONE);
+      size_t n = 0;
+      assm->assemble([&n](std::unique_ptr<assembly_c>) { n++; return true; });
+      return n;
+    };
+
+    const size_t complete = count(true);
+    CHECK(complete == assembliesUpToRotation(problem));
+    merged += count(false) - complete;
+  }
+
+  CHECK(merged > 0);  // otherwise there was nothing to find
+}
+
+} // namespace
+
+TEST_CASE("The complete rotation check finds every turned copy", "[solver][assembler][symmetries]") {
+  checkCompleteRotations(GENERATE(gridType_c::GT_BRICKS, gridType_c::GT_TRIANGULAR_PRISM));
 }
