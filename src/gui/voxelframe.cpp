@@ -980,7 +980,16 @@ void voxelFrame_c::drawVoxelSpace() {
                     face.clear();
                     shape->shape->getConnectionFace(x, y, z, n, 0, 0, face);
 
-                    if (face.size() == 3*3)
+                    /* a cylinder's faces are curved and no parallelograms:
+                     * their outline (the hatching walks a parallelogram until
+                     * it meets its corners, and on these may never do) */
+                    const bool outline = shape->shape->getGridType()->getType() == gridType_c::GT_CYLINDER;
+                    if (outline && face.size() >= 3*3) {
+                      glBegin(GL_LINE_LOOP);
+                      for (size_t i = 0; i + 2 < face.size(); i += 3)
+                        glVertex3f(face[i], face[i+1], face[i+2]);
+                      glEnd();
+                    } else if (face.size() == 3*3)
                       drawGridTriangle(face[0], face[1], face[2], face[3]-face[0], face[4]-face[1], face[5]-face[2], face[6]-face[0], face[7]-face[1], face[8]-face[2], 4);
                     else if (face.size() == 4*3)
                       drawGridRect(face[0], face[1], face[2], face[3]-face[0], face[4]-face[1], face[5]-face[2], face[9]-face[0], face[10]-face[1], face[11]-face[2], 4);
