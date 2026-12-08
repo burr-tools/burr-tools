@@ -159,7 +159,11 @@ public:
 
   /** the number of steps after which the x coordinate is back where it was;
    *  0 for a grid without an axis, where it never is. With one, getMoValue()
-   *  takes any dx and treats those that differ by it alike */
+   *  takes dx in [0, cyclicX()), and as dy where piece p1 is, also in that
+   *  range: placements have no y there, and which exits a piece blocks
+   *  depends on it, as their directions are fixed in space. Orientations
+   *  are without their turn about the axis, which is in the x coordinate
+   *  (movementAnalysator_c::normaliseStart) */
   virtual unsigned int cyclicX(void) const { return 0; }
 
   // no copying and assigning

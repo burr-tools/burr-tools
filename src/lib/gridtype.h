@@ -112,6 +112,10 @@ class gridType_c {
      * copy gets a fresh flag, as it gets no sym */
     mutable std::once_flag symOnce;
 
+    /** what an exit passes, made once like sym: only for GT_CYLINDER */
+    mutable std::unique_ptr<cylinderSweeps_c> sweeps;
+    mutable std::once_flag sweepsOnce;
+
     struct sphereTurnRegistry_t;
     mutable std::unique_ptr<sphereTurnRegistry_t> sphereTurns;
 
