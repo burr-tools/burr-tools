@@ -29,6 +29,7 @@
 #include <QVariantMap>
 
 #include <memory>
+#include <vector>
 
 class DocumentController;
 class ShapesModel;
@@ -155,9 +156,12 @@ private:
   bool m_open = false;             // between begin() and end()
   int m_shape = 0;
   QList<int> m_solution;
-  /* where each of the solution's shapes is written in the folder, in
-   * m_solution's order (legacy's names: btui::pieceFileNames) */
-  QStringList solutionPaths(const QString & folder) const;
+  /* the solution's shapes and where each is written in the folder */
+  struct SolutionFile {
+    unsigned int shape;
+    QString path;
+  };
+  std::vector<SolutionFile> solutionFiles(const QString & folder) const;
   int m_revision = 0;
   bool m_binary = true;
   bool m_insides = false;

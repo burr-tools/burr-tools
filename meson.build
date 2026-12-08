@@ -141,6 +141,7 @@ libburr_src = [
   'src/lib/stl.cpp',
   'src/lib/stl_0.cpp',
   'src/lib/stl_2.cpp',
+  'src/lib/stlsolution.cpp',
   'src/lib/symmetries_0.cpp',
   'src/lib/symmetries_2.cpp',
   'src/lib/voxel.cpp',
@@ -209,8 +210,6 @@ gui_src = [
   # the piece colours, which src/gui/piececolor.cpp wraps
   'src/uicore/palette.cpp',
   'src/uicore/okhsl.cpp',
-  # Export Solution to STL's file names (src/gui/stlexportsolution.cpp)
-  'src/uicore/stlnames.cpp',
   # the layers of the described grids' editor (grideditor_layers.cpp)
   'src/uicore/layermodel.cpp',
 ]
@@ -484,7 +483,6 @@ libburr_uicore = static_library('burr_uicore', [
     'src/uicore/shapeops.cpp',
     'src/uicore/solutionscene.cpp',
     'src/uicore/solver.cpp',
-    'src/uicore/stlnames.cpp',
     'src/uicore/vecmath.cpp',
     'src/uicore/vectorexport.cpp',
     'src/uicore/viewcube.cpp',
@@ -518,7 +516,6 @@ uicore_test_src = [
   'test/test_ui_shapeops.cpp',
   'test/test_ui_solutionscene.cpp',
   'test/test_ui_solver.cpp',
-  'test/test_ui_stlnames.cpp',
   'test/test_ui_vectorexport.cpp',
   'test/test_ui_viewcube.cpp',
   'test/test_ui_vocabulary.cpp',

@@ -4,9 +4,14 @@
 #include "stl_reader.h"
 #include "test_helpers.h"
 
+#include "lib/assembly.h"
 #include "lib/gridtype.h"
+#include "lib/problem.h"
+#include "lib/puzzle.h"
+#include "lib/solution.h"
 #include "lib/stl.h"
 #include "lib/stl_0.h"
+#include "lib/stlsolution.h"
 #include "lib/voxel.h"
 #include "halfedge/polyhedron.h"
 #include "halfedge/face.h"
@@ -710,4 +715,75 @@ TEST_CASE("stl look: the cube grid draws pieces of the rotation model's play and
   CHECK(lowest(*wide) == Approx(0.1).margin(1e-6));
   CHECK(lowest(*tight) == Approx(0.01).margin(1e-6));
   CHECK(volume(*wide) < volume(*tight));
+}
+
+TEST_CASE("solution export: file names are safe and kept apart", "[stl][stlsolution]") {
+  puzzle_c p(new gridType_c(gridType_c::GT_BRICKS));
+  auto names = [&p](const std::vector<std::string> & shapeNames) {
+    while (p.getNumberOfShapes() < shapeNames.size()) p.addShape(1, 1, 1);
+    std::vector<unsigned int> shapes;
+    for (unsigned int i = 0; i < shapeNames.size(); i++) {
+      p.getShape(i)->setName(shapeNames[i]);
+      shapes.push_back(i);
+    }
+    return stlPieceFileNames(p, shapes);
+  };
+  using V = std::vector<std::string>;
+
+  CHECK(names({ "", "Cage 2/b", "a-b_c", "\xc3\xa9" }) == V{ "S1.stl", "Cage_2_b.stl", "a-b_c.stl", "__.stl" });
+  // one file after making them safe, or where case is ignored: the number in front
+  CHECK(names({ "a b", "a_b", "A_B", "c" }) == V{ "S1_a_b.stl", "S2_a_b.stl", "S3_A_B.stl", "c.stl" });
+  // a shape without a name keeps S<n>; the one called like it moves
+  CHECK(names({ "S2", "" }) == V{ "S1_S2.stl", "S2.stl" });
+  // called like another one's numbered name
+  CHECK(names({ "a", "a", "S1_a" }) == V{ "S1_a.stl", "S2_a.stl", "S3_S1_a.stl" });
+
+  // the numbers are the shapes', not the positions in the list
+  p.getShape(2)->setName("");
+  CHECK(stlPieceFileNames(p, { 2 }) == V{ "S3.stl" });
+
+  // many shapes, never one file for two, also where case is ignored
+  std::vector<std::string> many;
+  for (unsigned int i = 0; i < 40; i++)
+    many.push_back(i % 3 == 0 ? "x" : i % 3 == 1 ? "X" : "");
+  std::set<std::string> folded;
+  for (std::string n : names(many)) {
+    for (char & c : n)
+      if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+    folded.insert(n);
+  }
+  CHECK(folded.size() == many.size());
+}
+
+TEST_CASE("solution export: the placed shapes and the pieces in their place", "[stl][stlsolution]") {
+  // a row of three cells from a single and a domino; a third shape is not placed
+  puzzle_c p(new gridType_c(gridType_c::GT_BRICKS));
+  p.addShape(3, 1, 1);
+  p.addShape(1, 1, 1);
+  p.addShape(2, 1, 1);
+  p.addShape(1, 1, 1);
+  for (unsigned int i = 0; i < 4; i++) p.getShape(i)->setAll(voxel_c::VX_FILLED);
+  problem_c & prob = *p.getProblem(p.addProblem());
+  prob.setResultId(0);
+  prob.setShapeMaximum(1, 1);
+  prob.setShapeMaximum(2, 1);
+  prob.setShapeMaximum(3, 1);
+
+  assembly_c a(p.getGridType());
+  a.addPlacement(0, 0, 0, 0);
+  a.addPlacement(0, 1, 0, 0);
+  a.addNonPlacement();
+
+  CHECK(placedShapes(prob, &a) == std::vector<placedShape_t>{ { 1, 1 }, { 2, 1 } });
+  CHECK(placedShapes(prob, nullptr).empty());
+  CHECK(assembledPieces(prob, nullptr).empty());
+
+  const auto pieces = assembledPieces(prob, &a);
+  REQUIRE(pieces.size() == 2);
+  unsigned int cells = 0;
+  for (const auto & v : pieces) {
+    CHECK(v->getX() == pieces[0]->getX());
+    cells += v->countState(voxel_c::VX_FILLED);
+  }
+  CHECK(cells == 3);
 }

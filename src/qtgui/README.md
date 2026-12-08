@@ -1329,8 +1329,8 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
 - **Export Solution to STL** is the Export ▸ STL dialog in a solution mode:
   the solution's shapes, the exporter's parameters and preview, a folder,
   one file per shape, one overwrite question. The file names are legacy's,
-  from one function both GUIs call (`btui::pieceFileNames`,
-  `src/uicore/stlnames`): `S<n>` for a nameless shape and `S<n>_` before a
+  from one function both GUIs call (`stlPieceFileNames`,
+  `src/lib/stlsolution`): `S<n>` for a nameless shape and `S<n>_` before a
   name another shape also has once made safe for a file, ignoring case, so
   no two shapes write the same file (2026-12-10).
 - **The solver's keys** are claimed before window shortcuts

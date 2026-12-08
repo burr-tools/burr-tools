@@ -874,21 +874,6 @@ TEST_CASE("pieces are named by shape, copies of one shape S5.1, S5.2", "[ui][sol
   CHECK(pieceChips(prob).size() == prob.getNumberOfPieces());
 }
 
-TEST_CASE("a solution's STL files are one per placed shape, named safely", "[ui][solver]") {
-  auto p = puzzle_c::load("examples/PelikanBurr.xmpuzzle");
-  REQUIRE(p);
-  problem_c & prob = *p->getProblem(0);
-  prob.removeAllSolutions();
-  solve(prob, SolverOptions{});
-  auto g = prob.lockSolutions();
-  const auto shapes = placedShapes(prob, prob.getSavedSolution(0)->getAssembly());
-  REQUIRE_FALSE(shapes.empty());
-  CHECK(std::is_sorted(shapes.begin(), shapes.end()));
-  CHECK(std::adjacent_find(shapes.begin(), shapes.end()) == shapes.end());
-  CHECK(placedShapes(prob, nullptr).empty());
-  // their files' names: test_ui_stlnames.cpp
-}
-
 TEST_CASE("a chip cycles solid, wireframe, hidden", "[ui][solver]") {
   CHECK(nextPieceState(PieceState::Solid) == PieceState::Wireframe);
   CHECK(nextPieceState(PieceState::Wireframe) == PieceState::Hidden);

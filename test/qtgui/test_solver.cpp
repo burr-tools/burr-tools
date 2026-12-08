@@ -544,6 +544,20 @@ void TestSolver::aSolutionExportsEachPlacedShapeOnce() {
   QCOMPARE(stl->existingSolutionFiles(folder), int(shapes.size()));
   stl->end();
   QVERIFY(stl->solutionShapes().isEmpty());       // the plain Export ▸ STL again
+
+  // names that come out as one file are kept apart
+  QVERIFY(shapes.size() >= 2);
+  QVERIFY(f.app->document()->editStructure(0, [&shapes](puzzle_c & p) {
+    p.getShape(unsigned(shapes[0]))->setName("a b");
+    p.getShape(unsigned(shapes[1]))->setName("a_b");
+    return true;
+  }));
+  QTemporaryDir clash;
+  stl->setSolutionShapes(shapes);
+  stl->begin();
+  QCOMPARE(stl->exportSolution(QUrl::fromLocalFile(clash.path())), int(shapes.size()));
+  QCOMPARE(QDir(clash.path()).entryList({ QStringLiteral("*.stl") }).size(), shapes.size());
+  stl->end();
 }
 
 namespace {
@@ -1117,7 +1131,7 @@ void TestSolver::solutionsSharingANumberAreSelectedAndAnalysedApart() {
 }
 
 void TestSolver::shapesOfOneNameExportToFilesOfTheirOwn() {
-  // legacy pieceFileNames (now btui's): clashing names get S<n>_ in front
+  // legacy pieceFileNames (now the library's stlPieceFileNames): clashing names get S<n>_ in front
   SolverFixture f(false);
   QVERIFY(f.app->document()->editStructure(-1, [](puzzle_c & p) {
     for (unsigned i = 0; i < p.getNumberOfShapes(); i++)

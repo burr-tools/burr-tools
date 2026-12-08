@@ -40,6 +40,7 @@
 #include "../lib/puzzle.h"
 #include "../lib/solution.h"
 #include "../lib/solver/solverspec.h"
+#include "../lib/stlsolution.h"
 #include "../lib/voxel.h"
 
 #include <algorithm>
@@ -1606,8 +1607,8 @@ QList<int> SolverController::selectedShapes(void) const {
     return out;
   auto lock = pr->lockSolutions();
   if (unsigned(sel->index) < pr->getNumberOfSavedSolutions())
-    for (int s : btui::placedShapes(*pr, pr->getSavedSolution(unsigned(sel->index))->getAssembly()))
-      out << s;
+    for (const placedShape_t & s : placedShapes(*pr, pr->getSavedSolution(unsigned(sel->index))->getAssembly()))
+      out << int(s.shape);
   return out;
 }
 
