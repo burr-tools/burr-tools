@@ -1220,10 +1220,15 @@ bool SolverController::movementsPathStored(void) const {
   return selectedFacts() && selectedDa() == int(btui::DaState::Stored);
 }
 
+bool SolverController::onCylinder(void) const {
+  return m_doc->session().puzzle().getGridType()->getType() == gridType_c::GT_CYLINDER;
+}
+
 bool SolverController::canMovements(void) const {
   /* any selected solution, its disassembly stored or not: the tree searches
-   * the moves from its assembly; the stored one, if any, marks its path */
-  return selectedFacts() && !m_thread && canDisassemble();
+   * the moves from its assembly; the stored one, if any, marks its path.
+   * Not on a cylinder: the tree takes a state's angle for a shift along x */
+  return selectedFacts() && !m_thread && canDisassemble() && !onCylinder();
 }
 
 QString SolverController::tagText(void) const {
@@ -1251,8 +1256,9 @@ void SolverController::toggleExplorer(const QString & kind) {
     return;
   if (!canMovements()) {
     // a refusal is no close: an open tree stays as it is, and says why
-    emit flashRequested(canDisassemble() ? tr("Movements needs a selected solution, while no search runs")
-                                         : tr("Movements needs a voxel type with a disassembler"));
+    emit flashRequested(!canDisassemble() ? tr("Movements needs a voxel type with a disassembler")
+                        : onCylinder()    ? tr("Movements can not show pieces on a cylinder yet")
+                                          : tr("Movements needs a selected solution, while no search runs"));
     return;
   }
   if (m_explorer == kind) {
@@ -1619,10 +1625,10 @@ void SolverController::buildScene(void) {
           m_scene = btui::SolutionScene::build(*pr, s->getAssembly(), opt);
           m_chips = btui::pieceChips(*pr, s->getAssembly());
           // as far as a removed piece goes, played or picked in Movements
-          const unsigned reach = 2 * getResultShape(*pr)->getBiggestDimension();
+          const unsigned reach = disasmToMoves_c::reach(*pr);
           m_reach = float(reach);
           if (const separation_c * d = s->getDisassembly()) {
-            m_moves = std::make_unique<disasmToMoves_c>(d, reach, pr->getNumberOfPieces());
+            m_moves = std::make_unique<disasmToMoves_c>(d, reach, *pr);
             m_movesText = btui::separationText(*d);
             m_total = d->sumMoves();
           }

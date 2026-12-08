@@ -216,6 +216,7 @@ class voxelFrame_c : public Fl_Gl_Window {
     const gridType_c * entryGrid = nullptr;
     std::vector<const voxel_c *> entryBase;
     std::vector<int> entryOrient;
+    void orientEntry(unsigned int piece, int trans);
 
     /* Draws the voxelspace. */
     void drawVoxelSpace();

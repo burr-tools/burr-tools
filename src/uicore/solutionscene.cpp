@@ -20,6 +20,8 @@
  */
 #include "solutionscene.h"
 
+#include "piecemotion.h"
+
 #include "../lib/assembly.h"
 #include "../lib/disasmtomoves.h"
 #include "../lib/gridtype.h"
@@ -30,7 +32,6 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <numbers>
 
 namespace btui {
 
@@ -38,17 +39,6 @@ namespace btui {
 
     std::uint8_t scaled(std::uint8_t c, float f) {
       return std::uint8_t(std::clamp(c * f + 0.5f, 0.0f, 255.0f));
-    }
-
-    /* v turned by the angle whose cosine and sine are c and s, right-handed
-     * about the axis (0 x, 1 y, 2 z): glRotatef's sense, as the FLTK view
-     * draws a turn */
-    Vec3 turned(Vec3 v, unsigned axis, float c, float s) {
-      switch (axis) {
-        case 0:  return { v.x, c * v.y - s * v.z, s * v.y + c * v.z };
-        case 1:  return { c * v.x + s * v.z, v.y, -s * v.x + c * v.z };
-        default: return { c * v.x - s * v.y, s * v.x + c * v.y, v.z };
-      }
     }
 
     void growBox(Vec3 & lo, Vec3 & hi, Vec3 p) {
@@ -189,10 +179,8 @@ namespace btui {
       const Pose * pose = piece->pose(piece->trans);   // built with the scene
       if (!pose)
         continue;
-      Vec3 origin = piece->at;
+      PieceMotion motion(piece->at);
       float alpha = 1;
-      bool turning = false;
-      piecePositions_c::turn_t turn{};
       if (positions) {
         const unsigned n = unsigned(piece->number);
         alpha = positions->getA(n);
@@ -206,46 +194,25 @@ namespace btui {
         // where the disassembly has it
         float x = positions->getX(n), y = positions->getY(n), z = positions->getZ(n);
         pose->voxel->recalcSpaceCoordinates(&x, &y, &z);
-        origin = Vec3{ x, y, z } - pose->hotspot;
-        turning = positions->getTurn(n, &turn);
+        // and, mid rotation move or on a cylinder, the turn it has there
+        motion = PieceMotion(Vec3{ x, y, z } - pose->hotspot, *positions, n);
       }
-
-      /* mid rotation move: turned about the pivot, then shifted, as the
-       * recorded path prescribes -- T(P + d) · R(θ) · T(−P), the FLTK view's */
-      const float rad = turning ? turn.angle * std::numbers::pi_v<float> / 180.0f : 0.0f;
-      const float c = std::cos(rad), s = std::sin(rad);
-      const Vec3 pivot{ turn.pivot[0], turn.pivot[1], turn.pivot[2] };
-      const Vec3 shift{ turn.shift[0], turn.shift[1], turn.shift[2] };
-      auto place = [&](Vec3 p) {
-        p = p + origin;
-        return turning ? turned(p - pivot, turn.axis, c, s) + pivot + shift : p;
-      };
 
       const bool wireframe = state == PieceState::Wireframe;
       const ShapeMesh & from = wireframe ? pose->wire : pose->mesh;
       for (const auto * list : { &from.opaque, &from.translucent }) {
         const bool fromTranslucent = list == &from.translucent;
         for (MeshVertex v : *list) {
-          const Vec3 at = place({ v.pos[0], v.pos[1], v.pos[2] });
-          v.pos[0] = at.x;
-          v.pos[1] = at.y;
-          v.pos[2] = at.z;
-          if (turning) {
-            const Vec3 nrm = turned({ v.normal[0], v.normal[1], v.normal[2] }, turn.axis, c, s);
-            v.normal[0] = nrm.x;
-            v.normal[1] = nrm.y;
-            v.normal[2] = nrm.z;
-          }
+          motion.apply(v);
           if (alpha < 1.0f)
             v.color.a = scaled(v.color.a, alpha);
-          growBox(lo, hi, at);
+          growBox(lo, hi, { v.pos[0], v.pos[1], v.pos[2] });
           (fromTranslucent || alpha < 1.0f ? mesh.translucent : mesh.opaque).push_back(v);
         }
       }
       std::vector<LineSeg> & lines = wireframe && wireOnTop ? wire : mesh.edges;
       for (LineSeg e : from.edges) {
-        e.a = place(e.a);
-        e.b = place(e.b);
+        motion.apply(e);
         if (alpha < 1.0f)
           e.color.a = scaled(e.color.a, alpha);
         // a wireframe has no faces: its outline is its extent
