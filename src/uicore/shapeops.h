@@ -99,6 +99,10 @@ namespace btui {
    * refused (a transform the grid cannot take). */
   bool applyTask(voxel_c & v, int task);
 
+  /* the number of the library transformation a task does to the shape, -1
+   * for a task that is none */
+  int taskTransform(const voxel_c & v, int task);
+
   /* Whether a task may run on these shapes, and if not why ("Blocked: the
    * piece would leave the grid", "Already at minimum resolution", ...).
    * Empty shapes are left alone by Prune, Center and To origin; a transform

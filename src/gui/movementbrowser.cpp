@@ -80,22 +80,36 @@ class AddMovementDialog : public LFl_Double_Window {
 static void cb_BtnDone_stub(Fl_Widget* /*o*/, void* v) { ((AddMovementDialog*)v)->cb_Buttons(0); }
 static void cb_BtnCancel_stub(Fl_Widget* /*o*/, void* v) { ((AddMovementDialog*)v)->cb_Buttons(1); }
 
+/* what the x coordinate of a movement is called */
+static const char * directionX(const problem_c & puz) {
+  return puz.getPuzzle().getGridType()->getType() == gridType_c::GT_CYLINDER ? "turn" : "x";
+}
+
 AddMovementDialog::AddMovementDialog(movementCache_c * c, const std::vector<unsigned int> & pieces, const problem_c * puz) : LFl_Double_Window(false) {
 
   layouter_c * o = new layouter_c(0, 0, 1, 1);
 
   new LFl_Box("Direction", 0, 0, 1, 1);
 
-  bool twoColumns = 2*c->numDirections() > pieces.size();
+  // a cylinder's exits take pieces out, and the browser shows no removed
+  // pieces; they are after the turn and the move along the axis
+  unsigned int directions = 0;
+  while (directions < c->numDirections() && c->getKind(directions) != movementKind_e::Exit)
+    directions++;
 
-  for (unsigned int i = 0; i < c->numDirections(); i++) {
+  // on a cylinder x is the turn about the axis
+  const char * const xName = directionX(*puz);
+
+  bool twoColumns = 2*directions > pieces.size();
+
+  for (unsigned int i = 0; i < directions; i++) {
     char label[20];
     char * t = label;
     int x, y, z;
     c->getDirection(i, &x, &y, &z);
 
-    if (x > 0) t += snprintf(t, 20 - (t-label), "x");
-    if (x < 0) t += snprintf(t, 20 - (t-label), "-x");
+    if (x > 0) t += snprintf(t, 20 - (t-label), "%s", xName);
+    if (x < 0) t += snprintf(t, 20 - (t-label), "-%s", xName);
     if (y > 0) t += snprintf(t, 20 - (t-label), "y");
     if (y < 0) t += snprintf(t, 20 - (t-label), "-y");
     if (z > 0) t += snprintf(t, 20 - (t-label), "z");
@@ -108,8 +122,8 @@ AddMovementDialog::AddMovementDialog(movementCache_c * c, const std::vector<unsi
     (*dirs.rbegin())->copy_label(label);
 
     t = label;
-    if (x > 0) t += snprintf(t, 20 - (t-label), "-x");
-    if (x < 0) t += snprintf(t, 20 - (t-label), "x");
+    if (x > 0) t += snprintf(t, 20 - (t-label), "-%s", xName);
+    if (x < 0) t += snprintf(t, 20 - (t-label), "%s", xName);
     if (y > 0) t += snprintf(t, 20 - (t-label), "-y");
     if (y < 0) t += snprintf(t, 20 - (t-label), "y");
     if (z > 0) t += snprintf(t, 20 - (t-label), "-z");
@@ -122,7 +136,7 @@ AddMovementDialog::AddMovementDialog(movementCache_c * c, const std::vector<unsi
     (*dirs.rbegin())->copy_label(label);
   }
 
-  (new LFl_Box("", 0, c->numDirections()*2+1, 1, 1))->weight(1, 1);
+  (new LFl_Box("", 0, directions*2+1, 1, 1))->weight(1, 1);
 
   dirs[0]->value(1);
 
@@ -187,13 +201,10 @@ Fl_Tree_Item * movementBrowser_c::addNode(Fl_Tree_Item *nd, disassemblerNode_c *
   bt_assert(s);
 
   /* we don't add the removal nodes */
-  for (unsigned int i = 0; i < s->pieces.size(); i++)
-    if (fabs(mv->getX(i)) > 10000 ||
-        fabs(mv->getY(i)) > 10000 ||
-        fabs(mv->getZ(i)) > 10000) {
-      delete mv;
-      return 0;
-    }
+  if (mv->is_separation()) {
+    delete mv;
+    return 0;
+  }
 
   char label[200] = "";
   char * t = label;
@@ -202,8 +213,8 @@ Fl_Tree_Item * movementBrowser_c::addNode(Fl_Tree_Item *nd, disassemblerNode_c *
   for (unsigned int p = 0; p < s->pieces.size(); p++) {
 
     if (t == label) {
-      if (s->node->getX(p) > mv->getX(p)) t += snprintf(t, 200-(t-label), "-x");
-      if (s->node->getX(p) < mv->getX(p)) t += snprintf(t, 200-(t-label), "x");
+      if (s->node->getX(p) > mv->getX(p)) t += snprintf(t, 200-(t-label), "-%s", directionX(*puz));
+      if (s->node->getX(p) < mv->getX(p)) t += snprintf(t, 200-(t-label), "%s", directionX(*puz));
 
       if (s->node->getY(p) > mv->getY(p)) t += snprintf(t, 200-(t-label), "-y");
       if (s->node->getY(p) < mv->getY(p)) t += snprintf(t, 200-(t-label), "y");
@@ -376,7 +387,7 @@ void movementBrowser_c::selectSpecificMovement(unsigned int piece, int x, int y,
 
   if (newNode) {
       tree->deselect_all();
-    addNode(nd, newNode)->select();
+    if (Fl_Tree_Item * added = addNode(nd, newNode)) added->select();
     redraw();
   }
 }
@@ -446,6 +457,15 @@ void movementBrowser_c::cb_3dClick(void) {
           int dx = (nx - x) * sign;
           int dy = (ny - y) * sign;
           int dz = (nz - z) * sign;
+
+          const gridType_c * gt = puz->getPuzzle().getGridType();
+          if (gt->getType() == gridType_c::GT_CYLINDER) {
+            // no piece moves from ring to ring
+            if (dy) return;
+            // the last sector is next to the first one
+            const int sectors = (int)gt->cylinder().sectors;
+            if (abs(dx) > 1) dx += dx > 0 ? -sectors : sectors;
+          }
 
           if (Fl::event_alt()) {
             // the user is holding alt - add the move whether it's valid or not
