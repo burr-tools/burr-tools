@@ -1,4 +1,5 @@
 #include "py_puzzle.h"
+#include "py_edit.h"
 #include "py_shape.h"
 #include "lib/puzzle.h"
 #include "lib/rotationtables.h"
@@ -10,8 +11,33 @@
 
 #include <stdexcept>
 
-PyPuzzle::PyPuzzle()
-  : puzzle(std::make_shared<puzzle_c>(new gridType_c(gridType_c::GT_BRICKS))) {}
+namespace {
+
+  gridType_c::gridType gridNamed(const std::string & name) {
+    if (const auto t = gridType_c::fromIdName(name))
+      return *t;
+    std::string names;
+    for (const std::string & n : PyPuzzle::grids())
+      names += (names.empty() ? "" : ", ") + n;
+    throw std::invalid_argument("Unknown grid '" + name + "', the grids are: " + names);
+  }
+
+} // namespace
+
+PyPuzzle::PyPuzzle(const std::string & grid)
+  : puzzle(std::make_shared<puzzle_c>(new gridType_c(gridNamed(grid)))) {}
+
+std::string PyPuzzle::get_grid() const {
+  return gridType_c::idName(puzzle->getGridType()->getType());
+}
+
+std::vector<std::string> PyPuzzle::grids() {
+  std::vector<std::string> out;
+  for (int i = 0; i < gridType_c::GT_NUM_GRIDS; i++)
+    if (gridType_c::offeredForNewPuzzles(static_cast<gridType_c::gridType>(i)))
+      out.push_back(gridType_c::idName(static_cast<gridType_c::gridType>(i)));
+  return out;
+}
 
 PyPuzzle::PyPuzzle(std::shared_ptr<puzzle_c> puz) : puzzle(std::move(puz)) {
   if (!puzzle) {
@@ -29,6 +55,7 @@ std::shared_ptr<PyPuzzle> PyPuzzle::load(const std::string & filename, bool allo
 }
 
 void PyPuzzle::save(const std::string & filename) const {
+  aboutToSave(*puzzle);
   puzzle->save(filename);
 }
 
@@ -46,6 +73,7 @@ std::pair<double, double> PyPuzzle::get_rotation_model() const {
 }
 
 void PyPuzzle::set_rotation_model(const std::optional<std::pair<double, double>> & model) {
+  aboutToEditAllProblems(*puzzle);
   if (!model) {
     puzzle->clearRotationModel();
     return;

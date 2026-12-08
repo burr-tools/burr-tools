@@ -197,6 +197,30 @@ for sol in problem.solve(disassemble=False):
 puzzle.save("my_puzzle.xmpuzzle")
 ```
 
+`Puzzle("hexagonal-prism")` creates a puzzle on another grid; `Puzzle.grids()` lists the names. Off the cube grid only some coordinates are cells: `shape.is_cell(x, y, z)` tells which.
+
+#### 3. Keeping the Results, STL Export
+```python
+import burrtools
+
+puzzle = burrtools.load("examples/PelikanBurr.xmpuzzle")
+problem = puzzle.problems[0]
+problem.clear_solutions()          # a solved problem is not solved again
+
+# store=True also puts the results into the problem, so save() writes them.
+# A search stopped early is continued by the next solve(store=True).
+for sol in problem.solve(store=True):
+    print(sol.moves_text)
+puzzle.save("solved.xmpuzzle")
+
+print(puzzle.stl_parameters())     # names and default values for this grid
+puzzle.shapes[0].export_stl("shape.stl", parameters={"Unit Size": 8})
+problem.export_solution_stl(0, "assembled.stl")  # all pieces in place
+problem.export_pieces_stl(0, ".")                # one file per piece shape
+```
+
+Changing a shape removes the stored results of the problems that use it.
+
 ## Cleaning Build Directories
 
 To clean and rebuild from scratch:

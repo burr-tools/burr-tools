@@ -6,9 +6,13 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 
+class problem_c;
+class problemSolve_c;
 class puzzle_c;
 class solverSession_c;
+struct solverResult_t;
 
 /* Streaming, one-shot solver for the Python bindings, backed by
  * solverSession_c: disassembly runs in parallel across the pool and results
@@ -22,7 +26,9 @@ public:
                    bool disassemble = true,
                    bool reduce = false,
                    unsigned int threads = 0,
-                   rotationMode_e rotation_mode = ROTATION_OFF);
+                   rotationMode_e rotation_mode = ROTATION_OFF,
+                   bool store = false,
+                   unsigned int store_limit = 0);
   ~SolutionIterator();
 
   SolutionIterator* iter() { return this; }
@@ -34,7 +40,22 @@ public:
 
 private:
   std::shared_ptr<puzzle_c> puzzle_;
-  std::unique_ptr<solverSession_c> session_;
+  problem_c * problem_{nullptr};
+
+  /* with store the session is storing_'s, else it is own_ */
+  std::unique_ptr<problemSolve_c> storing_;
+  std::unique_ptr<solverSession_c> own_;
+  solverSession_c * session_{nullptr};
+
+  /* From popping a result to storing it, so that stop() on another thread
+   * does not write the outcome in between. Never waited for with the GIL
+   * held: the owner may need the GIL to go on. */
+  std::mutex pop_mutex_;
+
+  /* store: the outcome into the problem, which can be edited again */
+  void finishStoring();
+  void pauseStoring();
+
   bool disassemble_{false};
   unsigned int asm_count_{0};
   unsigned int sol_count_{0};

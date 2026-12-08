@@ -1,6 +1,10 @@
 #pragma once
 
+#include "py_solution.h"
+#include "py_stl.h"
+
 #include <memory>
+#include <optional>
 #include <string>
 
 class puzzle_c;
@@ -32,10 +36,25 @@ public:
   std::unique_ptr<SolutionIterator> solve(bool disassemble = true,
                                           bool reduce = false,
                                           unsigned int threads = 0,
-                                          const std::string & rotations = "off");
+                                          const std::string & rotations = "off",
+                                          bool store = false,
+                                          unsigned int store_limit = 0);
+
+  /* the results the problem holds: stored by solve(store=True) or loaded */
+  std::string get_solve_state() const;
+  std::optional<unsigned long> get_num_assemblies() const;
+  std::optional<unsigned long> get_num_solutions() const;
+  std::vector<PySolution> get_solutions() const;
+  void clear_solutions();
+
+  void export_solution_stl(unsigned int solution, const std::string & filename,
+                           const StlParameters & parameters, bool binary) const;
+  std::vector<std::string> export_pieces_stl(unsigned int solution, const std::string & folder,
+                                             const StlParameters & parameters, bool binary) const;
 
 private:
   std::shared_ptr<puzzle_c> puzzle;
   unsigned int problem_idx;
   problem_c * get_problem() const;
+  const assembly_c & stored_assembly(unsigned int solution) const;
 };

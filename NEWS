@@ -19,6 +19,21 @@ Compatibility Notes:
 - Python: the transformation of an unplaced piece is 65535, as in the
   library, not 255: sphere pieces can have more than 255 turns now, so 255
   is a turn like any other. is_placed tells placed and unplaced pieces apart.
+- Python, as in the GUIs: changing a shape removes the stored results of
+  every problem that uses it, so a script that loads a solved puzzle, edits
+  a piece and saves writes it without results. Shape accessors raise
+  IndexError outside the shape and ValueError on a position that is no cell
+  of the grid; a colour of 64 or more and a state of 3 raise too.
+  solve(disassemble=True) yields a one-piece problem's assembly as a
+  solution.
+
+Python:
+- Puzzles on every grid: Puzzle("spheres"), Puzzle.grids().
+- solve(store=True) keeps the results in the problem, as the GUIs do, so
+  they are saved with the puzzle and a paused search continues later;
+  store_limit keeps a spread-out part of them.
+- STL export of shapes, solutions and a solution's pieces, with the
+  parameters of the GUIs' dialogs (stl_parameters()).
 
 New Grids:
 - Hexagonal prisms and Cairo prisms (pentagons), from BurrTools NG: puzzles

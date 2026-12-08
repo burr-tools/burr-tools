@@ -599,6 +599,9 @@ if not python_opt.disabled()
         'src/python/py_shape.cpp',
         'src/python/py_solution_iterator.cpp',
         'src/python/py_problem.cpp',
+        'src/python/py_edit.cpp',
+        'src/python/py_solution.cpp',
+        'src/python/py_stl.cpp',
         'src/python/py_puzzle.cpp',
         'src/python/module.cpp',
       ]

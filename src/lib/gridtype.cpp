@@ -244,6 +244,35 @@ const symmetries_c * gridType_c::getSymmetries(void) const
   return sym.get();
 }
 
+const char * gridType_c::idName(gridType t)
+{
+  switch (t) {
+    case GT_BRICKS:
+    case GT_DESCRIBED_BRICKS:        return "bricks";
+    case GT_LEGACY_TRIANGULAR_PRISM:
+    case GT_TRIANGULAR_PRISM:        return "triangular-prism";
+    case GT_SPHERES:                 return "spheres";
+    case GT_RHOMBIC:
+    case GT_RHOMBIC_TETRAHEDRA:      return "rhombic-tetrahedra";
+    case GT_TETRA_OCTA:
+    case GT_OCTAHEDRAL_TETRAHEDRA:   return "octahedral-tetrahedra";
+    case GT_HEXAGONAL_PRISM:         return "hexagonal-prism";
+    case GT_CAIRO_PRISM:             return "cairo-prism";
+    case GT_NUM_GRIDS:               break;
+  }
+  bt_te("gridType_c::idName: not a grid");
+}
+
+std::optional<gridType_c::gridType> gridType_c::fromIdName(std::string_view name)
+{
+  for (int i = 0; i < GT_NUM_GRIDS; i++) {
+    const gridType t = static_cast<gridType>(i);
+    if (offeredForNewPuzzles(t) && name == idName(t))
+      return t;
+  }
+  return std::nullopt;
+}
+
 unsigned int gridType_c::getCapabilities(void) const
 {
   switch (type)

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "py_stl.h"
+
 #include <memory>
 #include <string>
 #include <tuple>
@@ -39,8 +41,15 @@ public:
   unsigned int count_filled() const;
   unsigned int count_empty() const;
 
+  /* does the grid have a cell at these coordinates of the shape's space */
+  bool is_cell(unsigned int x, unsigned int y, unsigned int z) const;
+
+  void export_stl(const std::string & filename, const StlParameters & parameters, bool binary) const;
+
 private:
   std::shared_ptr<puzzle_c> puzzle;
   unsigned int shape_idx;
   voxel_c * get_voxel() const;
+  /* the space, checked to hold (x, y, z): std::out_of_range */
+  voxel_c * at(unsigned int x, unsigned int y, unsigned int z) const;
 };

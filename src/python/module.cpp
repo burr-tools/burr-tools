@@ -66,7 +66,9 @@ PYBIND11_MODULE(burrtools, m) {
                                "streaming), not in the order the assemblies were found")
     .def("__iter__", &SolutionIterator::iter)
     .def("__next__", &SolutionIterator::next)
-    .def("stop", &SolutionIterator::stop, "Stop the background solving process immediately")
+    .def("stop", &SolutionIterator::stop,
+         "Stop the search; the iterator yields nothing more. With store=True the search is paused, so it can be "
+         "continued: this waits for the disassemblies in progress, and stores what they find without yielding it")
     .def_property_readonly("is_finished", &SolutionIterator::is_finished, "Whether the solver has finished searching")
     .def_property_readonly("iterations", &SolutionIterator::get_iterations, "Number of internal solver iterations")
     .def("__repr__", [](const SolutionIterator & it) {
@@ -96,6 +98,11 @@ PYBIND11_MODULE(burrtools, m) {
     .def("fill", &PyShape::fill, py::arg("coords"), "Fill voxels at all given (x, y, z) coordinate tuples")
     .def("count_filled", &PyShape::count_filled, "Number of filled voxels in this shape")
     .def("count_empty", &PyShape::count_empty, "Number of empty voxels in this shape")
+    .def("is_cell", &PyShape::is_cell, py::arg("x"), py::arg("y"), py::arg("z"),
+         "Whether the grid has a cell at (x, y, z); always on bricks, on other grids only some coordinates are cells")
+    .def("export_stl", &PyShape::export_stl,
+         py::arg("filename"), py::arg("parameters") = StlParameters(), py::arg("binary") = true,
+         "Write the shape to an STL file (parameters: see Puzzle.stl_parameters)")
     .def("__repr__", [](const PyShape & s) {
       return "<Shape #" + std::to_string(s.get_index()) +
              " '" + s.get_name() +
@@ -124,11 +131,31 @@ PYBIND11_MODULE(burrtools, m) {
          py::arg("reduce") = false,
          py::arg("threads") = 0,
          py::arg("rotations") = "off",
+         py::arg("store") = false,
+         py::arg("store_limit") = 0,
          "Start solving the problem and return an iterator yielding Solution objects (threads: 0 = all cores; "
          "rotations: also allow quarter turns of piece groups when disassembling, cube grids only: "
          "\"fast\" (the fixed turn paths only), \"balanced\" (also plans turns those paths make with more "
          "play), \"slow\" (also plans every other turn that ends in a free place) or \"off\" (the "
-         "default). Every mode takes only turns proven at the puzzle's rotation_model)")
+         "default). Every mode takes only turns proven at the puzzle's rotation_model). "
+         "store: also put the results into the problem, so that save() writes them and the solution exports "
+         "can use them; store_limit: keep at most about that many, spread over all found (0 = all). A search "
+         "stopped early (stop(), or dropping the iterator) is continued by the next solve(store=True); a "
+         "solved problem raises until clear_solutions(). While it runs, the problem and its shapes can not "
+         "be changed")
+    .def_property_readonly("solve_state", &PyProblem::get_solve_state,
+         "\"unsolved\", \"solving\" (begun, not finished), \"solved\" or \"unknown\" (changed after solving)")
+    .def_property_readonly("num_assemblies", &PyProblem::get_num_assemblies, "Number of assemblies found by the stored search, None when unsolved")
+    .def_property_readonly("num_solutions", &PyProblem::get_num_solutions, "Number of assemblies found that come apart, None when unsolved")
+    .def_property_readonly("solutions", &PyProblem::get_solutions, "The solutions stored in the problem, as a list of Solution")
+    .def("clear_solutions", &PyProblem::clear_solutions, "Remove all stored results: the problem is unsolved again")
+    .def("export_solution_stl", &PyProblem::export_solution_stl,
+         py::arg("solution"), py::arg("filename"), py::arg("parameters") = StlParameters(), py::arg("binary") = true,
+         "Write a stored solution (index into solutions) to one STL file, assembled, every piece a solid of its own")
+    .def("export_pieces_stl", &PyProblem::export_pieces_stl,
+         py::arg("solution"), py::arg("folder"), py::arg("parameters") = StlParameters(), py::arg("binary") = true,
+         "Write each shape a stored solution places to an STL file of its own in folder, named after the shape; "
+         "replaces existing files and returns the paths")
     .def("__repr__", [](const PyProblem & p) {
       return "<Problem index=" + std::to_string(p.get_index()) +
              " name='" + p.get_name() +
@@ -137,12 +164,16 @@ PYBIND11_MODULE(burrtools, m) {
 
   // Puzzle
   py::class_<PyPuzzle, std::shared_ptr<PyPuzzle>>(m, "Puzzle", "A BurrTools puzzle definition containing shapes and problems")
-    .def(py::init<>(), "Create a new empty puzzle with standard 3D cubic/bricks grid")
+    .def(py::init<const std::string &>(), py::arg("grid") = "bricks", "Create a new empty puzzle on the grid of that name (see grids())")
+    .def_static("grids", &PyPuzzle::grids, "The names of the grids a puzzle can be created on")
+    .def_property_readonly("grid", &PyPuzzle::get_grid, "Name of the puzzle's grid")
+    .def("stl_parameters", &PyPuzzle::stl_parameters,
+         "The parameters of this grid's STL export, by name, with the values used unless parameters= says otherwise")
     .def_static("load", &PyPuzzle::load, py::arg("filename"), py::arg("allow_skipped_results") = false,
           "Load a puzzle from an .xmpuzzle file; warns (UserWarning) when a newer BurrTools release saved it. "
           "A file whose solutions are in a newer format raises, unless allow_skipped_results: then those "
           "problems load unsolved and warn")
-    .def("save", &PyPuzzle::save, py::arg("filename"), "Save the puzzle to an .xmpuzzle file")
+    .def("save", &PyPuzzle::save, py::arg("filename"), "Save the puzzle to an .xmpuzzle file; RuntimeError while a solve(store=True) fills one of its problems")
     .def_property("comment", &PyPuzzle::get_comment, &PyPuzzle::set_comment, "Puzzle description or comments")
     .def_property("rotation_model", &PyPuzzle::get_rotation_model, &PyPuzzle::set_rotation_model,
                   "(play, bevel) of the pieces as printed, in cube sizes, saved with the puzzle: the gap "

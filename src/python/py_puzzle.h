@@ -12,11 +12,15 @@ class puzzle_c;
 
 class PyPuzzle {
 public:
-  PyPuzzle();
+  explicit PyPuzzle(const std::string & grid);
   explicit PyPuzzle(std::shared_ptr<puzzle_c> puz);
 
   static std::shared_ptr<PyPuzzle> load(const std::string & filename, bool allowSkippedResults = false);
   void save(const std::string & filename) const;
+
+  std::string get_grid() const;
+  static std::vector<std::string> grids();
+  StlParameters stl_parameters() const { return stlParameters(*puzzle); }
 
   std::string get_comment() const;
   void set_comment(const std::string & com);

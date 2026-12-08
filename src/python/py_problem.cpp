@@ -1,10 +1,18 @@
 #include "py_problem.h"
+#include "py_edit.h"
 #include "py_solution_iterator.h"
 #include "py_shape.h"
 #include "lib/puzzle.h"
 #include "lib/problem.h"
 #include "lib/rotationtables.h"
+#include "lib/assembly.h"
+#include "lib/disassembly.h"
+#include "lib/solution.h"
+#include "lib/stl.h"
+#include "lib/stlsolution.h"
+#include "lib/voxel.h"
 
+#include <filesystem>
 #include <stdexcept>
 
 PyProblem::PyProblem(std::shared_ptr<puzzle_c> puz, unsigned int idx)
@@ -37,6 +45,7 @@ void PyProblem::set_result(unsigned int shape_idx) {
   if (shape_idx >= puzzle->getNumberOfShapes()) {
     throw std::out_of_range("Shape index out of range");
   }
+  aboutToEditProblem(*get_problem());
   get_problem()->setResultId(shape_idx);
 }
 
@@ -55,6 +64,7 @@ void PyProblem::set_piece_range(unsigned int shape_idx, unsigned int min_count, 
   if (shape_idx >= puzzle->getNumberOfShapes()) {
     throw std::out_of_range("Shape index out of range");
   }
+  aboutToEditProblem(*get_problem());
   get_problem()->setShapeMinimum(shape_idx, min_count);
   get_problem()->setShapeMaximum(shape_idx, max_count);
 }
@@ -88,7 +98,9 @@ unsigned int PyProblem::get_piece_max(unsigned int shape_idx) const {
 std::unique_ptr<SolutionIterator> PyProblem::solve(bool disassemble,
                                                     bool reduce,
                                                     unsigned int threads,
-                                                    const std::string & rotations) {
+                                                    const std::string & rotations,
+                                                    bool store,
+                                                    unsigned int store_limit) {
   const std::optional<rotationMode_e> mode = rotationModeFromName(rotations);
   if (!mode)
     throw std::invalid_argument("rotations must be \"off\", \"fast\", \"balanced\" or \"slow\"");
@@ -98,7 +110,76 @@ std::unique_ptr<SolutionIterator> PyProblem::solve(bool disassemble,
     disassemble,
     reduce,
     threads,
-    *mode
+    *mode,
+    store,
+    store_limit
   );
 }
 
+std::string PyProblem::get_solve_state() const {
+  switch (get_problem()->getSolveState()) {
+    case SS_UNSOLVED: return "unsolved";
+    case SS_SOLVING:  return "solving";
+    case SS_SOLVED:   return "solved";
+    case SS_UNKNOWN:  break;
+  }
+  return "unknown";
+}
+
+std::optional<unsigned long> PyProblem::get_num_assemblies() const {
+  const problem_c * p = get_problem();
+  return p->numAssembliesKnown() ? std::optional(p->getNumAssemblies()) : std::nullopt;
+}
+
+std::optional<unsigned long> PyProblem::get_num_solutions() const {
+  const problem_c * p = get_problem();
+  return p->numSolutionsKnown() ? std::optional(p->getNumSolutions()) : std::nullopt;
+}
+
+std::vector<PySolution> PyProblem::get_solutions() const {
+  const problem_c * p = get_problem();
+  std::vector<PySolution> out;
+  for (unsigned int i = 0; i < p->getNumberOfSavedSolutions(); i++) {
+    const solution_c * s = p->getSavedSolution(i);
+    const disassembly_c * d = s->getDisassemblyInfo();
+    const unsigned int number = s->getAssemblyNumber() + 1;
+    out.push_back(makePySolution(*s->getAssembly(), d, number, d ? s->getSolutionNumber() + 1 : number));
+  }
+  return out;
+}
+
+void PyProblem::clear_solutions() {
+  aboutToEditProblem(*get_problem());
+  get_problem()->removeAllSolutions();
+}
+
+const assembly_c & PyProblem::stored_assembly(unsigned int solution) const {
+  const problem_c * p = get_problem();
+  if (solution >= p->getNumberOfSavedSolutions())
+    throw std::out_of_range("Solution index out of range");
+  return *p->getSavedSolution(solution)->getAssembly();
+}
+
+void PyProblem::export_solution_stl(unsigned int solution, const std::string & filename,
+                                    const StlParameters & parameters, bool binary) const {
+  const auto pieces = assembledPieces(*get_problem(), &stored_assembly(solution));
+  std::vector<const voxel_c *> shapes;
+  for (const auto & p : pieces)
+    shapes.push_back(p.get());
+  writeStl(*makeStlExporter(*puzzle, parameters, binary), filename, shapes);
+}
+
+std::vector<std::string> PyProblem::export_pieces_stl(unsigned int solution, const std::string & folder,
+                                                      const StlParameters & parameters, bool binary) const {
+  std::vector<unsigned int> shapes;
+  for (const placedShape_t & s : placedShapes(*get_problem(), &stored_assembly(solution)))
+    shapes.push_back(s.shape);
+
+  const auto stl = makeStlExporter(*puzzle, parameters, binary);
+  std::vector<std::string> files = stlPieceFileNames(*puzzle, shapes);
+  for (size_t i = 0; i < files.size(); i++) {
+    files[i] = (std::filesystem::path(folder) / files[i]).string();
+    writeStl(*stl, files[i], { puzzle->getShape(shapes[i]) });
+  }
+  return files;
+}

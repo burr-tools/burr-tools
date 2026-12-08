@@ -54,6 +54,8 @@ class disassembly_c
      * all sub separations
      */
     virtual unsigned int sumMoves(void) const = 0;
+    /** the level: the number of moves until the first piece or group is out */
+    unsigned int level(void) const { return getSequenceLength(0) - 1; }
     /**
      * return a string with dot separated numbers containing the moves
      * required to disassemble the puzzle

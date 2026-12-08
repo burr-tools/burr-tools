@@ -309,7 +309,327 @@ class TestBurrTools(unittest.TestCase):
             with self.assertRaises(TypeError):
                 prob.solve(disassemble=False, **{kw: False})
 
+    @staticmethod
+    def _row_puzzle(grid="bricks"):
+        """A shape of two cells, assembled from two single cells."""
+        puzzle = burrtools.Puzzle(grid)
+        result = puzzle.add_shape(6, 6, 6, name="result")
+        cells = [(x, y, z) for x in range(6) for y in range(6) for z in range(6) if result.is_cell(x, y, z)]
+        result.fill(cells[:2])
+        problem = puzzle.add_problem("two cells")
+        problem.set_result(result)
+        # one piece per cell, which fits whatever kind of cell it is
+        for i, cell in enumerate(cells[:2]):
+            piece = puzzle.add_shape(6, 6, 6, name="piece %d" % i)
+            piece.fill([cell])
+            problem.set_piece_count(piece, 1)
+        return puzzle
+
+    @staticmethod
+    def _placements(solution):
+        return [(p.piece_id, p.is_placed, p.x, p.y, p.z, p.transformation) for p in solution.placements]
+
+    def _solution_key(self, s):
+        return (s.assembly_number, s.solution_number, s.has_disassembly, s.level, s.total_moves, s.moves_text,
+                self._placements(s))
+
+    def test_puzzle_on_every_grid(self):
+        grids = burrtools.Puzzle.grids()
+        self.assertEqual(sorted(grids), ["bricks", "cairo-prism", "hexagonal-prism", "octahedral-tetrahedra",
+                                         "rhombic-tetrahedra", "spheres", "triangular-prism"])
+        for grid in grids:
+            with self.subTest(grid=grid), tempfile.TemporaryDirectory() as tmp:
+                puzzle = self._row_puzzle(grid)
+                self.assertEqual(puzzle.grid, grid)
+                problem = puzzle.problems[0]
+                found = list(problem.solve(disassemble=False, store=True))
+                self.assertGreater(len(found), 0)
+
+                path = os.path.join(tmp, "p.xmpuzzle")
+                puzzle.save(path)
+                loaded = burrtools.load(path)
+                self.assertEqual(loaded.grid, grid)
+                self.assertEqual([s.count_filled() for s in loaded.shapes], [2, 1, 1])
+                self.assertEqual(loaded.problems[0].solve_state, "solved")
+                self.assertEqual(len(loaded.problems[0].solutions), len(found))
+                again = list(loaded.problems[0].solve(disassemble=False))
+                self.assertEqual(len(again), len(found))
+
+                stl = os.path.join(tmp, "p.stl")
+                loaded.shapes[0].export_stl(stl)
+                self.assertGreater(os.path.getsize(stl), 84)
+                loaded.problems[0].export_solution_stl(0, stl)
+                self.assertGreater(os.path.getsize(stl), 84)
+
+    def test_grid_argument(self):
+        self.assertEqual(burrtools.Puzzle().grid, "bricks")
+        self.assertEqual(burrtools.Puzzle(grid="spheres").grid, "spheres")
+        with self.assertRaisesRegex(ValueError, "hexagonal-prism"):
+            burrtools.Puzzle("hexagons")
+        # grids are named; the numbers are the library's, not the files'
+        with self.assertRaises(TypeError):
+            burrtools.Puzzle(2)
+
+    def test_cells_are_checked(self):
+        shape = burrtools.Puzzle("spheres").add_shape(2, 2, 2)
+        self.assertTrue(shape.is_cell(0, 0, 0))
+        self.assertFalse(shape.is_cell(1, 0, 0))
+        for change in (lambda: shape.set(1, 0, 0, 1), lambda: shape.set_state(1, 0, 0, 1),
+                       lambda: shape.fill([(0, 0, 0), (1, 0, 0)]), lambda: shape.set_color(0, 0, 0, 64)):
+            with self.assertRaises(ValueError):
+                change()
+        self.assertEqual(shape.count_filled(), 0)
+        for access in (lambda: shape.get(2, 0, 0), lambda: shape.set(0, 2, 0, 1), lambda: shape.fill([(0, 0, 2)])):
+            with self.assertRaises(IndexError):
+                access()
+
+    def test_store_save_load(self):
+        for disassemble in (True, False):
+            with self.subTest(disassemble=disassemble), tempfile.TemporaryDirectory() as tmp:
+                puzzle = burrtools.load(self.puzzle_path)
+                problem = puzzle.problems[0]
+                problem.clear_solutions()
+                self.assertEqual(problem.solve_state, "unsolved")
+                self.assertIsNone(problem.num_assemblies)
+
+                # not stored unless asked for
+                list(problem.solve(disassemble=disassemble))
+                self.assertEqual(problem.solve_state, "unsolved")
+                self.assertEqual(problem.solutions, [])
+
+                found = list(problem.solve(disassemble=disassemble, store=True))
+                self.assertEqual(len(found), 1 if disassemble else 12)
+                self.assertEqual(problem.solve_state, "solved")
+                self.assertEqual(problem.num_assemblies, 12)
+                self.assertEqual(problem.num_solutions, 1 if disassemble else 0)
+                keys = [self._solution_key(s) for s in found]
+                self.assertEqual([self._solution_key(s) for s in problem.solutions], keys)
+
+                path = os.path.join(tmp, "stored.xmpuzzle")
+                puzzle.save(path)
+                loaded = burrtools.load(path).problems[0]
+                self.assertEqual(loaded.solve_state, "solved")
+                self.assertEqual(loaded.num_assemblies, 12)
+                self.assertEqual([self._solution_key(s) for s in loaded.solutions], keys)
+
+                with self.assertRaisesRegex(RuntimeError, "clear_solutions"):
+                    loaded.solve(store=True)
+                loaded.clear_solutions()
+                self.assertEqual(len(list(loaded.solve(disassemble=disassemble, store=True))), len(found))
+
+    def test_store_limit(self):
+        problem = burrtools.load(self.puzzle_path).problems[0]
+        problem.clear_solutions()
+        self.assertEqual(len(list(problem.solve(disassemble=False, store=True, store_limit=5))), 12)
+        self.assertEqual(problem.num_assemblies, 12)
+        self.assertLessEqual(len(problem.solutions), 5)
+        self.assertGreater(len(problem.solutions), 0)
+
+    def test_stored_search_is_continued(self):
+        def stop(it):
+            it.stop()
+            with self.assertRaises(StopIteration):
+                next(it)
+
+        for how in ("stop", "drop"):
+            with self.subTest(how=how), tempfile.TemporaryDirectory() as tmp:
+                puzzle = burrtools.load(self.puzzle_path)
+                problem = puzzle.problems[0]
+                problem.clear_solutions()
+                it = problem.solve(disassemble=False, threads=1, store=True)
+                next(it)
+                if how == "stop":
+                    stop(it)
+                else:
+                    del it
+                # 12 in all; at most the queue's and the one in flight are stored beyond the one taken
+                stored = problem.num_assemblies
+                self.assertEqual(problem.solve_state, "solving")
+                self.assertGreaterEqual(stored, 1)
+                self.assertLess(stored, 12)
+                self.assertEqual(len(problem.solutions), stored)
+
+                path = os.path.join(tmp, "paused.xmpuzzle")
+                puzzle.save(path)
+                for p in (burrtools.load(path).problems[0], problem):
+                    rest = list(p.solve(disassemble=False, store=True))
+                    self.assertEqual(len(rest), 12 - stored)
+                    self.assertEqual([s.assembly_number for s in rest], list(range(stored + 1, 13)))
+                    self.assertEqual(p.solve_state, "solved")
+                    self.assertEqual(p.num_assemblies, 12)
+                    self.assertEqual(len({tuple(self._placements(s)) for s in p.solutions}), 12)
+
+    def test_stop_from_another_thread(self):
+        import threading
+        for _ in range(20):
+            problem = burrtools.load(self.puzzle_path).problems[0]
+            problem.clear_solutions()
+            it = problem.solve(disassemble=False, store=True)
+            stopper = threading.Thread(target=it.stop)
+            next(it)
+            stopper.start()
+            for _ in it:
+                pass
+            stopper.join()
+            self.assertIn(problem.solve_state, ("solving", "solved"))
+            self.assertEqual(len(problem.solutions), problem.num_assemblies)
+            if problem.solve_state == "solving":
+                list(problem.solve(disassemble=False, store=True))
+            self.assertEqual(problem.num_assemblies, 12)
+
+    def test_stop_in_a_signal_handler(self):
+        import signal
+        problem = burrtools.load(self.puzzle_path).problems[0]
+        problem.clear_solutions()
+        it = problem.solve(disassemble=True, threads=1, store=True)
+        old = signal.signal(signal.SIGINT, lambda *_: it.stop())
+        try:
+            signal.raise_signal(signal.SIGINT)
+            self.assertEqual(list(it), [])
+        finally:
+            signal.signal(signal.SIGINT, old)
+        # and one that arrives while next() waits
+        timer_puzzle = burrtools.load(self.puzzle_path)
+        problem = timer_puzzle.problems[0]
+        problem.clear_solutions()
+        it = problem.solve(disassemble=True, threads=1, store=True)
+        if hasattr(signal, "setitimer"):
+            old = signal.signal(signal.SIGALRM, lambda *_: it.stop())
+            try:
+                signal.setitimer(signal.ITIMER_REAL, 0.02)
+                list(it)
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, old)
+            # paused (or done, on a fast machine); continuing gives what one run gives
+            self.assertIn(problem.solve_state, ("solving", "solved"))
+            if problem.solve_state == "solving":
+                list(problem.solve(disassemble=True, threads=1, store=True))
+            self.assertEqual(problem.solve_state, "solved")
+            whole = burrtools.load(self.puzzle_path).problems[0]
+            whole.clear_solutions()
+            list(whole.solve(disassemble=True, threads=1, store=True))
+            self.assertEqual(problem.num_solutions, whole.num_solutions)
+
+    def test_single_piece(self):
+        # comes apart without a move: a solution, as in the GUIs
+        puzzle = burrtools.Puzzle()
+        shape = puzzle.add_shape(1, 1, 1)
+        shape.fill([(0, 0, 0)])
+        problem = puzzle.add_problem()
+        problem.set_result(shape)
+        problem.set_piece_count(shape, 1)
+        for store in (False, True):
+            found = list(problem.solve(disassemble=True, store=store))
+            self.assertEqual([(s.solution_number, s.has_disassembly) for s in found], [(1, False)])
+        self.assertEqual(problem.num_solutions, 1)
+        self.assertEqual(len(problem.solutions), 1)
+
+    def test_edits_and_stored_results(self):
+        puzzle = self._row_puzzle()
+        problem = puzzle.problems[0]
+        result, piece = puzzle.shapes[0], puzzle.shapes[1]
+        unused = puzzle.add_shape(1, 1, 1)
+
+        it = problem.solve(disassemble=False, store=True)
+        for edit in (lambda: piece.set(5, 5, 5, 1), lambda: result.fill([(5, 5, 5)]),
+                     lambda: problem.set_piece_count(piece, 2), lambda: problem.set_result(piece),
+                     lambda: setattr(puzzle, "rotation_model", (0.1, 0.0)), problem.clear_solutions,
+                     lambda: problem.solve(disassemble=False, store=True),
+                     lambda: puzzle.save(os.path.join(tempfile.gettempdir(), "never_written.xmpuzzle"))):
+            with self.assertRaisesRegex(RuntimeError, "store=True"):
+                edit()
+        unused.set(0, 0, 0, 1)
+        list(it)
+        self.assertEqual(problem.solve_state, "solved")
+
+        # what changes nothing, or a shape the problem does not use, keeps the results
+        piece.set(0, 0, 0, piece.get(0, 0, 0))
+        unused.set(0, 0, 0, 0)
+        self.assertEqual(problem.solve_state, "solved")
+        self.assertGreater(len(problem.solutions), 0)
+        # as in the GUIs, another shape has no results
+        piece.set(5, 5, 5, 1)
+        self.assertEqual(problem.solve_state, "unsolved")
+        self.assertEqual(problem.solutions, [])
+
+    @staticmethod
+    def _triangles(path):
+        with open(path, "rb") as f:
+            data = f.read()
+        count = int.from_bytes(data[80:84], "little")
+        assert len(data) == 84 + 50 * count
+        return count
+
+    def test_stl_export(self):
+        puzzle = burrtools.load(self.puzzle_path)
+        problem = puzzle.problems[0]
+        problem.clear_solutions()
+        list(problem.solve(store=True))
+        placed = [s for s in puzzle.shapes if problem.get_piece_max(s.index) > 0]
+        placed[0].name = "a b"
+        placed[1].name = "a_b"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            files = problem.export_pieces_stl(0, tmp)
+            self.assertEqual(len(files), len(placed))
+            self.assertEqual(sorted(os.listdir(tmp)), sorted(os.path.basename(f) for f in files))
+            self.assertEqual([os.path.basename(f) for f in files[:2]],
+                             ["S%d_a_b.stl" % (s.index + 1) for s in placed[:2]])
+
+            one = os.path.join(tmp, "one", os.path.basename(files[0]))
+            os.mkdir(os.path.dirname(one))
+            placed[0].export_stl(one)
+            with open(one, "rb") as a, open(files[0], "rb") as b:
+                self.assertEqual(a.read(), b.read())
+
+            # every piece is in the assembled file as a solid of its own
+            together = os.path.join(tmp, "all.stl")
+            problem.export_solution_stl(0, together)
+            self.assertEqual(self._triangles(together), sum(self._triangles(f) for f in files))
+
+            text = os.path.join(tmp, "text.stl")
+            placed[0].export_stl(text, binary=False)
+            with open(text) as f:
+                self.assertTrue(f.read().startswith("solid text.stl"))
+
+            with self.assertRaises(IndexError):
+                problem.export_solution_stl(1, together)
+            with self.assertRaisesRegex(RuntimeError, "Could not open"):
+                placed[0].export_stl(os.path.join(tmp, "missing", "x.stl"))
+
+    def test_stl_parameters(self):
+        puzzle = self._row_puzzle()
+        defaults = puzzle.stl_parameters()
+        self.assertIn("Unit Size", defaults)
+        shape = puzzle.shapes[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "s.stl")
+
+            def written(**kw):
+                shape.export_stl(path, **kw)
+                with open(path, "rb") as f:
+                    return f.read()
+
+            self.assertEqual(written(), written(parameters=defaults))
+            self.assertNotEqual(written(), written(parameters={"Unit Size": 2 * defaults["Unit Size"]}))
+            with self.assertRaisesRegex(ValueError, "Unit Size"):
+                written(parameters={"unit": 1})
+            for bad in (-1, float("nan")):
+                with self.assertRaises(ValueError):
+                    written(parameters={"Bevel": bad})
+            # beyond a kilometre the mesh gets no normals; a switch is 0 or 1
+            with self.assertRaisesRegex(ValueError, "Unit Size"):
+                written(parameters={"Unit Size": 1e20})
+            with self.assertRaisesRegex(ValueError, "Interior chamfers"):
+                written(parameters={"Interior chamfers": 2})
+            written(parameters={"Interior chamfers": 1})
+
+        # bevel and offset are those of the pieces the turns are checked for
+        puzzle.rotation_model = (0.1, 0.05)
+        p = puzzle.stl_parameters()
+        self.assertAlmostEqual(p["Bevel"], 0.05 * p["Unit Size"])
+        self.assertAlmostEqual(p["Offset"], 0.1 * p["Unit Size"] / 2)
+
 if __name__ == "__main__":
     unittest.main()
-
-

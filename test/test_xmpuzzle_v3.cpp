@@ -1309,3 +1309,19 @@ TEST_CASE("v3: a file can hold more sphere turns than fit into a byte", "[v3]") 
     same += back.problems[0].solutions[i].assembly.places.at(0).q == p.solutions[i].assembly.places[0].q;
   CHECK(same == p.solutions.size());
 }
+
+TEST_CASE("v3: the library's grid names are the format's", "[v3]") {
+  unsigned int offered = 0;
+  for (int i = 0; i < gridType_c::GT_NUM_GRIDS; i++) {
+    const auto t = static_cast<gridType_c::gridType>(i);
+    INFO(gridType_c::idName(t));
+    CHECK(v3::gridFromName(gridType_c::idName(t)).has_value());
+    if (gridType_c::offeredForNewPuzzles(t)) {
+      offered++;
+      CHECK(gridType_c::fromIdName(gridType_c::idName(t)) == t);
+      CHECK(v3::toV3(puzzle_c(new gridType_c(t))).grid == v3::gridFromName(gridType_c::idName(t)));
+    }
+  }
+  CHECK(offered == 7);
+  CHECK_FALSE(gridType_c::fromIdName("hexagons").has_value());
+}

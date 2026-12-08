@@ -5,6 +5,9 @@
 #include <vector>
 #include <string>
 
+class assembly_c;
+class disassembly_c;
+
 struct PyPlacement {
   unsigned int piece_id{0};
   int x{0};
@@ -23,3 +26,7 @@ struct PySolution {
   unsigned int total_moves{0};
   unsigned int level{0};
 };
+
+/* disassembly may be null: a solution without one. The numbers count from 1. */
+PySolution makePySolution(const assembly_c & assembly, const disassembly_c * disassembly,
+                          unsigned int assembly_number, unsigned int solution_number);
