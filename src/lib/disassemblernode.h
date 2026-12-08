@@ -300,6 +300,14 @@ public:
   }
 
   /**
+   * For a grid whose x coordinate comes back after period steps: the same
+   * state with x of piece 0 in [0, period), and x of the others in the
+   * period above it. Nodes that stand for the same state are then equal in
+   * the sense of the comparison above. A separation is left as it is.
+   */
+  void wrapX(int period);
+
+  /**
    * check if piece number nr is removed in this node
    */
   bool is_piece_removed(unsigned int nr) const {

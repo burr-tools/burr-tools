@@ -28,6 +28,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <random>
 #include <set>
 #include <string>
 #include <vector>
@@ -1734,4 +1735,182 @@ TEST_CASE("A disassembler told to stop gives up, says so, and then disassembles 
       CHECK(again->compare(expected.get()) == 0);
   }
   CHECK(someComeApart);
+}
+
+/* Turns about an axis (D1, design/2026-11-19-ng-merge-plan.md, 5.9), with a
+ * movement cache made here: cells (sector, ring, layer) on the cube grid's
+ * spaces, the sector cyclic, a turn and a lift. */
+namespace {
+
+using cylCell_t = std::array<int, 3>;
+
+class cylinderCache_c : public movementCache_c {
+public:
+  cylinderCache_c(std::shared_ptr<const solverSpec_t> puz, int sectors) : movementCache_c(std::move(puz), 2), n(sectors) {}
+
+  void getDirection(unsigned int dir, int * x, int * y, int * z) override { *x = dir == 0; *y = 0; *z = dir == 1; }
+  movementKind_e getKind(unsigned int dir) const override { return dir == 0 ? movementKind_e::Turn : movementKind_e::Slide; }
+  unsigned int cyclicX(void) const override { return n; }
+
+private:
+  void moCalcValues(const voxel_c * sh1, const voxel_c * sh2, int dx, int dy, int dz, std::span<unsigned int> move) override {
+    dx += sh1->getHx() - sh2->getHx();
+    dy += sh1->getHy() - sh2->getHy();
+    dz += sh1->getHz() - sh2->getHz();
+    for (unsigned int dir = 0; dir < 2; dir++) {
+      move[dir] = 32000;
+      const int limit = dir == 0 ? n : (int)(sh1->getZ() + sh2->getZ()) + abs(dz);
+      for (int s = 1; s <= limit && move[dir] == 32000; s++)
+        for (unsigned int i = 0; i < sh1->getXYZ(); i++) {
+          unsigned int x, y, z;
+          sh1->indexToXYZ(i, &x, &y, &z);
+          if (!sh1->isFilled(i)) continue;
+          const int px = (((int)x - dx + (dir == 0 ? s : 0)) % n + n) % n;
+          if (sh2->isFilled2(px, (int)y - dy, (int)z - dz + (dir == 1 ? s : 0))) {
+            move[dir] = s - 1;
+            break;
+          }
+        }
+    }
+  }
+
+  int n;
+};
+
+/* sector relative to piece 0, and layer, of every piece */
+using cylState_t = std::vector<std::pair<int, int>>;
+
+} // namespace
+
+TEST_CASE("a cyclic coordinate: wrapped nodes of one state are equal", "[disasm][cyclic]") {
+  auto node = [](std::vector<int> xs) {
+    auto n = std::make_unique<disassemblerNode_c>(xs.size());
+    for (unsigned int i = 0; i < xs.size(); i++) n->set(i, xs[i], 0, (int)i, 0);
+    return n;
+  };
+  auto a = node({ 1, 5, 0 }), b = node({ 7, -1, 12 }), c = node({ 1, 5, 1 });
+  CHECK_FALSE(*a == *b);
+  a->wrapX(6);
+  b->wrapX(6);
+  c->wrapX(6);
+  CHECK(*a == *b);
+  CHECK(a->hash() == b->hash());
+  CHECK_FALSE(*a == *c);
+  CHECK(a->getX(0) == 1);
+  CHECK(a->getX(2) == 6);
+}
+
+TEST_CASE("turns about an axis reach exactly the states a brute-force search reaches", "[disasm][cyclic]") {
+  constexpr int rings = 2, layers = 3, inner = 3;
+  std::mt19937 rng(20261208);
+  size_t states = 0, turnedAround = 0;
+
+  for (int round = 0; round < 60; round++) {
+    const int N = 3 + round % 5;
+    auto at = [N](int x, int y, int z) { return cylCell_t{ ((x % N) + N) % N, y, z }; };
+
+    // piece 0 is a closed can, so nothing is ever removed; the others are
+    // grown at random inside
+    std::vector<std::set<cylCell_t>> cells(1 + inner);
+    for (int x = 0; x < N; x++)
+      for (int z = 0; z < layers + 2; z++)
+        for (int y = 0; y <= rings; y++)
+          if (y == rings || z == 0 || z == layers + 1)
+            cells[0].insert({ x, y, z });
+    std::set<cylCell_t> used = cells[0];
+    for (int p = 1; p <= inner; p++) {
+      cylCell_t c;
+      do c = { (int)(rng() % N), (int)(rng() % rings), 1 + (int)(rng() % layers) }; while (used.count(c));
+      for (unsigned int size = 1 + rng() % 4; size; size--) {
+        cells[p].insert(c);
+        used.insert(c);
+        const int d = rng() % 6;
+        const cylCell_t next = at(c[0] + (d == 0) - (d == 1), c[1] + (d == 2) - (d == 3), c[2] + (d == 4) - (d == 5));
+        if (next[1] < 0 || used.count(next)) break;
+        c = next;
+      }
+    }
+
+    puzzle_c puz(new gridType_c(gridType_c::GT_BRICKS));
+    problem_c & prob = *puz.getProblem(puz.addProblem());
+    for (const auto & piece : cells) {
+      const unsigned int s = puz.addShape(N, rings + 1, layers + 2);
+      for (const cylCell_t & c : piece) puz.getShape(s)->set(c[0], c[1], c[2], voxel_c::VX_FILLED);
+      prob.setShapeMaximum(s, 1);
+      prob.setShapeMinimum(s, 1);
+    }
+    prob.setResultId(0);
+
+    auto free = [&](const cylState_t & st) {
+      std::set<cylCell_t> taken;
+      for (size_t p = 0; p < st.size(); p++)
+        for (const cylCell_t & c : cells[p])
+          if (!taken.insert(at(c[0] + st[p].first, c[1], c[2] + st[p].second)).second) return false;
+      return true;
+    };
+
+    // every subset of the pieces in the can, one step at a time
+    const cylState_t start(1 + inner, { 0, 0 });
+    std::set<cylState_t> expected{ start };
+    std::vector<cylState_t> todo{ start };
+    while (!todo.empty()) {
+      const cylState_t st = todo.back();
+      todo.pop_back();
+      for (unsigned int group = 1; group < (1u << inner); group++)
+        for (int d = 0; d < 4; d++) {
+          cylState_t next = st;
+          for (int p = 1; p <= inner; p++)
+            if (group & (1u << (p - 1))) {
+              if (d < 2) next[p].first = (next[p].first + (d ? 1 : N - 1)) % N;
+              else next[p].second += d == 2 ? 1 : -1;
+            }
+          if (free(next) && expected.insert(next).second) todo.push_back(next);
+        }
+    }
+
+    const auto spec = makeSolverSpec(prob);
+    movementAnalysator_c mv(spec, bttest::settings(), nullptr, std::make_unique<cylinderCache_c>(spec, N));
+    std::vector<unsigned int> pieces;
+    for (unsigned int p = 0; p <= inner; p++) pieces.push_back(p);
+
+    auto stateOf = [&](const disassemblerNode_c & n) {
+      cylState_t st;
+      for (unsigned int p = 0; p <= inner; p++)
+        st.push_back({ at(n.getX(p) - n.getX(0), 0, 0)[0], n.getZ(p) - n.getZ(0) });
+      return st;
+    };
+
+    auto release = [](disassemblerNode_c * n) { if (n->decRefCount()) delete n; };
+    disassemblerNode_c * root = new disassemblerNode_c(1 + inner);
+    for (unsigned int p = 0; p <= inner; p++) root->set(p, 0, 0, 0, 0);
+    mv.normalise(root);
+    std::set<cylState_t> found{ stateOf(*root) };
+    std::vector<disassemblerNode_c *> nodes{ root };
+    bool removed = false, stepsRight = true;
+    for (size_t i = 0; i < nodes.size(); i++) {
+      mv.init_find(nodes[i], pieces);
+      std::vector<disassemblerNode_c *> next;
+      while (disassemblerNode_c * n = mv.find()) next.push_back(n);
+      for (disassemblerNode_c * n : next) {
+        removed = removed || n->is_separation();
+        for (unsigned int p = 0; p <= inner; p++) {
+          const int step = mv.unwrappedStepX(n, p);
+          stepsRight = stepsRight && at(step, 0, 0) == at(n->getX(p) - nodes[i]->getX(p), 0, 0) && abs(step) < N;
+        }
+        if (n->getX(0) == 0 && n->getAmount() == N - 1) turnedAround++;
+        if (!n->is_separation() && found.insert(stateOf(*n)).second) nodes.push_back(n);
+        else release(n);
+      }
+    }
+    for (auto it = nodes.rbegin(); it != nodes.rend(); ++it) release(*it);
+
+    INFO("round " << round << " with " << N << " sectors");
+    CHECK_FALSE(removed);
+    CHECK(stepsRight);
+    CHECK(found == expected);
+    states += expected.size();
+  }
+  // not all of them stuck, and some pieces free to turn all the way
+  CHECK(states > 1000);
+  CHECK(turnedAround > 0);
 }

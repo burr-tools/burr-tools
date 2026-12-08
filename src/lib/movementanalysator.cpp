@@ -523,7 +523,13 @@ bool movementAnalysator_c::checkmovement(unsigned int maxPieces, unsigned int ne
 
 movementAnalysator_c::movementAnalysator_c(std::shared_ptr<const solverSpec_t> spec, const solverSettings_t & settings,
                                            std::shared_ptr<rotationContext_c> rotationContext) :
-  cache(spec->getGridType()->getMovementCache(spec)),
+  movementAnalysator_c(spec, settings, std::move(rotationContext), spec->getGridType()->getMovementCache(spec)) {}
+
+movementAnalysator_c::movementAnalysator_c(std::shared_ptr<const solverSpec_t> spec, const solverSettings_t & settings,
+                                           std::shared_ptr<rotationContext_c> rotationContext,
+                                           std::unique_ptr<movementCache_c> movementCache) :
+  cache(std::move(movementCache)),
+  cyclicX(cache ? (int)cache->cyclicX() : 0),
   matrix(cache ? cache->numDirections() * spec->getNumberOfPieces() * spec->getNumberOfPieces() : 0, 0),
   movement(spec->getNumberOfPieces()),
   weights(spec->getNumberOfPieces()),
@@ -548,6 +554,16 @@ movementAnalysator_c::movementAnalysator_c(std::shared_ptr<const solverSpec_t> s
    * have been called
    */
   bt_assert(cache);
+
+  for (unsigned int d = 0; d < cache->numDirections(); d++) {
+    const movementKind_e kind = cache->getKind(d);
+    if (kind == movementKind_e::Turn && cyclicX < 2)
+      bt_te("movementAnalysator_c: a turn on a grid without a cyclic coordinate");
+    // a whole turn is no move
+    maxSteps.push_back(kind == movementKind_e::Slide ? (unsigned int)-1 :
+                       kind == movementKind_e::Turn  ? (unsigned int)cyclicX - 1 : 0);
+    canRemove.push_back(kind != movementKind_e::Turn);
+  }
 
   /* create the weights array */
   unsigned int pc = 0;
@@ -575,6 +591,26 @@ movementAnalysator_c::~movementAnalysator_c() {
   clearRotations();
   if (prevSearch && prevSearch->decRefCount())
     delete prevSearch;
+}
+
+void movementAnalysator_c::normalise(disassemblerNode_c * start) const {
+  if (cyclicX)
+    start->wrapX(cyclicX);
+}
+
+int movementAnalysator_c::unwrappedStepX(const disassemblerNode_c * n, unsigned int i) const {
+  const disassemblerNode_c * from = n->getComefrom();
+  bt_assert(from && !n->isRotation());
+  if (n->is_piece_removed(i))
+    return 0;
+
+  const int step = n->getX(i) - from->getX(i);
+  if (!cyclicX || step % cyclicX == 0)
+    return cyclicX ? 0 : step;
+
+  int mx, my, mz;
+  cache->getDirection(n->getDirection() >> 1, &mx, &my, &mz);
+  return (n->getDirection() & 1) ? -mx * n->getAmount() : mx * n->getAmount();
 }
 
 static int max(int a, int b) { if (a > b) return a; else return b; }
@@ -666,6 +702,8 @@ disassemblerNode_c * movementAnalysator_c::newNode(unsigned int amount) {
     }
   }
 
+  normalise(n);
+
   return n;
 }
 
@@ -697,16 +735,20 @@ disassemblerNode_c * movementAnalysator_c::newNodeMerge(const disassemblerNode_c
   int moved = 0;
   bool move0, move1;
 
+  // a wrapped x coordinate can change without a move, by a whole turn
+  auto movedIn = [this](const disassemblerNode_c * n, int i) {
+    const int dx = n->getX(i) - searchnode->getX(i);
+    return (cyclicX ? dx % cyclicX != 0 : dx != 0) ||
+           (n->getY(i) != searchnode->getY(i)) ||
+           (n->getZ(i) != searchnode->getZ(i));
+  };
+
   for (int i = 0; i < next_pn; i++) {
 
     // calculate the movement of the merged node by first finding out if the
     // piece has been moved within one node
-    move0 = ((n0->getX(i) != searchnode->getX(i)) ||
-             (n0->getY(i) != searchnode->getY(i)) ||
-             (n0->getZ(i) != searchnode->getZ(i))) ^ invert0;
-    move1 = ((n1->getX(i) != searchnode->getX(i)) ||
-             (n1->getY(i) != searchnode->getY(i)) ||
-             (n1->getZ(i) != searchnode->getZ(i))) ^ invert1;
+    move0 = movedIn(n0, i) ^ invert0;
+    move1 = movedIn(n1, i) ^ invert1;
 
     // and if it has been moved in one of them, it needs
     // to be moved in the new node
@@ -775,7 +817,7 @@ disassemblerNode_c * movementAnalysator_c::find(void) {
     switch (nextstate) {
       case 0:
         // check, if a single piece can be removed
-        if (checkmovement(1, 30000))
+        if (canRemove[nextdir >> 1] && checkmovement(1, 30000))
           n = newNode(30000);
 
         nextpiece++;
@@ -790,7 +832,7 @@ disassemblerNode_c * movementAnalysator_c::find(void) {
         break;
       case 1:
         // check, if a group of pieces can be removed
-        if (checkmovement(next_pn/2, 30000))
+        if (canRemove[nextdir >> 1] && checkmovement(next_pn/2, 30000))
           n = newNode(30000);
 
         nextpiece++;
@@ -806,7 +848,7 @@ disassemblerNode_c * movementAnalysator_c::find(void) {
         break;
       case 2:
         // check, if pieces can be moved
-        if ((nextstep <= maxstep) && checkmovement(next_pn/2, nextstep)) {
+        if ((nextstep <= maxstep) && (nextstep <= maxSteps[nextdir >> 1]) && checkmovement(next_pn/2, nextstep)) {
           n = newNode(nextstep);
           bt_assert(n);
 
@@ -967,7 +1009,7 @@ disassemblerNode_c * movementAnalysator_c::findMatching(disassemblerNode_c * nd,
   // calculate the movement matrices
   prepare();
 
-  if (checkmovement(next_pn/2, nextstep)) {
+  if (nextstep <= maxSteps[nextdir >> 1] && checkmovement(next_pn/2, nextstep)) {
     // we found a move
     disassemblerNode_c * n = newNode(nextstep);
     bt_assert(n);

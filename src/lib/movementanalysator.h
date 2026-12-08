@@ -53,6 +53,12 @@ class movementAnalysator_c {
 
     std::unique_ptr<movementCache_c> cache;
 
+    /* the cache's cyclicX(), and per direction the most steps a move has (0:
+     * removals only) and whether a piece nothing stops has left */
+    int cyclicX;
+    std::vector<unsigned int> maxSteps;
+    std::vector<char> canRemove;
+
     /* matrix should normally have one subarray for each direction
      * (positive x negative x, positive y, ...), but because
      * the matrix for the negative direction in the same direction is the
@@ -201,7 +207,21 @@ class movementAnalysator_c {
 
     /** The rotation tables in use, nullptr when rotation moves are off. */
     rotationContext_c * getRotationContext(void) const { return rotation.get(); }
+    /** The same with the given movement cache instead of the grid's, for tests. */
+    movementAnalysator_c(std::shared_ptr<const solverSpec_t> puz, const solverSettings_t & settings,
+                         std::shared_ptr<rotationContext_c> rotationContext, std::unique_ptr<movementCache_c> movementCache);
     ~movementAnalysator_c(void);
+
+    /** Bring a start node into the form the nodes of find() have
+     *  (disassemblerNode_c::wrapX). Nothing to do on grids without an axis. */
+    void normalise(disassemblerNode_c * start) const;
+
+    /** whether the grid has an axis, so that nodes hold x coordinates wrapped */
+    bool isCyclic(void) const { return cyclicX != 0; }
+
+    /** How far the x coordinate of piece i really went in the move that led to
+     *  node n, which holds it wrapped: 0 for a piece that stayed. */
+    int unwrappedStepX(const disassemblerNode_c * n, unsigned int i) const;
 
     /* you use either the 2 functions below, or completeFind
      * the below functions return one possible movement after another and you can stop as soon
