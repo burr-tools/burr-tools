@@ -211,7 +211,7 @@ TEST_CASE("quarterTurnTrans rotates shapes like quarterTurn rotates vectors", "[
         std::unique_ptr<voxel_c> start(gt.getVoxel(*base));
         REQUIRE(start->transform(t));
 
-        unsigned char t2 = sym->transAdd((unsigned char)t, quarterTurnTrans(axis, sense));
+        trans_t t2 = sym->transAdd((trans_t)t, quarterTurnTrans(axis, sense));
         std::unique_ptr<voxel_c> end(gt.getVoxel(*base));
         REQUIRE(end->transform(t2));
 

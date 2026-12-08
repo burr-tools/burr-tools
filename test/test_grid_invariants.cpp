@@ -269,7 +269,7 @@ TEST_CASE("grid: normalizeTransformation picks a transformation that produces th
     unsigned int checked = 0;
 
     for (unsigned int tr = 0; tr < n; tr++) {
-      const unsigned char norm = shape->normalizeTransformation(tr);
+      const trans_t norm = shape->normalizeTransformation(tr);
       REQUIRE(norm <= tr);
 
       std::unique_ptr<voxel_c> byTr = copyVoxel(gt, *shape);

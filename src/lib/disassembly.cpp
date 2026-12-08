@@ -216,12 +216,12 @@ void state_c::set(unsigned int piece, int x, int y, int z) {
 }
 
 void state_c::setTrans(unsigned int piece, unsigned int trans) {
-  bt_assert(3 * size_t(piece) < pos.size() && trans < 256);
+  bt_assert(3 * size_t(piece) < pos.size() && trans < TND);
   if (!rot)
     rot = std::make_unique<rotData_t>();
   if (rot->dt.empty())
     rot->dt.resize(pos.size() / 3, 0);
-  rot->dt[piece] = (unsigned char)trans;
+  rot->dt[piece] = static_cast<trans_t>(trans);
 }
 
 void state_c::setRotation(const stateRotation_t & r) {

@@ -324,7 +324,7 @@ class rotationContext_c {
      * place.
      */
     struct canonical_t {
-      unsigned char trans;
+      trans_t trans;
       int dx, dy, dz;
     };
     canonical_t canonical(unsigned int piece, unsigned int trans) const;

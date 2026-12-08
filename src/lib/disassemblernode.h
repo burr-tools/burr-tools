@@ -22,6 +22,7 @@
 #define __DISASSEMBLER_NODE_H__
 
 #include "bt_assert.h"
+#include "symmetries.h"
 
 #include <stdlib.h>
 #include <stdint.h>
@@ -87,8 +88,8 @@ private:
    * at position x%4 == 0 is x, ==1 is y ==2 is z ==3 is trans
    *
    * a piece NOT inside the rest is signified by
-   * trans == 0xFF, the direction the pieces were move out
-   * should be obtained from dir below, when trans is 0xFF
+   * trans == 0xFFFF (UNPLACED_TRANS), the direction the pieces were move out
+   * should be obtained from dir below, when trans is 0xFFFF
    * then the data fields also contain the direction, not the
    * position of the piece
    */
@@ -239,9 +240,9 @@ public:
   }
 
   /** return orientation of piece i */
-  unsigned int getTrans(unsigned int i) const {
+  trans_t getTrans(unsigned int i) const {
     bt_assert(i < piecenumber);
-    return (unsigned char)dat[4*i+3];
+    return static_cast<trans_t>(dat[4*i+3]);
   }
 
   /** return the number of pieces that are handled in this node */

@@ -121,7 +121,7 @@ TEST_CASE("described grids: transformations keep voxels voxels and compose as tr
         CHECK(a->countState(voxel_c::VX_FILLED) == v->countState(voxel_c::VX_FILLED));
 
         for (unsigned int t2 = 0; t2 < n; t2 += 3) {
-          const unsigned char p = sym->transAdd(t1, t2);
+          const trans_t p = sym->transAdd(t1, t2);
           INFO("t2 " << t2);
           REQUIRE(p != TND);  // the grid's transformations are a group
           auto b = transformed(*a, t2);
@@ -161,7 +161,7 @@ TEST_CASE("described grids: the symmetry tables agree with transforming the shap
         INFO("t " << t);
         CHECK(sym->symmetrieContainsTransformation(g, t) == a->identicalInBB(v.get()));
 
-        const unsigned char m = sym->minimizeTransformation(g, t);
+        const trans_t m = sym->minimizeTransformation(g, t);
         CHECK(m <= t);
         CHECK(transformed(*v, m)->identicalInBB(a.get()));
 

@@ -28,7 +28,7 @@
 #include <vector>
 
 // this value is used for transformation to specify unplaced pieces
-#define UNPLACED_TRANS 0xff
+inline constexpr trans_t UNPLACED_TRANS = 0xFFFF;
 
 struct solverSpec_t;
 class voxel_c;
@@ -49,13 +49,13 @@ public:
   /** the transformation of the piece.
    * if transformation is equal to UNPLACED_TRANS then the piece in NOT placed inside the assembly
    */
-  unsigned char transformation;
+  trans_t transformation;
 
   /** position of the hotspot of the piece */
   int xpos, ypos, zpos;
 
   /** Initialise placement with given values */
-  placement_c(unsigned char tran, int x, int y, int z) : transformation(tran), xpos(x), ypos(y), zpos(z) {}
+  placement_c(trans_t tran, int x, int y, int z) : transformation(tran), xpos(x), ypos(y), zpos(z) {}
   /** copy constructor */
   placement_c(const placement_c * orig) : transformation(orig->transformation), xpos(orig->xpos), ypos(orig->ypos), zpos(orig->zpos) {}
   /** copy constructor */
@@ -68,7 +68,7 @@ public:
   /** get z position of piece */
   int getZ(void) const { return zpos; }
   /** get transformation of piece */
-  unsigned char getTransformation(void) const  { return transformation; }
+  trans_t getTransformation(void) const  { return transformation; }
 
   /** check if 2 placements are identical */
   bool operator == (const placement_c & b) const {
@@ -115,7 +115,7 @@ class mirrorInfo_c {
     unsigned int pc1;     //< first piece involved
     unsigned int pc2;     //< second piece which is the mirror piece of pc1
 
-    unsigned char trans;  //< how to transform pc1 onto pc2
+    trans_t trans;  //< how to transform pc1 onto pc2
   } entry;
 
   /** the mirror pairs */
@@ -129,14 +129,14 @@ class mirrorInfo_c {
      * adds a pair of pieces that are mirrors or one another.
      * trans transforms the first piece into the 2nd
      */
-    void addPieces(unsigned int p1, unsigned int p2, unsigned char trans);
+    void addPieces(unsigned int p1, unsigned int p2, trans_t trans);
 
     /**
      * returns the piece information for piece p.
      * p_out and trans contains the attached info
      * returns only true, when valid entry was found
      */
-    bool getPieceInfo(unsigned int p, unsigned int * p_out, unsigned char * trans) const;
+    bool getPieceInfo(unsigned int p, unsigned int * p_out, trans_t * trans) const;
 
 private:
 
@@ -223,7 +223,7 @@ public:
   /** add placement for the next piece.
    * Pieces are added one after another with this function
    */
-  void addPlacement(unsigned char tran, int x, int y, int z) {
+  void addPlacement(trans_t tran, int x, int y, int z) {
     bt_assert(tran < sym->getNumTransformations());
     bt_assert(tran != UNPLACED_TRANS);
     placements.push_back(placement_c(tran, x, y, z));
@@ -250,7 +250,7 @@ public:
   }
 
   /** get the transformation of a piece */
-  unsigned char getTransformation(unsigned int num) const {
+  trans_t getTransformation(unsigned int num) const {
     bt_assert(num < placements.size());
     bt_assert(placements[num].getTransformation() != UNPLACED_TRANS);
     return placements[num].getTransformation();
@@ -294,7 +294,7 @@ public:
    * maybe some pieces have already been replaced while other are still in their
    * initial position, so you have to throw away the assembly when that happens
    */
-  bool transform(unsigned char trans, const solverSpec_t & puz, const mirrorInfo_c * mir);
+  bool transform(trans_t trans, const solverSpec_t & puz, const mirrorInfo_c * mir);
 
   /**
    * return true, if this is a non-normal assembly.

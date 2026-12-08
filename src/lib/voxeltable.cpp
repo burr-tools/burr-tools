@@ -81,7 +81,7 @@ static unsigned long calcColourHashValue(const voxel_c * v)
   return res;
 }
 
-bool voxelTable_c::getSpace(const voxel_c *v, unsigned int *index, unsigned char * trans, unsigned int params) const
+bool voxelTable_c::getSpace(const voxel_c *v, unsigned int *index, trans_t * trans, unsigned int params) const
 {
   unsigned long hash = (params & PAR_COLOUR) ? calcColourHashValue(v) : calcHashValue(v);
 
@@ -114,13 +114,13 @@ void voxelTable_c::addSpace(unsigned int index, unsigned int params)
 
   const symmetries_c * symm = v->getGridType()->getSymmetries();
 
-  unsigned char endTrans = (params & PAR_MIRROR)
+  const unsigned int endTrans = (params & PAR_MIRROR)
     ? symm->getNumTransformationsMirror()
     : symm->getNumTransformations();
 
   symmetries_t sym = v->selfSymmetries();
 
-  for (unsigned char trans = 0; trans < endTrans; trans++) {
+  for (trans_t trans = 0; trans < endTrans; trans++) {
     if (symm->isTransformationUnique(sym, trans)) {
       // add all transformations of the voxel space to the table, that are actually different
 

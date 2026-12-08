@@ -25,8 +25,11 @@
 
 // this modules contains just some helper functions for transformations and symmetry handling
 
-/// this define is used for undefined transformations in the transformation multiplication matrix
-#define TND (unsigned char)(-1)
+/// transformation index type (wide enough for per-problem sphere turn tables)
+typedef uint16_t trans_t;
+
+/// this constant is used for undefined transformations in the transformation multiplication matrix
+inline constexpr trans_t TND = 0xFFFF;
 
 /** \page transformationDetails Transformations and Symmetries in BurrTools
  *
@@ -55,12 +58,12 @@
 
 
 /**
- * This type holds the symmetry list entry number. Right now spheres are the greatest user
- * with 241 entries
+ * This type holds the symmetry list entry number. Widened to 16 bits for
+ * per-problem sphere symmetry groups.
  */
-typedef uint8_t symmetries_t;
+typedef uint16_t symmetries_t;
 
-/* some macros for the symmeties_t type */
+/* some macros for the symmetries_t type */
 
 /**
  * find out if a piece with the symmetry group s is completely unsymmetric (a bit like prime)
@@ -71,12 +74,12 @@ typedef uint8_t symmetries_t;
  * There is a value for an invalid symmetry group that can be used to signify uncalculated
  * symmetry groups
  */
-#define symmetryInvalid() (0xFF)
+#define symmetryInvalid() ((symmetries_t)0xFFFF)
 
 /**
  * check, if the given symmetry group is the invalid symmetry group
  */
-#define isSymmetryInvalid(s) ((s) == 0xFF)
+#define isSymmetryInvalid(s) ((s) == (symmetries_t)0xFFFF)
 
 class voxel_c;
 
@@ -128,7 +131,7 @@ class symmetries_c {
      *
      * the function might return TND, when the new required transformation doesn't exist
      */
-    virtual unsigned char transAdd(unsigned char t1, unsigned char t2) const = 0;
+    virtual trans_t transAdd(trans_t t1, trans_t t2) const = 0;
 
     /**
      * Find the first transformation, for a shape with the given symmetry group that
@@ -143,7 +146,7 @@ class symmetries_c {
      * orientation 1, well in _any_ orientation looks identical so we can just as well
      * say we leave the cube in orientation 0
      */
-    virtual unsigned char minimizeTransformation(symmetries_t s, unsigned char trans) const = 0;
+    virtual trans_t minimizeTransformation(symmetries_t s, trans_t trans) const = 0;
 
     /**
      * This counts how much 'overlap' there is in symmetry between the given result and the shape.

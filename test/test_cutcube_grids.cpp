@@ -109,10 +109,10 @@ TEST_CASE("cut cube grids: the native transformations are NG's with the same mat
     INFO("grid " << native);
     const latticeGridInfo_c & inf = latticeGridInfo_c::get(describedCounterpart(native));
     REQUIRE(inf.transformations() == 48);
-    std::set<unsigned char> seen;
+    std::set<trans_t> seen;
     for (unsigned int t = 0; t < 48; t++) {
       INFO("transformation " << t);
-      const unsigned char d = describedTransformation(native, t);
+      const trans_t d = describedTransformation(native, t);
       REQUIRE(d != TND);
       CHECK(d < inf.transformations());
       // rotations stay rotations, the mirrored ones mirrored

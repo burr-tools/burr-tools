@@ -23,6 +23,7 @@
 #include "voxelframe.h"
 
 #include "../lib/assembler.h"
+#include "../lib/assembly.h"
 #include "../lib/problem.h"
 
 #pragma GCC diagnostic push
@@ -44,7 +45,7 @@ void placementBrowser_c::cb_piece(void) {
 
   unsigned int piece = (int)pieceSelector->value();
   unsigned int placements = puzzle->getAssembler()->getPiecePlacementCount(piece);
-  unsigned char trans;
+  trans_t trans;
   int x, y, z;
 
   if (placements) {
@@ -57,7 +58,7 @@ void placementBrowser_c::cb_piece(void) {
 
     placementSelector->deactivate();
 
-    trans = 0xFF;
+    trans = UNPLACED_TRANS;
     x = y = z = 20000;
   }
 
@@ -70,7 +71,7 @@ void placementBrowser_c::cb_placement(Fl_Value_Slider* o) {
   unsigned int piece = (int)pieceSelector->value();
   int val = (unsigned int)o->value();
 
-  unsigned char trans;
+  trans_t trans;
   int x, y, z;
 
   node = puzzle->getAssembler()->getPiecePlacement(node, val-placement, piece, &trans, &x, &y, &z);
