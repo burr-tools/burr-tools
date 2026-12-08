@@ -98,6 +98,7 @@ puzzle_c * doConvert(puzzle_c * p, gridType_c::gridType type) {
 
     vn->skipRecalcBoundingBox(false);
     vn->setName(v->getName());
+    vn->setWeight(v->getWeight());
     pNew->addShape(vn);
   }
 
