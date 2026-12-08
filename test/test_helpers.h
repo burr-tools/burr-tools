@@ -277,7 +277,7 @@ inline std::unique_ptr<voxel_c> screw(const gridType_c & gt) {
 inline bool someRotationMatches(const gridType_c & gt, const voxel_c & orig, const voxel_c & query) {
   const symmetries_c * sym = gt.getSymmetries();
 
-  for (unsigned char t = 0; t < sym->getNumTransformations(); t++) {
+  for (trans_t t = 0; t < sym->getNumTransformations(); t++) {
     std::unique_ptr<voxel_c> r = copyVoxel(gt, orig);
     if (r->transform(t) && query.identicalInBB(r.get(), false))
       return true;

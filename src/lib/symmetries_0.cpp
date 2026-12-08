@@ -31,7 +31,7 @@
  * if you first transform the piece around t1 and then around t2
  * you can as well transform around transMult[t1][t2]
  */
-static const unsigned int transMult[NUM_TRANSFORMATIONS_MIRROR][NUM_TRANSFORMATIONS_MIRROR] = {
+static const trans_t transMult[NUM_TRANSFORMATIONS_MIRROR][NUM_TRANSFORMATIONS_MIRROR] = {
 #include "tabs_0/transmult.inc"
 };
 
@@ -49,7 +49,7 @@ static const unsigned long long unifiedSymmetries[NUM_SYMMETRY_GROUPS] = {
 /* this matrix lets you calculate the orientation with the smallest number that results in an identical looking
  * shape. This requires us to know the symmetry group
  */
-static const unsigned char transformationMinimizer[NUM_SYMMETRY_GROUPS][NUM_TRANSFORMATIONS_MIRROR] = {
+static const trans_t transformationMinimizer[NUM_SYMMETRY_GROUPS][NUM_TRANSFORMATIONS_MIRROR] = {
 #include "tabs_0/transformmini.inc"
 };
 
@@ -68,7 +68,7 @@ bool symmetries_0_c::symmetryContainsMirror(symmetries_t sym) const {
   return (symmetries[sym] & ~((1 << getNumTransformations()) - 1)) != 0;
 }
 
-unsigned char symmetries_0_c::transAdd(unsigned char t1, unsigned char t2) const {
+trans_t symmetries_0_c::transAdd(trans_t t1, trans_t t2) const {
   bt_assert(t1 < NUM_TRANSFORMATIONS_MIRROR);
   bt_assert(t2 < NUM_TRANSFORMATIONS_MIRROR);
   return transMult[t1][t2];
@@ -90,7 +90,7 @@ bool symmetries_0_c::isTransformationUnique(symmetries_t s, unsigned int t) cons
   return ((uniqueSymmetries[s] & ((unsigned long long)1 << t)) != 0);
 }
 
-unsigned char symmetries_0_c::minimizeTransformation(symmetries_t s, unsigned char trans) const {
+trans_t symmetries_0_c::minimizeTransformation(symmetries_t s, trans_t trans) const {
 
   bt_assert(s < NUM_SYMMETRY_GROUPS);
   bt_assert(trans < NUM_TRANSFORMATIONS_MIRROR);

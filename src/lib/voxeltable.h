@@ -21,6 +21,8 @@
 #ifndef __VOXEL_TABLE_H__
 #define __VOXEL_TABLE_H__
 
+#include "symmetries.h"
+
 #include <unordered_map>
 
 class puzzle_c;
@@ -53,7 +55,7 @@ class voxelTable_c {
     /** one stored orientation of a shape; keyed by its hash value */
     struct tableEntry {
       unsigned int index;           //< the shape index, which is given to the user to get the shape
-      unsigned char transformation; //< which transformation of the shape is saved in here
+      trans_t transformation; //< which transformation of the shape is saved in here
     };
 
     std::unordered_multimap<unsigned long, tableEntry> hashTable; //< hash value -> stored orientations
@@ -86,7 +88,7 @@ class voxelTable_c {
      * you can provide NULL pointer to index and trans when you only want to know if the space
      * is inside the table
      */
-    bool getSpace(const voxel_c *v, unsigned int *index = 0, unsigned char * trans = 0, unsigned int params = 0) const;
+    bool getSpace(const voxel_c *v, unsigned int *index = 0, trans_t * trans = 0, unsigned int params = 0) const;
 
     /**
      * Add a voxel space to the table.

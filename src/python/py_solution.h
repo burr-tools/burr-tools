@@ -1,5 +1,7 @@
 #pragma once
 
+#include "lib/symmetries.h"
+
 #include <vector>
 #include <string>
 
@@ -8,7 +10,7 @@ struct PyPlacement {
   int x{0};
   int y{0};
   int z{0};
-  unsigned char transformation{0};
+  trans_t transformation{0};
   bool is_placed{false};
 };
 

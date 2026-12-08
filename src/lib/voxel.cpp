@@ -218,7 +218,7 @@ bool voxel_c::identicalWithRots(const voxel_c * op, bool includeMirror, bool inc
   return false;
 }
 
-unsigned char voxel_c::getMirrorTransform(const voxel_c * op) const {
+trans_t voxel_c::getMirrorTransform(const voxel_c * op) const {
 
   const symmetries_c * sym = gt->getSymmetries();
 
@@ -226,14 +226,14 @@ unsigned char voxel_c::getMirrorTransform(const voxel_c * op) const {
     auto v = std::unique_ptr<voxel_c>(gt->getVoxel(this));
 
     if (v->transform(t) && v->identicalInBB(op, true)) {
-      return t;
+      return (trans_t)t;
     }
   }
 
   return 0;
 }
 
-bool voxel_c::getHotspot(unsigned char trans, int * x, int * y, int * z) const {
+bool voxel_c::getHotspot(trans_t trans, int * x, int * y, int * z) const {
 
   bt_assert(trans < gt->getSymmetries()->getNumTransformationsMirror());
   bt_assert(x && y && z);
@@ -269,7 +269,7 @@ bool voxel_c::getHotspot(unsigned char trans, int * x, int * y, int * z) const {
   }
 }
 
-bool voxel_c::getBoundingBox(unsigned char trans, int * x1, int * y1, int * z1, int * x2, int * y2, int * z2) const {
+bool voxel_c::getBoundingBox(trans_t trans, int * x1, int * y1, int * z1, int * x2, int * y2, int * z2) const {
 
   bt_assert(trans < gt->getSymmetries()->getNumTransformationsMirror());
 

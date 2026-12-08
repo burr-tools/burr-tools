@@ -35,8 +35,8 @@ class symmetries_0_c : public symmetries_c {
     unsigned int getNumTransformations(void) const override;
     unsigned int getNumTransformationsMirror(void) const override;
     bool symmetrieContainsTransformation(symmetries_t s, unsigned int t) const override;
-    unsigned char transAdd(unsigned char t1, unsigned char t2) const override;
-    unsigned char minimizeTransformation(symmetries_t s, unsigned char trans) const override;
+    trans_t transAdd(trans_t t1, trans_t t2) const override;
+    trans_t minimizeTransformation(symmetries_t s, trans_t trans) const override;
     unsigned int countSymmetryIntersection(symmetries_t resultSym, symmetries_t s2) const override;
     bool symmetriesLeft(symmetries_t resultSym, symmetries_t s2) const override;
     symmetries_t calculateSymmetry(const voxel_c * pp) const override;

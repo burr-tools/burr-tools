@@ -72,13 +72,13 @@ namespace btui {
       }
       static const int cw[3] = { 6, 9, 10 }, acw[3] = { 7, 8, 11 };
       for (int a = 0; a < 3; a++) {
-        const unsigned char c = inf.turn(a, true);
+        const trans_t c = inf.turn(a, true);
         if (c != TND) out.push_back({ cw[a], int(c), 0, 0, 0 });
-        const unsigned char ac = inf.turn(a, false);
+        const trans_t ac = inf.turn(a, false);
         if (ac != TND) out.push_back({ acw[a], int(ac), 0, 0, 0 });
       }
       for (int a = 0; a < 3; a++) {
-        const unsigned char fl = inf.flip(a);
+        const trans_t fl = inf.flip(a);
         if (fl != TND) out.push_back({ 12 + a, int(fl), 0, 0, 0 });
       }
       return out;
@@ -333,8 +333,8 @@ namespace btui {
         // rotations
         for (int a = 0; a < 3; a++) {
           double degCw = 0, degAcw = 0;
-          const unsigned char c = inf.turn(a, true, &degCw);
-          const unsigned char ac = inf.turn(a, false, &degAcw);
+          const trans_t c = inf.turn(a, true, &degCw);
+          const trans_t ac = inf.turn(a, false, &degAcw);
           if (c != TND) {
             const int d = int(std::lround(degCw));
             const std::string_view cap = intern("−" + std::to_string(d) + "°");
