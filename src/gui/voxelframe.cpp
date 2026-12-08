@@ -1822,7 +1822,11 @@ void voxelFrame_c::showPlacement(const problem_c * puz, unsigned int piece, tran
   hy = getResultShape(*puz)->getHy();
   hz = getResultShape(*puz)->getHz();
 
-  if (t < puz->getPuzzle().getGridType()->getSymmetries()->getNumTransformationsMirror()) {
+  // spheres: the turns registered for spread pieces come after the table's 240
+  const gridType_c * gt = puz->getPuzzle().getGridType();
+  const unsigned int turns = gt->getType() == gridType_c::GT_SPHERES ? gt->sphereTurnCount()
+                                                                     : gt->getSymmetries()->getNumTransformationsMirror();
+  if (t < turns) {
 
     int shape = 0;
     unsigned int p = piece;

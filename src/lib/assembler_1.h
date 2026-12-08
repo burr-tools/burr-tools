@@ -37,6 +37,7 @@
 struct solverSpec_t;
 class gridType_c;
 class mirrorInfo_c;
+class sphereProblem_c;
 class ISimdHuangCover;
 
 /**
@@ -211,6 +212,9 @@ private:
   bool avoidTransformedAssemblies = false;
   unsigned int avoidTransformedPivot = 0;
   std::unique_ptr<mirrorInfo_c> avoidTransformedMirror;
+
+  /// per-problem sphere turns and exact duplicate check (GT_SPHERES, C4)
+  std::unique_ptr<sphereProblem_c> sphereProblem;
 
   /// set to true, when complete analysis is requested
   bool complete = false;
