@@ -203,6 +203,7 @@ gridType_c::gridType describedCounterpart(gridType_c::gridType native) {
     case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
     case gridType_c::GT_DESCRIBED_BRICKS:
     case gridType_c::GT_TRIANGULAR_PRISM:
+    case gridType_c::GT_CYLINDER:
     case gridType_c::GT_NUM_GRIDS:
       break;
   }

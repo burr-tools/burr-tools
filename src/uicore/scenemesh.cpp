@@ -569,6 +569,7 @@ namespace btui {
           break;
         case gridType_c::GT_SPHERES:                    // a ball's faces are its own already
         case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
+        case gridType_c::GT_CYLINDER:
         case gridType_c::GT_NUM_GRIDS:
           break;
       }

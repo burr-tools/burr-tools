@@ -45,7 +45,8 @@ class voxel_c;
 /**
  * Cell address (n, k):
  * - n: lattice-cell / epiped translation coordinates (BurrTools::Maths::Vector<int>, e.g. Z^3 for
- *      periodic grids or (theta mod N, z, 0) for cylinders).
+ *      periodic grids or (0, 0, layer) for cylinders, where each sector of
+ *      each ring is a kind).
  * - k: cell-kind index in [0, grid.kindCount()).
  *
  * Unlike raw embedded (x, y, z) voxel coordinates (which leave most triples
