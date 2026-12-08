@@ -31,12 +31,14 @@ class voxel_c;
  * shape as the shapes its voxel type has -- squares for bricks,
  * triangles for triangular prisms, touching circles on an offset lattice
  * for spheres, the triangles and squares of the 5- and 3-voxel super-cells
- * of rhombic and tetra-octa grids. Legacy's gridEditor_0 ... _4 drew them
+ * of rhombic and tetra-octa grids, the sectors of a cylinder's rings (or
+ * squares, the wall of one ring unrolled). Legacy's gridEditor_0 ... _4 drew them
  * (getTriangle, getPolygon); here they are geometry, for the toolkit to
  * draw and hit-test.
  *
  * Units: a brick cell, or a super-cell of the rhombic and tetra-octa grids,
- * is 1 x 1; a prism's triangle is 1 wide; y grows upwards (row 0 at the
+ * is 1 x 1; a prism's triangle is 1 wide; a cylinder's disc has the radii of
+ * its rings; y grows upwards (row 0 at the
  * bottom), so the toolkit flips it. The layout's width and height enclose
  * every cell, from (0, 0).
  */
@@ -47,17 +49,24 @@ namespace btui {
   struct GridCell {
     Cell3 voxel;                  ///< the voxel the cell is
     int col = 0, row = 0;         ///< its column and row in the plane's numbering
-    std::vector<Pt> outline;      ///< convex, counter-clockwise; a circle's as a 24-gon
+    std::vector<Pt> outline;      ///< counter-clockwise; convex but on a disc; a circle's as a 24-gon
     bool round = false;           ///< a sphere: centre and radius are exact
     Pt centre;
     double radius = 0;
   };
+
+  inline constexpr double kDiscUnits = 12;
 
   struct GridLayout {
     double width = 0, height = 0;
     std::vector<GridCell> cells;
     /* square cells, one per column and row: rulers can number them */
     bool squares = false;
+    /* a cylinder's disc: the columns are sectors, counter-clockwise from the
+     * right, the rows rings; the axis in the middle. It is kDiscUnits wide
+     * whatever its radius (0.001 to 10000 layers), so it fits an editor at
+     * the GUIs' cell sizes */
+    bool disc = false;
     int cols = 0, rows = 0;
     /* the smaller extent of the layer's smallest cell, for cellSize(): on
      * described grids only, else 1 */

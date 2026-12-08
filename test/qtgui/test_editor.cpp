@@ -917,13 +917,13 @@ void TestEditor::onlyBricksHaveTheXzAndYzPlanes() {
   // all but the prisms (product decision 2026-10-28)
   EditorFixture f(4, 4, 4);
   EditorController * e = f.editor();
-  QVERIFY(e->allPlanes());
+  QCOMPARE(e->planes(), 7);
   e->setPlane(EditorController::XZ);
   QCOMPARE(e->plane(), EditorController::XZ);
   f.app->document()->newDocument(gridType_c::GT_SPHERES);
   f.app->document()->editStructure(0, [](puzzle_c & p) { p.addShape(4, 4, 4); return true; });
   f.app->shapes()->select(0);
-  QVERIFY(e->allPlanes());
+  QCOMPARE(e->planes(), 7);
   e->setPlane(EditorController::YZ);
   QCOMPARE(e->plane(), EditorController::YZ);
   // a YZ click: the cell's voxel has X the layer
@@ -934,7 +934,7 @@ void TestEditor::onlyBricksHaveTheXzAndYzPlanes() {
   f.app->document()->newDocument(gridType_c::GT_TRIANGULAR_PRISM);
   f.app->document()->editStructure(0, [](puzzle_c & p) { p.addShape(4, 4, 4); return true; });
   f.app->shapes()->select(0);
-  QVERIFY(!e->allPlanes());
+  QCOMPARE(e->planes(), 1);
   QCOMPARE(e->plane(), EditorController::XY);
   e->setPlane(EditorController::YZ);
   QCOMPARE(e->plane(), EditorController::XY);

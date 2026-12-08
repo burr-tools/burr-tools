@@ -213,6 +213,18 @@ namespace btui {
   /* the six faces of a box as triangles (36 vertices), one flat colour */
   void addBoxFaces(std::vector<MeshVertex> & out, const Box & b, Rgba8 color);
 
+  /* The slab of a layer on a cylinder, which is no box: the disc of a layer
+   * (Plane::XY) or the wall of a ring (Plane::XZ), between two radii and two
+   * heights, round the axis at centre.x, centre.y. Not for other grids. */
+  struct Tube {
+    Vec3 centre;
+    float inner = 0, outer = 0, z0 = 0, z1 = 0;
+  };
+  std::optional<Tube> layerTube(const voxel_c & shape, Plane p, int layer);
+  /* its surface as triangles in one flat colour, and its circles as lines */
+  void addTube(std::vector<MeshVertex> & faces, std::vector<LineSeg> & lines, const Tube & t, Rgba8 face, Rgba8 line,
+               float widthDp);
+
   /* Ghosts (C06's hover preview): cells of a shape's grid as faces in `fill`
    * and their edges as lines in `outline`, every face whatever is next to
    * it. Made by the flat style's builder, so a ghost has its voxel type's

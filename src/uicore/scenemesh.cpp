@@ -968,6 +968,52 @@ namespace btui {
     }
   }
 
+  std::optional<Tube> layerTube(const voxel_c & shape, Plane p, int layer) {
+    if (shape.getGridType()->getType() != gridType_c::GT_CYLINDER || layer < 0 || layer >= layerCount(shape, p))
+      return std::nullopt;
+    const std::vector<double> & radii = shape.getGridType()->cylinder().radii;
+    const float R = float(radii.back());
+    switch (p) {
+      case Plane::XY: return Tube{ { R, R, 0 }, float(radii.front()), R, float(layer), float(layer + 1) };
+      case Plane::XZ: return Tube{ { R, R, 0 }, float(radii[size_t(layer)]), float(radii[size_t(layer) + 1]), 0, float(shape.getZ()) };
+      case Plane::YZ: break;
+    }
+    return std::nullopt;
+  }
+
+  void addTube(std::vector<MeshVertex> & faces, std::vector<LineSeg> & lines, const Tube & t, Rgba8 face, Rgba8 line,
+               float widthDp) {
+    constexpr int n = 72;
+    auto vertex = [&](Vec3 p, Vec3 normal) {
+      MeshVertex v;
+      v.pos[0] = p.x; v.pos[1] = p.y; v.pos[2] = p.z;
+      v.normal[0] = normal.x; v.normal[1] = normal.y; v.normal[2] = normal.z;
+      v.color = face;
+      // as addBoxFaces: drawn as is, whatever layer is dimmed
+      v.cell[0] = v.cell[1] = v.cell[2] = -1e4f;
+      faces.push_back(v);
+    };
+    // counter-clockwise seen from outside
+    auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec3 normal) {
+      for (const Vec3 & p : { a, b, c, a, c, d })
+        vertex(p, normal);
+    };
+    for (int i = 0; i < n; i++) {
+      const float w0 = 2 * kPi * float(i) / n, w1 = 2 * kPi * float(i + 1) / n, wm = (w0 + w1) / 2;
+      auto at = [&](float r, float w, float z) { return Vec3{ t.centre.x + r * std::cos(w), t.centre.y + r * std::sin(w), z }; };
+      const Vec3 side{ std::cos(wm), std::sin(wm), 0 };
+      quad(at(t.outer, w0, t.z0), at(t.outer, w1, t.z0), at(t.outer, w1, t.z1), at(t.outer, w0, t.z1), side);
+      quad(at(t.inner, w0, t.z1), at(t.outer, w0, t.z1), at(t.outer, w1, t.z1), at(t.inner, w1, t.z1), { 0, 0, 1 });
+      quad(at(t.inner, w1, t.z0), at(t.outer, w1, t.z0), at(t.outer, w0, t.z0), at(t.inner, w0, t.z0), { 0, 0, -1 });
+      if (t.inner > 0)
+        quad(at(t.inner, w1, t.z0), at(t.inner, w0, t.z0), at(t.inner, w0, t.z1), at(t.inner, w1, t.z1), -side);
+      for (const float z : { t.z0, t.z1 })
+        for (const float r : { t.inner, t.outer })
+          if (r > 0)
+            lines.push_back({ at(r, w0, z), at(r, w1, z), line, widthDp });
+    }
+  }
+
   void addGhost(std::vector<MeshVertex> & faces, std::vector<LineSeg> & lines, const voxel_c & shape,
                 const std::vector<std::array<int, 3>> & cells, const GhostStyle & style, Vec3 offset) {
     if (cells.empty())
@@ -984,8 +1030,8 @@ namespace btui {
     opt.style = VoxelStyle::Flat;
     opt.variableAlpha = 1;
     ShapeMesh m;
-    if (g->getGridType()->getType() == gridType_c::GT_SPHERES) {
-      m = buildShapeMesh(*g, opt);                   // balls: their round drawing mesh
+    if (g->getGridType()->getType() == gridType_c::GT_SPHERES || g->getGridType()->getType() == gridType_c::GT_CYLINDER) {
+      m = buildShapeMesh(*g, opt);                   // round: their drawing mesh, its surface only
     } else {
       Builder b{ *g, opt, m };
       b.cellsApart = true;

@@ -303,3 +303,72 @@ TEST_CASE("an XZ or YZ layer of a symmetric grid is the XY layer with the axes s
     }
   }
 }
+
+TEST_CASE("a cylinder is the disc of a layer, or the wall of a ring unrolled", "[ui][gridcells][cylinder]") {
+  for (const unsigned sectors : { 2u, 3u, 6u, 17u, 96u })
+    for (const bool post : { false, true }) {
+      INFO(sectors << " sectors, " << (post ? "from the axis" : "a hole at the axis"));
+      cylinderGrid_t g;
+      g.sectors = sectors;
+      g.radii = { post ? 0.0 : 1.0, 2, 3.5 };
+      const gridType_c gt(g);
+      std::unique_ptr<voxel_c> v(gt.getVoxel(0, 0, 4, voxel_c::VX_EMPTY));
+
+      const GridLayout disc = gridLayout(*v, Plane::XY, 3);
+      CHECK(disc.disc);
+      CHECK_FALSE(disc.squares);
+      CHECK(disc.cols == int(sectors));
+      CHECK(disc.rows == 2);
+      CHECK(disc.width == kDiscUnits);     // the outer radius 3.5, scaled
+      const double k = kDiscUnits / 7, m = kDiscUnits / 2;
+      REQUIRE(disc.cells.size() == 2 * sectors);
+      for (size_t i = 0; i < disc.cells.size(); i++) {
+        const GridCell & c = disc.cells[i];
+        CHECK(c.voxel == Cell3{ c.col, c.row, 3 });
+        // the middle of the cell, which the corners' mean need not be in
+        const double w = 2 * 3.14159265358979 * (c.col + 0.5) / sectors;
+        const double r = k * (g.radii[size_t(c.row)] + g.radii[size_t(c.row) + 1]) / 2;
+        CHECK(cellAt(disc, { m + r * std::cos(w), m + r * std::sin(w) }) == int(i));
+      }
+      CHECK(cellAt(disc, { 0.1, 0.1 }) == -1);
+      if (!post)
+        CHECK(cellAt(disc, { m, m + 0.1 }) == -1);
+
+      const GridLayout wall = gridLayout(*v, Plane::XZ, 1);
+      CHECK(wall.squares);
+      CHECK_FALSE(wall.disc);
+      CHECK(wall.cols == int(sectors));
+      CHECK(wall.rows == 4);
+      const int i = cellAt(wall, { 1.5, 2.5 });
+      REQUIRE(i >= 0);
+      CHECK(wall.cells[size_t(i)].voxel == Cell3{ 1, 1, 2 });
+
+      CHECK(gridLayout(*v, Plane::XZ, 2).cells.empty());     // no such ring
+      CHECK(gridLayout(*v, Plane::YZ, 0).cells.empty());
+    }
+}
+
+TEST_CASE("a cylinder's disc has the same size at any radius, and finds its cells", "[ui][gridcells][cylinder]") {
+  for (const double R : { 0.001, 3.0, 1000.0, 10000.0 })
+    for (const unsigned sectors : { 6u, 96u }) {
+      INFO("radius " << R << ", " << sectors << " sectors");
+      cylinderGrid_t g;
+      g.sectors = sectors;
+      g.radii = { 0, R / 2, R };
+      const gridType_c gt(g);
+      std::unique_ptr<voxel_c> v(gt.getVoxel(0, 0, 1, voxel_c::VX_EMPTY));
+      const GridLayout disc = gridLayout(*v, Plane::XY, 0);
+      CHECK(disc.width == kDiscUnits);
+      CHECK(disc.height == kDiscUnits);
+      REQUIRE(disc.cells.size() == 2 * sectors);
+      CHECK(size_t(disc.bucketCols) * size_t(disc.bucketRows) <= 144);     // its index too
+      const double m = kDiscUnits / 2;
+      for (size_t i = 0; i < disc.cells.size(); i++) {
+        const GridCell & c = disc.cells[i];
+        const double w = 2 * 3.14159265358979 * (c.col + 0.5) / sectors;
+        const double r = m * (c.row + 0.5) / 2;
+        CHECK(cellAt(disc, { m + r * std::cos(w), m + r * std::sin(w) }) == int(i));
+      }
+      CHECK(cellAt(disc, { 0.1, 0.1 }) == -1);
+    }
+}

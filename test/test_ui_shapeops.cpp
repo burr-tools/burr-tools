@@ -537,3 +537,68 @@ TEST_CASE("To origin keeps a described prism's triangles valid and intact", "[ui
       if (v.getState(x, y, 0) != voxel_c::VX_EMPTY)
         CHECK(v.validCoordinate(int(x), int(y), 0));
 }
+
+TEST_CASE("a cylinder's operations turn by a sector and move along the axis", "[ui][shapeops][cylinder]") {
+  cylinderGrid_t g;
+  g.sectors = 5;
+  g.radii = { 0, 1, 2 };
+  puzzle_c p(new gridType_c(g));
+  voxel_c & v = *p.getShape(p.addShape(0, 0, 4));
+  v.setState(1, 1, 0, voxel_c::VX_FILLED);
+  v.setState(2, 1, 1, voxel_c::VX_FILLED);
+  v.initHotspot();
+  const auto at = [&](int x, int y, int z) { return v.getState(unsigned(x), unsigned(y), unsigned(z)) == voxel_c::VX_FILLED; };
+
+  const OpsDescriptor & d = opsDescriptor(gridType_c::GT_CYLINDER);
+  CHECK_FALSE(d.scale);
+  CHECK_FALSE(d.minimize);
+  REQUIRE(d.buttons.size() == 7);
+  for (const TransformButton & b : d.buttons) {
+    INFO(b.id);
+    const TaskPreview preview = previewTask(v, b.task);
+    const bool down = b.kind == OpKind::Nudge && b.sign < 0;      // it stands on the bottom
+    CHECK(preview.blocked == down);
+    CHECK(checkTask(p, { 0 }, b.task).allowed == !down);
+    CHECK(preview.hint != TaskPreview::Hint::None);
+    // what does not move it up or down leaves two voxels where rings are
+    if (preview.result)
+      CHECK(preview.result->countState(voxel_c::VX_FILLED) == 2);
+  }
+
+  REQUIRE(applyTask(v, 11));
+  CHECK(at(2, 1, 0));
+  CHECK(at(3, 1, 1));
+  REQUIRE(applyTask(v, 10));
+  REQUIRE(applyTask(v, 10));
+  REQUIRE(applyTask(v, 10));
+  CHECK(at(4, 1, 0));            // round past sector 0
+  CHECK(at(0, 1, 1));
+  REQUIRE(applyTask(v, 7));      // sector s to 4 - s, upside down
+  CHECK(at(0, 1, 3));
+  CHECK(at(4, 1, 2));
+
+  REQUIRE(applyTask(v, task::Origin));
+  CHECK(at(0, 1, 1));
+  CHECK(at(4, 1, 0));
+  REQUIRE(applyTask(v, task::Center));
+  CHECK(at(0, 1, 2));
+  CHECK(v.getZ() == 4);
+  REQUIRE(applyTask(v, task::Prune));
+  CHECK(v.getX() == 5);
+  CHECK(v.getY() == 2);
+  CHECK(v.getZ() == 2);
+  REQUIRE(applyTask(v, 4));     // out of the grid: checkTask is what refuses
+}
+
+TEST_CASE("a cylinder's axis is not its outside", "[ui][shapeops][cylinder]") {
+  cylinderGrid_t g;
+  g.sectors = 4;
+  g.radii = { 0, 1, 2 };
+  puzzle_c p(new gridType_c(g));
+  voxel_c & v = *p.getShape(p.addShape(0, 0, 3));
+  v.setAll(voxel_c::VX_FILLED);
+  for (unsigned s = 0; s < 4; s++)
+    CHECK_FALSE(outerVoxels(v)[unsigned(v.getIndex(s, 0, 1))]);
+  v.setState(0, 0, 1, voxel_c::VX_EMPTY);
+  CHECK(runTask(p, { 0 }, task::FillHoles).message == "Filled 1 interior voxel");
+}

@@ -1115,6 +1115,59 @@ TEST_CASE("scenemesh: round cells are outlined cell by cell", "[ui][scenemesh][c
   CHECK(hit.face == 5);
 }
 
+TEST_CASE("the slab of a cylinder's layer is round, and holds the layer", "[ui][scenemesh][cylinder]") {
+  cylinderGrid_t g;
+  g.sectors = 6;
+  g.radii = { 1, 2, 3 };
+  const gridType_c gt(g);
+  std::unique_ptr<voxel_c> v(gt.getVoxel(0, 0, 4, voxel_c::VX_EMPTY));
+  for (const Plane plane : { Plane::XY, Plane::XZ })
+    for (int layer = 0; layer < layerCount(*v, plane); layer++) {
+      INFO("plane " << int(plane) << ", layer " << layer);
+      const auto tube = layerTube(*v, plane, layer);
+      REQUIRE(tube);
+      // the same radii and heights as the cells of the layer have
+      MeshOptions o;
+      o.style = VoxelStyle::Flat;
+      float lo[2] = { 1e9f, 1e9f }, hi[2] = { 0, 0 };
+      for (const MeshVertex & m : buildShapeMesh(*layerCells(*v, plane, layer), o).opaque) {
+        const float at[2] = { std::hypot(m.pos[0] - tube->centre.x, m.pos[1] - tube->centre.y), m.pos[2] };
+        for (int k = 0; k < 2; k++) {
+          lo[k] = std::min(lo[k], at[k]);
+          hi[k] = std::max(hi[k], at[k]);
+        }
+      }
+      CHECK_THAT(tube->inner, WithinAbs(lo[0], 1e-4));
+      CHECK_THAT(tube->outer, WithinAbs(hi[0], 1e-4));
+      CHECK_THAT(tube->z0, WithinAbs(lo[1], 1e-4));
+      CHECK_THAT(tube->z1, WithinAbs(hi[1], 1e-4));
+
+      std::vector<MeshVertex> faces;
+      std::vector<LineSeg> lines;
+      addTube(faces, lines, *tube, { 1, 2, 3, 4 }, { 5, 6, 7, 8 }, 2);
+      CHECK(lines.size() == 4 * 72);
+      for (size_t i = 0; i + 2 < faces.size(); i += 3) {
+        auto p = [&](size_t k) { return Vec3{ faces[k].pos[0], faces[k].pos[1], faces[k].pos[2] }; };
+        const Vec3 n{ faces[i].normal[0], faces[i].normal[1], faces[i].normal[2] };
+        CHECK(dot(cross(p(i + 1) - p(i), p(i + 2) - p(i)), n) > 0);
+      }
+    }
+  CHECK_FALSE(layerTube(*v, Plane::XY, 4));
+  CHECK_FALSE(layerTube(*v, Plane::YZ, 0));
+  gridType_c cubes(gridType_c::GT_BRICKS);
+  CHECK_FALSE(layerTube(*bttest::makeVoxel(cubes, 2, 2, 2), Plane::XY, 0));
+
+  // a ghost follows the arcs too
+  std::vector<MeshVertex> faces;
+  std::vector<LineSeg> lines;
+  addGhost(faces, lines, *v, { { 0, 1, 0 } }, {});
+  REQUIRE_FALSE(faces.empty());
+  CHECK(std::any_of(faces.begin(), faces.end(), [](const MeshVertex & m) {
+    const double w = std::atan2(m.pos[1] - 3, m.pos[0] - 3);
+    return std::hypot(m.pos[0] - 3, m.pos[1] - 3) > 2.99 && w > 0.3 && w < 0.7;
+  }));
+}
+
 namespace {
 /* one piece turning by 90 degrees about z through (1, 1, 0), then lifted by 2;
  * the other only shifted */

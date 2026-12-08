@@ -57,7 +57,13 @@ Card {
 
     readonly property var editor: App.editor
     readonly property var axisColours: [Theme.axisX, Theme.axisY, Theme.axisZ]
-    readonly property var axisNames: ["X", "Y", "Z"]
+    readonly property var axisNames: ["X", "Y", "Z"]         // the object names' too
+    // a cylinder counts sectors, rings and layers (App.editor.cylinder)
+    readonly property var axisLabels: editor.cylinder ? [qsTr("Sector"), qsTr("Ring"), qsTr("Layer")] : axisNames
+    readonly property var planeLabels: editor.cylinder ? [qsTr("Disc"), qsTr("Wall"), ""] : ["XY", "XZ", "YZ"]
+    readonly property string layerText: editor.layerCount <= 0 ? ""
+        : (editor.cylinder && editor.layerAxis === 1 ? qsTr("Ring %1 of %2") : qsTr("Layer %1 of %2"))
+          .arg(editor.layer + 1).arg(editor.layerCount)
 
     headerExtras: [
         Rectangle { // ①
@@ -332,22 +338,33 @@ Card {
                                         model: 3
                                         GlyphButton {
                                             required property int index
-                                            readonly property string axis: root.axisNames[index]
-                                            objectName: "entities.editor." + group.modelData.name + "." + axis.toLowerCase()
+                                            readonly property string axis: root.axisLabels[index]
+                                            // a cylinder's rings have no mirror
+                                            readonly property bool typeHas: !group.mirror || (root.editor.mirrorAxes & (1 << index)) !== 0
+                                            objectName: "entities.editor." + group.modelData.name + "." + root.axisNames[index].toLowerCase()
+                                            enabled: typeHas
                                             roving: axisKeys
                                             toggle: true
                                             width: clickFlow.axisWidth
                                             height: Theme.mirrorSpan
                                             glyphSize: Theme.minimal ? 22 : 28
                                             iconOnly: Theme.minimal
-                                            glyph: group.modelData.glyph + axis.toLowerCase()
+                                            glyph: group.modelData.glyph + root.axisNames[index].toLowerCase()
                                             caption: axis
                                             captionColor: root.axisColours[index]
-                                            // an axis without a mirror image for any cell: grey, its tooltip says why
-                                            available: !group.mirror || (root.editor.mirrorable & (1 << index)) !== 0
-                                            on: ((group.mirror ? root.editor.mirror : root.editor.span) & (1 << index)) !== 0
+                                            // no cell has an image along the axis: grey, its tooltip says why
+                                            available: typeHas && (!group.mirror || (root.editor.mirrorable & (1 << index)) !== 0)
+                                            on: typeHas && ((group.mirror ? root.editor.mirror : root.editor.span) & (1 << index)) !== 0
                                             // names the group too: Minimal hides its label
-                                            tip: !available
+                                            tip: root.editor.cylinder
+                                                 ? (group.mirror
+                                                    ? (index === 0 ? qsTr("Mirror: each voxel placed also places its mirror image, the sectors counted the other way round")
+                                                       : index === 1 ? qsTr("Mirror: rings have no mirror image (the inner one is smaller)")
+                                                                     : qsTr("Mirror: each voxel placed also places its mirror image, the layers counted from the top"))
+                                                    : (index === 0 ? qsTr("Span: each voxel placed fills its ring all the way round")
+                                                       : index === 1 ? qsTr("Span: each voxel placed fills its sector from the innermost ring to the outermost")
+                                                                     : qsTr("Span: each voxel placed fills every layer")))
+                                                 : !available
                                                  ? qsTr("Mirror %1: no voxel of this grid has its mirror image along %1 in the grid").arg(axis)
                                                  : group.mirror
                                                  ? qsTr("Mirror %1: each voxel placed also places its mirror image across the %1 centre plane").arg(axis)
@@ -395,7 +412,7 @@ Card {
                     // from the density, not `visible`: reading it here looped when the density changed
                     height: Theme.minimal ? 0 : implicitHeight
                     anchors { top: parent.top; topMargin: Theme.minimal ? 0 : 8; horizontalCenter: parent.horizontalCenter }
-                    text: qsTr("%1 layer").arg(root.editor.layerAxisName)
+                    text: root.editor.layerName
                     color: root.axisColours[root.editor.layerAxis]
                     font.pixelSize: Theme.fontMicro
                     font.weight: Font.Bold
@@ -419,7 +436,7 @@ Card {
                     Keys.onUpPressed: App.editor.layerStep(1)
                     Keys.onDownPressed: App.editor.layerStep(-1)
                     Accessible.role: Accessible.List
-                    Accessible.name: qsTr("%1 layer %2 of %3").arg(App.editor.layerAxisName)
+                    Accessible.name: qsTr("%1 %2 of %3").arg(App.editor.layerName)
                                      .arg(App.editor.layer + 1).arg(App.editor.layerCount)
                     Accessible.description: qsTr("Up and Down arrows change the layer")
                     // highest layer at the top
@@ -436,7 +453,7 @@ Card {
                         border.width: 1
                         border.color: current || chipMouse.containsMouse ? Theme.accent : Theme.line
                         Accessible.role: Accessible.Button
-                        Accessible.name: qsTr("%1 layer %2").arg(root.editor.layerAxisName).arg(layerNo + 1)
+                        Accessible.name: qsTr("%1 %2").arg(root.editor.layerName).arg(layerNo + 1)
                         Text {
                             anchors.centerIn: parent
                             anchors.horizontalCenterOffset: dot.visible ? -3 : 0
@@ -576,25 +593,28 @@ Card {
                         spacing: 6
                         property var buttons: []
                         Repeater {
-                            model: ["XY", "XZ", "YZ"]
+                            model: root.axisNames.length
                             Item {
                                 id: planeCell
-                                required property string modelData
                                 required property int index
+                                readonly property string label: root.planeLabels[index]
+                                visible: label !== ""
                                 width: Theme.planeWidth
                                 height: Theme.planeHeight
-                                readonly property bool available: root.editor.allPlanes || index === 0
+                                readonly property bool available: (root.editor.planes & (1 << index)) !== 0
                                 GlyphButton {
                                     anchors.fill: parent
-                                    objectName: "entities.editor.plane." + planeCell.modelData.toLowerCase()
+                                    objectName: "entities.editor.plane." + ["xy", "xz", "yz"][planeCell.index]
                                     focusPolicy: Qt.NoFocus
                                     ring: planeStrip.visualFocus && on
                                     enabled: planeCell.available
                                     glyphSize: Theme.minimal ? 24 : 30
                                     iconOnly: Theme.minimal
-                                    glyph: "plane-" + planeCell.modelData.toLowerCase()
-                                    caption: planeCell.modelData
-                                    tip: qsTr("Edit the %1 plane").arg(planeCell.modelData)
+                                    glyph: "plane-" + ["xy", "xz", "yz"][planeCell.index]
+                                    caption: planeCell.label
+                                    tip: !root.editor.cylinder ? qsTr("Edit the %1 plane").arg(planeCell.label)
+                                         : planeCell.index === 0 ? qsTr("Edit a layer, seen from above")
+                                                                 : qsTr("Edit a ring, its wall unrolled")
                                     on: root.editor.plane === planeCell.index
                                     onClicked: root.editor.plane = planeCell.index
                                     Component.onCompleted: { planeRow.buttons[planeCell.index] = this; planeRow.buttons = planeRow.buttons }
@@ -613,8 +633,7 @@ Card {
                         id: layerLabel
                         objectName: "entities.editor.layerLabel"
                         anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                        text: root.editor.layerCount > 0
-                              ? qsTr("Layer %1 of %2").arg(root.editor.layer + 1).arg(root.editor.layerCount) : ""
+                        text: root.layerText
                         color: Theme.muted
                         font.pixelSize: Theme.fontSecondary
                     }
@@ -677,6 +696,8 @@ Card {
                                 required property int index
                                 readonly property string axisName: root.axisNames[index]
                                 objectName: "entities.editor.size." + axisName.toLowerCase()
+                                // a cylinder's sectors and rings are the file's, only its layers a shape's
+                                visible: (root.editor.sizeAxes & (1 << index)) !== 0
                                 width: (parent.width - 12) / 3
                                 enabled: root.editor.hasShape
                                 axis: axisName
@@ -684,7 +705,7 @@ Card {
                                 value: index === 0 ? root.editor.sizeX : index === 1 ? root.editor.sizeY : root.editor.sizeZ
                                 from: 1
                                 to: root.editor.maxSize
-                                tip: qsTr("Size along %1").arg(axisName)
+                                tip: root.editor.cylinder ? qsTr("Number of layers") : qsTr("Size along %1").arg(axisName)
                                 onCommitted: (v) => root.editor.setSize(index, v)
                             }
                         }

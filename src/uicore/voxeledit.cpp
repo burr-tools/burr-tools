@@ -86,8 +86,14 @@ namespace btui {
   bool planeAvailable(gridType_c::gridType type, Plane p) {
     if (gridType_c::isDescribed(type) || type == gridType_c::GT_LEGACY_TRIANGULAR_PRISM)
       return p == Plane::XY;
+    if (type == gridType_c::GT_CYLINDER)
+      return p != Plane::YZ;
     return true;
   }
+
+  int mirrorAxes(gridType_c::gridType type) { return type == gridType_c::GT_CYLINDER ? 1 | 4 : 7; }
+
+  int sizeAxes(gridType_c::gridType type) { return type == gridType_c::GT_CYLINDER ? 4 : 7; }
 
   char axisLetter(int axis) {
     return axis == 0 ? 'X' : axis == 1 ? 'Y' : 'Z';
@@ -179,13 +185,20 @@ namespace btui {
       return c.x >= 0 && c.y >= 0 && c.z >= 0 && c.x < dims[0] && c.y < dims[1] && c.z < dims[2] &&
              shape.validCoordinate(c.x, c.y, c.z);
     };
+    int from = std::min(c0, c1), to = std::max(c0, c1);
+    const bool disc = shape.getGridType()->getType() == gridType_c::GT_CYLINDER && p == Plane::XY;
+    if (disc && 2 * (to - from) > dims[0]) {
+      // shorter across sector 0
+      std::swap(from, to);
+      to += dims[0];
+    }
     std::set<Cell3> out;
-    for (int col = std::min(c0, c1); col <= std::max(c0, c1); col++)
+    for (int col = from; col <= to; col++)
       for (int row = std::min(r0, r1); row <= std::max(r0, r1); row++) {
-        const Cell3 t = voxelAt(p, col, row, layer);
+        const Cell3 t = voxelAt(p, disc ? col % dims[0] : col, row, layer);
         if (!inside(t))
           continue;
-        for (const Cell3 & c : expand(t, dims, m))
+        for (const Cell3 & c : expand(shape, t, m))
           if (inside(c))
             out.insert(c);
       }
@@ -206,7 +219,10 @@ namespace btui {
         }
       return inside(shape, t) ? std::vector<Cell3>{ t } : std::vector<Cell3>{};
     }
-    return expand(t, dimsOf(shape), m);
+    Modifiers has = m;
+    for (int a = 0; a < 3; a++)
+      has.mirror[size_t(a)] = m.mirror[size_t(a)] && (mirrorAxes(shape.getGridType()->getType()) & (1 << a));
+    return expand(t, dimsOf(shape), has);
   }
 
   std::vector<Cell3> expandCell(const voxel_c & shape, Plane p, int layer, int col, int row, const Modifiers & m) {
@@ -219,7 +235,7 @@ namespace btui {
       const Point2 c = lm.centre(unsigned(layer), unsigned(col));
       return refsToCells(lm, lm.region(unsigned(layer), c, c, layerTools(m)));
     }
-    return expand(voxelAt(p, col, row, layer), dimsOf(shape), m);
+    return expand(shape, voxelAt(p, col, row, layer), m);
   }
 
   CellPlace cellPlace(const voxel_c & shape, Plane p, int layer, int col, int row) {
@@ -506,7 +522,7 @@ namespace btui {
   }
 
   ResizeResult resizeShape(voxel_c & shape, int axis, int steps) {
-    if (axis < 0 || axis > 2)
+    if (axis < 0 || axis > 2 || !(sizeAxes(shape.getGridType()->getType()) & (1 << axis)))
       return ResizeResult::Unchanged;
     const int step = sizeStep(shape.getGridType()->getType());
     std::array<int, 3> d = dimsOf(shape);

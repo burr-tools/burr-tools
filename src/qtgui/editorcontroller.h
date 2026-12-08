@@ -98,8 +98,17 @@ private:
   Q_PROPERTY(QString layerAxisName READ layerAxisName NOTIFY layerChanged FINAL)
   /* per layer, whether it holds a voxel (the layer strip's dots) */
   Q_PROPERTY(QList<bool> layerDots READ layerDots NOTIFY layerDotsChanged FINAL)
-  /* XZ and YZ exist (bricks only: btui::planeAvailable) */
-  Q_PROPERTY(bool allPlanes READ allPlanes NOTIFY shapeChanged FINAL)
+  /* what a layer is called: "Z layer", on a cylinder "Layer" or "Ring" */
+  Q_PROPERTY(QString layerName READ layerName NOTIFY layerChanged FINAL)
+  /* What the voxel type has, a bit per plane (XY 1, XZ 2, YZ 4) and per axis
+   * (X 1, Y 2, Z 4): the planes to edit in (btui::planeAvailable), and the
+   * axes to mirror along and to resize (btui::mirrorAxes, sizeAxes) */
+  Q_PROPERTY(int planes READ planes NOTIFY gridTypeChanged FINAL)
+  Q_PROPERTY(int mirrorAxes READ mirrorAxes NOTIFY gridTypeChanged FINAL)
+  Q_PROPERTY(int sizeAxes READ sizeAxes NOTIFY gridTypeChanged FINAL)
+  /* a cylinder: X, Y and Z are the sector, the ring and the layer, XY is a
+   * layer's disc and XZ a ring's wall */
+  Q_PROPERTY(bool cylinder READ cylinder NOTIFY gridTypeChanged FINAL)
   Q_PROPERTY(bool hasShape READ hasShape NOTIFY shapeChanged FINAL)
   /* the shape's size in steps (C02; btui::sizeStep voxels each) */
   Q_PROPERTY(int sizeX READ sizeX NOTIFY sizeChanged FINAL)
@@ -146,7 +155,11 @@ public:
   QList<bool> layerDots(void) const;
   /* whether a plane can be edited for the shape's voxel type */
   Q_INVOKABLE bool planeAvailable(int plane) const;
-  bool allPlanes(void) const { return planeAvailable(XZ); }
+  QString layerName(void) const;
+  int planes(void) const;
+  int mirrorAxes(void) const { return btui::mirrorAxes(gridType()); }
+  int sizeAxes(void) const { return btui::sizeAxes(gridType()); }
+  bool cylinder(void) const { return gridType() == gridType_c::GT_CYLINDER; }
 
   bool hasShape(void) const { return shape() != nullptr; }
   /* the selected shape, null for none; read only */
@@ -235,6 +248,7 @@ signals:
   void layerChanged(void);
   void layerDotsChanged(void);
   void shapeChanged(void);
+  void gridTypeChanged(void);
   void sizeChanged(void);
   void applyToAllChanged(void);
   void revisionChanged(void);
@@ -246,6 +260,7 @@ signals:
 
 private:
 
+  gridType_c::gridType gridType(void) const;
   void refreshShape(void);
   /* on coming to another shape: the layer with its cells on NG's grids
    * (btui::startLayer), whose first layers can be corners of the box */
@@ -266,6 +281,7 @@ private:
   StatusController * m_status;
 
   Tool m_tool = Fixed;
+  gridType_c::gridType m_gridType = gridType_c::GT_NUM_GRIDS;     ///< gridTypeChanged() told
   int m_mirror = 0;
   int m_span = 0;
   Plane m_plane = XY;

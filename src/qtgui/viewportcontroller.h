@@ -263,6 +263,7 @@ private:
    * layer: measured from the layer's cells (btui::layerSlab), so kept, not
    * measured every frame */
   btui::Box m_slab{};
+  std::optional<btui::Tube> m_tube;     ///< the slab on a cylinder, in place of m_slab
   bool m_hasSlab = false;
   /* what the pointer is picked against: the shape's voxels (with the mesh)
    * and the active layer's cells (with the slab) */

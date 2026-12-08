@@ -21,6 +21,7 @@
 #include "gridcells.h"
 #include "layermodel.h"
 
+#include "../lib/cylindergrid.h"
 #include "../lib/voxel.h"
 
 #include <algorithm>
@@ -46,6 +47,10 @@ namespace btui {
       }
       if (area < 0)
         std::reverse(poly.begin(), poly.end());
+    }
+
+    std::vector<Pt> unitSquare(double x, double y) {
+      return { { x, y }, { x + 1, y }, { x + 1, y + 1 }, { x, y + 1 } };
     }
 
     /* a rhombic layer's triangle (legacy gridEditor_3: getTriangle) */
@@ -86,6 +91,24 @@ namespace btui {
       if (x == 0 && y == 2) return { { X, Y + 1 }, { X, Y }, { X + 1, Y + 1 } };
       if (x == 2 && y == 2) return { { X + 1, Y + 1 }, { X, Y + 1 }, { X + 1, Y } };
       return {};
+    }
+
+    /* a cell of a cylinder's disc, its arcs in straight pieces: as many in
+     * every ring, so that neighbours share their sides */
+    std::vector<Pt> discCell(const cylinderGrid_t & g, int sector, int ring) {
+      const double k = kDiscUnits / (2 * g.radii.back());   // scaled to the layout
+      const double R = kDiscUnits / 2, in = k * g.radii[size_t(ring)], out = k * g.radii[size_t(ring) + 1];
+      const int pieces = std::max(1, (72 + int(g.sectors) - 1) / int(g.sectors));
+      auto at = [&](double r, int i) {
+        const double w = 2 * std::numbers::pi * (sector + double(i) / pieces) / g.sectors;
+        return Pt{ R + r * std::cos(w), R + r * std::sin(w) };
+      };
+      std::vector<Pt> o;
+      for (int i = 0; i <= pieces; i++)
+        o.push_back(at(out, i));
+      for (int i = in > 0 ? pieces : 0; i >= 0; i--)
+        o.push_back(at(in, i));
+      return o;
     }
 
     /* the unit squares a cell's bounds reach, clamped to the layout's: both
@@ -146,6 +169,18 @@ namespace btui {
           return false;
       }
       return true;
+    }
+
+    /* any polygon, by the sides to the right of the point */
+    bool insidePolygon(const std::vector<Pt> & poly, Pt p) {
+      bool in = false;
+      for (size_t i = 0, j = poly.size() - 1; i < poly.size(); j = i++) {
+        const Pt & a = poly[i];
+        const Pt & b = poly[j];
+        if ((a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y))
+          in = !in;
+      }
+      return in;
     }
   }
 
@@ -215,6 +250,12 @@ namespace btui {
         out.width = (cols + 2) / 3;
         out.height = (rows + 2) / 3;
         break;
+      case gridType_c::GT_CYLINDER:
+        out.disc = p == Plane::XY;
+        out.squares = !out.disc;
+        out.width = out.disc ? kDiscUnits : cols;
+        out.height = out.disc ? out.width : rows;
+        break;
       // the described grids, and the legacy prism grid, which no loaded puzzle has
       case gridType_c::GT_TRIANGULAR_PRISM:
       case gridType_c::GT_HEXAGONAL_PRISM:
@@ -223,7 +264,6 @@ namespace btui {
       case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
       case gridType_c::GT_DESCRIBED_BRICKS:
       case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
-      case gridType_c::GT_CYLINDER:
       case gridType_c::GT_NUM_GRIDS:
         return GridLayout{};
     }
@@ -239,7 +279,7 @@ namespace btui {
         cell.row = r;
         switch (type) {
           case gridType_c::GT_BRICKS:
-            cell.outline = { { double(c), double(r) }, { c + 1.0, double(r) }, { c + 1.0, r + 1.0 }, { double(c), r + 1.0 } };
+            cell.outline = unitSquare(c, r);
             break;
           case gridType_c::GT_SPHERES: {
             cell.round = true;
@@ -259,6 +299,12 @@ namespace btui {
           case gridType_c::GT_TETRA_OCTA:
             cell.outline = tetraOctaPolygon(c, r, layer);
             break;
+          case gridType_c::GT_CYLINDER:
+            if (out.disc)
+              cell.outline = discCell(shape.getGridType()->cylinder(), c, r);
+            else
+              cell.outline = unitSquare(c, r);
+            break;
           // the described grids, and the legacy prism grid, which no loaded puzzle has
           case gridType_c::GT_TRIANGULAR_PRISM:
           case gridType_c::GT_HEXAGONAL_PRISM:
@@ -267,7 +313,6 @@ namespace btui {
           case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
           case gridType_c::GT_DESCRIBED_BRICKS:
           case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
-          case gridType_c::GT_CYLINDER:
           case gridType_c::GT_NUM_GRIDS:
             break;
         }
@@ -360,7 +405,7 @@ namespace btui {
         const double dx = p.x - c.centre.x, dy = p.y - c.centre.y;
         if (dx * dx + dy * dy <= c.radius * c.radius)
           return i;
-      } else if (insideConvex(c.outline, p)) {
+      } else if (layout.disc ? insidePolygon(c.outline, p) : insideConvex(c.outline, p)) {
         return i;
       }
     }

@@ -80,8 +80,18 @@ namespace btui {
   /* Bricks and spheres have a 2D grid in every plane: they look the same
    * along X, Y and Z, so an XZ or YZ layer is drawn as an XY one (product
    * decision 2026-10-28). Prisms and the described grids are edited in the XY
-   * plane, one layer of the layer model at a time, as in the FLTK GUI. */
+   * plane, one layer of the layer model at a time, as in the FLTK GUI.
+   * A cylinder's X, Y, Z are sector, ring and layer: XY is the disc of one
+   * layer, XZ the unrolled wall of one ring; it has no YZ. */
   bool planeAvailable(gridType_c::gridType type, Plane p);
+
+  /* Which axes Mirror can be used on, a bit per axis (X 1, Y 2, Z 4): all
+   * but a cylinder's rings, which differ from the inside to the outside. The
+   * expand functions that take a shape leave the others out. */
+  int mirrorAxes(gridType_c::gridType type);
+
+  /* which axes can be resized, as bits: on a cylinder only the layers */
+  int sizeAxes(gridType_c::gridType type);
 
   /* "X", "Y", "Z" for axis 0, 1, 2 */
   char axisLetter(int axis);
@@ -125,7 +135,8 @@ namespace btui {
    * cell (c0, r0) to (c1, r1) of a plane's layer covers -- every cell of
    * the voxel type whose column and row lie between them, so the area has
    * the type's own outline (the prism's zig-zag of triangles, the spheres'
-   * circles) -- each expanded by Mirror and Span. Sorted, without
+   * circles) -- each expanded by Mirror and Span; on a cylinder's disc from
+   * sector to sector the shorter way round. Sorted, without
    * duplicates, only cells of the voxel type inside the shape. */
   std::vector<Cell3> areaCells(const voxel_c & shape, Plane p, int layer, int c0, int r0, int c1, int r1,
                                const Modifiers & m);
@@ -226,7 +237,7 @@ namespace btui {
 
   /* Set the size along an axis to `steps` (clamped to 1 ... maxGridSteps).
    * A shrink that would cut off voxels is refused (OQ-5): Blocked, nothing
-   * changed. */
+   * changed. An axis that has no size to set (sizeAxes) is Unchanged. */
   ResizeResult resizeShape(voxel_c & shape, int axis, int steps);
 
   struct ResizeAllResult { int changed = 0, blocked = 0; };

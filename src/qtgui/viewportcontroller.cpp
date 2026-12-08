@@ -689,6 +689,7 @@ void ViewportController::updateSlab(void) {
   m_layerPickDirty = true;
   if (m_hasSlab)
     m_hasSlab = guarded([&] {
+      m_tube = btui::layerTube(*s, plane, m_editor->layer());
       m_slab = btui::layerSlab(*s, plane, m_editor->layer());
       return true;
     });
@@ -861,7 +862,9 @@ SceneFrame ViewportController::frame(float devicePixelRatio) const {
   const btui::Plane plane = m_editor->planeValue();
   const int layer = m_editor->layer();
   if (editorVisible() && btui::layerCount(*m_shape, plane) > 0) {
-    if (m_display.slab && m_hasSlab) {
+    if (m_display.slab && m_hasSlab && m_tube) {
+      btui::addTube(f.overlayFaces, f.lines, *m_tube, rgba(t->accent(), 0.11f), rgba(t->accent()), 1.8f);
+    } else if (m_display.slab && m_hasSlab) {
       btui::addBoxFaces(f.overlayFaces, m_slab, rgba(t->accent(), 0.11f));
       btui::addBoxEdges(f.lines, m_slab, rgba(t->accent()), 1.8f);
     }
