@@ -84,8 +84,46 @@ struct cylinderGrid_t {
   /** the turn that is first t1 and then t2 */
   trans_t product(trans_t t1, trans_t t2) const;
 
+  /** \name Exits
+   * Straight pushes across the axis after which a piece has left. There are
+   * exits() directions, half a sector apart: direction e points to the angle
+   * e * pi / sectors, so the even ones along the borders between sectors
+   * and the odd ones through their middles. */
+  //@{
+  unsigned int exits(void) const { return 2 * sectors; }
+
+  /** A piece that left by an exit has this y coordinate in a state of a
+   *  disassembly (other grids: a multiple of the direction it left in). */
+  static constexpr int exitState(unsigned int exit) { return 20000 + (int)exit; }
+  /** the exit of such a y coordinate, -1 for the y of any other piece */
+  static constexpr int exitOfState(int y) { return y >= 20000 ? y - 20000 : -1; }
+  //@}
+
   /** the turn in space, row by row; the axis is z and sector 0 starts at the x axis */
   void physicalMatrix(unsigned int turn, double m[9]) const;
+};
+
+/**
+ * Which cells stand in the way of an exit: those of the same layer that a
+ * cell passes through when it is pushed out in a direction.
+ */
+class cylinderSweeps_c {
+
+  public:
+
+    struct cell_s { int sector, ring; };
+
+    explicit cylinderSweeps_c(const cylinderGrid_t & grid);
+
+    /** the cells that the cell of sector 0 and the given ring sweeps on its
+     *  way out by the exit. For another sector s take the exit 2*s before
+     *  (round again at exits()) and add s to the sectors. */
+    const std::vector<cell_s> & swept(unsigned int ring, unsigned int exit) const { return table[exit + exits * ring]; }
+
+  private:
+
+    unsigned int exits;
+    std::vector<std::vector<cell_s>> table;
 };
 
 #endif

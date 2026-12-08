@@ -37,6 +37,29 @@
 #include <string.h>
 #include <bit>
 
+/* Called for every pair of pieces of every node: the grids without an axis
+ * stay a plain call into the cache, the wrapping is out of line (a call
+ * more here cost 4% of a disassembly). */
+inline void movementAnalysator_c::getMoValue(unsigned int i, unsigned int j, unsigned int * values) {
+  if (cyclicX) [[unlikely]] {
+    getMoValueCyclic(i, j, values);
+    return;
+  }
+  cache->getMoValue(searchnode->getX(j) - searchnode->getX(i),
+                    searchnode->getY(j) - searchnode->getY(i),
+                    searchnode->getZ(j) - searchnode->getZ(i),
+                    searchnode->getTrans(i), searchnode->getTrans(j),
+                    (*pieces)[i], (*pieces)[j], values);
+}
+
+void movementAnalysator_c::getMoValueCyclic(unsigned int i, unsigned int j, unsigned int * values) {
+  auto wrap = [this](int x) { return (x % cyclicX + cyclicX) % cyclicX; };
+  cache->getMoValue(wrap(searchnode->getX(j) - searchnode->getX(i)), wrap(searchnode->getX(i)),
+                    searchnode->getZ(j) - searchnode->getZ(i),
+                    searchnode->getTrans(i), searchnode->getTrans(j),
+                    (*pieces)[i], (*pieces)[j], values);
+}
+
 static uint64_t hashPieces(const std::vector<unsigned int> & p) {
   uint64_t h = p.size();
   for (unsigned int x : p)
@@ -100,11 +123,7 @@ void movementAnalysator_c::prepareFill(void) {
   for (unsigned int j = 0; j < pieces->size(); j++) {
     for (unsigned int i = 0; i < pieces->size(); i++) {
       if (i != j)
-        cache->getMoValue(searchnode->getX(j) - searchnode->getX(i),
-                          searchnode->getY(j) - searchnode->getY(i),
-                          searchnode->getZ(j) - searchnode->getZ(i),
-                          searchnode->getTrans(i), searchnode->getTrans(j),
-                          (*pieces)[i], (*pieces)[j], idx);
+        getMoValue(i, j, idx);
 
       // the diagonals are always zero and will stay that for ever they are initialised
       // to that value in the init function so only the other values need
@@ -302,12 +321,7 @@ void movementAnalysator_c::prepareIncremental(const std::vector<unsigned int> & 
   for (unsigned int j = 0; j < pieces->size(); j++) {
     for (unsigned int i = 0; i < pieces->size(); i++) {
       if ((i != j) && (isMoved[i] || isMoved[j]))
-        cache->getMoValue(searchnode->getX(j) - searchnode->getX(i),
-                          searchnode->getY(j) - searchnode->getY(i),
-                          searchnode->getZ(j) - searchnode->getZ(i),
-                          searchnode->getTrans(i), searchnode->getTrans(j),
-                          (*pieces)[i], (*pieces)[j],
-                          &prevFill[((size_t)i + (size_t)j * piecenumber) * dirs]);
+        getMoValue(i, j, &prevFill[((size_t)i + (size_t)j * piecenumber) * dirs]);
     }
   }
   /* Single copy from the updated fill snapshot to working matrix for closure */
@@ -523,12 +537,7 @@ bool movementAnalysator_c::checkmovement(unsigned int maxPieces, unsigned int ne
 
 movementAnalysator_c::movementAnalysator_c(std::shared_ptr<const solverSpec_t> spec, const solverSettings_t & settings,
                                            std::shared_ptr<rotationContext_c> rotationContext) :
-  movementAnalysator_c(spec, settings, std::move(rotationContext), spec->getGridType()->getMovementCache(spec)) {}
-
-movementAnalysator_c::movementAnalysator_c(std::shared_ptr<const solverSpec_t> spec, const solverSettings_t & settings,
-                                           std::shared_ptr<rotationContext_c> rotationContext,
-                                           std::unique_ptr<movementCache_c> movementCache) :
-  cache(std::move(movementCache)),
+  cache(spec->getGridType()->getMovementCache(spec)),
   cyclicX(cache ? (int)cache->cyclicX() : 0),
   matrix(cache ? cache->numDirections() * spec->getNumberOfPieces() * spec->getNumberOfPieces() : 0, 0),
   movement(spec->getNumberOfPieces()),
@@ -593,9 +602,14 @@ movementAnalysator_c::~movementAnalysator_c() {
     delete prevSearch;
 }
 
-void movementAnalysator_c::normalise(disassemblerNode_c * start) const {
-  if (cyclicX)
-    start->wrapX(cyclicX);
+void movementAnalysator_c::normaliseStart(disassemblerNode_c * start) const {
+  if (!cyclicX) return;
+  // the turns of a cylinder: so many sectors, after the flip or not
+  for (unsigned int i = 0; i < start->getPiecenumber(); i++) {
+    const unsigned int t = start->getTrans(i), sectors = t % cyclicX;
+    start->set(i, start->getX(i) + (int)sectors, start->getY(i), start->getZ(i), t - sectors);
+  }
+  start->wrapX(cyclicX);
 }
 
 int movementAnalysator_c::unwrappedStepX(const disassemblerNode_c * n, unsigned int i) const {
@@ -702,7 +716,8 @@ disassemblerNode_c * movementAnalysator_c::newNode(unsigned int amount) {
     }
   }
 
-  normalise(n);
+  if (cyclicX)
+    n->wrapX(cyclicX);
 
   return n;
 }

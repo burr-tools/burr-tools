@@ -94,7 +94,7 @@ separation_c * disassembler_a_c::checkSubproblem(int pieceCount, const std::vect
     disassemblerNode_c *n;
     std::vector<unsigned int> pn;
     create_new_params(st, &n, pn, pieces, pieceCount, left);
-    analyse->normalise(n);
+    analyse->normaliseStart(n);
     res = disassemble_rec(pn, n);
 
     if (n->decRefCount())
@@ -212,8 +212,13 @@ separation_c * disassembler_a_c::checkSubproblems(const disassemblerNode_c * st,
         int x = path[0]->getX(i);
         for (size_t k = 1; k < path.size(); k++) {
           x += analyse->unwrappedStepX(path[k], i);
-          revStates[k].set(i, path[k]->is_piece_removed(i) ? x + 20000*path[k]->getX(i) : x,
-                           revStates[k].getY(i), revStates[k].getZ(i));
+          int y = revStates[k].getY(i);
+          // a removed piece has its direction in the node (movementCache_cylinder_c::getDirection)
+          if (path[k]->is_piece_removed(i) && path[k]->getY(i) != 0) {
+            const int e = path[k]->getY(i);
+            y = cylinderGrid_t::exitState(e > 0 ? e - 1 : -e - 1 + puzzle.getGridType()->cylinder().sectors);
+          }
+          revStates[k].set(i, x, y, revStates[k].getZ(i));
         }
       }
     }
@@ -297,7 +302,7 @@ std::unique_ptr<separation_c> disassembler_a_c::disassemble(const assembly_c * a
   rotationContext_c * rotation = analyse->getRotationContext();
   const bool reoriented = rotation && rotation->canonicalize(start, pieces);
 
-  analyse->normalise(start);
+  analyse->normaliseStart(start);
 
   std::unique_ptr<separation_c> s(disassemble_rec(pieces, start));
 
