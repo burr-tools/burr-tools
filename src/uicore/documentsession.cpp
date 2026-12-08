@@ -58,6 +58,11 @@ namespace btui {
     fname.clear();
   }
 
+  void DocumentSession::newDocument(const cylinderGrid_t & cylinder) {
+    adopt(std::make_unique<puzzle_c>(std::make_unique<gridType_c>(cylinder)));
+    fname.clear();
+  }
+
   DocumentSession::LoadResult DocumentSession::load(const std::filesystem::path & file) {
 
     LoadResult r;

@@ -31,6 +31,7 @@ private slots:
   void anotherDocumentShowsItsShapesStartLayer();
   void applyToAllResizesEveryShape();
   void onlyBricksHaveTheXzAndYzPlanes();
+  void aCylinderHasADiscAndAWall();
   void layerDotsFollowTheVoxels();
   void editsThatChangeNoGeometryKeepTheMesh();
   void theCursorsAreComposedPerToolColourAndTheme();

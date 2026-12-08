@@ -25,9 +25,14 @@
 #include "Layouter.h"
 
 #include "../lib/gridtype.h"
+#include "../uicore/cylinderform.h"
 
+#include <algorithm>
 #include <FL/Fl_Browser_.H>
 #include <FL/Fl_Image.H>
+#include <FL/fl_ask.H>
+
+#include <stdlib.h>
 
 gridTypeGui_0_c::gridTypeGui_0_c(int x, int y, int w, int h, gridType_c * /*gt*/) {
 
@@ -53,6 +58,64 @@ gridTypeGui_lattice_c::gridTypeGui_lattice_c(int x, int y, int w, int h, gridTyp
   end();
 }
 
+static void cb_cylinderChanged_stub(Fl_Widget * /*o*/, void * v) { ((gridTypeGui_cylinder_c*)v)->cb_changed(false); }
+static void cb_cylinderRings_stub(Fl_Widget * /*o*/, void * v) { ((gridTypeGui_cylinder_c*)v)->cb_changed(true); }
+
+static const char * const cylinderHelp = "From the inside of the first ring to the\noutside of the last, in layer heights,\nwith a decimal point (1.5, not 1,5).\n0 fills the middle. The solver does use them:\nthey decide what can be pushed out sideways.";
+
+gridTypeGui_cylinder_c::gridTypeGui_cylinder_c(int /*x*/, int /*y*/, int /*w*/, int /*h*/, gridType_c * gt) {
+
+  const cylinderGrid_t & g = gt->cylinder();
+
+  new LFl_Box("Sectors", 0, 0);
+  sectors = new LFl_Int_Input(1, 0);
+  sectors->value(std::to_string(g.sectors).c_str());
+  new LFl_Box("Rings", 0, 1);
+  rings = new LFl_Int_Input(1, 1);
+  rings->value(std::to_string(g.rings()).c_str());
+  new LFl_Box("Radii", 0, 2);
+  radii = new LFl_Input(1, 2);
+  radii->value(btui::radiiText(g.radii).c_str());
+  radii->weight(1, 0);
+  message = new LFl_Box(cylinderHelp, 0, 3, 2, 1);
+
+  /* the rings rewrite the radii, so only once their count is entered:
+   * typing 13 would pass through 1 */
+  for (Fl_Input * i : { (Fl_Input *)sectors, (Fl_Input *)rings, (Fl_Input *)radii }) {
+    i->when(i == rings ? FL_WHEN_RELEASE | FL_WHEN_ENTER_KEY : FL_WHEN_CHANGED);
+    i->callback(i == rings ? cb_cylinderRings_stub : cb_cylinderChanged_stub, this);
+  }
+
+  end();
+}
+
+void gridTypeGui_cylinder_c::cb_changed(bool ringsChanged) {
+  if (ringsChanged) {
+    // nothing while the field is empty; a count out of range is clamped, in the field too
+    if (const int n = atoi(rings->value()); n > 0) {
+      const unsigned int k = std::min((unsigned int)n, cylinderGrid_t::maxRings);
+      rings->value(std::to_string(k).c_str());
+      radii->value(btui::radiiText(btui::withRings(btui::parseRadii(radii->value()), k)).c_str());
+    }
+  } else if (const size_t n = btui::parseRadii(radii->value()).size(); n > 1) {
+    rings->value(std::to_string(n - 1).c_str());
+  }
+  const std::string p = problem();
+  message->copy_label(p.empty() ? cylinderHelp : p.c_str());
+  redraw();
+}
+
+std::string gridTypeGui_cylinder_c::problem(void) const {
+  cylinderGrid_t g;
+  return btui::readCylinder(atoi(sectors->value()), radii->value(), g);
+}
+
+std::unique_ptr<gridType_c> gridTypeGui_cylinder_c::entered(void) const {
+  // the default one when the window was closed with entries that are none
+  cylinderGrid_t g;
+  btui::readCylinder(atoi(sectors->value()), radii->value(), g);
+  return std::make_unique<gridType_c>(g);
+}
 
 class gridTypeInfos_c {
   public:
@@ -88,6 +151,15 @@ void gridTypeSelectorWindow_c::select_cb(void) {
 
     }
   }
+}
+
+static void cb_gridTypeSelectorOk_stub(Fl_Widget * /*o*/, void *v) { ((gridTypeSelectorWindow_c*)(v))->ok_cb(); }
+void gridTypeSelectorWindow_c::ok_cb(void) {
+  const std::string p = gti[current]->gui->problem();
+  if (p.empty())
+    hide();
+  else
+    fl_message("%s", p.c_str());
 }
 
 gridTypeSelectorWindow_c::gridTypeSelectorWindow_c(void) : LFl_Double_Window(false) {
@@ -152,7 +224,7 @@ gridTypeSelectorWindow_c::gridTypeSelectorWindow_c(void) : LFl_Double_Window(fal
 
     LFl_Button * b = new LFl_Button("OK", 0, 0);
     b->pitch(7);
-    b->callback(cb_WindowButton_stub, this);
+    b->callback(cb_gridTypeSelectorOk_stub, this);
 
     l->end();
   }
@@ -163,6 +235,7 @@ gridTypeSelectorWindow_c::gridTypeSelectorWindow_c(void) : LFl_Double_Window(fal
 gridTypeSelectorWindow_c::~gridTypeSelectorWindow_c(void) = default;
 
 std::unique_ptr<gridType_c> gridTypeSelectorWindow_c::getGridType(void) {
+  if (auto g = gti[current]->gui->entered()) return g;
   return std::move(gti[current]->gt);
 }
 

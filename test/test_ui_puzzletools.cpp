@@ -26,13 +26,14 @@ namespace {
 
 TEST_CASE("newPuzzleGridTypes follows offeredForNewPuzzles for both NG and native cut-cube sets", "[ui][puzzletools]") {
   auto ngList = newPuzzleGridTypes(cutCubeGrids_e::ng);
-  REQUIRE(ngList.size() == 7);
+  REQUIRE(ngList.size() == 8);
   CHECK(ngList[0].type == gridType_c::GT_BRICKS);
   CHECK(ngList[1].type == gridType_c::GT_TRIANGULAR_PRISM);
   CHECK(ngList[3].type == gridType_c::GT_RHOMBIC_TETRAHEDRA);
   CHECK(ngList[4].type == gridType_c::GT_OCTAHEDRAL_TETRAHEDRA);
   CHECK(ngList[5].type == gridType_c::GT_HEXAGONAL_PRISM);
   CHECK(ngList[6].type == gridType_c::GT_CAIRO_PRISM);
+  CHECK(ngList[7].type == gridType_c::GT_CYLINDER);
   for (const auto & c : ngList) {
     CHECK(gridType_c::offeredForNewPuzzles(c.type, cutCubeGrids_e::ng));
     CHECK(std::string(gridTypeDisplayName(c.type)) == c.name);
@@ -41,7 +42,7 @@ TEST_CASE("newPuzzleGridTypes follows offeredForNewPuzzles for both NG and nativ
   // the native cut grids: the native rhombic and
   // tetra-octa grids in place of NG's, the prisms as with NG's
   auto natList = newPuzzleGridTypes(cutCubeGrids_e::native);
-  REQUIRE(natList.size() == 7);
+  REQUIRE(natList.size() == 8);
   CHECK(natList[1].type == gridType_c::GT_TRIANGULAR_PRISM);
   for (const auto & c : natList)
     CHECK(gridType_c::offeredForNewPuzzles(c.type, cutCubeGrids_e::native));

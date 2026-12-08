@@ -221,7 +221,8 @@ gui_src = [
   # the layers of the described grids' editor (grideditor_layers.cpp)
   'src/uicore/layermodel.cpp',
   # the cells of the cylinders' editor (grideditor_cylinder.cpp) and the
-  # operations of their tool tab, with what these need
+  # operations of their tool tab, with what these need, and New's settings
+  'src/uicore/cylinderform.cpp',
   'src/uicore/gridcells.cpp',
   'src/uicore/scenemesh.cpp',
   'src/uicore/shapeops.cpp',
@@ -476,6 +477,7 @@ libburr_uicore = static_library('burr_uicore', [
     'src/uicore/assemblyscene.cpp',
     'src/uicore/camera.cpp',
     'src/uicore/commands.cpp',
+    'src/uicore/cylinderform.cpp',
     'src/uicore/depthsort.cpp',
     'src/uicore/documentsession.cpp',
     'src/uicore/puzzlefile.cpp',
@@ -518,6 +520,7 @@ uicore_test_src = [
   'test/test_ui_depthsort.cpp',
   'test/test_ui_documentsession.cpp',
   'test/test_ui_drawcolours.cpp',
+  'test/test_ui_cylinderform.cpp',
   'test/test_ui_gridcells.cpp',
   'test/test_ui_layoutmodel.cpp',
   'test/test_ui_movementtree.cpp',

@@ -62,9 +62,8 @@ std::string PyPuzzle::get_grid() const {
 
 std::vector<std::string> PyPuzzle::grids() {
   std::vector<std::string> out;
-  // cylinders are not in the GUIs yet
   for (int i = 0; i < gridType_c::GT_NUM_GRIDS; i++)
-    if (i == gridType_c::GT_CYLINDER || gridType_c::offeredForNewPuzzles(static_cast<gridType_c::gridType>(i)))
+    if (gridType_c::offeredForNewPuzzles(static_cast<gridType_c::gridType>(i)))
       out.push_back(gridType_c::idName(static_cast<gridType_c::gridType>(i)));
   return out;
 }
