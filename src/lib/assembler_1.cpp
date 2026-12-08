@@ -1596,9 +1596,7 @@ float assembler_1_c::getFinished(void) const {
    */
   const size_t n = totalTasks.load(std::memory_order_acquire);
   if (n == 0) return 0;
-  const size_t done = completedTasks.load(std::memory_order_acquire);
-  const double erg = static_cast<double>(done) / static_cast<double>(n);
-  return (erg > 1.0) ? 1.0f : static_cast<float>(erg);
+  return finishedFraction(static_cast<double>(completedTasks.load(std::memory_order_acquire)), n);
 }
 
 /* Reads the unsigned number that follows blanks at string[pos] and moves pos

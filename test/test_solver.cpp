@@ -2401,6 +2401,18 @@ struct ScopedNoSimd {
 
 }
 
+TEST_CASE("a search with open work never reports that it is finished", "[assembler][progress]") {
+  CHECK(finishedFraction(0, 0) == 0.0f);
+  CHECK(finishedFraction(0, 10) == 0.0f);
+  CHECK(finishedFraction(5, 10) == 0.5f);
+  CHECK(finishedFraction(10, 10) == 1.0f);
+  // one unit open in 200 tasks of 2^20 units each: rounded to a float this is 1
+  const size_t total = size_t(200) << 20;
+  REQUIRE(static_cast<float>(static_cast<double>(total - 1) / static_cast<double>(total)) == 1.0f);
+  CHECK(finishedFraction(static_cast<double>(total - 1), total) < 1.0f);
+  CHECK(finishedFraction(static_cast<double>(total), total) == 1.0f);
+}
+
 /* Truth table for drainedPoolComplete(), the stop-after-drain rule of
  * assembler_1's pool drain (both engines). A stop that lands after the pool fully drained must
  * complete instead of interrupting; anything else -- unstopped, tasks left
