@@ -68,6 +68,7 @@ namespace btui {
 
       /* Replace the document with an empty puzzle of the given grid type. */
       void newDocument(gridType_c::gridType type);
+      void newDocument(const cylinderGrid_t & cylinder);
 
       struct LoadResult {
         bool ok = false;

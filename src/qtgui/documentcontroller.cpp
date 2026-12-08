@@ -22,6 +22,7 @@
 #include "guarded.h"
 #include "localpath.h"
 
+#include "../uicore/cylinderform.h"
 #include "../uicore/puzzletools.h"
 #include "../lib/puzzle.h"
 #include "../uicore/problemlist.h"
@@ -264,12 +265,48 @@ void DocumentController::newDocument(int type) {
     if (type < 0 || type >= gridType_c::GT_NUM_GRIDS || !gridType_c::offeredForNewPuzzles(gridType_c::gridType(type)))
       type = gridType_c::GT_BRICKS;
     m_session.newDocument(gridType_c::gridType(type));
-    if (m_pending == Pending::New)
-      setPending(Pending::None);
-    emit documentReplaced();
-    emit fileChanged();
-    emit stateChanged();
+    finishNew();
   });
+}
+
+void DocumentController::newCylinder(int sectors, const QString & radii) {
+  guarded([&] {
+    if (refuseWhileBusy()) {
+      setPending(Pending::None);
+      return;
+    }
+    cylinderGrid_t grid;
+    const std::string problem = btui::readCylinder(sectors, radii.toStdString(), grid);
+    if (!problem.empty()) {
+      setPending(Pending::None);
+      emit messageRequested(tr("New"), QString::fromStdString(problem));
+      return;
+    }
+    m_session.newDocument(grid);
+    finishNew();
+  });
+}
+
+void DocumentController::finishNew(void) {
+  if (m_pending == Pending::New)
+    setPending(Pending::None);
+  emit documentReplaced();
+  emit fileChanged();
+  emit stateChanged();
+}
+
+QString DocumentController::cylinderProblem(int sectors, const QString & radii) const {
+  cylinderGrid_t grid;
+  return QString::fromStdString(btui::readCylinder(sectors, radii.toStdString(), grid));
+}
+
+QString DocumentController::radiiWithRings(const QString & radii, int rings) const {
+  return QString::fromStdString(btui::radiiText(btui::withRings(btui::parseRadii(radii.toStdString()), rings < 1 ? 1 : (unsigned int)rings)));
+}
+
+int DocumentController::ringsOf(const QString & radii) const {
+  const size_t n = btui::parseRadii(radii.toStdString()).size();
+  return n ? int(n) - 1 : 0;
 }
 
 void DocumentController::finishLoad(const btui::DocumentSession::LoadResult & r, const QString & path) {

@@ -25,6 +25,7 @@
 #include "Layouter.h"
 
 #include <memory>
+#include <string>
 #include <vector>
 
 class gridType_c;
@@ -37,6 +38,14 @@ class guiGridType_c;
  * an inherited class that contains the elements
  */
 class gridTypeGui_c : public layouter_c {
+
+  public:
+
+    /* why no puzzle can be made with the entered parameters, empty if one can */
+    virtual std::string problem(void) const { return {}; }
+
+    /* the grid with the entered parameters, nullptr if the grid has none */
+    virtual std::unique_ptr<gridType_c> entered(void) const { return nullptr; }
 };
 
 /* the required elements for the brick grid type */
@@ -60,6 +69,24 @@ class gridTypeGui_lattice_c : public gridTypeGui_c {
   public:
 
     gridTypeGui_lattice_c(int x, int y, int w, int h, gridType_c * gt);
+};
+
+/* the cylinders: sectors, rings and radii */
+class gridTypeGui_cylinder_c : public gridTypeGui_c {
+
+  LFl_Int_Input * sectors;
+  LFl_Int_Input * rings;
+  LFl_Input * radii;
+  LFl_Box * message;
+
+  public:
+
+    gridTypeGui_cylinder_c(int x, int y, int w, int h, gridType_c * gt);
+
+    std::string problem(void) const override;
+    std::unique_ptr<gridType_c> entered(void) const override;
+
+    void cb_changed(bool ringsChanged);
 };
 
 /* this window allows you to edit the parameters of one
@@ -102,6 +129,7 @@ class gridTypeSelectorWindow_c : public LFl_Double_Window {
 
 
     void select_cb(void);
+    void ok_cb(void);
 };
 
 #endif

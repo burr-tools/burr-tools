@@ -51,6 +51,7 @@ gridTypeGui_c * guiGridType_c::getConfigurationDialog(int x, int y, int w, int h
   switch(gt->getType()) {
     case gridType_c::GT_BRICKS: return new gridTypeGui_0_c(x, y, w, h, gt);
     case gridType_c::GT_SPHERES: return new gridTypeGui_2_c(x, y, w, h, gt);
+    case gridType_c::GT_CYLINDER: return new gridTypeGui_cylinder_c(x, y, w, h, gt);
     default:
       if (gt->isDescribed()) return new gridTypeGui_lattice_c(x, y, w, h, gt);
       return 0;
