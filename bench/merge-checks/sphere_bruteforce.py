@@ -30,11 +30,21 @@ burrTxt does. Results 2026-11-20: burrTxt agreed on all 82 puzzles built for the
 hexagons of 7 and 19 balls and triangles of 6 to 21 balls in a (111) layer, and stacks of such
 layers, cut into mostly straight pieces); test_symmetries.cpp keeps two of them.
 
+    python3 -I bench/merge-checks/sphere_bruteforce.py --random 200 --burrtxt build-rel/burrTxt [--seed 1]
+cuts balls at random into pieces, most of them with gaps, and compares burrTxt's count with the one
+here. Such pieces have turns outside BurrTools' list of 120 (C4: turns per shape). A puzzle that differs
+is kept in the current directory; the exit status is 1 then.
+
 Problems with variable or coloured cells, piece ranges or colour constraints are refused.
 """
+import argparse
 import gzip
 from math import gcd
 import itertools
+import os
+import random
+import re
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from fractions import Fraction
@@ -388,7 +398,107 @@ def count(shapes, result_id, pieces):
     return orbits, len(found), len(maps)
 
 
+# --- random puzzles ----------------------------------------------------------------------------
+
+def random_result(rng):
+    """balls in a compact heap, a line-up of two far-away groups, or a (111) layer"""
+    kind = rng.choice(['heap', 'heap', 'apart', 'layer'])
+    if kind == 'layer':
+        # x + y + z = 6, a triangle of balls; its symmetry is not one of the cube's alone
+        n = rng.choice([3, 4])
+        cells = [(a, b, 2 * n - a - b) for a in range(n + 1) for b in range(n + 1 - a)]
+        return [c for c in cells if sum(c) % 2 == 0]
+    near = [v for v in itertools.product(range(-4, 5), repeat=3) if sum(v) % 2 == 0]
+    if kind == 'apart':
+        step = rng.choice([(5, 5, 0), (7, 1, 0), (4, 1, 1), (3, 3, 0), (4, 4, 2)])
+        core = rng.sample([v for v in near if dot(v, v) <= 4], rng.randint(3, 5))
+        return sorted(set(core) | {add(c, step) for c in core} | {sub(c, step) for c in core[:1]})
+    cells = {(0, 0, 0)}
+    want = rng.randint(8, 13)
+    while len(cells) < want:
+        c = rng.choice(sorted(cells))
+        cells.add(add(c, rng.choice([v for v in near if dot(v, v) == 2])))
+    return sorted(cells)
+
+
+def random_puzzle(rng):
+    """shapes (the result first) and the pieces, equal ones counted"""
+    cells = random_result(rng)
+    low = [min(c[i] for c in cells) for i in range(3)]
+    # BurrTools has balls where the coordinate sum is even
+    if sum(low) % 2:
+        low[0] -= 1
+    cells = [sub(c, low) for c in cells]
+    rest = list(cells)
+    rng.shuffle(rest)
+    parts = []
+    while rest:
+        n = min(len(rest), rng.choice([2, 2, 3, 3, 4]))
+        parts.append(rest[:n])
+        rest = rest[n:]
+    shapes, pieces = [(cells, [], False)], []
+    for p in parts:
+        m = normalise(p)
+        for i, (s, n) in enumerate(pieces):
+            if len(shapes[s][0]) == len(p) and m in images(shapes[s][0]):
+                pieces[i] = (s, n + 1)
+                break
+        else:
+            low = [min(c[i] for c in p) for i in range(3)]
+            if sum(low) % 2:
+                low[0] -= 1
+            pieces.append((len(shapes), 1))
+            shapes.append(([sub(c, low) for c in p], [], False))
+    return shapes, pieces
+
+
+def write(path, shapes, pieces):
+    def voxel(cells):
+        x, y, z = (max(c[i] for c in cells) + 1 for i in range(3))
+        have = set(cells)
+        text = ''.join('#' if (a, b, c) in have else '_' for c in range(z) for b in range(y) for a in range(x))
+        return f'<voxel x="{x}" y="{y}" z="{z}" type="0">{text}</voxel>'
+    with open(path, 'w') as f:
+        f.write('<?xml version="1.0"?>\n<puzzle version="2"><gridType type="2"/><colors/><shapes>'
+                + ''.join(voxel(s[0]) for s in shapes) + '</shapes><problems><problem><shapes>'
+                + ''.join(f'<shape id="{s}" count="{n}"/>' for s, n in pieces)
+                + '</shapes><result id="0"/><bitmap/></problem></problems><comment/></puzzle>\n')
+
+
+def compare_random(n, burrtxt, seed):
+    rng = random.Random(seed)
+    differ = gaps = 0
+    most = 0
+    for i in range(n):
+        while True:
+            shapes, pieces = random_puzzle(rng)
+            if not is_straight(shapes[0][0]):
+                break
+        path = f'sphere_random_{seed}_{i}.xmpuzzle'
+        write(path, shapes, pieces)
+        mine = count(shapes, 0, pieces)[0]
+        run = subprocess.run([burrtxt, '-q', path], capture_output=True, text=True, timeout=600)
+        m = re.search(r'(\d+) assemblies', run.stdout)
+        theirs = int(m.group(1)) if m else None
+        most = max(most, mine)
+        gaps += any(min(dot(sub(a, b), sub(a, b)) for b in s[0] if b != a) > 2 for s in shapes[1:] if len(s[0]) > 1 for a in s[0])
+        if mine != theirs:
+            differ += 1
+            print(f'{path}: {mine} here, burrTxt {theirs} (status {run.returncode})', flush=True)
+        else:
+            os.remove(path)
+    print(f'{n} puzzles, {gaps} with a ball that touches no other of its piece, up to {most} assemblies: {differ} differ')
+    return 1 if differ else 0
+
+
 def main(argv):
+    if '--random' in argv:
+        ap = argparse.ArgumentParser()
+        ap.add_argument('--random', type=int)
+        ap.add_argument('--burrtxt', required=True)
+        ap.add_argument('--seed', type=int, default=1)
+        a = ap.parse_args(argv[1:])
+        return compare_random(a.random, a.burrtxt, a.seed)
     if len(argv) < 2:
         print(__doc__)
         return 2
