@@ -28,8 +28,7 @@
  * fromV3 throws v3::FormatError, naming the feature, for what puzzle_c cannot
  * hold yet: more than 63 colours, two parts of one shape, turns other than
  * quarter turns of bricks, clearance without `<play>`, a physical model off
- * the cube grid or outside the range the solver takes, half rhombic
- * dodecahedron cells and rhombic placements between the cube lattice's. */
+ * the cube grid or outside the range the solver takes. */
 
 #include "xmpuzzle_v3_model.h"
 
@@ -45,7 +44,8 @@ Document toV3(const puzzle_c & puzzle);
 std::unique_ptr<puzzle_c> fromV3(const Document & doc);
 
 /** Whether the puzzle has something only a v3 file keeps: turns in a
- *  disassembly or a measured clearance (the trigger of SaveFormat::Auto). */
+ *  disassembly, a measured clearance, or one of NG's described grids, which
+ *  released BurrTools does not know (the trigger of SaveFormat::Auto). */
 bool needsV3(const puzzle_c & puzzle);
 
 /** Grants the bridge access to the solver classes' internals: their state

@@ -199,8 +199,9 @@ def run_burrtxt2(binary: str, burrtxt_binary: str, puzzle_path: str, disassemble
             try:
                 with open(ttt_file, "rt", encoding="latin-1", errors="ignore") as f:
                     content = f.read()
-                asms = sum(int(m) for m in re.findall(r'<problem[^>]*\bassemblies="(\d+)"', content))
-                sols = sum(int(m) for m in re.findall(r'<problem[^>]*\bsolutions="(\d+)"', content))
+                # <problem> has the counts in version 2 files, <solveStatus> in version 3 files
+                asms = sum(int(m) for m in re.findall(r'<(?:problem|solveStatus)\b[^>]*\bassemblies="(\d+)"', content))
+                sols = sum(int(m) for m in re.findall(r'<(?:problem|solveStatus)\b[^>]*\bsolutions="(\d+)"', content))
                 saved_sols = len(re.findall(r"<solution[ >]", content))
             except Exception:
                 saved_sols = 0

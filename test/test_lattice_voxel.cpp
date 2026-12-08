@@ -265,10 +265,7 @@ TEST_CASE("described grids: a puzzle saves and loads with its grid", "[lattice][
   REQUIRE(c);
 
   std::ostringstream out;
-  {
-    xmlWriter_c xml(out);
-    c->save(xml);
-  }
+  c->save(out);
   std::istringstream in(out.str());
   auto back = puzzle_c::load(in);
   REQUIRE(back);
