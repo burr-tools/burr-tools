@@ -117,6 +117,18 @@ Set solveAll(problem_c & problem, unsigned int threads) {
   return std::move(cb.fingerprints);
 }
 
+/* A bar that has one place, and an optional domino that fills both variable
+ * voxels or neither. Without the domino two holes stay where one is allowed,
+ * so there is one assembly. The columns of the two variable voxels are covered
+ * by the same rows; merged into one they would count as one hole. */
+const char * const twoHolesInOne =
+  "<?xml version=\"1.0\"?><puzzle version=\"2\"><gridType type=\"0\"/><colors/><shapes>"
+  "<voxel x=\"6\" y=\"1\" z=\"1\" type=\"0\">###_++</voxel>"
+  "<voxel x=\"3\" y=\"1\" z=\"1\" type=\"0\">###</voxel>"
+  "<voxel x=\"2\" y=\"1\" z=\"1\" type=\"0\">##</voxel>"
+  "</shapes><problems><problem state=\"0\" maxHoles=\"1\"><shapes><shape id=\"1\" count=\"1\"/>"
+  "<shape id=\"2\" min=\"0\" max=\"1\"/></shapes><result id=\"0\"/><bitmap/></problem></problems><comment/></puzzle>";
+
 /* A run that stops after k assemblies; returns the saved state. */
 std::string stopAfter(problem_c & problem, unsigned int threads, unsigned int k, Recorder & cb) {
   assembler_1_c assm(problem, bttest::settings());
@@ -998,4 +1010,21 @@ TEST_CASE("Dancing Cells divides the search into tasks exactly once",
       }
     }
   }
+}
+
+TEST_CASE("reduce() leaves the limit on holes alone", "[cells][assembler][simd][reduce]") {
+  std::istringstream in(twoHolesInOne);
+  auto p = puzzle_c::load(in);
+  for (bool bitParallel : {true, false})
+    for (bool reduce : {false, true}) {
+      INFO((bitParallel ? "default engine" : "Dancing Cells") << (reduce ? ", reduced" : ""));
+      ScopedSettings env;
+      env->bitParallel = bitParallel;
+      assembler_1_c assm(*p->getProblem(0), bttest::settings());
+      REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
+      if (reduce) assm.reduce();
+      Recorder cb;
+      assm.assemble(&cb);
+      CHECK(cb.fingerprints.size() == 1);
+    }
 }

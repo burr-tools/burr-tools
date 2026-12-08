@@ -862,13 +862,21 @@ unsigned int assembler_1_c::clumpify(void) {
    * only columns within the same group are then compared exactly. This
    * is linear in the number of matrix nodes while the pairwise comparison
    * was quadratic in the number of columns
+   *
+   * with a limit on the holes the columns of the variable voxels all stay:
+   * the engines count the empty ones, and two merged ones count as one hole
    */
+  std::vector<bool> counted(headerNodes, false);
+  if (holes < holeColumns.size())
+    for (unsigned int c : holeColumns)
+      counted[c] = true;
 
   /* the columns in header ring order, the first column of each group of
    * identical columns is the one that survives, like before */
   std::vector<unsigned int> cols;
   for (unsigned int c = right[0]; c; c = right[c])
-    cols.push_back(c);
+    if (!counted[c])
+      cols.push_back(c);
 
   /* all signatures are stored back to back in one vector, per column we
    * keep the start of its signature within that vector */
