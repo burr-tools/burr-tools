@@ -31,7 +31,7 @@
 #include "../lib/voxel.h"
 #include "../lib/bt_assert.h"
 #include "../lib/rotationtables.h"
-#include "../lib/solver/solverspec.h"
+#include "../lib/stlsolution.h"
 
 #include "../halfedge/polyhedron.h"
 #include "../halfedge/face.h"
@@ -40,8 +40,6 @@
 #include "../halfedge/volume.h"
 
 #include "../tools/fileexists.h"
-
-#include "../uicore/stlnames.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -72,27 +70,6 @@ namespace {
       out += c;
     }
     return out;
-  }
-
-  /* Build a map of shapeId -> count for the pieces actually placed in
-   * the given solution's assembly (not just the parts defined in the
-   * problem with non-zero max counts).                                  */
-  std::map<unsigned int, unsigned int> placedShapeCounts(
-      const problem_c * pr, unsigned int sol)
-  {
-    std::map<unsigned int, unsigned int> counts;
-    if (!pr) return counts;
-    const solution_c * sav = pr->getSavedSolution(sol);
-    if (!sav) return counts;
-    const assembly_c * assm = sav->getAssembly();
-    if (!assm) return counts;
-    for (unsigned int i = 0; i < assm->placementCount(); i++) {
-      if (!assm->isPlaced(i)) continue;
-      unsigned int partId  = pr->getPartIdToPieceId(i);
-      unsigned int shapeId = pr->getShapeIdOfPart(partId);
-      counts[shapeId]++;
-    }
-    return counts;
   }
 
   /* Append a copy of all faces of src to dst. Every piece keeps vertices
@@ -249,16 +226,9 @@ void stlExportSolution_c::exportSeparate(void)
   }
 
   /* one file per piece type, named after its shape */
-  std::vector<std::string> names;
-  std::vector<unsigned int> numbers;
-  for (unsigned int shapeId : shapeIds) {
-    names.push_back(puzzle->getShape(shapeId)->getName());
-    numbers.push_back(shapeId + 1);
-  }
-
   std::vector<std::string> fnames;
-  for (const std::string & name : btui::pieceFileNames(names, numbers))
-    fnames.push_back((std::filesystem::path(folder()) / (name + ".stl")).string());
+  for (const std::string & name : stlPieceFileNames(*puzzle, shapeIds))
+    fnames.push_back((std::filesystem::path(folder()) / name).string());
 
   /* check for existing files once before starting */
   int existing = 0;
@@ -292,16 +262,13 @@ stlExportSolution_c::stlExportSolution_c(puzzle_c * p,
 {
   const problem_c * pr = p->getProblem(prob);
 
-  std::map<unsigned int, unsigned int> placed = placedShapeCounts(pr, sol);
-  for (std::map<unsigned int, unsigned int>::const_iterator it = placed.begin(); it != placed.end(); ++it) {
-    shapeIds.push_back(it->first);
-    shapeCounts.push_back(it->second);
-  }
-
   /* the pieces can't change while the modal dialog is open */
-  const solution_c * sav = pr ? pr->getSavedSolution(sol) : nullptr;
-  if (sav && sav->getAssembly())
-    pieceSpaces = sav->getAssembly()->createPieceSpaces(*makeSolverSpec(*pr));
+  const assembly_c * assm = pr->getSavedSolution(sol)->getAssembly();
+  for (const placedShape_t & s : placedShapes(*pr, assm)) {
+    shapeIds.push_back(s.shape);
+    shapeCounts.push_back(s.count);
+  }
+  pieceSpaces = assembledPieces(*pr, assm);
 
   /* --- What to export (row 0) --- */
   {

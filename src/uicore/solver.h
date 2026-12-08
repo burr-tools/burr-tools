@@ -453,11 +453,6 @@ namespace btui {
   };
   std::vector<PieceChip> pieceChips(const problem_c & prob, const assembly_c * assembly);
 
-  /* Export Solution to STL (legacy stlExportSolution_c): the shapes the
-   * assembly places, each once, ascending. Their files are named by
-   * stlnames.h's pieceFileNames, as legacy's are. */
-  std::vector<int> placedShapes(const problem_c & prob, const assembly_c * assembly);
-
   enum class PieceState { Solid, Wireframe, Hidden };
   /* a click: solid -> wireframe -> hidden -> solid */
   PieceState nextPieceState(PieceState s);
