@@ -30,10 +30,11 @@ TEST_CASE("bricks can be converted, and conversion replaces the document", "[ui]
   CHECK(std::find(targets.begin(), targets.end(), gridType_c::GT_BRICKS) == targets.end());
 
   DocumentSession d;
-  d.editWithoutUndo([](puzzle_c & p) { addBox(p, 2, 2, 2); });
+  d.editWithoutUndo([](puzzle_c & p) { p.getShape(addBox(p, 2, 2, 2))->setWeight(3); });
   REQUIRE(d.convert(targets.front()));
   CHECK(d.puzzle().getGridType()->getType() == targets.front());
-  CHECK(d.puzzle().getNumberOfShapes() == 1);
+  REQUIRE(d.puzzle().getNumberOfShapes() == 1);
+  CHECK(d.puzzle().getShape(0)->getWeight() == 3);
   CHECK(d.isModified());
   CHECK_FALSE(d.canUndo());
 }
