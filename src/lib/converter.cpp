@@ -28,7 +28,23 @@
 #include <algorithm>
 #include <array>
 #include <climits>
+#include <cstdint>
 #include <vector>
+
+namespace {
+
+/* a problem's limit on holes counts cells: when each cell becomes `cells`
+ * new ones, so does each hole */
+void scaleMaxHoles(problem_c & p, unsigned int cells) {
+  if (!p.maxHolesDefined()) return;
+  const uint64_t holes = uint64_t(p.getMaxHoles()) * cells;
+  if (holes < 0xFFFFFFFF)
+    p.setMaxHoles(static_cast<unsigned int>(holes));
+  else
+    p.setMaxHolesInvalid();
+}
+
+} // namespace
 
 bool canConvert(gridType_c::gridType src, gridType_c::gridType dst)
 {
@@ -127,6 +143,8 @@ puzzle_c * doConvert(puzzle_c * p, gridType_c::gridType type) {
     problem_c * probNew = pNew->getProblem(pNew->addProblem(prob));
 
     probNew->setName(prob->getName());
+    // the cells one cube becomes
+    scaleMaxHoles(*probNew, type == gridType_c::GT_RHOMBIC ? 24 : 5);
   }
 
   return pNew;
