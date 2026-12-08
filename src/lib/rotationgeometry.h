@@ -22,6 +22,7 @@
 #define __ROTATION_GEOMETRY_H__
 
 #include "bt_assert.h"
+#include "symmetries.h"
 
 #include <atomic>
 #include <cmath>
@@ -64,7 +65,7 @@ namespace rotationGeometry {
 
   /** Brick-grid symmetry id that rotates a shape like quarterTurn rotates
    *  vectors, to be combined with symmetries_c::transAdd(current, id). */
-  unsigned char quarterTurnTrans(unsigned int axis, unsigned int sense);
+  trans_t quarterTurnTrans(unsigned int axis, unsigned int sense);
 
   /** Doubled in-plane coordinates of a point for a turn about axis (cube
    *  centres at even values): X -> (y, z), Y -> (z, x), Z -> (x, y), so a

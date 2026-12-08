@@ -600,7 +600,7 @@ TEST_CASE("voxel: getMirrorTransform finds the mirror of a chiral shape", "[voxe
   /* the premise, asserted rather than assumed */
   REQUIRE_FALSE(someRotationMatches(gt, *s, *mirrored));
 
-  const unsigned char tr = s->getMirrorTransform(mirrored.get());
+  const trans_t tr = s->getMirrorTransform(mirrored.get());
 
   /* 0 means "no mirror transformation relates these two" */
   INFO("mirror transform " << (int)tr);
@@ -619,7 +619,7 @@ TEST_CASE("voxel: getMirrorTransform finds the mirror of a chiral shape", "[voxe
     { "##",
       "##" },
   });
-  const unsigned char sq = square->getMirrorTransform(square.get());
+  const trans_t sq = square->getMirrorTransform(square.get());
   REQUIRE(sq != 0);
   REQUIRE(sq >= sym->getNumTransformations());
 }

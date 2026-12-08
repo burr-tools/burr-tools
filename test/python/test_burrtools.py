@@ -197,6 +197,24 @@ class TestBurrTools(unittest.TestCase):
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
 
+    def test_an_unplaced_piece_reports_65535(self):
+        # as the library does (0.8 reported 255, now a valid sphere turn)
+        puzzle = burrtools.Puzzle()
+        target = puzzle.add_shape(2, 1, 1)
+        target.fill([(0, 0, 0), (1, 0, 0)])
+        piece = puzzle.add_shape(1, 1, 1)
+        piece.fill([(0, 0, 0)])
+        extra = puzzle.add_shape(2, 1, 1)
+        extra.fill([(0, 0, 0), (1, 0, 0)])
+        problem = puzzle.add_problem()
+        problem.set_result(target)
+        problem.set_piece_range(piece, 0, 2)
+        problem.set_piece_range(extra, 0, 1)
+        unplaced = [p for sol in problem.solve(disassemble=False) for p in sol.placements if not p.is_placed]
+        self.assertGreater(len(unplaced), 0)
+        for p in unplaced:
+            self.assertEqual(p.transformation, 65535)
+
     def test_immediate_stop(self):
         """Stopping ends the search promptly and the iterator terminates.
 

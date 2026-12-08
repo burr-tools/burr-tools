@@ -696,7 +696,7 @@ std::vector<std::vector<cell_t>> worldCells(const problem_c & problem, const dis
 
   std::vector<std::vector<cell_t>> world(n->getPiecenumber());
   for (unsigned int i = 0; i < n->getPiecenumber(); i++) {
-    if (n->getTrans(i) == 0xFF)   // removed: no cells, unlike any turned state
+    if (n->is_piece_removed(i))   // removed: no cells, unlike any turned state
       continue;
     std::unique_ptr<voxel_c> v(gt->getVoxel(*shapes[i]));
     REQUIRE(v->transform(n->getTrans(i)));
@@ -805,8 +805,8 @@ std::set<config_t> bruteRotations(const problem_c & problem, rotationContext_c &
                 for (cell_t & e : after[i])
                   turn(e.x, e.y, e.z, hx, hy, hz, axis, sense ^ (withFirst ? 1 : 0));
                 /* the search stores this piece in another orientation */
-                const unsigned char t = sym->transAdd((unsigned char)node->getTrans(i),
-                                                      quarterTurnTrans(axis, sense ^ (withFirst ? 1 : 0)));
+                const trans_t t = sym->transAdd((trans_t)node->getTrans(i),
+                                                quarterTurnTrans(axis, sense ^ (withFirst ? 1 : 0)));
                 symmetric |= context.canonical(i, t).trans != t;
               }
             *canonicalized += out.insert(configOf(after)).second && symmetric;

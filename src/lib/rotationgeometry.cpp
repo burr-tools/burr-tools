@@ -60,10 +60,10 @@ void quarterTurn(int * x, int * y, int * z, unsigned int axis, unsigned int sens
   }
 }
 
-unsigned char quarterTurnTrans(unsigned int axis, unsigned int sense) {
+trans_t quarterTurnTrans(unsigned int axis, unsigned int sense) {
 
   /* brick grid orientation ids, see tabs_0/rotmatrix.inc */
-  static const unsigned char ids[3][2] = {
+  static const trans_t ids[3][2] = {
     { 1, 3 },
     { 12, 4 },
     { 16, 20 }

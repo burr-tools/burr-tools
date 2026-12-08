@@ -1785,7 +1785,7 @@ void voxelFrame_c::showAssembly(const problem_c * puz, unsigned int solNum) {
   redraw();
 }
 
-void voxelFrame_c::showPlacement(const problem_c * puz, unsigned int piece, unsigned char t, int x, int y, int z)
+void voxelFrame_c::showPlacement(const problem_c * puz, unsigned int piece, trans_t t, int x, int y, int z)
 {
   bt_assert(puz->resultValid());
 

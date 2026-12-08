@@ -22,6 +22,7 @@
 #define __LATTICEGRIDINFO_H__
 
 #include "gridtype.h"
+#include "symmetries.h"
 
 #include <array>
 #include <cstdint>
@@ -105,10 +106,10 @@ class latticeGridInfo_c {
      * integer matrix m (row major, applied to column vectors like
      * apply()); TND when the grid has none
      */
-    unsigned char transformationWithMatrix(const int m[9]) const;
+    trans_t transformationWithMatrix(const int m[9]) const;
 
     /// first t1, then t2; TND when that is not one of the grid's transformations
-    unsigned char product(unsigned char t1, unsigned char t2) const { return mult[t1 * transformations() + t2]; }
+    trans_t product(trans_t t1, trans_t t2) const { return mult[t1 * transformations() + t2]; }
 
     /// the linear part of t in physical space, row major
     void physicalMatrix(unsigned int t, double m[9]) const;
@@ -126,8 +127,8 @@ class latticeGridInfo_c {
      *    negative, so the two undo each other.
      * TND or false when the grid has none.
      */
-    unsigned char flip(int axis) const;
-    unsigned char turn(int axis, bool anticlockwise, double * degrees = nullptr) const;
+    trans_t flip(int axis) const;
+    trans_t turn(int axis, bool anticlockwise, double * degrees = nullptr) const;
     bool shiftVector(int axis, int & x, int & y, int & z) const;
 
     /// physical position of the voxel coordinates (x, y, z), linear part only
@@ -188,7 +189,7 @@ class latticeGridInfo_c {
     };
     std::vector<trans_s> trans;
 
-    std::vector<unsigned char> mult;
+    std::vector<trans_t> mult;
     std::vector<uint64_t> groups;
 
     // lattice (columns) and voxel to physical

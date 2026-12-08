@@ -182,7 +182,7 @@ latticeGridInfo_c::latticeGridInfo_c(gridType_c::gridType type) : ngGrid(ngIdOf(
       if (!p) continue;
       for (unsigned int t = 0; t < nt; t++)
         if (trans[t].ng == p.value()) {
-          mult[t1 * nt + t2] = (unsigned char)t;
+          mult[t1 * nt + t2] = (trans_t)t;
           break;
         }
     }
@@ -317,12 +317,12 @@ bool latticeGridInfo_c::apply(unsigned int t, int & x, int & y, int & z) const {
   return true;
 }
 
-unsigned char latticeGridInfo_c::transformationWithMatrix(const int m[9]) const {
+trans_t latticeGridInfo_c::transformationWithMatrix(const int m[9]) const {
   for (unsigned int t = 0; t < trans.size(); t++) {
     bool same = true;
     for (int k = 0; k < 9 && same; k++)
       same = trans[t].m[k] == (long)m[k] * trans[t].den;
-    if (same) return (unsigned char)t;
+    if (same) return (trans_t)t;
   }
   return TND;
 }
@@ -358,7 +358,7 @@ void latticeGridInfo_c::physicalMatrix(unsigned int t, double m[9]) const {
   for (int k = 0; k < 9; k++) m[k] = trans[t].phys[k];
 }
 
-unsigned char latticeGridInfo_c::flip(int axis) const {
+trans_t latticeGridInfo_c::flip(int axis) const {
   for (unsigned int t = 0; t < trans.size(); t++) {
     bool same = true;
     for (int r = 0; r < 3 && same; r++)
@@ -366,15 +366,15 @@ unsigned char latticeGridInfo_c::flip(int axis) const {
         const double want = (r != c) ? 0.0 : (r == axis ? -1.0 : 1.0);
         same = std::fabs(trans[t].phys[3*r+c] - want) < 1e-6;
       }
-    if (same) return (unsigned char)t;
+    if (same) return (trans_t)t;
   }
   return TND;
 }
 
-unsigned char latticeGridInfo_c::turn(int axis, bool anticlockwise, double * degrees) const {
+trans_t latticeGridInfo_c::turn(int axis, bool anticlockwise, double * degrees) const {
   // the plane of the turn: a = the next axis, b = the one after (right handed)
   const int a = (axis + 1) % 3, b = (axis + 2) % 3;
-  unsigned char best = TND;
+  trans_t best = TND;
   double bestAngle = 0;
   for (unsigned int t = 0; t < trans.size(); t++) {
     const double * m = trans[t].phys;
@@ -391,7 +391,7 @@ unsigned char latticeGridInfo_c::turn(int axis, bool anticlockwise, double * deg
     if (ang < -1e-6) ang += 360.0;
     if (ang < 1e-6) continue;  // the identity
     if (best == TND || ang < bestAngle - 1e-6) {
-      best = (unsigned char)t;
+      best = (trans_t)t;
       bestAngle = ang;
     }
   }

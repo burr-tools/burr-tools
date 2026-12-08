@@ -27,7 +27,7 @@ PYBIND11_MODULE(burrtools, m) {
     .def_readonly("x", &PyPlacement::x, "X coordinate")
     .def_readonly("y", &PyPlacement::y, "Y coordinate")
     .def_readonly("z", &PyPlacement::z, "Z coordinate")
-    .def_readonly("transformation", &PyPlacement::transformation, "Orientation/transformation index")
+    .def_readonly("transformation", &PyPlacement::transformation, "Orientation/transformation index; 65535 for an unplaced piece (255 up to 0.8)")
     .def_readonly("is_placed", &PyPlacement::is_placed, "Whether this piece is placed in the assembly")
     .def("__repr__", [](const PyPlacement & p) {
       return "<Placement piece=" + std::to_string(p.piece_id) +

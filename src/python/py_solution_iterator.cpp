@@ -184,7 +184,7 @@ PySolution SolutionIterator::next() {
         p.transformation = a->getTransformation(i);
       } else {
         p.x = p.y = p.z = 0;
-        p.transformation = 0xff;
+        p.transformation = UNPLACED_TRANS;
       }
       sol.placements.push_back(p);
     }

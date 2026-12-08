@@ -16,6 +16,9 @@ Compatibility Notes:
   grid, so solving a puzzle again can find more assemblies than 0.8 did.
   Puzzles saved on these grids do not open in 0.8 and older. burrTxt
   --native-grids solves rhombic and tetra-octa puzzles on the old grids.
+- Python: the transformation of an unplaced piece is 65535, as in the
+  library, not 255: sphere pieces can have more than 255 turns now, so 255
+  is a turn like any other. is_placed tells placed and unplaced pieces apart.
 
 New Grids:
 - Hexagonal prisms and Cairo prisms (pentagons), from BurrTools NG: puzzles

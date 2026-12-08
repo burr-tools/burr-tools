@@ -1162,7 +1162,7 @@ void ToolTab_lattice::applyTask(voxel_c * space, long task, TaskPreviewInfo * in
   if (!lv) return;
   const latticeGridInfo_c & inf = lv->info();
 
-  auto doTurn = [&](unsigned char t) {
+  auto doTurn = [&](trans_t t) {
     if (t == TND) return;
     lv->transformInBox(t);
     if (info) info->transformIdx = t;

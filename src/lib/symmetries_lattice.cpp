@@ -55,7 +55,7 @@ symmetries_lattice_c::symmetries_lattice_c(const latticeGridInfo_c & info) : inf
     uint64_t u = s;
     for (unsigned int r = 1; r < n; r++)
       for (unsigned int x = 0; x < n; x++) {
-        unsigned char a = inf.product(r, x);
+        trans_t a = inf.product(r, x);
         if (a == TND) continue;
         a = inf.product(a, invOf[r]);
         if (a != TND && ((s >> a) & 1)) u |= uint64_t(1) << x;
@@ -69,7 +69,7 @@ symmetries_lattice_c::symmetries_lattice_c(const latticeGridInfo_c & info) : inf
         out |= uint64_t(1) << r;
         for (unsigned int r2 = 0; r2 < n; r2++)
           if ((s >> r2) & 1) {
-            const unsigned char p = inf.product(r2, r);
+            const trans_t p = inf.product(r2, r);
             if (p != TND) covered |= uint64_t(1) << p;
           }
       }
@@ -77,11 +77,11 @@ symmetries_lattice_c::symmetries_lattice_c(const latticeGridInfo_c & info) : inf
 
     // minimize (ssss): the smallest t with "g2, then t" == trans for some g2 in s
     for (unsigned int trans = 0; trans < n; trans++) {
-      unsigned char m = (unsigned char)trans;
+      trans_t m = (trans_t)trans;
       for (unsigned int t = 0; t < trans && m == trans; t++)
         for (unsigned int t2 = 0; t2 < n; t2++)
           if (((s >> t2) & 1) && inf.product(t2, t) == trans) {
-            m = (unsigned char)t;
+            m = (trans_t)t;
             break;
           }
       mini[g * n + trans] = m;
@@ -104,13 +104,13 @@ bool symmetries_lattice_c::isTransformationUnique(symmetries_t s, unsigned int t
   return (unique[s] >> t) & 1;
 }
 
-unsigned char symmetries_lattice_c::transAdd(unsigned char t1, unsigned char t2) const {
+trans_t symmetries_lattice_c::transAdd(trans_t t1, trans_t t2) const {
   bt_assert(t1 < n);
   bt_assert(t2 < n);
   return inf.product(t1, t2);
 }
 
-unsigned char symmetries_lattice_c::minimizeTransformation(symmetries_t s, unsigned char trans) const {
+trans_t symmetries_lattice_c::minimizeTransformation(symmetries_t s, trans_t trans) const {
   bt_assert(s < sym.size() && sym[s]);
   bt_assert(trans < n);
   return mini[s * n + trans];

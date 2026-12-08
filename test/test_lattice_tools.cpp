@@ -67,7 +67,7 @@ double shapeVolume(const voxel_c & v) {
   return vol;
 }
 
-bool physicalIs(const latticeGridInfo_c & inf, unsigned char t, const double want[9]) {
+bool physicalIs(const latticeGridInfo_c & inf, trans_t t, const double want[9]) {
   if (t == TND) return false;
   double m[9];
   inf.physicalMatrix(t, m);
@@ -93,7 +93,7 @@ TEST_CASE("lattice tools: every described grid has the flips; the turns are the 
     for (int a = 0; a < 3; a++)
       for (bool acw : {true, false}) {
         double deg = 0;
-        const unsigned char tr = inf.turn(a, acw, &deg);
+        const trans_t tr = inf.turn(a, acw, &deg);
         REQUIRE(tr != TND);
         CHECK(std::fabs(deg - (a == 2 ? zTurn : (prism ? 180 : 90))) < 1e-4);  // the matrices are floats
         // a turn about the axis, by that angle, in that sense
@@ -270,7 +270,7 @@ TEST_CASE("lattice tools: to the origin, to the middle, turns and flips lose no 
       CHECK(same(*w, *v));
 
       for (int a = 0; a < 3; a++)
-        for (unsigned char tr : {inf.flip(a), inf.turn(a, true), inf.turn(a, false)}) {
+        for (trans_t tr : {inf.flip(a), inf.turn(a, true), inf.turn(a, false)}) {
           std::unique_ptr<voxel_c> u(gt.getVoxel(v.get())), plain(gt.getVoxel(v.get()));
           dynamic_cast<voxel_lattice_c &>(*u).transformInBox(tr);
           plain->transform(tr);

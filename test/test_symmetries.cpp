@@ -132,7 +132,7 @@ TEST_CASE("symmetries: transAdd composes transformations", "[symmetry]") {
     unsigned int checked = 0;
     for (unsigned int t1 = 0; t1 < n; t1++)
       for (unsigned int t2 = 0; t2 < n; t2++) {
-        unsigned char combined = sym->transAdd(t1, t2);
+        trans_t combined = sym->transAdd(t1, t2);
         if (combined == TND) continue;
 
         INFO("t1 " << t1 << " t2 " << t2 << " combined " << (int)combined);
@@ -276,7 +276,7 @@ TEST_CASE("symmetries: normalizeTransformation returns a usable transformation",
     const unsigned int n = gt.getSymmetries()->getNumTransformationsMirror();
 
     for (unsigned int tr = 0; tr < n; tr++) {
-      const unsigned char norm = v->normalizeTransformation(tr);
+      const trans_t norm = v->normalizeTransformation(tr);
       INFO("transformation " << tr << " normalized to " << (int)norm);
       REQUIRE(norm < n);
 

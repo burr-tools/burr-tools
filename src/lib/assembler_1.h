@@ -190,11 +190,11 @@ private:
   public:
 
     int x, y, z;
-    unsigned char transformation;
+    trans_t transformation;
     unsigned int row;            // first node in this row
     unsigned int piece;
 
-    piecePosition(unsigned int pc_, int x_, int y_, int z_, unsigned char transformation_, unsigned int row_) : x(x_), y(y_), z(z_),
+    piecePosition(unsigned int pc_, int x_, int y_, int z_, trans_t transformation_, unsigned int row_) : x(x_), y(y_), z(z_),
       transformation(transformation_), row(row_), piece(pc_) {}
   };
   std::vector<piecePosition> piecePositions;
@@ -250,7 +250,7 @@ protected:
    * this function is used in the solution function to restore the placement of the piece
    */
   uint64_t matrixFingerprint(void) const;
-  void getPieceInformation(unsigned int node, unsigned int * piece, unsigned char *tran, int *x, int *y, int *z) const;
+  void getPieceInformation(unsigned int node, unsigned int * piece, trans_t *tran, int *x, int *y, int *z) const;
 
   /* this adds a normal node that represents a used voxel within the solution
    * piece-node is the number that you get from AddPieceNode, col is a number
@@ -313,7 +313,7 @@ public:
 
   /* some more special information to find out possible piece placements */
   bool getPiecePlacementSupported(void) const override { return true; }
-  unsigned int getPiecePlacement(unsigned int node, int delta, unsigned int piece, unsigned char *tran, int *x, int *y, int *z) const override;
+  unsigned int getPiecePlacement(unsigned int node, int delta, unsigned int piece, trans_t *tran, int *x, int *y, int *z) const override;
   unsigned int getPiecePlacementCount(unsigned int piece) const override;
   unsigned long getIterations(void) override { return iterations; }
 

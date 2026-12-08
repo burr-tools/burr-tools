@@ -50,7 +50,7 @@ TEST_CASE("voxelTable: a shape added to the table is found again", "[voxeltable]
   tab.addSpace(idx);
 
   unsigned int foundIdx = 0xFFFF;
-  unsigned char foundTrans = 0xFF;
+  trans_t foundTrans = TND;
 
   REQUIRE(tab.getSpace(puz.getShape(idx), &foundIdx, &foundTrans));
   REQUIRE(foundIdx == idx);
@@ -97,12 +97,12 @@ TEST_CASE("voxelTable: a rotation of an added shape is found and names the trans
      applying it and comparing, rather than trusting the number. */
   const symmetries_c * sym = puz.getGridType()->getSymmetries();
 
-  for (unsigned char t = 0; t < sym->getNumTransformations(); t++) {
+  for (trans_t t = 0; t < sym->getNumTransformations(); t++) {
     std::unique_ptr<voxel_c> rotated = copyVoxel(*puz.getGridType(), *puz.getShape(idx));
     if (!rotated->transform(t)) continue;
 
     unsigned int foundIdx = 0xFFFF;
-    unsigned char foundTrans = 0xFF;
+    trans_t foundTrans = TND;
 
     INFO("transformation " << (unsigned int)t);
     REQUIRE(tab.getSpace(rotated.get(), &foundIdx, &foundTrans));
@@ -195,7 +195,7 @@ TEST_CASE("voxelTable: with PAR_MIRROR on both sides a chiral shape's mirror is 
   REQUIRE_FALSE(someRotationMatches(*puz.getGridType(), *puz.getShape(idx), *mirrored));
 
   unsigned int foundIdx = 0xFFFF;
-  unsigned char foundTrans = 0xFF;
+  trans_t foundTrans = TND;
 
   REQUIRE(tab.getSpace(mirrored.get(), &foundIdx, &foundTrans, voxelTable_c::PAR_MIRROR));
   REQUIRE(foundIdx == idx);
@@ -330,7 +330,7 @@ TEST_CASE("voxelTable: the table rehashes past its initial capacity without losi
     symmetries_t self = v->selfSymmetries();
 
     unsigned int distinct = 0;
-    for (unsigned char t = 0; t < sm->getNumTransformations(); t++)
+    for (trans_t t = 0; t < sm->getNumTransformations(); t++)
       if (sm->isTransformationUnique(self, t)) distinct++;
 
     entries += distinct;
@@ -358,7 +358,7 @@ TEST_CASE("voxelTable: the table rehashes past its initial capacity without losi
      index */
   for (unsigned int idx : indices) {
     unsigned int foundIdx = 0xFFFF;
-    unsigned char foundTrans = 0xFF;
+    trans_t foundTrans = TND;
 
     INFO("shape index " << idx);
     REQUIRE(tab.getSpace(puz.getShape(idx), &foundIdx, &foundTrans));
@@ -371,7 +371,7 @@ TEST_CASE("voxelTable: the table rehashes past its initial capacity without losi
   const symmetries_c * sym = puz.getGridType()->getSymmetries();
 
   for (unsigned int idx : indices)
-    for (unsigned char t = 0; t < sym->getNumTransformations(); t++) {
+    for (trans_t t = 0; t < sym->getNumTransformations(); t++) {
       std::unique_ptr<voxel_c> rotated = copyVoxel(*puz.getGridType(), *puz.getShape(idx));
       if (!rotated->transform(t)) continue;
 

@@ -28,7 +28,7 @@
 #include <utility>
 
 /* the hash function. I don't know how well it performs, but it seems to be okay */
-static unsigned int moHashValue(unsigned int s1, unsigned int s2, int dx, int dy, int dz, unsigned char t1, unsigned char t2) {
+static unsigned int moHashValue(unsigned int s1, unsigned int s2, int dx, int dy, int dz, trans_t t1, trans_t t2) {
   /* unsigned constants so the multiplications are done in unsigned
    * arithmetic; with signed int operands dx/dy/dz these products overflowed,
    * which is undefined behaviour. The computed hash is unchanged: two's
@@ -58,8 +58,8 @@ movementCache_c::movementCache_c(std::shared_ptr<const solverSpec_t> puz, unsign
 
   if (directions == 0)
     bt_te("movementCache_c: a grid without movement directions");
-  /* disassembler nodes, and so getMoValue, carry orientations as unsigned char */
-  if (num_transformations > 256)
+  /* disassembler nodes, and so getMoValue, carry orientations as trans_t (0xFFFF reserved for removed) */
+  if (num_transformations > 0xFFFF)
     bt_te("movementCache_c: more orientations than a disassembler node can hold");
 
   const solverSpec_t & puzzle = *spec;
@@ -94,7 +94,7 @@ movementCache_c::~movementCache_c() {
   }
 }
 
-const voxel_c * movementCache_c::getTransformedShape(unsigned int s, unsigned char t) {
+const voxel_c * movementCache_c::getTransformedShape(unsigned int s, trans_t t) {
 
   if (!shapes[s][t])
   {
@@ -128,7 +128,7 @@ void movementCache_c::rehashMoTable(size_t new_cap) {
   }
 }
 
-void movementCache_c::getMoValue(int dx, int dy, int dz, unsigned char t1, unsigned char t2, unsigned int p1, unsigned int p2, unsigned int * movements)
+void movementCache_c::getMoValue(int dx, int dy, int dz, trans_t t1, trans_t t2, unsigned int p1, unsigned int p2, unsigned int * movements)
 {
   /* find out the shapes that the pieces have */
   unsigned int s1 = pieces[p1];

@@ -27,6 +27,7 @@
 
 #include "solver_config.h"
 #include "solver/shape.h"
+#include "symmetries.h"
 
 #include <algorithm>
 #include <cmath>
@@ -376,7 +377,7 @@ public:
    * node = getPiecePlacement(0, 10, ...) returns the 11-th placement of the given piece (1st plus 10 forward)
    */
   virtual unsigned int getPiecePlacement(unsigned int /*node*/, int /*delta*/,
-      unsigned int /*piece*/, unsigned char * /*ran*/, int * /*x*/, int * /*y*/, int * /*z*/) const { return 0; }
+      unsigned int /*piece*/, trans_t * /*ran*/, int * /*x*/, int * /*y*/, int * /*z*/) const { return 0; }
 
 
   /* About how many bytes the assembler holds: its matrix and search state.

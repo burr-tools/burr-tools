@@ -27,6 +27,7 @@
 
 #include "bt_assert.h"
 #include "rotationgeometry.h"
+#include "symmetries.h"
 
 #include <algorithm>
 #include <memory>
@@ -128,7 +129,7 @@ class state_c {
   struct rotData_t {
     /** orientations of all pieces, only in disassemblies made with rotation
      *  moves; empty means every piece keeps its orientation from the assembly */
-    std::vector<unsigned char> dt;
+    std::vector<trans_t> dt;
     /** the rotation move leading into this state, if it is one */
     std::unique_ptr<stateRotation_t> rotation;
   };
@@ -165,7 +166,7 @@ public:
   size_t memoryBytes(void) const {
     size_t bytes = sizeof(*this) + pos.capacity() * sizeof(int);
     if (rot) {
-      bytes += sizeof(rotData_t) + rot->dt.capacity();
+      bytes += sizeof(rotData_t) + rot->dt.capacity() * sizeof(trans_t);
       if (rot->rotation)
         bytes += sizeof(stateRotation_t) +
                  rot->rotation->path.waypoints.capacity() * sizeof(rotationGeometry::pose_t);

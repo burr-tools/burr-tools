@@ -22,6 +22,7 @@
 #define __DISASSEMBLER_NODE_H__
 
 #include "bt_assert.h"
+#include "symmetries.h"
 
 #include <stdlib.h>
 #include <stdint.h>
@@ -239,9 +240,9 @@ public:
   }
 
   /** return orientation of piece i */
-  unsigned int getTrans(unsigned int i) const {
+  trans_t getTrans(unsigned int i) const {
     bt_assert(i < piecenumber);
-    return (unsigned char)dat[4*i+3];
+    return static_cast<trans_t>(dat[4*i+3]);
   }
 
   /** return the number of pieces that are handled in this node */

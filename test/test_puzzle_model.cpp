@@ -1615,14 +1615,14 @@ TEST_CASE("mirrorInfo: getPieceInfo returns the pairing addPieces recorded and r
   mir.addPieces(3, 0, 24);
 
   unsigned int other = 0xFFFF;
-  unsigned char trans = 0xFF;
+  trans_t trans = UNPLACED_TRANS;
 
   REQUIRE(mir.getPieceInfo(0, &other, &trans));
   REQUIRE(other == 3);
   REQUIRE(trans == 24);
 
   /* the table is directional and both directions were registered separately */
-  other = 0xFFFF; trans = 0xFF;
+  other = 0xFFFF; trans = UNPLACED_TRANS;
   REQUIRE(mir.getPieceInfo(3, &other, &trans));
   REQUIRE(other == 0);
   REQUIRE(trans == 24);
@@ -1631,10 +1631,10 @@ TEST_CASE("mirrorInfo: getPieceInfo returns the pairing addPieces recorded and r
      only on a hit, so a miss must leave them untouched as well as returning
      false -- a caller that ignored the return value would otherwise read a
      stale pairing as a live one. */
-  other = 0xFFFF; trans = 0xFF;
+  other = 0xFFFF; trans = UNPLACED_TRANS;
   REQUIRE_FALSE(mir.getPieceInfo(1, &other, &trans));
   REQUIRE(other == 0xFFFF);
-  REQUIRE(trans == 0xFF);
+  REQUIRE(trans == UNPLACED_TRANS);
 }
 
 TEST_CASE("mirrorInfo: the first entry recorded for a piece is the one returned",
@@ -1649,7 +1649,7 @@ TEST_CASE("mirrorInfo: the first entry recorded for a piece is the one returned"
      doing because the alternative -- last-one-wins -- is the more common
      convention and would be a silent behaviour change. */
   unsigned int other = 0xFFFF;
-  unsigned char trans = 0xFF;
+  trans_t trans = UNPLACED_TRANS;
 
   REQUIRE(mir.getPieceInfo(2, &other, &trans));
   REQUIRE(other == 5);

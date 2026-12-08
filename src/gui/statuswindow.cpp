@@ -27,6 +27,7 @@
 #include "../lib/puzzle.h"
 #include "../lib/problem.h"
 #include "../lib/millable.h"
+#include "../lib/symmetries.h"
 #include "../lib/voxeltable.h"
 
 #pragma GCC diagnostic push
@@ -226,7 +227,7 @@ statusWindow_c::statusWindow_c(puzzle_c * p) : LFl_Double_Window(true), puz(p), 
     Fl::wait(0);
 
     unsigned int shapeIdx;
-    unsigned char shapeTrans;
+    trans_t shapeTrans;
     bool shapeKnown = shapeTab.getSpace(v, &shapeIdx, &shapeTrans, voxelTable_c::PAR_MIRROR);
     identicalMirror.push_back(shapeKnown);
 

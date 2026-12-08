@@ -261,8 +261,8 @@ static_assert(numCubeMatrices == 48);
 /* the described grid's transformation numbers of a native grid's, empty when
  * the native grid has no table (triangular prisms: convertPlacement() finds
  * the transformation from the cells) */
-std::vector<unsigned char> transformationTable(gridType_c::gridType native) {
-  std::vector<unsigned char> res;
+std::vector<trans_t> transformationTable(gridType_c::gridType native) {
+  std::vector<trans_t> res;
   if (native != gridType_c::GT_BRICKS && native != gridType_c::GT_RHOMBIC && native != gridType_c::GT_TETRA_OCTA)
     return res;
   const latticeGridInfo_c & inf = latticeGridInfo_c::get(describedCounterpart(native));
@@ -324,7 +324,7 @@ typedef std::array<int, 4> placedCell_t;
 /* the filled cells of a native triangular prism shape placed as
  * (trans, x, y, z) in an assembly: voxel_1_c's turn, the hotspot on the
  * position */
-std::vector<placedCell_t> prismPlacedCells(const voxel_c & shape, unsigned char trans, int x, int y, int z) {
+std::vector<placedCell_t> prismPlacedCells(const voxel_c & shape, trans_t trans, int x, int y, int z) {
   if (trans >= numPrismMatrices)
     bt_te("convertToDescribed: a saved assembly has a transformation its grid does not have");
   const cell_t h = prismTurn(trans, shape.getHx(), shape.getHy(), shape.getHz());
@@ -340,7 +340,7 @@ std::vector<placedCell_t> prismPlacedCells(const voxel_c & shape, unsigned char 
 }
 
 /* the filled cells of a shape placed as (trans, x, y, z) in an assembly */
-std::vector<placedCell_t> placedCells(const voxel_c & shape, unsigned char trans, int x, int y, int z) {
+std::vector<placedCell_t> placedCells(const voxel_c & shape, trans_t trans, int x, int y, int z) {
   if (shape.getGridType()->getType() == gridType_c::GT_LEGACY_TRIANGULAR_PRISM)
     return prismPlacedCells(shape, trans, x, y, z);
   std::unique_ptr<voxel_c> pc(shape.getGridType()->getVoxel(&shape));
@@ -363,7 +363,7 @@ std::vector<placedCell_t> placedCells(const voxel_c & shape, unsigned char trans
  * is where the transformed described piece covers exactly those cells, with
  * the same colours. */
 placement_c convertPlacement(gridType_c::gridType src, const voxel_c & nativeShape, const voxel_c & shape,
-                             unsigned char trans, int x, int y, int z, const std::vector<unsigned char> & table,
+                             trans_t trans, int x, int y, int z, const std::vector<trans_t> & table,
                              const cell_t & shift) {
 
   std::vector<placedCell_t> target;
@@ -381,7 +381,7 @@ placement_c convertPlacement(gridType_c::gridType src, const voxel_c & nativeSha
    * matrices; else (prisms) the first of the described grid's that covers
    * the same cells with the same colours: a symmetric piece can have
    * colours that are not. */
-  std::vector<unsigned char> candidates;
+  std::vector<trans_t> candidates;
   if (!table.empty()) {
     if (trans >= table.size() || table[trans] == TND)
       bt_te("convertToDescribed: a saved assembly has a transformation the described grid does not have");
@@ -389,10 +389,10 @@ placement_c convertPlacement(gridType_c::gridType src, const voxel_c & nativeSha
   } else {
     const unsigned int n = shape.getGridType()->getSymmetries()->getNumTransformationsMirror();
     for (unsigned int t = 0; t < n; t++)
-      candidates.push_back(static_cast<unsigned char>(t));
+      candidates.push_back(static_cast<trans_t>(t));
   }
 
-  for (const unsigned char t : candidates) {
+  for (const trans_t t : candidates) {
     std::unique_ptr<voxel_c> pc(shape.getGridType()->getVoxel(&shape));
     if (!pc->transform(t)) {
       if (!table.empty())
@@ -503,17 +503,17 @@ class placementConverter_c {
 
   const problem_c & from, & to;
   const gridType_c::gridType src;
-  const std::vector<unsigned char> & table;
+  const std::vector<trans_t> & table;
   const cell_t shift;
   const period_s period;
   std::map<std::array<int, 5>, placement_c> done;
 
 public:
 
-  placementConverter_c(const problem_c & f, const problem_c & t, const std::vector<unsigned char> & tab, const cell_t & sh) :
+  placementConverter_c(const problem_c & f, const problem_c & t, const std::vector<trans_t> & tab, const cell_t & sh) :
     from(f), to(t), src(f.getPuzzle().getGridType()->getType()), table(tab), shift(sh), period(mapPeriod(src)) {}
 
-  placement_c operator()(unsigned int part, unsigned char trans, const cell_t & pos) {
+  placement_c operator()(unsigned int part, trans_t trans, const cell_t & pos) {
     cell_t rest, move{0, 0, 0};
     for (int k = 0; k < 3; k++) {
       const int n = period.native[k];
@@ -533,8 +533,8 @@ public:
 
 } // namespace
 
-unsigned char describedTransformation(gridType_c::gridType native, unsigned int t) {
-  const std::vector<unsigned char> table = transformationTable(native);
+trans_t describedTransformation(gridType_c::gridType native, unsigned int t) {
+  const std::vector<trans_t> table = transformationTable(native);
   return t < table.size() ? table[t] : TND;
 }
 
@@ -633,7 +633,7 @@ puzzle_c * convertToDescribed(const puzzle_c * p) {
   if (p->getRotationModel())
     pNew->setRotationModel(*p->getRotationModel());
 
-  const std::vector<unsigned char> table = transformationTable(src);
+  const std::vector<trans_t> table = transformationTable(src);
 
   for (unsigned int i = 0; i < p->getNumberOfProblems(); i++) {
     const problem_c * prob = p->getProblem(i);

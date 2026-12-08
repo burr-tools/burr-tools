@@ -30,7 +30,7 @@
 
 #include <climits>
 
-void mirrorInfo_c::addPieces(unsigned int p1, unsigned int p2, unsigned char trans) {
+void mirrorInfo_c::addPieces(unsigned int p1, unsigned int p2, trans_t trans) {
   entry e;
   e.pc1 = p1;
   e.pc2 = p2;
@@ -38,7 +38,7 @@ void mirrorInfo_c::addPieces(unsigned int p1, unsigned int p2, unsigned char tra
   entries.push_back(e);
 }
 
-bool mirrorInfo_c::getPieceInfo(unsigned int p, unsigned int * p_out, unsigned char * trans) const {
+bool mirrorInfo_c::getPieceInfo(unsigned int p, unsigned int * p_out, trans_t * trans) const {
 
   for (unsigned int i = 0; i < entries.size(); i++)
     if (entries[i].pc1 == p) {
@@ -218,7 +218,7 @@ void assembly_c::sort(const solverSpec_t & puz) {
   }
 }
 
-bool assembly_c::transform(unsigned char trans, const solverSpec_t & puz, const mirrorInfo_c * mir) {
+bool assembly_c::transform(trans_t trans, const solverSpec_t & puz, const mirrorInfo_c * mir) {
 
   if (trans == 0) return true;
 
@@ -331,7 +331,7 @@ bool assembly_c::transform(unsigned char trans, const solverSpec_t & puz, const 
       placements[p].transformation = sym->transAdd(placements[p].transformation, trans);
       if (placements[p].transformation == TND) return false;
 
-      unsigned char tr = puz.getPartShape(i)->normalizeTransformation(placements[p].transformation);
+      trans_t tr = puz.getPartShape(i)->normalizeTransformation(placements[p].transformation);
 
       if (tr != placements[p].transformation) {
 
@@ -381,7 +381,7 @@ bool assembly_c::transform(unsigned char trans, const solverSpec_t & puz, const 
         if (placements[p].transformation >= sym->getNumTransformations()) {
 
           unsigned int p2 = 0;
-          unsigned char t;
+          trans_t t;
 
           /* when no mirror piece exists we can stop, this might happen for
            * when piece ranges are used because then we don't know what pieces
@@ -392,7 +392,7 @@ bool assembly_c::transform(unsigned char trans, const solverSpec_t & puz, const 
             break;
 
           unsigned int p3;
-          unsigned char t_inv;
+          trans_t t_inv;
 
           if (! mir->getPieceInfo(p2, &p3, &t_inv)) {
 	      throw assert_exception("piece info could not be found", __FILE__, __LINE__, __PRETTY_FUNCTION__);
@@ -438,12 +438,12 @@ bool assembly_c::transform(unsigned char trans, const solverSpec_t & puz, const 
             int p1x = placements[p].xpos;
             int p1y = placements[p].ypos;
             int p1z = placements[p].zpos;
-            unsigned char p1t = placements[p].transformation;
+            trans_t p1t = placements[p].transformation;
 
             int p2x = placements[p2].xpos;
             int p2y = placements[p2].ypos;
             int p2z = placements[p2].zpos;
-            unsigned char p2t = placements[p2].transformation;
+            trans_t p2t = placements[p2].transformation;
 
             /* the 2nd piece must also be mirrored */
             bt_assert(p2t >= sym->getNumTransformations());
@@ -526,7 +526,7 @@ bool assembly_c::transform(unsigned char trans, const solverSpec_t & puz, const 
             int p1x = placements[p].xpos;
             int p1y = placements[p].ypos;
             int p1z = placements[p].zpos;
-            unsigned char p1t = placements[p].transformation;
+            trans_t p1t = placements[p].transformation;
 
             int hx, hy, hz;
 

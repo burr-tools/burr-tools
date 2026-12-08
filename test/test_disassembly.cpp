@@ -1037,7 +1037,7 @@ const separation_c & prisgonBranchingTree() {
    movementAnalysator_c::prepare() pulls them out of a disassembly search
    node, src/lib/movementanalysator.cpp) gives queries the cache can actually
    answer instead of tripping that assertion. */
-struct MoQuery { int dx, dy, dz; unsigned char t1, t2; unsigned int p1, p2; };
+struct MoQuery { int dx, dy, dz; trans_t t1, t2; unsigned int p1, p2; };
 
 MoQuery queryFromSolution(const problem_c & problem, unsigned int p1, unsigned int p2) {
   REQUIRE(problem.getNumberOfSavedSolutions() > 0);

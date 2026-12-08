@@ -240,7 +240,7 @@ void assembler_1_c::buildNodePositions(void) {
   }
 }
 
-void assembler_1_c::getPieceInformation(unsigned int node, unsigned int * piece, unsigned char *tran, int *x, int *y, int *z) const {
+void assembler_1_c::getPieceInformation(unsigned int node, unsigned int * piece, trans_t *tran, int *x, int *y, int *z) const {
 
   if (node < nodePositions.size() && nodePositions[node] != UINT32_MAX) {
     const piecePosition &pp = piecePositions[nodePositions[node]];
@@ -509,7 +509,7 @@ int assembler_1_c::prepare(bool hasRange, unsigned int rangeMin, unsigned int ra
       typedef struct {
         unsigned int shape;    // the shape of this piece
         unsigned int mirror;   // the mirror shape of this piece
-        unsigned int trans;
+        trans_t trans;
       } mm;
 
       std::vector<mm> mirror(problem.getNumberOfPieces());
@@ -519,7 +519,7 @@ int assembler_1_c::prepare(bool hasRange, unsigned int rangeMin, unsigned int ra
         for (unsigned int p = 0; p < problem.getPartMaximum(i); p++) {
           mirror[pc].shape = i;
           mirror[pc].mirror = (unsigned int)-1;
-          mirror[pc].trans = 255;
+          mirror[pc].trans = TND;
           pc++;
         }
 
@@ -580,7 +580,7 @@ int assembler_1_c::prepare(bool hasRange, unsigned int rangeMin, unsigned int ra
         auto mir = std::make_unique<mirrorInfo_c>();
 
         for (unsigned int i = 0; i < problem.getNumberOfPieces(); i++)
-          if (mirror[i].trans != 255)
+          if (mirror[i].trans != TND)
             mir->addPieces(i, mirror[i].mirror, mirror[i].trans);
 
         checkForTransformedAssemblies(symBreakerPiece, std::move(mir));
@@ -1191,7 +1191,7 @@ void assembler_1_c::search(unsigned int workers) {
          */
         struct placed_t {
           unsigned int piece;
-          unsigned char tran;
+          trans_t tran;
           int x, y, z;
         };
         static thread_local std::vector<placed_t> placed;
@@ -1810,7 +1810,7 @@ uint64_t assembler_1_c::matrixFingerprint(void) const {
     for (unsigned int r = down[s]; r != s; r = down[r]) {
       mix(r);
       unsigned int piece = 0;
-      unsigned char tran = 0;
+      trans_t tran = 0;
       int x = 0, y = 0, z = 0;
       getPieceInformation(r, &piece, &tran, &x, &y, &z);
       mix(piece);
@@ -1841,7 +1841,7 @@ std::string assembler_1_c::stateVersion(void) const {
   return std::string(ASSEMBLER_VERSION) + ":" + fp;
 }
 
-unsigned int assembler_1_c::getPiecePlacement(unsigned int node, int delta, unsigned int piece, unsigned char *tran, int *x, int *y, int *z) const {
+unsigned int assembler_1_c::getPiecePlacement(unsigned int node, int delta, unsigned int piece, trans_t *tran, int *x, int *y, int *z) const {
 
   /* piece 2 shape */
   unsigned int pp = 0;

@@ -113,7 +113,7 @@ namespace btui {
      * the plane is at (s + T)[axis] / 2. Of those, the one nearest to want;
      * NaN when there is none. */
     double nearestMirrorPlane(const latticeGridInfo_c & inf, int axis, double want) {
-      const unsigned char t = inf.flip(axis);
+      const trans_t t = inf.flip(axis);
       if (t == TND) return std::nan("");
       const std::array<int, 3> p0 = inf.basePosition(0);
       int q[3] = {p0[0], p0[1], p0[2]};

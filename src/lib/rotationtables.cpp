@@ -339,7 +339,7 @@ rotationContext_c::rotationContext_c(std::shared_ptr<const solverSpec_t> p, cons
        * hotspot moves by the difference of the corners */
       auto [it, inserted] = first.insert({ form, t });
       const unsigned int c = it->second;
-      canon[t] = { (unsigned char)c, corner[t][0] - corner[c][0], corner[t][1] - corner[c][1], corner[t][2] - corner[c][2] };
+      canon[t] = { static_cast<trans_t>(c), corner[t][0] - corner[c][0], corner[t][1] - corner[c][1], corner[t][2] - corner[c][2] };
     }
   }
 }
@@ -354,7 +354,7 @@ rotationContext_c::canonical_t rotationContext_c::canonical(unsigned int piece, 
   const std::vector<canonical_t> & canon = canonicalOf[piecePart[piece]];
   /* mirrored placements keep their orientation */
   if (trans >= canon.size())
-    return { (unsigned char)trans, 0, 0, 0 };
+    return { static_cast<trans_t>(trans), 0, 0, 0 };
   return canon[trans];
 }
 

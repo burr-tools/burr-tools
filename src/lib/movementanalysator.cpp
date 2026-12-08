@@ -1348,7 +1348,7 @@ void movementAnalysator_c::addRotationNode(uint32_t group, unsigned int axis, un
   const unsigned int turn = sense ^ (inverse ? 1 : 0);
   for (unsigned int i = 0; i < pn; i++) {
     int x = searchnode->getX(i), y = searchnode->getY(i), z = searchnode->getZ(i);
-    unsigned char t = (unsigned char)searchnode->getTrans(i);
+    trans_t t = searchnode->getTrans(i);
     if (group & (1u << i)) {
       rotationGeometry::turnAbout(&x, &y, &z, hx, hy, hz, axis, turn);
       t = sym->transAdd(t, rotationGeometry::quarterTurnTrans(axis, turn));

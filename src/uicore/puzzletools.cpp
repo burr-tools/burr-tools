@@ -174,7 +174,7 @@ namespace btui {
     r.variable = v->countState(voxel_c::VX_VARIABLE);
 
     unsigned int idx;
-    unsigned char trans;
+    trans_t trans;
     if (d->table.getSpace(v, &idx, &trans, voxelTable_c::PAR_MIRROR))
       r.identicalMirror = int(idx);
     if (d->table.getSpace(v, &idx, &trans, 0))

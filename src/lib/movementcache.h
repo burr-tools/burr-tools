@@ -21,6 +21,8 @@
 #ifndef __MOVEMENTCACHE_H__
 #define __MOVEMENTCACHE_H__
 
+#include "symmetries.h"
+
 #include <memory>
 #include <span>
 #include <vector>
@@ -63,8 +65,8 @@ class movementCache_c {
     int dx = 0;          ///< relative x position of the 2nd piece
     int dy = 0;          ///< relative y position of the 2nd piece
     int dz = 0;          ///< relative z position of the 2nd piece
-    unsigned char t1 = 0; ///< orientation of the first shape
-    unsigned char t2 = 0; ///< orientation of the second shape
+    trans_t t1 = 0; ///< orientation of the first shape
+    trans_t t2 = 0; ///< orientation of the second shape
 
     bool operator==(const moKey & o) const = default;
   };
@@ -113,7 +115,7 @@ class movementCache_c {
   std::shared_ptr<const solverSpec_t> spec;
 
   /// get the transformed shape from the shapes array, calculating missing ones
-  const voxel_c * getTransformedShape(unsigned int s, unsigned char t);
+  const voxel_c * getTransformedShape(unsigned int s, trans_t t);
 
 public:
 
@@ -133,7 +135,7 @@ public:
    * the 2 pieces are the pieces p1 and p2 from the puzzle and problem defined in the constructor
    * and the 2 pieces are transformed by t1 and t2
    */
-  void getMoValue(int dx, int dy, int dz, unsigned char t1, unsigned char t2, unsigned int p1, unsigned int p2, unsigned int * movements);
+  void getMoValue(int dx, int dy, int dz, trans_t t1, trans_t t2, unsigned int p1, unsigned int p2, unsigned int * movements);
 
   /**
    * return the number of different directions of movement that are possible within

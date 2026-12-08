@@ -32,6 +32,7 @@
 #pragma GCC diagnostic pop
 
 #include "../lib/rotationgeometry.h"
+#include "../lib/symmetries.h"
 
 #include <array>
 #include <optional>
@@ -153,7 +154,7 @@ class voxelFrame_c : public Fl_Gl_Window {
     void dimStaticPieces(piecePositions_c *shifting);
     void updateVisibility(PieceVisibility * pcvis);
     void showProblem(const puzzle_c * puz, unsigned int problem, unsigned int selShape);
-    void showPlacement(const problem_c * puz, unsigned int piece, unsigned char trans, int x, int y, int z);
+    void showPlacement(const problem_c * puz, unsigned int piece, trans_t trans, int x, int y, int z);
     void showMesh(Polyhedron * poly);
 
     // this value determines the scaling factor used to draw the cube.

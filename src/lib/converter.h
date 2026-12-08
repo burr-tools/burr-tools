@@ -22,6 +22,7 @@
 #define __CONVERTER_H__
 
 #include "gridtype.h"
+#include "symmetries.h"
 
 class puzzle_c;
 
@@ -56,7 +57,7 @@ gridType_c::gridType describedCounterpart(gridType_c::gridType native);
  * grids that transform with the cube's matrices (bricks, rhombic,
  * tetra-octa); TND otherwise.
  */
-unsigned char describedTransformation(gridType_c::gridType native, unsigned int t);
+trans_t describedTransformation(gridType_c::gridType native, unsigned int t);
 
 /**
  * A copy of the puzzle on describedCounterpart() of its grid, with the same
