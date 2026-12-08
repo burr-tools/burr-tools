@@ -799,15 +799,6 @@ namespace btui {
     return out;
   }
 
-  std::vector<int> placedShapes(const problem_c & prob, const assembly_c * assembly) {
-    std::vector<int> out;
-    for (const PieceChip & c : pieceChips(prob, assembly))
-      out.push_back(c.shape);
-    std::sort(out.begin(), out.end());
-    out.erase(std::unique(out.begin(), out.end()), out.end());
-    return out;
-  }
-
   PieceState nextPieceState(PieceState s) {
     switch (s) {
       case PieceState::Solid:     return PieceState::Wireframe;
