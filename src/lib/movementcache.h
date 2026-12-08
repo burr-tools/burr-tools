@@ -23,6 +23,7 @@
 
 #include "symmetries.h"
 
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <vector>
@@ -30,6 +31,13 @@
 class voxel_c;
 struct solverSpec_t;
 class gridType_c;
+
+/** What a movement direction of a grid does (design/2026-11-19-ng-merge-plan.md, 5.9) */
+enum class movementKind_e : uint8_t {
+  Slide, ///< a straight step; a piece nothing stops has left the puzzle
+  Turn,  ///< a step about the grid's axis: the x coordinate is cyclic (cyclicX()), a piece nothing stops turns for ever
+  Exit,  ///< a push after which the piece is out; no steps: a piece blocks (0) or not (32000)
+};
 
 /**
  * Calculates and stores the information required for movement analysis
@@ -145,6 +153,14 @@ public:
 
   /** return the movement vector of the given direction */
   virtual void getDirection(unsigned int dir, int * x, int * y, int * z) = 0;
+
+  /** what the given direction does */
+  virtual movementKind_e getKind(unsigned int /*dir*/) const { return movementKind_e::Slide; }
+
+  /** the number of steps after which the x coordinate is back where it was;
+   *  0 for a grid without an axis, where it never is. With one, getMoValue()
+   *  takes any dx and treats those that differ by it alike */
+  virtual unsigned int cyclicX(void) const { return 0; }
 
   // no copying and assigning
   movementCache_c(const movementCache_c&) = delete;
