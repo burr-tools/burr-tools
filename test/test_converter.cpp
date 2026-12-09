@@ -13,6 +13,7 @@
 #include "lib/solver/solverspec.h"
 #include "test_helpers.h"
 
+#include <array>
 #include <memory>
 #include <utility>
 
@@ -74,5 +75,32 @@ TEST_CASE("converting bricks converts the limit on holes with the cells", "[conv
     pr->setMaxHoles(0xFFFFFFFE);
     c.reset(doConvert(bricks.get(), type, cutCubeGrids_e::native));
     CHECK_FALSE(c->getProblem(0)->maxHolesDefined());
+  }
+}
+
+TEST_CASE("an empty shape converted to one of NG's grids keeps about its size", "[converter]") {
+  for (gridType_c::gridType type : {gridType_c::GT_RHOMBIC, gridType_c::GT_TETRA_OCTA}) {
+    INFO("from grid " << type);
+    puzzle_c p(new gridType_c(type));
+    p.addShape(10, 15, 5);
+    const auto converted = [&] {
+      std::unique_ptr<puzzle_c> c(convertToDescribed(&p));
+      REQUIRE(c);
+      const voxel_c & v = *c->getShape(0);
+      return std::array<unsigned int, 4>{v.getX(), v.getY(), v.getZ(), v.countState(voxel_c::VX_FILLED)};
+    };
+    const auto empty = converted();
+    CHECK(empty[3] == 0);
+
+    // as large as the same shape with every cell filled
+    for (unsigned int z = 0; z < 5; z++)
+      for (unsigned int y = 0; y < 15; y++)
+        for (unsigned int x = 0; x < 10; x++)
+          if (p.getShape(0)->validCoordinate(x, y, z))
+            p.getShape(0)->setState(x, y, z, voxel_c::VX_FILLED);
+    const auto full = converted();
+    CHECK(full[3] > 0);
+    for (size_t k = 0; k < 3; k++)
+      CHECK(empty[k] == full[k]);
   }
 }
