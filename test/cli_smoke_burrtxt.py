@@ -163,6 +163,15 @@ def main():
                 with gzip.open(remodeled, "rt") as f:
                     check(label, ' play="0.05"' in f.read(), "-m was not applied")
 
+            # -m only on cubes: no file keeps a model on another grid
+            label = "burrTxt -x -m -w off the cube grid"
+            balls = os.path.join(tmp, "balls.xmpuzzle")
+            rc, out = run(binary, ["-x", "-q", "-m", "0.05,0.04", "-w", balls],
+                          f"{source_root}/examples/BallRoom.xmpuzzle", label)
+            if rc is not None:
+                check(label, rc == 1 and "only on the cube grid" in out and not os.path.exists(balls),
+                      f"was not refused (rc={rc})\n{out}")
+
             # without -R the turns are gone: a disassembly that no longer
             # comes apart is not kept
             plain = os.path.join(tmp, "plain.xmpuzzle")
