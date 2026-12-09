@@ -426,6 +426,8 @@ public:
   void cb_Load_Ps3d(void);
   void cb_Save(void);
   void cb_SaveAs(void);
+  /* write the puzzle to a file; false, after telling the user why, when that failed */
+  bool savePuzzle(const std::string & file);
   void cb_Convert(void);
   void cb_AssembliesToShapes(void);
   void cb_Quit(void);

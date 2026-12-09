@@ -199,8 +199,9 @@ gui_src = [
   'src/gui/LFl_Tile.cpp',
   'src/gui/Layouter.cpp',
   'src/gui/Images.cpp',
-  # the undo history, shared with the Qt GUI (burr_uicore)
+  # the undo history and saving, shared with the Qt GUI (burr_uicore)
   'src/uicore/puzzlehistory.cpp',
+  'src/uicore/puzzlefile.cpp',
   # the piece colours, which src/gui/piececolor.cpp wraps
   'src/uicore/palette.cpp',
   'src/uicore/okhsl.cpp',
@@ -460,6 +461,7 @@ libburr_uicore = static_library('burr_uicore', [
     'src/uicore/commands.cpp',
     'src/uicore/depthsort.cpp',
     'src/uicore/documentsession.cpp',
+    'src/uicore/puzzlefile.cpp',
     'src/uicore/drawcolours.cpp',
     'src/uicore/gridcells.cpp',
     'src/uicore/imagepages.cpp',
