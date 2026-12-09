@@ -192,6 +192,34 @@ void TestEditor::anAreaIsPlacedOnReleaseAsOneStep() {
   QCOMPARE(f.filled(), 2);
 }
 
+void TestEditor::theStatusLineFollowsTheAreaAndTheLayer() {
+  EditorFixture f(6, 6, 3);
+  EditorController * e = f.editor();
+  InputGrid g;
+  g.setSize(QSizeF(400, 400));
+  g.setEditor(e);
+  const auto text = [&] { return f.app->status()->cursorText(); };
+
+  // the layer changes under a resting pointer
+  hover(g, QEvent::HoverEnter, g.cellCentre(1, 2));
+  QCOMPARE(text(), QStringLiteral("Cursor X1 Y2 · Z0"));
+  e->setLayer(2);
+  QCOMPARE(text(), QStringLiteral("Cursor X1 Y2 · Z2"));
+
+  // an area dragged with the mouse: its size, told once for each move
+  e->setAreaMode(true);
+  QMouseEvent press = mouse(QEvent::MouseButtonPress, g.cellCentre(1, 1));
+  g.mousePressEvent(&press);
+  QSignalSpy preview(e, &EditorController::previewChanged);
+  QMouseEvent move = mouse(QEvent::MouseMove, g.cellCentre(4, 3));
+  g.mouseMoveEvent(&move);
+  QCOMPARE(text(), QStringLiteral("Area 4 × 3"));
+  QVERIFY2(preview.count() <= 2, qPrintable(QString::number(preview.count())));      // the corner and the hover
+  QMouseEvent release = mouse(QEvent::MouseButtonRelease, g.cellCentre(4, 3));
+  g.mouseReleaseEvent(&release);
+  QCOMPARE(f.filled(), 12);
+}
+
 void TestEditor::areaModeIsRememberedAndSeededFromLegacy() {
   // legacy keeps it in .burrtools.rc ("rubberband"): the first start takes it over
   QTemporaryDir dir;
