@@ -97,8 +97,8 @@ TEST_CASE("v3: every example puzzle survives toV3, the codec and fromV3", "[v3][
     }
   }
   /* the examples cover all five original grids (prisms, rhombic and tetra-octa
-   * converted to NG's grids on load) */
-  CHECK(grids.size() == 5);
+   * converted to NG's grids on load) and the cylinder (Bent Packing) */
+  CHECK(grids.size() == 6);
 }
 
 /* ===================================================================== */

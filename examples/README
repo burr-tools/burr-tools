@@ -102,3 +102,11 @@ Name: 4-Piece-Tetrahedron
 Designed by: Wayne Daniel, USA
 This is an example for a puzzle using the Tatrahedral-
 Octahedral-Spacegrid.
+
+Name: Bent Packing
+Designed by: Arne Koehn, https://github.com/akoehn/bent_packing
+A puzzle on the cylindrical grid: 6 sectors and 4 rings around an axis. Five
+pieces have to go into a round box through the openings in its wall; only the
+rings 1 and 2 are free, the post in the middle and the wall are the box. The
+pieces turn about the axis on the way in. Of the 8 assemblies, 2 can be taken
+apart. Needs BurrTools 0.9 or newer.
