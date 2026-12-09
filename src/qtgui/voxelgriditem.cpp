@@ -649,6 +649,16 @@ void VoxelGridItem::strokeTo(QPointF p) {
   const QPointF d = p - m_last;
   const qreal len = std::hypot(d.x(), d.y());
   const int n = std::max(1, int(std::ceil(len / std::max(4.0, m_cell / 3.0))));
+  if (m_editor->areaDragging()) {
+    // an area is its two corners: the last cell on the way is the new one
+    for (int i = n; i >= 1; i--)
+      if (const QPoint c = cellAt(m_last + d * (qreal(i) / n)); c.x() >= 0) {
+        m_editor->dragTo(c.x(), c.y());
+        break;
+      }
+    m_last = p;
+    return;
+  }
   for (int i = 1; i <= n; i++) {
     const QPoint c = cellAt(m_last + d * (qreal(i) / n));
     if (c.x() >= 0)

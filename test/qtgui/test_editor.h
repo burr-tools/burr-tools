@@ -12,6 +12,7 @@ class TestEditor : public QObject {
 private slots:
   void aStrokeIsOneUndoStep();
   void anAreaIsPlacedOnReleaseAsOneStep();
+  void theStatusLineFollowsTheAreaAndTheLayer();
   void areaModeIsRememberedAndSeededFromLegacy();
   void anUndoDuringADragEndsIt();
   void anEditDuringADragEndsItsStroke();

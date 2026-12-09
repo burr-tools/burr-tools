@@ -284,6 +284,8 @@ void EditorController::setLayer(int l) {
   if (l == m_layer)
     return;
   m_layer = l;
+  if (m_hoverCol >= 0 && !areaDragging())
+    m_status->setCursorText(cursorText(m_hoverCol, m_hoverRow));
   emit layerChanged();
   bump();
 }
@@ -414,7 +416,8 @@ void EditorController::hover(int col, int row) {
   const Tool before = toolInEffect();
   m_hoverCol = col;
   m_hoverRow = row;
-  m_status->setCursorText(col >= 0 ? cursorText(col, row) : QString());
+  if (!areaDragging())                 // dragTo() tells the area's size
+    m_status->setCursorText(col >= 0 ? cursorText(col, row) : QString());
   if (toolInEffect() != before)
     emit toolChanged();
   emit previewChanged();
