@@ -278,7 +278,7 @@ namespace btui {
     dy /= len;
     const Pt o = cellCentre(layout.cells[size_t(from)]);
     int best = -1;
-    double bestScore = 0;
+    double bestScore = 0, bestTurn = 0;
     for (size_t i = 0; i < layout.cells.size(); i++) {
       if (int(i) == from)
         continue;
@@ -290,11 +290,15 @@ namespace btui {
       const double cosine = (vx * dx + vy * dy) / d;
       if (cosine < 0.5)                    // outside 60 degrees
         continue;
-      // near and straight: a step along the row beats a diagonal one
-      const double score = d / (cosine * cosine);
-      if (best < 0 || score < bestScore - 1e-9) {
+      /* near and straight: a step along the row beats a diagonal one. Of two
+       * equal ones the clockwise: a cell whose neighbours all lie diagonally
+       * has one for each arrow, so each of them is reached */
+      const double score = d / cosine;
+      const double turn = (vx * dy - vy * dx) / d;
+      if (best < 0 || score < bestScore - 1e-9 || (score < bestScore + 1e-9 && turn > bestTurn + 1e-9)) {
         best = int(i);
         bestScore = score;
+        bestTurn = turn;
       }
     }
     return best;
