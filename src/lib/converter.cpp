@@ -414,7 +414,25 @@ puzzle_c * convertToDescribed(const puzzle_c * p) {
 
     voxel_c * vn;
     if (mapped.empty()) {
-      vn = gt->getVoxel(1, 1, 1, voxel_c::VX_EMPTY);
+      // about as large as it was, so there are cells to draw in
+      cell_t lo{INT_MAX, INT_MAX, INT_MAX}, hi{INT_MIN, INT_MIN, INT_MIN};
+      for (unsigned int z = 0; z < v->getZ(); z++)
+        for (unsigned int y = 0; y < v->getY(); y++)
+          for (unsigned int x = 0; x < v->getX(); x++) {
+            if (!v->validCoordinate(x, y, z)) continue;
+            describedCells(src, x, y, z, cells);
+            for (const auto & c : cells)
+              for (int k = 0; k < 3; k++) {
+                lo[k] = std::min(lo[k], c[k]);
+                hi[k] = std::max(hi[k], c[k]);
+              }
+          }
+      int vx = 0, vy = 0, vz = 0;
+      if (lo[0] <= hi[0])
+        inf.alignDown(lo[0], lo[1], lo[2], vx, vy, vz);
+      else                                     // no cell in it before either
+        hi = {0, 0, 0};
+      vn = gt->getVoxel(hi[0] - vx + 1, hi[1] - vy + 1, hi[2] - vz + 1, voxel_c::VX_EMPTY);
       shift.push_back({0, 0, 0});
     } else {
       // move by a lattice vector to non negative coordinates
