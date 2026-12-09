@@ -7,6 +7,7 @@
 #include "test_helpers.h"
 
 #include "lib/gridtype.h"
+#include "lib/symmetries.h"
 #include "lib/voxel.h"
 
 #include <iterator>
@@ -992,4 +993,28 @@ TEST_CASE("voxel: transform rejects a transformation number outside the grid's t
     // the last entry of the table is still a valid transformation
     REQUIRE(v->transform(limit - 1));
   }
+}
+
+TEST_CASE("voxel: a sphere piece turns with a hotspot off its balls", "[voxel][spheres]") {
+  /* the hotspot, (0, 0, 0) here, need not be a ball; a turn of the table
+   * whose matrix has thirds takes it off the packing, which is fine: the
+   * placements of released files depend on exactly that position */
+  gridType_c gt(gridType_c::GT_SPHERES);
+  std::unique_ptr<voxel_c> v(gt.getVoxel(6, 4, 2, voxel_c::VX_EMPTY));
+  v->setState(2, 0, 0, voxel_c::VX_FILLED);
+  v->setState(4, 2, 0, voxel_c::VX_FILLED);
+  v->setState(5, 3, 0, voxel_c::VX_FILLED);
+  const unsigned int filled = v->countState(voxel_c::VX_FILLED);
+  unsigned int turned = 0;
+  for (unsigned int t = 0; t < gt.getSymmetries()->getNumTransformations(); t++) {
+    INFO("transformation " << t);
+    std::unique_ptr<voxel_c> c(gt.getVoxel(*v));
+    bool ok = false;
+    CHECK_NOTHROW(ok = c->transform(t));
+    if (ok) {
+      turned++;
+      CHECK(c->countState(voxel_c::VX_FILLED) == filled);
+    }
+  }
+  CHECK(turned > 0);
 }
