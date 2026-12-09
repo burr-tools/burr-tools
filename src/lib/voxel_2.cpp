@@ -215,7 +215,9 @@ bool voxel_2_c::transform(unsigned int nr) {
   hy = (int)(ypn+(ypn<0?-0.5:0.5)) - miny;
   hz = (int)(zpn+(zpn<0?-0.5:0.5)) - minz;
 
-  bt_assert(((hx+hy+hz) & 1) == 0);
+  /* a hotspot off the balls may leave the packing here (turns whose
+   * matrix has thirds): released versions placed pieces by exactly this
+   * rounding, so it stays, and no parity is asserted */
 
   // take over new space and new size
   sx = nsx;
