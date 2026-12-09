@@ -745,9 +745,12 @@ void problem_c::setShapeMinimum(unsigned int shape, unsigned int count)
   {
     parts.push_back(std::make_unique<part_c>(shape, count, count, 0));
 
-    // add new placements, pieces are not placed
-    for (unsigned int s = 0; s < solutions.size(); s++)
-      solutions[s]->addNonPlacedPieces(getNumberOfPieces(), count);
+    /* no saved solution places a piece of the new part, which needs count
+     * of them: all go, as for a raised minimum above */
+    if (!solutions.empty()) {
+      solutions.clear();
+      solutionsRev++;
+    }
   }
 }
 

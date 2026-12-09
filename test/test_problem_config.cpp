@@ -969,3 +969,38 @@ TEST_CASE("solution: the measured play is saved with the solution", "[problem][r
     CHECK_THROWS(reloadEdited(*f.puzzle, [&](std::string & text) { replaceOnce(text, from, to); }));
   }
 }
+
+TEST_CASE("problem: a new part with a minimum removes the saved solutions, none of which places it",
+          "[problem][parts][solutions]") {
+  SolvingFixture f = makeSolvingFixture(1, 1);
+  const gridType_c & gt = *f.puzzle->getGridType();
+  f.problem->addSolution(assemblyAtX(gt, {10, 11}));
+  f.problem->finishedSolving();
+  REQUIRE(f.problem->getNumberOfSavedSolutions() == 1);
+
+  const unsigned int shapeC = f.puzzle->addShape(fromLayers(gt, {{"#"}}));
+  f.problem->setShapeMinimum(shapeC, 2);
+
+  CHECK(f.problem->getNumberOfParts() == 3);
+  CHECK(f.problem->getNumberOfPieces() == 4);
+  CHECK(f.problem->getNumberOfSavedSolutions() == 0);
+}
+
+TEST_CASE("problem: a new part with only a maximum keeps the saved solutions, its pieces unplaced",
+          "[problem][parts][solutions]") {
+  SolvingFixture f = makeSolvingFixture(1, 1);
+  const gridType_c & gt = *f.puzzle->getGridType();
+  f.problem->addSolution(assemblyAtX(gt, {10, 11}));
+  f.problem->finishedSolving();
+
+  const unsigned int shapeC = f.puzzle->addShape(fromLayers(gt, {{"#"}}));
+  f.problem->setShapeMaximum(shapeC, 2);
+
+  REQUIRE(f.problem->getNumberOfSavedSolutions() == 1);
+  const assembly_c * a = f.problem->getSavedSolution(0)->getAssembly();
+  REQUIRE(a->placementCount() == 4);
+  CHECK(a->getX(0) == 10);
+  CHECK(a->getX(1) == 11);
+  CHECK_FALSE(a->isPlaced(2));
+  CHECK_FALSE(a->isPlaced(3));
+}
