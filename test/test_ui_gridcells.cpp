@@ -195,13 +195,8 @@ TEST_CASE("arrow keys step to the next cell in their direction, for every voxel 
   CHECK(stepCell(l, at(l, 2, 1), 1, 0) == -1);           // the edge
   CHECK(nearestCell(l, { 1.5, 1.5 }) == mid);
 
-  for (gridType_c::gridType t : bttest::NATIVE_GRIDS) {
-    INFO(bttest::gridName(t));
-    gridType_c gt(t);
-    auto w = bttest::makeVoxel(gt, 6, 6, 6);
-    const GridLayout g = gridLayout(*w, Plane::XY, 2);
-    REQUIRE(!g.cells.empty());
-    // from the first cell, the four arrows reach every cell
+  // from the first cell, the four arrows reach every cell
+  auto reached = [](const GridLayout & g) {
     std::set<int> seen{ 0 };
     std::vector<int> todo{ 0 };
     while (!todo.empty()) {
@@ -213,7 +208,21 @@ TEST_CASE("arrow keys step to the next cell in their direction, for every voxel 
           todo.push_back(n);
       }
     }
-    CHECK(seen.size() == g.cells.size());
+    return seen.size();
+  };
+  for (gridType_c::gridType t : bttest::NATIVE_GRIDS) {
+    INFO(bttest::gridName(t));
+    gridType_c gt(t);
+    for (unsigned int x = 1; x <= 6; x++)
+      for (unsigned int y = 1; y <= 6; y++) {
+        auto w = bttest::makeVoxel(gt, x, y, 6);
+        for (int layer = 0; layer < 6; layer++) {
+          const GridLayout g = gridLayout(*w, Plane::XY, layer);
+          INFO(x << " x " << y << ", layer " << layer);
+          if (!g.cells.empty())
+            CHECK(reached(g) == g.cells.size());
+        }
+      }
   }
 }
 

@@ -81,8 +81,9 @@ namespace btui {
 
   /* The cell an arrow key steps to from cell `from` (the grid by keyboard):
    * the nearest whose centre lies within 60 degrees of the direction
-   * (dx, dy), in layout units (y up), straighter ones first; -1 at the
-   * edge. Every voxel type's cells, squares or not. */
+   * (dx, dy), in layout units (y up), straighter ones first, of two alike
+   * the clockwise one; -1 at the edge. Every voxel type's cells, squares or
+   * not: the four arrows together reach each cell of a layer. */
   int stepCell(const GridLayout & layout, int from, double dx, double dy);
 
   /* the cell nearest a point, -1 for none: where the keyboard starts */
