@@ -44,6 +44,8 @@ AbstractButton {
                       rightMargin: hintText.visible ? 16 : 8; verticalCenter: parent.verticalCenter }
             elide: Text.ElideRight
             text: root.text
+            // a row may carry a name someone typed (the Solver's problems): never markup
+            textFormat: Text.PlainText
             Accessible.ignored: true
             color: Theme.text
             font.pixelSize: Theme.fontBody
@@ -53,6 +55,7 @@ AbstractButton {
             visible: root.hint.length > 0
             anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
             text: root.hint
+            textFormat: Text.PlainText
             Accessible.ignored: true
             color: Theme.muted
             font.pixelSize: Theme.fontMicro

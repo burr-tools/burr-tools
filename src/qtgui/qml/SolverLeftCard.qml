@@ -23,9 +23,9 @@ import BurrTools.Ui
 //   │      Find every way the pieces fit ...   │
 //   │  ( ) Assemblies and disassembly          │
 //   │      Also check that each assembly ...   │
-//   │ ③   Don't keep the disassemblies   [  ] │   with the disassembly only
 //   ├──────────────────────────────────────────┤
-//   │ ④⌄ Search options             · 2 changed│   collapsed by default
+//   │ ③⌄ Search options             · 2 changed│   collapsed by default
+//   │ ④ Don't keep the disassemblies     [  ]  │   needs the disassembly check
 //   │   Thorough rotation check          [  ]  │
 //   │   Sort found solutions by  [Moves ⌄]     │
 //   │   Keep every              [−  1  +]      │
@@ -77,7 +77,8 @@ Card {
     /* a switch row of the options: title, help, the switch at the right; a
      * click on the title or the help flips the switch as a click on it does.
      * Minimal hides the help: it is the row's tooltip, over all of the row
-     * as the click is (AC-DEN-03) */
+     * as the click is (AC-DEN-03). A disabled row's help says why, and is
+     * shown in Minimal too: a disabled row shows no tooltip */
     component OptionRow: Item {
         id: optionRow
         property string title
@@ -93,13 +94,15 @@ Card {
             Text {
                 width: parent.width
                 text: optionRow.title
-                color: Theme.text
+                color: optionRow.enabled ? Theme.text : Theme.muted
                 font.pixelSize: Theme.fontBody
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
             }
             Help {
+                objectName: optionRow.objectName + ".help"
                 width: parent.width
+                visible: !Theme.minimal || !optionRow.enabled
                 text: optionRow.help
             }
         }
@@ -122,7 +125,7 @@ Card {
         HoverHandler { id: rowHover }
         BtToolTip {
             objectName: optionRow.objectName + ".tip"
-            shown: Theme.minimal && (rowHover.hovered || toggle.visualFocus)
+            shown: Theme.minimal && optionRow.enabled && (rowHover.hovered || toggle.visualFocus)
             text: optionRow.help
         }
     }
@@ -190,11 +193,14 @@ Card {
                     onClicked: problemPopup.open()
                     Keys.onDownPressed: App.solver.selectProblem(App.solver.problem + 1)
                     Keys.onUpPressed: App.solver.selectProblem(App.solver.problem - 1)
+                    /* hover lifts it to the card's fill, a stronger edge: the grey second
+                     * line keeps 4.5:1 on both fills (a fill of Theme.line took it below,
+                     * and hid the edge in its own colour) */
                     background: Rectangle {
                         radius: 10
-                        color: problemButton.hovered ? Theme.line : Theme.panel2
+                        color: problemButton.hovered ? Theme.panel : Theme.panel2
                         border.width: problemButton.visualFocus ? 2 : 1
-                        border.color: problemButton.visualFocus ? Theme.accent : Theme.line
+                        border.color: problemButton.visualFocus ? Theme.accent : problemButton.hovered ? Theme.line2 : Theme.line
                     }
                     contentItem: Item {
                         RowLayout {
@@ -274,6 +280,7 @@ Card {
                                 font.pixelSize: Theme.fontMicro
                                 font.weight: Font.DemiBold
                                 font.capitalization: Font.AllUppercase
+                                textFormat: Text.PlainText
                                 Accessible.ignored: true
                             }
                             Repeater {
@@ -346,21 +353,11 @@ Card {
                     onClicked: App.solver.disassemble = true
                     Keys.onUpPressed: { App.solver.disassemble = false; asmCard.forceActiveFocus(Qt.TabFocusReason) }
                 }
-                OptionRow { // ③
-                    objectName: "solver.drop"
-                    visible: App.solver.disassemble
-                    width: parent.width - 2 * root.pad
-                    title: qsTr("Don't keep the disassemblies")
-                    help: qsTr("Check disassemblies but keep only their level, not the moves. Recompute them later with “Analyse”.")
-                    checked: App.solver.dropDisassemblies
-                    onToggled: (on) => App.solver.dropDisassemblies = on
-                }
             }
             Divider {}
 
             // --- Search options -----------------------------------------------------------
-            AccordionSection { // ④
-                id: options
+            AccordionSection { // ③
                 objectName: "solver.options"
                 width: parent.width
                 // its rows in line with the card's others
@@ -373,6 +370,17 @@ Card {
                 Column {
                     width: parent.width
                     spacing: 2
+                    // what a disassembly check keeps: greyed out, saying why, without one
+                    OptionRow { // ④
+                        objectName: "solver.options.drop"
+                        enabled: App.solver.disassemble
+                        title: qsTr("Don't keep the disassemblies")
+                        help: enabled
+                            ? qsTr("Check disassemblies but keep only their level, not the moves. Recompute them later with “Analyse”.")
+                            : qsTr("Needs the disassembly check (Assemblies and disassembly).")
+                        checked: App.solver.dropDisassemblies
+                        onToggled: (on) => App.solver.dropDisassemblies = on
+                    }
                     OptionRow {
                         objectName: "solver.options.thorough"
                         title: qsTr("Thorough rotation check")
@@ -637,18 +645,15 @@ Card {
                         text: explorerRow.laterNote
                     }
                     BtButton {
-                        id: placementsButton
                         objectName: "solver.explorer.placements"
                         Layout.fillWidth: true
                         small: true
                         text: qsTr("Placements")
                         // not in this version: the explorer drawer comes later (README, deferred)
                         enabled: false
-                        Accessible.role: Accessible.Button
                         Accessible.description: qsTr("Not in this version")
                     }
                     BtButton {
-                        id: movementsButton
                         objectName: "solver.explorer.movements"
                         Layout.fillWidth: true
                         small: true

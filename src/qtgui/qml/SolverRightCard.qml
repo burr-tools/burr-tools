@@ -92,6 +92,20 @@ Card {
         if (list.visible)
             list.forceActiveFocus(App.keyboardCues.navigating ? Qt.TabFocusReason : Qt.OtherFocusReason)
     }
+    // to Manage, the analysis's Stop while one runs; the list when it cannot take it
+    function focusManage(): void {
+        if (manageButton.enabled && manageButton.visible)
+            manageButton.forceActiveFocus(App.keyboardCues.navigating ? Qt.TabFocusReason : Qt.OtherFocusReason)
+        else
+            focusList()
+    }
+    // from Analyse disassembly: hidden, to the list; greyed out, to Manage
+    function focusAfterAnalyse(hidden: bool): void {
+        if (hidden)
+            focusList()
+        else
+            focusManage()
+    }
 
     /* a button of the player's transport: the group's one Tab stop when it
      * is the one used last (RovingFocus); a click takes no focus */
@@ -299,6 +313,7 @@ Card {
                         font.weight: Font.DemiBold
                         verticalAlignment: Text.AlignVCenter
                         Accessible.ignored: true
+                        textFormat: Text.PlainText
                     }
                 }
             }
@@ -402,6 +417,7 @@ Card {
                             elide: Text.ElideRight
                             verticalAlignment: Text.AlignVCenter
                             Accessible.ignored: true
+                            textFormat: Text.PlainText
                         }
                         Text {
                             id: levelText
@@ -442,6 +458,7 @@ Card {
                                 font.strikeout: row.willDelete
                                 color: Theme.text
                                 Accessible.ignored: true
+                                textFormat: Text.PlainText
                             }
                         }
                         Text {
@@ -454,6 +471,7 @@ Card {
                             color: Theme.text
                             verticalAlignment: Text.AlignVCenter
                             Accessible.ignored: true
+                            textFormat: Text.PlainText
                         }
                         DaMark {
                             width: Theme.solverColDa
@@ -495,6 +513,7 @@ Card {
                         color: Theme.text
                         font.pixelSize: Theme.fontActionTitle
                         font.weight: Font.Bold
+                        textFormat: Text.PlainText
                     }
                     Text {
                         anchors.baseline: sliderTitle.baseline
@@ -502,6 +521,7 @@ Card {
                                                      : qsTr("of %1 assemblies").arg(App.solver.shownCount)
                         color: Theme.muted
                         font.pixelSize: Theme.fontSecondary
+                        textFormat: Text.PlainText
                     }
                 }
                 RowLayout {
@@ -578,11 +598,15 @@ Card {
                         Accessible.name: qsTr("Sort by")
                         Accessible.description: qsTr("Space or Enter on the option on reverses it")
                         value: App.solver.sortKey
-                        options: [0, 1, 2, 3].map((k) => ({
-                            value: k,
-                            label: App.solver.sortKey === k ? qsTr("%1 %2").arg(root.keyWords[k]).arg(App.solver.sortDescending ? "▼" : "▲")
-                                                            : root.keyWords[k]
-                        }))
+                        /* made once: the options depend on the words alone. A new array
+                         * would rebuild the buttons at every refresh (5 Hz in a solve),
+                         * and a click between press and release would be lost; the sort's
+                         * state goes to the typed properties below. Level and Moves wait
+                         * for disassembly information, as the list's headers do */
+                        options: [0, 1, 2, 3].map((k) => ({ value: k, label: root.keyWords[k] }))
+                        disabledMask: App.solver.levelSortable ? 0 : 0b0110   // Level, Moves
+                        currentSuffix: App.solver.sortDescending ? "▼" : "▲"
+                        currentDescription: App.solver.sortDescending ? qsTr("descending") : qsTr("ascending")
                         onActivated: (v) => App.solver.clickSort(v)
                     }
                 }
@@ -672,6 +696,7 @@ Card {
                         font.pixelSize: Theme.fontMicro
                         font.weight: Font.DemiBold
                         font.capitalization: Font.AllUppercase
+                        textFormat: Text.PlainText
                     }
                     Item { Layout.fillWidth: true; visible: Theme.minimal }
                     Text {
@@ -803,7 +828,10 @@ Card {
                     small: true
                     text: qsTr("Analyse disassembly")
                     onClicked: App.solver.analyse("current")
-                    onActiveFocusChanged: if (!activeFocus && !visible) Qt.callLater(root.focusList)
+                    /* hidden, it hands the keyboard to the list; greyed out by the
+                     * analysis it starts, to Manage, which stops it then (as the
+                     * Run row's Start hands it to Stop) */
+                    onActiveFocusChanged: if (!activeFocus && (!visible || !enabled)) Qt.callLater(root.focusAfterAnalyse, !visible)
                 }
             }
         }
@@ -877,6 +905,7 @@ Card {
                             font.weight: Font.DemiBold
                             font.capitalization: Font.AllUppercase
                             Accessible.ignored: true
+                            textFormat: Text.PlainText
                         }
                         Repeater {
                             id: manageItems
@@ -890,9 +919,12 @@ Card {
                                 id: removeItem
                                 required property var modelData
                                 readonly property int kind: modelData.kind
-                                // through what notifies: a method call alone is read once
-                                readonly property int count: App.solver.solutions.revision >= 0 && App.solver.selectedRow >= -1
-                                                             && App.solver.savedCount >= 0 ? App.solver.removeCount(kind) : 0
+                                /* through what notifies: a method call alone is read once. Only
+                                 * while the menu shows: each count walks every solution, and the
+                                 * list changes five times a second during a solve */
+                                readonly property int count: manageMenu.visible && App.solver.solutions.revision >= 0
+                                                             && App.solver.selectedRow >= -1 && App.solver.savedCount >= 0
+                                                             ? App.solver.removeCount(kind) : 0
                                 objectName: "solver.manage.remove." + kind
                                 width: manageMenu.availableWidth
                                 implicitHeight: Theme.listRow - 4
@@ -923,6 +955,7 @@ Card {
                             font.weight: Font.DemiBold
                             font.capitalization: Font.AllUppercase
                             Accessible.ignored: true
+                            textFormat: Text.PlainText
                         }
                         ManageRow {
                             objectName: "solver.manage.deleteCurrent"
@@ -986,6 +1019,7 @@ Card {
                     color: Theme.text
                     font.pixelSize: Theme.fontBody
                     font.weight: Font.DemiBold
+                    textFormat: Text.PlainText
                 }
             }
             Flickable {

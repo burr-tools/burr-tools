@@ -779,6 +779,35 @@ TEST_CASE("problem: removeSolution drops exactly the addressed saved solution --
   REQUIRE(pr->getSavedSolution(4)->getAssemblyNumber() == survivorAsmNum);
 }
 
+TEST_CASE("problem: removeSolutions drops every addressed solution in one pass and keeps the rest in order",
+          "[model][problem][solution]") {
+  std::unique_ptr<puzzle_c> puzzle = loadFreshPuzzle("examples/SolidSixPieceBurrs.xmpuzzle");
+  problem_c * pr = puzzle->getProblem(0);
+  REQUIRE(pr != nullptr);
+  const unsigned int before = pr->getNumberOfSavedSolutions();
+  REQUIRE(before > 10);
+
+  std::vector<const solution_c *> expected;
+  for (unsigned int i = 0; i < before; i++)
+    if (i != 0 && i != 3 && i != 4 && i != before - 1)
+      expected.push_back(pr->getSavedSolution(i));
+  const uint64_t rev = pr->solutionsRevision();
+
+  // unsorted, one repeated, one past the end: all handled
+  REQUIRE(pr->removeSolutions({ 4, before - 1, 0, 3, 4, before + 7 }) == 4);
+
+  REQUIRE(pr->getNumberOfSavedSolutions() == before - 4);
+  for (unsigned int i = 0; i < expected.size(); i++)
+    REQUIRE(pr->getSavedSolution(i) == expected[i]);
+  REQUIRE(pr->solutionsRevision() != rev);
+
+  // nothing to remove: the list and its revision stay
+  const uint64_t rev2 = pr->solutionsRevision();
+  REQUIRE(pr->removeSolutions({ before + 1 }) == 0);
+  REQUIRE(pr->removeSolutions({}) == 0);
+  REQUIRE(pr->solutionsRevision() == rev2);
+}
+
 TEST_CASE("problem: removeAllSolutions clears the saved list and resets solving to SS_UNSOLVED",
           "[model][problem][solution]") {
   std::unique_ptr<puzzle_c> puzzle = loadFreshPuzzle("examples/SolidSixPieceBurrs.xmpuzzle");

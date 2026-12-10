@@ -82,7 +82,7 @@ TestCase {
         for (let i = 1; i < order.length; i++)
             verify(order[i - 1] < order[i], "section " + i + " below the one before")
         verify(item("solver.mode.dis").selected, "the stored results were found with the disassembly")
-        verify(item("solver.drop").visible)
+        verify(!item("solver.options.drop").visible, "Don't keep is in the collapsed Search options")
         compare(item("solver.list").count, 1)
     }
 
@@ -175,8 +175,11 @@ TestCase {
         mouseClick(item("solver.act.manage"))
         tryVerify(() => menu.opened, 2000)
         tryVerify(() => findChild(menu.contentItem, "solver.manage.remove.1").enabled)
+        compare(findChild(menu.contentItem, "solver.manage.remove.4").count, App.solver.savedCount)
         menu.close()
         tryVerify(() => !menu.visible)
+        // closed, nothing is counted: each count walks every solution
+        compare(findChild(menu.contentItem, "solver.manage.remove.4").count, 0)
     }
 
     function test_aRunButtonThatGreysOutHandsTheFocusOn() {
@@ -187,6 +190,22 @@ TestCase {
         tryVerify(() => !App.solver.solving, 30000)
         const run = ["solver.run.prep", "solver.run.start", "solver.run.cont", "solver.run.stop"].map((n) => item(n))
         tryVerify(() => run.some((b) => b.activeFocus && b.enabled), 2000, "a Run button keeps the keys")
+    }
+
+    function test_analyseDisassemblyHandsTheKeyboardOn() {
+        // the analysis it starts greys it out: the keys go on to Manage, which
+        // stops the analysis then, never to nowhere
+        solveAssemblies()
+        App.solver.selectRow(0)
+        tryCompare(App.solver, "playerState", SolverController.NotChecked)
+        const analyse = item("solver.player.analyse")
+        verify(analyse.visible && analyse.enabled)
+        analyse.forceActiveFocus(Qt.TabFocusReason)
+        tryVerify(() => analyse.activeFocus)
+        keyClick(Qt.Key_Space)
+        tryVerify(() => item("solver.act.manage").activeFocus, 2000, "Manage has the keys")
+        tryVerify(() => !App.solver.analysing, 30000)
+        verify(win.activeFocusItem !== null && win.activeFocusItem !== win.contentItem)
     }
 
     function test_hoveringARemoveItemPreviewsItsRows() {
@@ -218,6 +237,70 @@ TestCase {
         // hidden: the chip at 42 % opacity, in grey (PR-30)
         tryCompare(chip.contentItem, "opacity", 0.42)
         compare((chip.contentItem.children[1] as Text).color, Theme.muted)
+        mouseClick(item("solver.showAll"))
+        tryCompare(chip, "pieceState", 0)
+    }
+
+    // every Text under `it` whose text holds `part` (as tst_puzzle finds them)
+    function textsHolding(it, part, out) {
+        const kids = it.children
+        for (let i = 0; i < kids.length; i++) {
+            const k = kids[i]
+            if (k.text !== undefined && k.textFormat !== undefined && String(k.text).indexOf(part) >= 0)
+                out.push(k)
+            textsHolding(k, part, out)
+        }
+        return out
+    }
+
+    function test_theProblemListShowsNamesAsText() {
+        // a name someone typed is never markup, in the button or its list
+        // the file was opened in Entities: the picker lists its problems all the same
+        compare(App.puzzle.problems.count, 1)
+        verify(item("solver.problem").enabled)
+        App.puzzle.renameProblem(0, "<b>bold</b>")
+        tryVerify(() => App.solver.problemLabel.indexOf("<b>") >= 0)
+        mouseClick(item("solver.problem"))
+        let list = null
+        tryVerify(() => (list = findChild(win, "solver.problem.list")) !== null && list.opened, 2000)
+        const inList = textsHolding(list.contentItem, "<b>", [])
+        const inButton = textsHolding(item("solver.problem"), "<b>", [])
+        const found = inList.concat(inButton)
+        verify(inList.length >= 1 && inButton.length >= 1,
+               "the name shows in the list (" + inList.length + ") and the button (" + inButton.length + ")")
+        for (const t of found)
+            compare(t.textFormat, Text.PlainText, "rich text: " + t.text)
+        // the row of the problem shown takes the keys (once the popup has them)
+        tryVerify(() => findChild(list.contentItem, "solver.problem.list.0").activeFocus)
+        keyClick(Qt.Key_Escape)
+        tryVerify(() => !list.visible)
+    }
+
+    function test_theProblemButtonKeepsItsContrastOnHover() {
+        // the grey detail line on the hover fill: a fill the theme's contrast
+        // test covers (tst_quality), and an edge that is not the fill's colour
+        const button = item("solver.problem")
+        mouseMove(button, button.width / 2, button.height / 2)
+        tryVerify(() => button.hovered)
+        const bg = button.background as Rectangle
+        verify(Qt.colorEqual(bg.color, Theme.panel) || Qt.colorEqual(bg.color, Theme.panel2), "fill " + bg.color)
+        verify(!Qt.colorEqual(bg.border.color, bg.color), "the edge shows")
+        mouseMove(win.contentItem, 1, 1)
+    }
+
+    function test_aChipCyclesOncePerKeyPress() {
+        // a key held down repeats: the chip goes on one step, not round and round
+        const chip = item("solver.pieces.chip." + App.solver.pieces.value(0, "pid"))
+        compare(chip.pieceState, 0)
+        chip.forceActiveFocus(Qt.TabFocusReason)
+        tryVerify(() => chip.activeFocus)
+        keyClick(Qt.Key_Space)
+        tryCompare(chip, "pieceState", 1)
+        for (const key of [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter])
+            for (let i = 0; i < 3; i++)
+                TestKeys.pressAutoRepeat(chip, key)
+        wait(50)
+        compare(chip.pieceState, 1, "the repeats left it as it was")
         mouseClick(item("solver.showAll"))
         tryCompare(chip, "pieceState", 0)
     }
@@ -409,6 +492,68 @@ TestCase {
         App.solver.optionsOpen = false
     }
 
+    function test_dontKeepTheDisassembliesIsASearchOption() {
+        // the first row of Search options since 2026-12-10, a Tab stop there
+        // with the disassembly check, greyed out saying why without it
+        verify(App.solver.disassemble)
+        const dis = item("solver.mode.dis")
+        const header = item("solver.options.header")
+        const drop = item("solver.options.drop")
+        const dropSwitch = item("solver.options.drop.switch")
+        const thorough = item("solver.options.thorough.switch")
+
+        // collapsed: the mode card's Tab goes to the section's header
+        dis.forceActiveFocus(Qt.TabFocusReason)
+        tryVerify(() => dis.activeFocus)
+        keyClick(Qt.Key_Tab)
+        verify(header.activeFocus, "nothing between What to check and Search options")
+        keyClick(Qt.Key_Tab)
+        verify(!dropSwitch.activeFocus && !thorough.activeFocus, "a collapsed section's rows are no Tab stops")
+
+        // open: header, Don't keep, Thorough, and back
+        mouseClick(header)
+        tryVerify(() => App.solver.optionsOpen)
+        tryVerify(() => drop.visible)
+        wait(Theme.durCollapse + 50)
+        verify(drop.mapToItem(header, 0, 0).y > 0, "below the header")
+        verify(drop.mapToItem(thorough, 0, 0).y < 0, "above Thorough rotation check")
+        header.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Tab)
+        verify(dropSwitch.activeFocus)
+        keyClick(Qt.Key_Space)
+        verify(App.solver.dropDisassemblies)
+        keyClick(Qt.Key_Tab)
+        verify(thorough.activeFocus)
+        keyClick(Qt.Key_Backtab)
+        verify(dropSwitch.activeFocus)
+        keyClick(Qt.Key_Backtab)
+        verify(header.activeFocus)
+        compare(App.solver.changedOptions, 1)
+
+        // Assemblies only: off, greyed out, no Tab stop, the help says why
+        App.solver.disassemble = false
+        verify(!App.solver.dropDisassemblies, "it goes with the disassembly check")
+        verify(!drop.enabled)
+        verify(!dropSwitch.checked)
+        compare(drop.help, "Needs the disassembly check (Assemblies and disassembly).")
+        header.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Tab)
+        verify(thorough.activeFocus, "the greyed-out row is skipped")
+        // Minimal hides help, but not why a row is greyed out
+        App.settings.density = "minimal"
+        waitForRendering(win.contentItem)
+        const reason = item("solver.options.drop.help")
+        compare(reason.text, drop.help)
+        verify(reason.visible, "the reason shows in Minimal")
+        verify(!item("solver.options.thorough.help").visible, "an enabled row's help does not")
+        App.settings.density = "standard"
+
+        App.solver.disassemble = true
+        App.solver.resetOptions()
+        App.solver.optionsOpen = false
+        compare(App.solver.changedOptions, 0)
+    }
+
     // a tooltip that opens: after the hover delay, with Settings ▸ Show tooltips on
     function tipOpens(name) {
         let tip = null
@@ -539,6 +684,38 @@ TestCase {
         compare(App.solver.selectedRow, 5)
         compare(item("solver.slider"), slider)
         verify(item("solver.sort").visible)
+    }
+
+    function test_theSliderSortKeepsItsButtonsAndSkipsWhatCannotSort() {
+        // assemblies alone: Level and Moves cannot sort, so they are greyed out
+        // and the arrows go from Number to Pieces, as the list's headers do
+        solveAssemblies()
+        App.solver.view = "slider"
+        waitForRendering(win.contentItem)
+        verify(!App.solver.levelSortable)
+        const sort = item("solver.sort")
+        const number = item("solver.sort.0")
+        verify(!item("solver.sort.1").enabled)
+        verify(!item("solver.sort.2").enabled)
+        verify(item("solver.sort.3").enabled)
+        compare(App.solver.sortKey, 0)
+        sort.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Right)
+        compare(App.solver.sortKey, 3)
+        keyClick(Qt.Key_Right)
+        compare(App.solver.sortKey, 3, "nothing past Pieces")
+        keyClick(Qt.Key_Left)
+        compare(App.solver.sortKey, 0)
+        // the direction changes the option's words, not the buttons: a new
+        // button would lose a click begun on the old one
+        compare(number.contentItem.text, "Number ▲")
+        keyClick(Qt.Key_Space)
+        verify(App.solver.sortDescending)
+        compare(number.contentItem.text, "Number ▼")
+        App.solver.selectRow(4)
+        compare(item("solver.sort.0"), number)
+        keyClick(Qt.Key_Space)
+        verify(!App.solver.sortDescending)
     }
 
     function test_theViewTagStopsShortOfTheToolbar() {

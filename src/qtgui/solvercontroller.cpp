@@ -441,7 +441,6 @@ bool SolverController::searchSortAvailable(int sort) const {
 void SolverController::resetOptions(void) {
   btui::SolverOptions o;
   o.disassemble = m_options.disassemble;
-  o.dropDisassemblies = m_options.dropDisassemblies;
   setOptions(o);
 }
 
@@ -759,7 +758,6 @@ void SolverController::refreshRun(void) {
   m_solutionsText = solutions;
   m_timeUsedText = used;
   m_timeLeftText = left;
-  m_lastState = int(btui::runState(f));
   // always: the buttons depend on more than the texts
   emit runChanged();
   keepExplorer();
@@ -1530,9 +1528,9 @@ void SolverController::removeSolutions(int kind) {
         if (!sel.empty())
           m_selected = sel.front();
       }
-      for (auto it = gone.rbegin(); it != gone.rend(); ++it)
-        if (unsigned(*it) < pr->getNumberOfSavedSolutions())
-          pr->removeSolution(unsigned(*it));
+      // one pass: a removal one index at a time is quadratic, and "All before
+      // this one" near the end of 40,000 solutions would hold the lock for long
+      pr->removeSolutions(std::vector<unsigned>(gone.begin(), gone.end()));
     });
     m_preview = -1;
     // keep the selected solution, or select the one that took its place
@@ -1582,7 +1580,7 @@ void SolverController::analyse(const QString & which) {
     // each with the saved solution it comes from: the list stays as it is
     // while the analysis runs (the document is busy)
     struct Work {
-      unsigned index, assembly;
+      unsigned index, assembly, twin;
       std::unique_ptr<assembly_c> copy;
     };
     std::vector<Work> work;
@@ -1595,7 +1593,7 @@ void SolverController::analyse(const QString & which) {
                         : which == QLatin1String("missing") ? s->getDisassembly() == nullptr && !knownCannot(keys[i])
                         : int(i) == selected;
         if (want && s->getAssembly())
-          work.push_back({ i, s->getAssemblyNumber(), std::make_unique<assembly_c>(s->getAssembly()) });
+          work.push_back({ i, s->getAssemblyNumber(), keys[i].twin, std::make_unique<assembly_c>(s->getAssembly()) });
       }
     }
     if (work.empty()) {
@@ -1627,7 +1625,7 @@ void SolverController::analyse(const QString & which) {
           if (dis.stopped())
             return;
           std::lock_guard<std::mutex> g(raw->mutex);
-          raw->results.push_back({ w.index, w.assembly, std::move(tree) });
+          raw->results.push_back({ w.index, w.assembly, std::move(tree), w.twin });
           raw->done++;
         }
       } catch (...) {

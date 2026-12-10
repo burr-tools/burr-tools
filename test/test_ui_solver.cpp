@@ -112,6 +112,8 @@ TEST_CASE("the Search options count the rows changed from their defaults", "[ui]
   o.limit = 50;
   o.sort = SearchSort::Level;
   CHECK(changedOptions(o) == 3);
+  o.dropDisassemblies = true;                          // a Search options row since 2026-12-10
+  CHECK(changedOptions(o) == 4);
 }
 
 // --- the run ------------------------------------------------------------------
@@ -510,7 +512,7 @@ TEST_CASE("solutions sharing an assembly number are told apart by their twin", "
     disassembler_0_c dis(prob, bttest::settings());
     for (unsigned i : { 5u, 7u }) {
       assembly_c a(prob.getSavedSolution(i)->getAssembly());
-      results.push_back({ i, 0, dis.disassemble(&a) });
+      results.push_back({ i, 0, dis.disassemble(&a), i });   // the twin it carries
     }
   }
   std::vector<bool> apart;

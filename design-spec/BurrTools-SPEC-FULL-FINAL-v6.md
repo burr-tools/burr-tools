@@ -2463,7 +2463,7 @@ A full-width **selector button** (10 dp radius, `panel2`): accent-blue **P-chip*
 
 ## 2. What to check (radio cards)
 Two **radio cards** (PR-27): **Assemblies** — "Find every way the pieces fit the result." · **Assemblies and disassembly** — "Also check that each assembly can be taken apart, moving pieces along the voxel axes." (the axes are those of the file's voxel space type, C14). Selected = accent border + `accentSoft` fill + filled radio dot.
-When *Assemblies and disassembly* is selected a sub-switch appears: **"Don't keep the disassemblies"** (help: "Check disassemblies but keep only their level, not the moves. Recompute them later with “Analyse”."). Turning it on implies disassembly checking.
+**"Don't keep the disassemblies"** is the first row of Search options (§3; until 2026-12-10 a sub-switch here, under *Assemblies and disassembly*). Turning it on implies disassembly checking.
 *Replaces legacy:* the **Disassemble** and **Drop Disassemblies** check boxes (L122).
 **Meaning of the checks** (from the BurrTools user guide): *Assemblies* = every placement of the pieces (respecting their count ranges and colour rules — **groups are not considered**) that exactly fills the result. *Disassembly* = whether an assembly can be taken apart piece by piece by moves along the voxel axes; only assemblies that can be taken apart are listed as solutions (so 10 assemblies may yield 0 solutions). With **groups**, the members of a group are removed together, and the pieces of a group need not be separable from each other at the end `[OQ-31]`.
 
@@ -2471,6 +2471,7 @@ When *Assemblies and disassembly* is selected a sub-switch appears: **"Don't kee
 Header "Search options" with chevron and, when collapsed and not at defaults, "· n changed". Rows (13 dp title + 11 dp muted help; switches right-aligned):
 | Row | Control | Default | Help text | Legacy |
 |---|---|---|---|---|
+| Don't keep the disassemblies | switch | off | "Check disassemblies but keep only their level, not the moves. Recompute them later with “Analyse”." In *Assemblies* mode disabled, off, the help reads "Needs the disassembly check (Assemblies and disassembly)." and shows in Minimal too (2026-12-10) | Drop Disassemblies |
 | Thorough rotation check | switch | off | "More thorough, slower check for duplicate (rotated) solutions." | Expnsv Rot Check |
 | **Sort found solutions by** | select | *Moves for complete disassembly* | "Order the solver keeps them in" (+ "— level and moves need the disassembly check" in Assemblies mode) | Sort by |
 | Drop below level | stepper (min 0, step 1) | 1 | "Solutions with a lower level are dropped" `[OQ-26]` | Drop |
@@ -2499,7 +2500,7 @@ Section label "Step-by-step explorer — advanced"; three equal buttons + a one-
 
 ## Acceptance criteria
 * AC-C19-01 The card shows Problem, What to check, Search options, Run and Step-by-step explorer in that order at 320 dp (264 in Minimal); switching problem loads that problem's results.
-* AC-C19-02 The two radio cards map to the legacy Disassemble check box; "Don't keep the disassemblies" appears only with disassembly and implies it.
+* AC-C19-02 The two radio cards map to the legacy Disassemble check box; "Don't keep the disassemblies" (a Search options row since 2026-12-10) is enabled only with disassembly and implies it.
 * AC-C19-03 Search options are collapsed by default with a "n changed" hint; defaults and help texts as tabulated; Level/Moves sort options are disabled with "(needs disassembly)" in Assemblies mode and fall back to Search order.
 * AC-C19-04 Run buttons are enabled exactly as the state table says; the progress bar, counters, activity text and time estimates update while running; results appear incrementally.
 * AC-C19-05 Placements/Movements/Step have the stated enabling rules; Movements closes itself when the selection has no stored disassembly.
@@ -3015,7 +3016,7 @@ IDs map to acceptance criteria (AC) in the component specs.
 * **T-C18-4** For each of the 5 voxel space types the scene renders the type's own voxel geometry; spheres touch. (AC-C18-05)
 
 ### Solver tab (C19–C21)
-* **T-C19-1** Selecting each radio card toggles disassembly; "Don't keep the disassemblies" appears only with disassembly and turns disassembly on if enabled. (AC-C19-02)
+* **T-C19-1** Selecting each radio card toggles disassembly; "Don't keep the disassemblies" is enabled only with disassembly and turns disassembly on if enabled. (AC-C19-02)
 * **T-C19-2** Search options collapsed by default; change one → header shows "· 1 changed"; in Assemblies mode the Level and Moves sort options are disabled "(needs disassembly)" and the effective sort is Search order. (AC-C19-03)
 * **T-C19-3** Run states: idle → Prepare (preparing → ready) → Start (running: only Stop enabled, progress and counters rise, results appear incrementally) → finished; Stop → paused (Continue enabled) → Continue. (AC-C19-04)
 * **T-C19-4** Placements/Movements/Step enabling; Movements closes when the selected solution has no disassembly; Step shows the assembler-state caption and cycles 0…n. (AC-C19-05, AC-C21-03)

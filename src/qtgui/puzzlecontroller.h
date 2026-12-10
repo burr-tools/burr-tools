@@ -290,6 +290,7 @@ private:
   btui::PieceCount counts(int shape) const;
   void followShapes(int from, int to);
   void stale(void);
+  bool listsShown(void) const;    ///< a workspace that shows the lists: the Puzzle's or the Solver's
   void select(int problem);
 
   QString voxelsText(int n) const;

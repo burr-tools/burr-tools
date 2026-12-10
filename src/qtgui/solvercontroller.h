@@ -208,7 +208,7 @@ public:
   bool canDisassemble(void) const;
   /* a sort-by choice is offered (Level and Moves need the disassembly) */
   Q_INVOKABLE bool searchSortAvailable(int sort) const;
-  /* back to the defaults, the What to check choice kept */
+  /* the Search options back to their defaults, the What to check choice kept */
   Q_INVOKABLE void resetOptions(void);
 
   int runState(void) const { return int(btui::runState(m_facts)); }
@@ -459,7 +459,6 @@ private:
   btui::RunButtons m_buttons;
   double m_progress = 0;
   QString m_activityText, m_assembliesText, m_solutionsText, m_timeUsedText, m_timeLeftText;
-  int m_lastState = -1;
 
   /* the solutions read, kept from one read to the next: a refresh during a
    * solve reads only the new ones and inserts their rows */
