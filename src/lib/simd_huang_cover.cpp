@@ -40,6 +40,7 @@ SimdHuangCover<BitsetType>::SimdHuangCover(unsigned int num_cols, unsigned int n
   use_neon = settings.neon();
   fanout = settings.splitFanout;
   donate = settings.donate;
+  cover_precheck = settings.coverPrecheck;
   donateEvery = settings.donateEvery;
 }
 
@@ -137,6 +138,8 @@ uint32_t SimdHuangCover<BitsetType>::addRow(
     bt_assert(c <= BitsetType::NUM_WORDS * 64);
     if (c > 0 && c <= num_columns && (c - 1) < BitsetType::NUM_WORDS * 64 && columns[c].is_voxel) {
       r.voxel_mask.set(c - 1);
+      if (weights[i] == 0)
+        cover_precheck = false;
     }
   }
 
@@ -959,6 +962,21 @@ void SimdHuangCover<BitsetType>::search(
   if (curr_active.empty())
     return;
 
+  /* Dead ends first, on what the active rows can still fill: a required
+   * voxel none of them covers, or more holes than allowed (an empty hole
+   * no active row can fill stays empty below). The same tests as the
+   * zero counts below, at two or so vector ORs per row instead of an
+   * add per cell, and most nodes end here. */
+  if (cover_precheck) {
+    BitsetType reach = ctx.placed_voxels;
+    for (uint32_t r_idx : curr_active)
+      reach = reach | rows[r_idx].voxel_mask;
+    if (!reach.containsAll(required_voxels))
+      return;
+    if (holes < hole_columns.size() && holes_are_voxels && reach.countMissing(hole_mask) > holes)
+      return;
+  }
+
   // Calculate col_counts for active rows
   std::fill(ctx.col_counts.begin(), ctx.col_counts.end(), 0);
   for (uint32_t r_idx : curr_active) {
@@ -968,7 +986,9 @@ void SimdHuangCover<BitsetType>::search(
   }
 
   // Hole pruning: an empty hole no active row can fill stays empty below
-  if (holes < hole_columns.size() && holes_are_voxels) {
+  // (with cover_precheck done above)
+  if (cover_precheck && holes_are_voxels) {
+  } else if (holes < hole_columns.size() && holes_are_voxels) {
     if (ctx.placed_voxels.countMissing(hole_mask) > holes) {
       unsigned int empty_holes = 0;
       for (size_t w = 0; w < BitsetType::NUM_WORDS; ++w) {
