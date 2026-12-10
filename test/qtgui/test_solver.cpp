@@ -668,6 +668,23 @@ void TestSolver::everySearchOptionCountsAsAChange() {
   s->setSearchSort(int(btui::SearchSort::Pieces));
   s->setLimit(50);
   QCOMPARE(s->changedOptions(), 4);
+  s->setDisassemble(true);                 // What to check is not a Search option
+  QCOMPARE(s->changedOptions(), 4);
+  s->setDropDisassemblies(true);           // Don't keep the disassemblies is
+  QCOMPARE(s->changedOptions(), 5);
+  s->setDisassemble(false);                // and goes with the disassembly check
+  QCOMPARE(s->changedOptions(), 4);
+  s->setDisassemble(true);
+  s->setDropDisassemblies(true);
+  s->resetOptions();                       // the Search options reset, What to check kept
+  QVERIFY(s->disassemble());
+  QVERIFY(!s->dropDisassemblies());
+  QCOMPARE(s->changedOptions(), 0);
+  s->setThoroughRotation(true);
+  s->setKeepEvery(3);
+  s->setSearchSort(int(btui::SearchSort::Pieces));
+  s->setLimit(50);
+  s->setDisassemble(false);
   s->setSearchSort(99);                    // no such sort: nothing changes
   QCOMPARE(s->searchSort(), int(btui::SearchSort::Pieces));
   QVERIFY(s->thoroughRotation());

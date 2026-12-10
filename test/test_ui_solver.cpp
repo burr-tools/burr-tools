@@ -112,6 +112,8 @@ TEST_CASE("the Search options count the rows changed from their defaults", "[ui]
   o.limit = 50;
   o.sort = SearchSort::Level;
   CHECK(changedOptions(o) == 3);
+  o.dropDisassemblies = true;                          // a Search options row since 2026-12-10
+  CHECK(changedOptions(o) == 4);
 }
 
 // --- the run ------------------------------------------------------------------

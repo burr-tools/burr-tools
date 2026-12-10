@@ -70,8 +70,8 @@ namespace btui {
 
   int changedOptions(const SolverOptions & o) {
     const SolverOptions d;
-    return int(o.thoroughRotation != d.thoroughRotation) + int(o.sort != d.sort) + int(o.keepEvery != d.keepEvery)
-         + int(o.limit != d.limit);
+    return int(o.dropDisassemblies != d.dropDisassemblies) + int(o.thoroughRotation != d.thoroughRotation)
+         + int(o.sort != d.sort) + int(o.keepEvery != d.keepEvery) + int(o.limit != d.limit);
   }
 
   SolverOptions normalised(SolverOptions o) {

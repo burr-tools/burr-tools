@@ -56,7 +56,7 @@ namespace btui {
 
   struct SolverOptions {
     bool disassemble = false;         ///< "Assemblies and disassembly"
-    bool dropDisassemblies = false;   ///< "Don't keep the disassemblies"; implies disassemble
+    bool dropDisassemblies = false;   ///< "Don't keep the disassemblies" (a Search options row); implies disassemble
     bool thoroughRotation = false;
     SearchSort sort = SearchSort::Moves;
     int keepEvery = 1;                ///< legacy "Drop": keep every n-th solution (OQ-26)

@@ -441,7 +441,6 @@ bool SolverController::searchSortAvailable(int sort) const {
 void SolverController::resetOptions(void) {
   btui::SolverOptions o;
   o.disassemble = m_options.disassemble;
-  o.dropDisassemblies = m_options.dropDisassemblies;
   setOptions(o);
 }
 

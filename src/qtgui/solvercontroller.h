@@ -208,7 +208,7 @@ public:
   bool canDisassemble(void) const;
   /* a sort-by choice is offered (Level and Moves need the disassembly) */
   Q_INVOKABLE bool searchSortAvailable(int sort) const;
-  /* back to the defaults, the What to check choice kept */
+  /* the Search options back to their defaults, the What to check choice kept */
   Q_INVOKABLE void resetOptions(void);
 
   int runState(void) const { return int(btui::runState(m_facts)); }

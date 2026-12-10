@@ -82,7 +82,7 @@ TestCase {
         for (let i = 1; i < order.length; i++)
             verify(order[i - 1] < order[i], "section " + i + " below the one before")
         verify(item("solver.mode.dis").selected, "the stored results were found with the disassembly")
-        verify(item("solver.drop").visible)
+        verify(!item("solver.options.drop").visible, "Don't keep is in the collapsed Search options")
         compare(item("solver.list").count, 1)
     }
 
@@ -407,6 +407,68 @@ TestCase {
         verify(!toggle.checked)
         App.solver.resetOptions()
         App.solver.optionsOpen = false
+    }
+
+    function test_dontKeepTheDisassembliesIsASearchOption() {
+        // the first row of Search options since 2026-12-10, a Tab stop there
+        // with the disassembly check, greyed out saying why without it
+        verify(App.solver.disassemble)
+        const dis = item("solver.mode.dis")
+        const header = item("solver.options.header")
+        const drop = item("solver.options.drop")
+        const dropSwitch = item("solver.options.drop.switch")
+        const thorough = item("solver.options.thorough.switch")
+
+        // collapsed: the mode card's Tab goes to the section's header
+        dis.forceActiveFocus(Qt.TabFocusReason)
+        tryVerify(() => dis.activeFocus)
+        keyClick(Qt.Key_Tab)
+        verify(header.activeFocus, "nothing between What to check and Search options")
+        keyClick(Qt.Key_Tab)
+        verify(!dropSwitch.activeFocus && !thorough.activeFocus, "a collapsed section's rows are no Tab stops")
+
+        // open: header, Don't keep, Thorough, and back
+        mouseClick(header)
+        tryVerify(() => App.solver.optionsOpen)
+        tryVerify(() => drop.visible)
+        wait(Theme.durCollapse + 50)
+        verify(drop.mapToItem(header, 0, 0).y > 0, "below the header")
+        verify(drop.mapToItem(thorough, 0, 0).y < 0, "above Thorough rotation check")
+        header.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Tab)
+        verify(dropSwitch.activeFocus)
+        keyClick(Qt.Key_Space)
+        verify(App.solver.dropDisassemblies)
+        keyClick(Qt.Key_Tab)
+        verify(thorough.activeFocus)
+        keyClick(Qt.Key_Backtab)
+        verify(dropSwitch.activeFocus)
+        keyClick(Qt.Key_Backtab)
+        verify(header.activeFocus)
+        compare(App.solver.changedOptions, 1)
+
+        // Assemblies only: off, greyed out, no Tab stop, the help says why
+        App.solver.disassemble = false
+        verify(!App.solver.dropDisassemblies, "it goes with the disassembly check")
+        verify(!drop.enabled)
+        verify(!dropSwitch.checked)
+        compare(drop.help, "Needs the disassembly check (Assemblies and disassembly).")
+        header.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Tab)
+        verify(thorough.activeFocus, "the greyed-out row is skipped")
+        // Minimal hides help, but not why a row is greyed out
+        App.settings.density = "minimal"
+        waitForRendering(win.contentItem)
+        const reason = item("solver.options.drop.help")
+        compare(reason.text, drop.help)
+        verify(reason.visible, "the reason shows in Minimal")
+        verify(!item("solver.options.thorough.help").visible, "an enabled row's help does not")
+        App.settings.density = "standard"
+
+        App.solver.disassemble = true
+        App.solver.resetOptions()
+        App.solver.optionsOpen = false
+        compare(App.solver.changedOptions, 0)
     }
 
     // a tooltip that opens: after the hover delay, with Settings ▸ Show tooltips on

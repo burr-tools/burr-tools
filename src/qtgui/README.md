@@ -1431,6 +1431,11 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
     gone from Search options (product decision): the solver's defaults
     apply, and *n changed* counts Thorough rotation check, Sort, Keep every
     and Limit.
+  - *Don't keep the disassemblies* moved from under the disassembly card to
+    the first row of Search options (user decision), and counts in *n
+    changed*. In Assemblies mode it is greyed out and off, its help saying
+    why, in Minimal too (a disabled row shows no tooltip); the keyboard
+    skips it there. Reset options resets it, keeping What to check.
   - An analysis that finds no disassembly for an assembly whose stored one
     it cannot reproduce (one that turns pieces, found by a rotating search)
     keeps the stored disassembly and says so in the status bar ("Kept the
