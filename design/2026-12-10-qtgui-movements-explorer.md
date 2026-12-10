@@ -1,0 +1,105 @@
+# burrtools-qt: the Movements explorer
+
+2026-12-10. Placements is removed (549131ce); this is the plan for the one
+explorer that stays. Mock: "BurrTools Movements explorer mock" (claude.ai
+artifact, private to the owner), drawn in the look of the Sliding and Turns mock.
+
+## 1. What legacy does, and what it lacks
+
+`movementBrowser_c` (`src/gui/movementbrowser.cpp`) is an Fl_Tree beside a 3D
+view, rooted at "root" = `disassemblerNode_c(assembly)`:
+
+- **Analyze** runs `movementAnalysator_c::completeFind` on the selected node
+  and adds one child per move found. **Analyze more** calls the same callback
+  and ignores its level, so it is Analyze again.
+- **Add movement** is a dialog of ± axis and piece checkboxes for
+  `findMatching`; in the 3D view Shift+click pushes a piece, Ctrl+click pulls
+  it, and Alt adds the move even when it collides.
+- **Prune tree** drops every child not on the path to the selection, all the
+  way up. **Step back** selects the parent.
+- Labels read like `x: S1, S2.2`, from per-piece position differences.
+- Duplicates are checked among siblings only. There is **no loop detection**:
+  a move back to an earlier state is a new node and can be expanded forever.
+- Removal moves (|offset| > 10000) are not added, so the tree never splits
+  into parts, and nothing marks the stored disassembly.
+
+## 2. What the new one does
+
+From the product request (2026-12-10), with the mock's answers:
+
+| Ask | Behaviour |
+|---|---|
+| Analyze | All moves from the selected state, one child each; loops become loop rows (below). Idempotent: a second Analyze adds nothing. |
+| Analyze all | Breadth-first from the selected state until no state is new, on a worker, with progress (states, loops) and Stop. A node budget (default 20 000) stops it with a note, as a full burr space can be huge. |
+| Prune | Keep the path from the selection up to the assembly: every sibling of a path node is dropped, the selection's own subtree is kept, the other part of a separation is never dropped. Undo puts it back (one level). |
+| The tree | Rows read `badge · direction amount · piece chips · tail`: `3 · +y 1 · [A] [B]`. Multi-piece moves show one chip per piece; removals say `removes F`. The badge is the move count from the assembly. |
+| Loops | A move whose result equals a state already in the tree is a loop row: violet, never expandable, with a `↺ back to move 2` button that selects that state. |
+| Separations | A removal is followed by a `Splits into 2 parts` row and one `Part` row per part, each explored on its own; a single-piece part is `done`. |
+| Animation | Selecting a node, or Step up / Step down, moves the pieces from the old state to the new one over ~450 ms; off with the Animate check and when the system asks for reduced motion. |
+| Highlight | A segmented choice: Ghost others / Wire others / Outline / Off. Ghost and Wire draw the moving pieces solid and the rest translucent or as outlines (the "anti-wireframe"); Outline rings the movers. |
+| Solution path | Nodes that match the stored disassembly are orange as soon as they appear, with a meter "Solution path · 4 of 8 moves found". Follow solution makes Step down and Play prefer them. |
+| The root | Named after the solution: `Assembly #3`. |
+
+Kept from legacy, decided in step M6: Add movement and Shift/Ctrl-click
+push/pull. Dropped: Analyze more.
+
+## 3. Design
+
+### 3.1 uicore: `btui::MovementTree` (new, `src/uicore/movementtree.{h,cpp}`)
+
+Toolkit-free, Catch2-tested `[ui][movements]`.
+
+- **Nodes.** A flat vector of `{ id, parent, kind (root|move|removal|loop|separation|part), pieces, dx/dy/dz or turn, amount, loopTarget, onSolution, analyzed, pruned }`, each owning a ref-counted `disassemblerNode_c *` (`incRefCount` / `decRefCount`), plus `children(id)`.
+- **Identity and loops.** `std::unordered_map<hash, std::vector<id>>` over the live non-loop nodes of one part, using `disassemblerNode_c::hash()` and `operator==`. Both are translation-invariant (positions relative to piece 0), which is exactly "the same state". A found move whose node equals an existing one becomes a loop row pointing at it; its own disassembler node is released.
+- **Analyze(id).** `movementAnalysator_c(puz, settings).completeFind(node, part pieces, &result)`, as `disassembler_0_c` would call it. A result with `is_piece_removed()` becomes a removal, then a separation with two parts. The parts get new pieces lists and fresh nodes, the same way `disassembler_0_c` splits them.
+- **Analyze all.** `analyzeStep(budget)` runs part of a BFS queue and returns progress, so the caller drives it on a worker and can stop between steps. The tree is guarded by one mutex; the UI reads a snapshot (rows) per tick, the same way `SolverController` polls `solveThread_c`.
+- **Prune(id).** Marks nodes pruned; `undoPrune()` restores the last set. Pruned nodes leave the hash map, so a later Analyze can find them again.
+- **The solution path.** It walks the stored `separation_c` from the assembly: `getState(i)` gives positions for each step; `getRemoved()` and `getLeft()` are the parts. A tree node is on the path when its positions equal the matching `state_c` for its part (compare relative to the part's first piece). Each node is checked once, when it is added, so the meter is cheap.
+- **Labels.** `moveLabel(node)` returns the direction and amount from the parent→child position difference, as in legacy, and names pieces by `btui` piece chips (`pieceChips(prob, assembly)`, kept in 549131ce). Rotations (`isRotation()`) read `turns A about +z`.
+- **Positions for display.** `positions(id)` returns a `piecePositions_c` (`fixedPositions_c` already wraps a node), and `between(a, b, t)` interpolates for the animation.
+
+### 3.2 Qt
+
+- **`MovementsController`** (new; owned by `SolverController`, which stays the owner of the explorer kind). It exposes:
+  - `rows`: a flat `QAbstractListModel` with depth, caret, expanded, kind, badge, label, chips, tail, loopTarget, onSolution and selected roles.
+  - `selected`, `canAnalyze`, `busy`, `progress`, `solutionFound` / `solutionTotal`, `highlight`, `animate` and `follow`.
+  - Slots `analyze()`, `analyzeAll()`, `stop()`, `prune()`, `undoPrune()`, `stepUp()`, `stepDown()`, `play()`, `select(id)` and `toggle(id)`.
+
+  A flat list with depth roles is used rather than QML `TreeView`, so rows stay a `ListView` with the house delegates and keyboard model.
+- **QML.** `MovementsDrawer.qml` in the C21 docked drawer. Contents, as in the mock: the header, the action row, Highlight + Animate + Follow, the meter, the tree and the selected state's sentence. It needs `Accessible.role: TreeItem` rows, `aria-live`-style status through the status line, and to work at compact density.
+- **3D.** The solution view shows `MovementTree::positions(selected)` through `SolutionScene::compose`. Highlight maps onto `PieceState` (`Solid`, `Wireframe`, `Hidden` today), overriding the user's per-piece states only while a step is selected:
+  - Wire draws the non-movers as `Wireframe`.
+  - Ghost needs a partial alpha. `piecePositions_c` already carries one, used at 0 for "has left". Whether the renderer blends values between 0 and 1 is checked first in M5; if it does not, Ghost falls back to Wire.
+  - Outline needs a new outline pass; it is dropped if that costs a renderer change. The animation uses a `QVariantAnimation` 0→1 that calls `between()`; it honours `SystemMotion` (reduced motion means jumping).
+- **Keys.** A, Shift+A, P, ↑ / ↓ (step up/down), Space (play) go in the command table under a new Help group "Movements". This also closes the missing Solver group noted in the status doc.
+- **Tests.**
+  - Catch2 for `MovementTree`: loops on a two-piece puzzle, separation and parts, prune and undo, solution path matching on an example with a stored disassembly, and budget and stop.
+  - `TestSolver` for the controller.
+  - `tst_movements.qml` for the drawer: buttons, loop jump, highlight segments, and that the animation is off under reduced motion.
+
+## 4. Steps
+
+| Step | Scope | Done when |
+|---|---|---|
+| M1 | `MovementTree` core: nodes, Analyze, loops, labels, positions | Catch2 green on 2- and 6-piece examples |
+| M2 | Separations and parts, solution-path matching, prune / undo | Path meter reaches 100 % on a stored disassembly after Analyze all |
+| M3 | Analyze all on a worker: budget, stop, progress | Stop within one step; no UI stall above 16 ms in a 20 000-node run |
+| M4 | `MovementsController` + drawer QML; the Movements button enables when a solution with a disassembly is selected | QML test drives Analyze → Prune → loop jump |
+| M5 | 3D: positions, highlight modes, animation, Play the solution | Animation off under reduced motion; highlight cycles in the view |
+| M6 | Decide and, if kept, port Add movement / push-pull clicks | Decision recorded in the README log |
+| M7 | Spec C19/C21 and README: the explorer row leaves "deferred"; Help shortcuts | Docs match the code |
+
+## 5. Open questions
+
+1. **Turning disassemblies (#231).** `completeFind` finds rotations when the
+   problem allows them. Should the tree show turns in the first cut, or only
+   slides? (Proposed: show what the analysator returns; the labels already
+   cover `turns`.)
+2. **Persistence.** Legacy drops the tree when the window closes. Keep that
+   (proposed), or keep the tree per assembly for the session?
+3. **Mismatched solutions.** A solution without a stored disassembly: is the
+   explorer disabled (today's rule) or open with no path meter?
+4. **Budget.** The node budget for Analyze all: default 20 000, set in
+   Settings ▸ Solver?
+5. **Outline highlight.** Is it worth a renderer pass, or are Ghost and Wire
+   enough?
