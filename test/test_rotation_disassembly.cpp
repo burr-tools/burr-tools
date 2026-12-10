@@ -302,9 +302,10 @@ std::string disassemblyText(const separation_c * s)
 }
 
 TEST_CASE("rotation moves do not grow the search node", "[rotations][disasm]") {
-  /* pivot and turning group live in what was alignment padding */
+  /* pivot and turning group live in what was alignment padding; the piece
+     data follows the node in its allocation */
   if (sizeof(void *) == 8)
-    CHECK(sizeof(disassemblerNode_c) == 48);
+    CHECK(sizeof(disassemblerNode_c) == 40);
 }
 
 TEST_CASE("the planner copes with family tables larger than its relaxed ones", "[rotations][disasm]") {
@@ -849,7 +850,7 @@ unsigned int checkAgainstBruteForce(const problem_c & problem, const assembly_c 
     pieces.push_back(i);
 
   /* breadth-first over a few search states, rotations and translations */
-  std::vector<disassemblerNode_c *> nodes = { new disassemblerNode_c(assembly) };
+  std::vector<disassemblerNode_c *> nodes = { disassemblerNode_c::create(assembly) };
   unsigned int rotationsSeen = 0, canonicalized = 0;
   for (size_t at = 0; at < nodes.size() && at < maxNodes; at++) {
     std::vector<disassemblerNode_c *> found;
@@ -912,7 +913,7 @@ TEST_CASE("turns skipped for pieces beyond the radius are reported when other pi
   REQUIRE(context != nullptr);
   movementAnalysator_c analysator(makeSolverSpec(problem), bttest::settings(), context);
 
-  disassemblerNode_c * node = new disassemblerNode_c(3);
+  disassemblerNode_c * node = disassemblerNode_c::create(3);
   node->set(0, 0, 0, 0, 0);
   node->set(1, 7, 0, 0, 0);
   node->set(2, -7, 0, 0, 0);
@@ -945,7 +946,7 @@ TEST_CASE("a hotspot far outside its shape is refused, not written out of bounds
   REQUIRE(context != nullptr);
   movementAnalysator_c analysator(makeSolverSpec(problem), bttest::settings(), context);
 
-  disassemblerNode_c * node = new disassemblerNode_c(2);
+  disassemblerNode_c * node = disassemblerNode_c::create(2);
   node->set(0, 20000, 0, 0, 0);
   node->set(1, 20001, 0, 0, 0);
   std::vector<disassemblerNode_c *> found;
@@ -1029,7 +1030,7 @@ TEST_CASE("fast, balanced and slow find nested sets of turns", "[rotations][disa
   for (unsigned int i = 0; i < assembly->placementCount(); i++)
     pieces.push_back(i);
   movementAnalysator_c walk(makeSolverSpec(problem), bttest::settings(), contexts[0]);
-  std::vector<disassemblerNode_c *> nodes = { new disassemblerNode_c(assembly) };
+  std::vector<disassemblerNode_c *> nodes = { disassemblerNode_c::create(assembly) };
   size_t turns[3] = { 0, 0, 0 }, moreThanBalanced = 0;
   for (size_t at = 0; at < nodes.size() && at < 12; at++) {
     std::set<config_t> found[3];
@@ -1084,7 +1085,7 @@ TEST_CASE("a stopped context runs the planner no more", "[rotations][disasm]") {
   for (unsigned int i = 0; i < assembly->placementCount(); i++)
     pieces.push_back(i);
   movementAnalysator_c analysator(makeSolverSpec(problem), bttest::settings(), context);
-  disassemblerNode_c * start = new disassemblerNode_c(assembly);
+  disassemblerNode_c * start = disassemblerNode_c::create(assembly);
   std::vector<disassemblerNode_c *> next;
   analysator.completeFind(start, pieces, &next);
   for (disassemblerNode_c * n : next)
@@ -1502,7 +1503,7 @@ TEST_CASE("rotation moves do not depend on which piece comes first", "[rotations
     for (unsigned int i = 0; i < assembly->placementCount(); i++)
       pieces.push_back(i);
 
-    std::vector<disassemblerNode_c *> nodes = { new disassemblerNode_c(assembly.get()) };
+    std::vector<disassemblerNode_c *> nodes = { disassemblerNode_c::create(assembly.get()) };
     std::set<config_t> seen = { normalized(nodes[0]) };
     for (size_t at = 0; at < nodes.size(); at++) {
       std::vector<disassemblerNode_c *> found;

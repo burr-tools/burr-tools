@@ -669,7 +669,7 @@ disassemblerNode_c * movementAnalysator_c::newNode(unsigned int amount) {
     nd ^= 1;
   }
 
-  disassemblerNode_c * n = new disassemblerNode_c(pieces->size(), searchnode, nd, amount);
+  disassemblerNode_c * n = disassemblerNode_c::create(pieces->size(), searchnode, nd, amount);
 
   /* create a new state with the pieces moved */
   for (unsigned int i = 0; i < pieces->size(); i++) {
@@ -1400,7 +1400,7 @@ void movementAnalysator_c::addRotationNode(uint32_t group, unsigned int axis, un
   int hx, hy, hz;
   rotationGeometry::pivotOf(axis, pu, pv, &hx, &hy, &hz);
 
-  disassemblerNode_c * n = new disassemblerNode_c(pn, searchnode,
+  disassemblerNode_c * n = disassemblerNode_c::create(pn, searchnode,
       disassemblerNode_c::ROTATION_DIR_BASE + 4 * axis + 2 * (inverse ? 1 : 0) + sense, path);
   const unsigned int turn = sense ^ (inverse ? 1 : 0);
   for (unsigned int i = 0; i < pn; i++) {

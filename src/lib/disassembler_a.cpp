@@ -60,7 +60,7 @@ disassembler_a_c::~disassembler_a_c() = default;
  */
 static void create_new_params(const disassemblerNode_c * st, disassemblerNode_c ** n, std::vector<unsigned int> & pn, const std::vector<unsigned int> & pieces, int part, bool cond) {
 
-  *n = new disassemblerNode_c(part);
+  *n = disassemblerNode_c::create(part);
 
   int num = 0;
 
@@ -280,7 +280,7 @@ std::unique_ptr<separation_c> disassembler_a_c::disassemble(const assembly_c * a
   groups->reSet();
   wasStopped = false;
 
-  disassemblerNode_c * start = new disassemblerNode_c(assembly);
+  disassemblerNode_c * start = disassemblerNode_c::create(assembly);
 
   if (start->getPiecenumber() < 2) {
     delete start;

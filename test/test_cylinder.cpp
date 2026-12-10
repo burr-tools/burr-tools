@@ -577,7 +577,7 @@ TEST_CASE("cylinder: a movement search reaches exactly the states a brute-force 
     };
 
     auto release = [](disassemblerNode_c * n) { if (n->decRefCount()) delete n; };
-    disassemblerNode_c * root = new disassemblerNode_c(1 + inner);
+    disassemblerNode_c * root = disassemblerNode_c::create(1 + inner);
     for (unsigned int p = 0; p <= inner; p++) root->set(p, 0, 0, 0, 0);
     mv.normaliseStart(root);
     std::set<state_t> found{ stateOf(*root) };
@@ -829,13 +829,15 @@ TEST_CASE("cylinder: Bent Packing has 8 assemblies, and 2 of them come apart", "
    * turned on by that sector (the assemblies' turns have flips too) */
   const gridType_c & gt = *puz.getGridType();
   for (auto & a : found) {
-    disassemblerNode_c root(a.get());
+    std::unique_ptr<disassemblerNode_c> rootNode(disassemblerNode_c::create(a.get()));
+    disassemblerNode_c & root = *rootNode;
     std::vector<unsigned int> pcs;
     for (unsigned int j = 0; j < a->placementCount(); j++)
       if (a->isPlaced(j)) pcs.push_back(j);
     for (int dx : { 1, -1 })
       for (unsigned int p = 0; p < pcs.size(); p++) {
-        disassemblerNode_c moved((unsigned int)pcs.size(), &root, 0, 0);
+        std::unique_ptr<disassemblerNode_c> movedNode(disassemblerNode_c::create((unsigned int)pcs.size(), &root, 0, 0));
+        disassemblerNode_c & moved = *movedNode;
         for (unsigned int i = 0; i < pcs.size(); i++) moved.set(i, i == p ? dx : 0, 0, 0);
         fixedPositions_c fp(&moved, pcs, prob.getNumberOfPieces(), gt);
         const voxel_c * shape = prob.getPartShape(prob.getPartIdToPieceId(pcs[p]));

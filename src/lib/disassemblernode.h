@@ -92,8 +92,13 @@ private:
    * should be obtained from dir below, when trans is 0xFF
    * then the data fields also contain the direction, not the
    * position of the piece
+   *
+   * The data lives right behind the node, in the same allocation
+   * (create() and operator new below): one allocation per state instead of
+   * two, and the node and its data read together.
    */
-  int16_t * dat;
+  int16_t * dat(void) { return reinterpret_cast<int16_t *>(this + 1); }
+  const int16_t * dat(void) const { return reinterpret_cast<const int16_t *>(this + 1); }
 
   /**
    * A reference counter for automatic deletion of the node.
@@ -159,13 +164,30 @@ public:
    * Stepsize is added to the waylength of the come-from pointer and the result will be
    * saved in our waylength value
    */
-  disassemblerNode_c(unsigned int pn, disassemblerNode_c * comf, int _dir, int _amount, int step = 1);
+  static disassemblerNode_c * create(unsigned int pn, disassemblerNode_c * comf, int _dir, int _amount, int step = 1) {
+    return new (pn) disassemblerNode_c(pn, comf, _dir, _amount, step);
+  }
 
   /** creates a root node from an assembly */
-  disassemblerNode_c(const assembly_c * assm);
+  static disassemblerNode_c * create(const assembly_c * assm) {
+    const unsigned int pn = placedPieces(assm);
+    return new (pn) disassemblerNode_c(pn, assm);
+  }
 
   /** create a new root node with pn pieces */
-  disassemblerNode_c(unsigned int pn);
+  static disassemblerNode_c * create(unsigned int pn) {
+    return new (pn) disassemblerNode_c(pn);
+  }
+
+  /* Nodes are made by create() only: the piece data follows the node in
+   * its allocation, so a node can't be on the stack or made by plain new.
+   * delete frees a node as before. */
+  static void * operator new(size_t size, unsigned int pn) {
+    return ::operator new(size + 4 * pn * sizeof(int16_t));
+  }
+  static void operator delete(void * p, unsigned int) { ::operator delete(p); }
+  static void operator delete(void * p) { ::operator delete(p); }
+  static void * operator new(size_t) = delete;
 
   ~disassemblerNode_c();
 
@@ -224,25 +246,25 @@ public:
   /** return x-position of piece i */
   int getX(unsigned int i) const {
     bt_assert(i < piecenumber);
-    return dat[4*i+0];
+    return dat()[4*i+0];
   }
 
   /** return y-position of piece i */
   int getY(unsigned int i) const {
     bt_assert(i < piecenumber);
-    return dat[4*i+1];
+    return dat()[4*i+1];
   }
 
   /** return z-position of piece i */
   int getZ(unsigned int i) const {
     bt_assert(i < piecenumber);
-    return dat[4*i+2];
+    return dat()[4*i+2];
   }
 
   /** return orientation of piece i */
   trans_t getTrans(unsigned int i) const {
     bt_assert(i < piecenumber);
-    return static_cast<trans_t>(dat[4*i+3]);
+    return static_cast<trans_t>(dat()[4*i+3]);
   }
 
   /** return the number of pieces that are handled in this node */
@@ -260,10 +282,10 @@ public:
     bt_assert(i < piecenumber);
     bt_assert(abs(x) < maxMove && abs(y) < maxMove && abs(z) < maxMove);
 
-    dat[4*i+0] = x;
-    dat[4*i+1] = y;
-    dat[4*i+2] = z;
-    dat[4*i+3] = (int16_t)0xFFFF;
+    dat()[4*i+0] = x;
+    dat()[4*i+1] = y;
+    dat()[4*i+2] = z;
+    dat()[4*i+3] = (int16_t)0xFFFF;
     hashValue = 0;
   }
 
@@ -274,10 +296,10 @@ public:
     bt_assert(i < piecenumber);
     bt_assert(abs(x) < maxMove && abs(y) < maxMove && abs(z) < maxMove);
 
-    dat[4*i+0] = x;
-    dat[4*i+1] = y;
-    dat[4*i+2] = z;
-    dat[4*i+3] = (int16_t)tr;
+    dat()[4*i+0] = x;
+    dat()[4*i+1] = y;
+    dat()[4*i+2] = z;
+    dat()[4*i+3] = (int16_t)tr;
     hashValue = 0;
   }
 
@@ -288,14 +310,14 @@ public:
   {
     bt_assert(i < piecenumber);
     bt_assert(comefrom);
-    bt_assert(abs(comefrom->dat[4*i+0]+tx) < maxMove &&
-              abs(comefrom->dat[4*i+1]+ty) < maxMove &&
-              abs(comefrom->dat[4*i+2]+tz) < maxMove);
+    bt_assert(abs(comefrom->dat()[4*i+0]+tx) < maxMove &&
+              abs(comefrom->dat()[4*i+1]+ty) < maxMove &&
+              abs(comefrom->dat()[4*i+2]+tz) < maxMove);
 
-    dat[4*i+0] = comefrom->dat[4*i+0]+tx;
-    dat[4*i+1] = comefrom->dat[4*i+1]+ty;
-    dat[4*i+2] = comefrom->dat[4*i+2]+tz;
-    dat[4*i+3] = comefrom->dat[4*i+3];
+    dat()[4*i+0] = comefrom->dat()[4*i+0]+tx;
+    dat()[4*i+1] = comefrom->dat()[4*i+1]+ty;
+    dat()[4*i+2] = comefrom->dat()[4*i+2]+tz;
+    dat()[4*i+3] = comefrom->dat()[4*i+3];
     hashValue = 0;
   }
 
@@ -312,7 +334,7 @@ public:
    */
   bool is_piece_removed(unsigned int nr) const {
     bt_assert(nr < piecenumber);
-    return (dat[4*nr+3] == (int16_t)0xFFFF);
+    return (dat()[4*nr+3] == (int16_t)0xFFFF);
   }
 
   /**
@@ -374,6 +396,13 @@ public:
   }
 
  private:
+
+  disassemblerNode_c(unsigned int pn, disassemblerNode_c * comf, int _dir, int _amount, int step);
+  disassemblerNode_c(unsigned int pn, const assembly_c * assm);
+  explicit disassemblerNode_c(unsigned int pn);
+
+  /** the pieces of an assembly a root node has */
+  static unsigned int placedPieces(const assembly_c * assm);
 
   // no copying and assigning
   disassemblerNode_c(const disassemblerNode_c&);

@@ -49,7 +49,7 @@ namespace {
 
 /* a root node with three pieces at the given offsets */
 std::unique_ptr<disassemblerNode_c> node3(int dx, int dy, int dz) {
-  std::unique_ptr<disassemblerNode_c> n(new disassemblerNode_c(3));
+  std::unique_ptr<disassemblerNode_c> n(disassemblerNode_c::create(3));
   n->set(0, 0 + dx, 0 + dy, 0 + dz, 0);
   n->set(1, 2 + dx, 0 + dy, 0 + dz, 0);
   n->set(2, 0 + dx, 3 + dy, 1 + dz, 0);
@@ -62,7 +62,7 @@ std::unique_ptr<disassemblerNode_c> node3(int dx, int dy, int dz) {
    same shift trick as node3(), just parameterised so we can mint many
    distinct arrangements for growth/scan tests. */
 std::unique_ptr<disassemblerNode_c> nodeDistinct(int idx, int dx = 0, int dy = 0, int dz = 0) {
-  std::unique_ptr<disassemblerNode_c> n(new disassemblerNode_c(3));
+  std::unique_ptr<disassemblerNode_c> n(disassemblerNode_c::create(3));
   n->set(0, 0 + dx, 0 + dy, 0 + dz, 0);
   n->set(1, 2 + idx + dx, 0 + dy, 0 + dz, 0);
   n->set(2, 0 + dx, 3 + dy, 1 + dz, 0);
@@ -72,7 +72,7 @@ std::unique_ptr<disassemblerNode_c> nodeDistinct(int idx, int dx = 0, int dy = 0
 } // namespace
 
 TEST_CASE("disassembler node: positions and orientation are stored per piece", "[disasm][node]") {
-  std::unique_ptr<disassemblerNode_c> n(new disassemblerNode_c(2));
+  std::unique_ptr<disassemblerNode_c> n(disassemblerNode_c::create(2));
   n->set(0, 1, 2, 3, 0);
   n->set(1, -4, 5, -6, 7);
 
@@ -103,7 +103,7 @@ TEST_CASE("disassembler node: equality notices a shift applied to one piece", "[
      relative arrangement, which is what the node identifies */
   std::unique_ptr<disassemblerNode_c> a = node3(0, 0, 0);
 
-  std::unique_ptr<disassemblerNode_c> b(new disassemblerNode_c(3));
+  std::unique_ptr<disassemblerNode_c> b(disassemblerNode_c::create(3));
   b->set(0, 0, 0, 0, 0);
   b->set(1, 2, 0, 0, 0);
   b->set(2, 0, 3, 2, 0);   /* z differs by one */
@@ -132,7 +132,7 @@ TEST_CASE("disassembler node: equal nodes hash equal", "[disasm][node][hash]") {
 }
 
 TEST_CASE("disassembler node: a removed piece is marked and detected", "[disasm][node]") {
-  std::unique_ptr<disassemblerNode_c> n(new disassemblerNode_c(2));
+  std::unique_ptr<disassemblerNode_c> n(disassemblerNode_c::create(2));
   n->set(0, 0, 0, 0, 0);
   n->set(1, 1, 0, 0, 0);
 
@@ -155,12 +155,12 @@ TEST_CASE("disassembler node: come-from constructor accumulates relative moves",
      comefrom pointer to `root`, so it must be destroyed first, dropping
      root's count from 2 back to 1 without freeing it, before root's own
      unique_ptr deletes it. */
-  std::unique_ptr<disassemblerNode_c> root(new disassemblerNode_c(2));
+  std::unique_ptr<disassemblerNode_c> root(disassemblerNode_c::create(2));
   root->set(0, 0, 0, 0, 0);
   root->set(1, 5, 0, 0, 0);
 
   std::unique_ptr<disassemblerNode_c> child(
-      new disassemblerNode_c(2, root.get(), /* dir */ 0, /* amount */ 3, /* step */ 1));
+      disassemblerNode_c::create(2, root.get(), /* dir */ 0, /* amount */ 3, /* step */ 1));
   child->set(0, 3, 0, 0);   /* relative: root's (0,0,0) + (3,0,0) */
   child->set(1, 0, 4, 0);   /* relative: root's (5,0,0) + (0,4,0) */
 
@@ -187,7 +187,7 @@ TEST_CASE("disassembler node: come-from constructor accumulates relative moves",
      exactly this quantity: with every node at waylength 0 or 1 that branch
      is never taken either. */
   std::unique_ptr<disassemblerNode_c> grandchild(
-      new disassemblerNode_c(2, child.get(), /* dir */ 1, /* amount */ 2, /* step */ 4));
+      disassemblerNode_c::create(2, child.get(), /* dir */ 1, /* amount */ 2, /* step */ 4));
   grandchild->set(0, 0, 0, 0);
   grandchild->set(1, 0, 0, 0);
 
@@ -1316,7 +1316,8 @@ TEST_CASE("movement analysator: stats count the move search", "[disasm][movement
   const assembly_c * assm = problem.getSavedSolution(0)->getAssembly();
   REQUIRE(assm != nullptr);
 
-  disassemblerNode_c root(assm);
+  std::unique_ptr<disassemblerNode_c> rootNode(disassemblerNode_c::create(assm));
+  disassemblerNode_c & root = *rootNode;
 
   std::vector<unsigned int> pieces;
   for (unsigned int j = 0; j < assm->placementCount(); j++)
@@ -1365,7 +1366,8 @@ TEST_CASE("movement analysator: incremental prepare matches full prepare", "[dis
   const assembly_c * assm = problem.getSavedSolution(0)->getAssembly();
   REQUIRE(assm != nullptr);
 
-  disassemblerNode_c root(assm);
+  std::unique_ptr<disassemblerNode_c> rootNode(disassemblerNode_c::create(assm));
+  disassemblerNode_c & root = *rootNode;
 
   std::vector<unsigned int> pieces;
   for (unsigned int j = 0; j < assm->placementCount(); j++)
@@ -1439,7 +1441,8 @@ TEST_CASE("movement analysator: differential comparison with and without BURRTOO
   const assembly_c * assm = problem.getSavedSolution(0)->getAssembly();
   REQUIRE(assm != nullptr);
 
-  disassemblerNode_c root(assm);
+  std::unique_ptr<disassemblerNode_c> rootNode(disassemblerNode_c::create(assm));
+  disassemblerNode_c & root = *rootNode;
 
   std::vector<unsigned int> pieces;
   for (unsigned int j = 0; j < assm->placementCount(); j++)
@@ -1758,7 +1761,7 @@ TEST_CASE("A disassembler told to stop gives up, says so, and then disassembles 
 
 TEST_CASE("a cyclic coordinate: wrapped nodes of one state are equal", "[disasm][cyclic]") {
   auto node = [](std::vector<int> xs) {
-    auto n = std::make_unique<disassemblerNode_c>(xs.size());
+    auto n = std::unique_ptr<disassemblerNode_c>(disassemblerNode_c::create((unsigned int)xs.size()));
     for (unsigned int i = 0; i < xs.size(); i++) n->set(i, xs[i], 0, (int)i, 0);
     return n;
   };
