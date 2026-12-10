@@ -44,8 +44,14 @@ FocusScope {
             if ((root.disabledMask & (1 << i)) === 0) return i
         return -1
     }
-    Keys.onLeftPressed: { const i = nextUsable(indexOfValue(), -1); if (i >= 0) activated(options[i].value) }
-    Keys.onRightPressed: { const i = nextUsable(indexOfValue(), 1); if (i >= 0) activated(options[i].value) }
+    // the arrows: the next option that can be chosen, that way
+    function step(by: int): void {
+        const i = nextUsable(indexOfValue(), by)
+        if (i >= 0)
+            activated(options[i].value)
+    }
+    Keys.onLeftPressed: step(-1)
+    Keys.onRightPressed: step(1)
     // the option on, again: what a second click does (the Solver's sort reverses)
     Keys.onSpacePressed: { if (indexOfValue() >= 0) activated(value) }
     Keys.onReturnPressed: { if (indexOfValue() >= 0) activated(value) }
@@ -95,8 +101,8 @@ FocusScope {
                 }
                 contentItem: Text {
                     id: segLabel
-                    text: segment.on && root.currentSuffix !== "" ? segment.modelData.label + " " + root.currentSuffix
-                                                                  : segment.modelData.label
+                    // the button's typed text, not the untyped option again
+                    text: segment.on && root.currentSuffix !== "" ? segment.text + " " + root.currentSuffix : segment.text
                     color: segment.on ? Theme.accent : (segment.hovered ? Theme.text : Theme.muted)
                     opacity: segment.usable ? 1 : 0.5
                     textFormat: Text.PlainText

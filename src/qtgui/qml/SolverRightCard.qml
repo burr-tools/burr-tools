@@ -99,6 +99,13 @@ Card {
         else
             focusList()
     }
+    // from Analyse disassembly: hidden, to the list; greyed out, to Manage
+    function focusAfterAnalyse(hidden: bool): void {
+        if (hidden)
+            focusList()
+        else
+            focusManage()
+    }
 
     /* a button of the player's transport: the group's one Tab stop when it
      * is the one used last (RovingFocus); a click takes no focus */
@@ -824,14 +831,7 @@ Card {
                     /* hidden, it hands the keyboard to the list; greyed out by the
                      * analysis it starts, to Manage, which stops it then (as the
                      * Run row's Start hands it to Stop) */
-                    onActiveFocusChanged: {
-                        if (activeFocus)
-                            return
-                        if (!visible)
-                            Qt.callLater(root.focusList)
-                        else if (!enabled)
-                            Qt.callLater(root.focusManage)
-                    }
+                    onActiveFocusChanged: if (!activeFocus && (!visible || !enabled)) Qt.callLater(root.focusAfterAnalyse, !visible)
                 }
             }
         }
