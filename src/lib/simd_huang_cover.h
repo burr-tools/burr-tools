@@ -28,6 +28,7 @@
 
 class ThreadBudget;
 
+#include <span>
 #include <vector>
 #include <functional>
 #include <atomic>
@@ -202,8 +203,14 @@ public:
     unsigned int shape_col = 0;       // column index for piece shape
     unsigned int shape_row_idx = 0;   // row index within this shape's placements
     unsigned int range_weight = 0;    // weight in range column (if hasRange)
-    std::vector<unsigned int> columns;// all columns touched
-    std::vector<unsigned int> weights;// weight in each column touched
+    uint32_t cells_begin = 0;         // the columns touched: cells[cells_begin ..
+    uint32_t cells_count = 0;         //   + cells_count)
+  };
+
+  /** a column a row touches, and its weight there */
+  struct Cell {
+    unsigned int col;
+    unsigned int weight;
   };
 
   struct Column {
@@ -296,6 +303,11 @@ private:
   BitsetType required_voxels;
   std::vector<Column> columns;
   std::vector<Row> rows;
+  /* all rows' cells, each row's together (Row::cells_begin): one array
+   * rather than two vectors per row, which made a row 64 bytes larger and
+   * cost two allocations */
+  std::vector<Cell> cells;
+  std::span<const Cell> cellsOf(const Row & r) const { return { cells.data() + r.cells_begin, r.cells_count }; }
   std::vector<unsigned int> active_column_list;
   std::vector<unsigned int> hole_columns;
   /* The hole columns as voxel bits. assembler_1_c's hole columns are voxel
@@ -645,9 +657,10 @@ inline size_t tierMaskBytes(unsigned int num_cols) {
   return 4096;
 }
 
-/** Bytes per matrix node beyond the row itself: the column/weight payload
- * in the row's heap vectors plus its entry in the alias table (a vector
- * by node id; an unordered_map node of about 40 bytes until 2026-12). */
+/** Bytes per matrix node beyond the row itself: its cell, column and
+ * weight (SimdHuangCover::Cell), plus its entry in the alias table (a
+ * vector by node id; an unordered_map node of about 40 bytes until
+ * 2026-12). */
 inline constexpr size_t kPerNodeOverheadBytes = 2 * sizeof(unsigned int) + sizeof(uint32_t);
 
 size_t tierRowBytes(unsigned int num_cols);
