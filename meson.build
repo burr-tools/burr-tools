@@ -197,6 +197,8 @@ gui_src = [
   # the piece colours, which src/gui/piececolor.cpp wraps
   'src/uicore/palette.cpp',
   'src/uicore/okhsl.cpp',
+  # Export Solution to STL's file names (src/gui/stlexportsolution.cpp)
+  'src/uicore/stlnames.cpp',
 ]
 
 # Vendored third-party C sources, built separately so that their warnings can be
@@ -456,6 +458,9 @@ libburr_uicore = static_library('burr_uicore', [
     'src/uicore/settingsstore.cpp',
     'src/uicore/shapelist.cpp',
     'src/uicore/shapeops.cpp',
+    'src/uicore/solutionscene.cpp',
+    'src/uicore/solver.cpp',
+    'src/uicore/stlnames.cpp',
     'src/uicore/vecmath.cpp',
     'src/uicore/vectorexport.cpp',
     'src/uicore/viewcube.cpp',
@@ -486,6 +491,9 @@ uicore_test_src = [
   'test/test_ui_settingsstore.cpp',
   'test/test_ui_shapelist.cpp',
   'test/test_ui_shapeops.cpp',
+  'test/test_ui_solutionscene.cpp',
+  'test/test_ui_solver.cpp',
+  'test/test_ui_stlnames.cpp',
   'test/test_ui_vectorexport.cpp',
   'test/test_ui_viewcube.cpp',
   'test/test_ui_vocabulary.cpp',

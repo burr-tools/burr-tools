@@ -24,6 +24,8 @@
 #include "localpath.h"
 #include "shapesmodel.h"
 
+#include "../uicore/stlnames.h"
+
 #include "../halfedge/polyhedron.h"
 #include "../halfedge/volume.h"
 #include "../lib/puzzle.h"
@@ -102,6 +104,9 @@ void StlExportController::begin(void) {
   m_insides = false;
   const int n = int(m_doc->session().puzzle().getNumberOfShapes());
   m_shape = std::clamp(m_shapes->selected(), 0, std::max(0, n - 1));
+  // a solution's export previews its own shapes, the first to begin with
+  if (!m_solution.isEmpty() && !m_solution.contains(m_shape))
+    m_shape = m_solution.first();
   followShapeModel(true);
   m_camera.home();
   m_revision++;
@@ -174,6 +179,7 @@ void StlExportController::documentChanged(void) {
 
 void StlExportController::end(void) {
   m_open = false;
+  setSolutionShapes({});
   m_stl.reset();
   m_mesh.reset();
   m_meshRevision++;
@@ -318,4 +324,72 @@ bool StlExportController::exportTo(const QUrl & file) {
   }
   emit exported(QFileInfo(path).fileName());
   return true;
+}
+
+// --- Export Solution to STL -------------------------------------------------
+
+void StlExportController::setSolutionShapes(const QList<int> & shapes) {
+  if (shapes == m_solution)
+    return;
+  m_solution = shapes;
+  // the preview starts on the solution's first shape
+  if (!m_solution.isEmpty() && !m_solution.contains(m_shape))
+    setShape(m_solution.first());
+  emit solutionChanged();
+}
+
+QStringList StlExportController::solutionPaths(const QString & folder) const {
+  // named together, so shapes whose names clash get files of their own
+  const puzzle_c & p = m_doc->session().puzzle();
+  std::vector<std::string> names;
+  std::vector<unsigned int> numbers;
+  for (int shape : m_solution) {
+    names.push_back(unsigned(shape) < p.getNumberOfShapes() ? p.getShape(unsigned(shape))->getName() : std::string());
+    numbers.push_back(unsigned(shape) + 1);
+  }
+  QStringList out;
+  for (const std::string & name : btui::pieceFileNames(names, numbers))
+    out << QDir(folder).filePath(QString::fromStdString(name + ".stl"));
+  return out;
+}
+
+int StlExportController::existingSolutionFiles(const QUrl & folder) const {
+  const QString dir = localPath(folder);
+  if (dir.isEmpty())
+    return 0;
+  int n = 0;
+  for (const QString & path : solutionPaths(dir))
+    n += QFileInfo::exists(path) ? 1 : 0;
+  return n;
+}
+
+int StlExportController::exportSolution(const QUrl & folder) {
+  const puzzle_c & p = m_doc->session().puzzle();
+  const QString dir = localPath(folder);
+  if (!m_stl || dir.isEmpty() || m_solution.isEmpty())
+    return 0;
+  m_stl->setBinaryMode(m_binary);
+  int written = 0;
+  QStringList errors;
+  const QStringList paths = solutionPaths(dir);
+  for (qsizetype i = 0; i < m_solution.size(); i++) {
+    const int shape = m_solution[i];
+    if (unsigned(shape) >= p.getNumberOfShapes())
+      continue;
+    const QString & path = paths[i];
+    try {
+      // fopen() inside: a local 8-bit name, as exportTo()
+      m_stl->write(QFile::encodeName(QDir::toNativeSeparators(path)).constData(), *p.getShape(unsigned(shape)));
+      written++;
+    } catch (const stlException_c & e) {
+      errors << tr("%1: %2").arg(QFileInfo(path).fileName(), QString::fromUtf8(e.comment));
+    } catch (...) {
+      errors << tr("%1: %2").arg(QFileInfo(path).fileName(), QString::fromLatin1(faultyMesh));
+    }
+  }
+  if (!errors.isEmpty())
+    emit failed(errors.join(QLatin1Char('\n')));
+  if (written > 0)
+    emit exported(written == 1 ? tr("1 piece shape") : tr("%1 piece shapes").arg(written));
+  return written;
 }

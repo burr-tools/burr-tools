@@ -417,9 +417,10 @@ problem_c::problem_c(puzzle_c & puz, xmlParser_c & pars) : puzzle(puz), result(0
         if (state == xmlParser_c::END_TAG) break;
         pars.require(xmlParser_c::START_TAG, "");
 
-        if (pars.getName() == "solution")
+        if (pars.getName() == "solution") {
           solutions.push_back(std::make_unique<solution_c>(pars, pieces, puzzle.getGridType()));
-        else
+          solutionsRev++;
+        } else
           pars.skipSubTree();
 
         pars.require(xmlParser_c::END_TAG, "solution");
@@ -701,6 +702,7 @@ void problem_c::setShapeMinimum(unsigned int shape, unsigned int count)
           if (!solutions[s]->getAssembly()->isPlaced(pieceIdx+count-1))
           {
             solutions.erase(solutions.begin()+s);
+            solutionsRev++;
           }
           else
           {
@@ -747,6 +749,7 @@ void problem_c::setShapeMaximum(unsigned int shape, unsigned int count)
           if (solutions[s]->getAssembly()->isPlaced(pieceIdx))
           {
             solutions.erase(solutions.begin()+s);
+            solutionsRev++;
           }
           else
           {
@@ -783,6 +786,7 @@ void problem_c::setShapeMaximum(unsigned int shape, unsigned int count)
           {
             // too many pieces placed -> delete solution
             solutions.erase(solutions.begin()+s);
+            solutionsRev++;
           }
           else
           {
@@ -898,6 +902,7 @@ void problem_c::addSolution(assembly_c * assm) {
 
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   solutions.push_back(std::make_unique<solution_c>(assm, numAssemblies));
+  solutionsRev++;
 }
 
 void problem_c::addSolution(assembly_c * assm, separation_c * disasm, unsigned int pos) {
@@ -911,6 +916,7 @@ void problem_c::addSolution(assembly_c * assm, separation_c * disasm, unsigned i
     solutions.insert(solutions.begin()+pos, std::make_unique<solution_c>(assm, numAssemblies, disasm, numSolutions));
   else
     solutions.push_back(std::make_unique<solution_c>(assm, numAssemblies, disasm, numSolutions));
+  solutionsRev++;
 }
 
 void problem_c::addSolution(assembly_c * assm, separationInfo_c * disasm, unsigned int pos) {
@@ -924,11 +930,13 @@ void problem_c::addSolution(assembly_c * assm, separationInfo_c * disasm, unsign
     solutions.insert(solutions.begin()+pos, std::make_unique<solution_c>(assm, numAssemblies, disasm, numSolutions));
   else
     solutions.push_back(std::make_unique<solution_c>(assm, numAssemblies, disasm, numSolutions));
+  solutionsRev++;
 }
 
 void problem_c::removeAllSolutions(void) {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   solutions.clear();
+  solutionsRev++;
   // the stash belongs to the resume state reset below (see stashedAssemblies)
   stashedAssemblies.clear();
   assm.reset();
@@ -996,6 +1004,7 @@ size_t problem_c::solveRecordBytes(void) const {
 void problem_c::swapSolveRecord(solveRecord_t & r) {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   solutions.swap(r.solutions);
+  solutionsRev++;
   stashedAssemblies.swap(r.stashedAssemblies);
   assm.swap(r.assm);
   assemblerState.swap(r.assemblerState);
@@ -1010,6 +1019,7 @@ void problem_c::removeSolution(unsigned int sol) {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   bt_assert(sol < solutions.size());
   solutions.erase(solutions.begin()+sol);
+  solutionsRev++;
 }
 
 void problem_c::stashAssemblies(std::vector<std::unique_ptr<assembly_c>> v) {
@@ -1198,6 +1208,7 @@ static bool comp_3_pieces(const std::unique_ptr<solution_c> & s1, const std::uni
 
 void problem_c::sortSolutions(int by) {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  solutionsRev++;
   switch (by) {
     case 0: stable_sort(solutions.begin(), solutions.end(), comp_0_assembly); break;
     case 1: stable_sort(solutions.begin(), solutions.end(), comp_1_level   ); break;

@@ -234,14 +234,30 @@ void solveThread_c::run(void){
   }
 
   catch (assert_exception & a) {
-
     ae = a;
-    action = solveThread_c::ACT_ASSERT;
-    if (disasm_pool)
-      disasm_pool->abort();
-    if (puzzle.getAssembler())
-      puzzle.removeAllSolutions();
+    runFailed();
   }
+  /* any other exception ends the run the same way: escaping this thread it
+   * would terminate the program. Pool workers' exceptions arrive here too,
+   * rethrown by finish() */
+  catch (std::exception & e) {
+    failure = e.what();
+    ae = assert_exception(failure.c_str(), __FILE__, __LINE__, __func__);
+    runFailed();
+  }
+  catch (...) {
+    failure = "an unknown exception";
+    ae = assert_exception(failure.c_str(), __FILE__, __LINE__, __func__);
+    runFailed();
+  }
+}
+
+void solveThread_c::runFailed(void) {
+  action = solveThread_c::ACT_ASSERT;
+  if (disasm_pool)
+    disasm_pool->abort();
+  if (puzzle.getAssembler())
+    puzzle.removeAllSolutions();
 }
 
 solveThread_c::solveThread_c(problem_c & puz, int par, const solverSettings_t & s) :

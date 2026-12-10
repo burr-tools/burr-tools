@@ -24,6 +24,7 @@
 #include "disassembler.h"
 #include "movementanalysator.h"
 
+#include <atomic>
 #include <vector>
 #include <memory>
 
@@ -99,6 +100,14 @@ class disassembler_a_c : public disassembler_c {
     /** this function must be implemented by the real disassemblers */
     virtual separation_c * disassemble_rec(const std::vector<unsigned int> & pieces, disassemblerNode_c * start) = 0;
 
+    /** Told to stop (setStop): disassemble_rec then gives up at once and
+     *  returns null. Checked once per node the search expands. */
+    bool stopRequested(void) {
+      if (stopFlag && stopFlag->load(std::memory_order_relaxed))
+        wasStopped = true;
+      return wasStopped;
+    }
+
   public:
 
     /**
@@ -127,7 +136,22 @@ class disassembler_a_c : public disassembler_c {
      */
     std::unique_ptr<separation_c> disassemble(const assembly_c * assembly) override;
 
+    /**
+     * A flag another thread sets to cut disassemble() short; null (the
+     * default) for never. A call cut short returns null, as one that finds
+     * no way apart does, and stopped() then says which it was: the caller
+     * drops such a result, it says nothing about the assembly. The flag
+     * must outlive the calls.
+     */
+    void setStop(const std::atomic<bool> * flag) { stopFlag = flag; }
+
+    /** the last disassemble() was cut short by the stop flag */
+    bool stopped(void) const { return wasStopped; }
+
   private:
+
+    const std::atomic<bool> * stopFlag = nullptr;
+    bool wasStopped = false;
 
     // no copying and assigning
     disassembler_a_c(const disassembler_a_c&);

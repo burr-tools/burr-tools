@@ -122,12 +122,19 @@ namespace btui {
   /* legacy showAssembly() + updatePositions() + dimStaticPieces() */
   SceneContent buildAssemblyScene(const problem_c & prob, unsigned int solution, ColorMode colors,
                                   piecePositions_c * positions, bool dimStatic, VoxelStyle style) {
+    // the list read under its lock: a solve may change it meanwhile
+    auto lock = prob.lockSolutions();
+    if (solution >= prob.getNumberOfSavedSolutions() || !prob.getSavedSolution(solution)->getAssembly())
+      return SceneContent();
+    return buildAssemblyScene(prob, *prob.getSavedSolution(solution)->getAssembly(), colors, positions, dimStatic, style);
+  }
+
+  SceneContent buildAssemblyScene(const problem_c & prob, const assembly_c & assembly, ColorMode colors,
+                                  piecePositions_c * positions, bool dimStatic, VoxelStyle style) {
     SceneContent c;
-    if (!prob.resultValid() || solution >= prob.getNumberOfSavedSolutions())
+    if (!prob.resultValid() || assembly.placementCount() != prob.getNumberOfPieces())
       return c;
-    const assembly_c * assm = prob.getSavedSolution(solution)->getAssembly();
-    if (!assm)
-      return c;
+    const assembly_c * assm = &assembly;
 
     const puzzle_c & puz = prob.getPuzzle();
     const std::vector<Rgb> palette = paletteOf(puz);

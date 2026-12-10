@@ -719,7 +719,12 @@ bool SceneRenderer::render(QRhiCommandBuffer * cb, QRhiRenderTarget * rt, const 
 
   /* the mesh's own lines (the variable voxels' dashed edges), whose black
    * was chosen for blending in sRGB: in linear light the same darkening
-   * takes more of it, as the face outline's strength */
+   * takes more of it, as the face outline's strength; the wireframe lines
+   * drawn over the solids take the same */
+  auto edgeAlpha = [&](std::uint8_t c) {
+    const float a = c / 255.0f;
+    return std::uint8_t(std::lround(255.0f * (d->linear ? 1.0f - std::pow(1.0f - a, 2.2f) : a)));
+  };
   if (d->edgesStale || d->edgeDpr != float(f.devicePixelRatio) || d->edgeLinear != d->linear) {
     d->edgesStale = false;
     d->edgeDpr = float(f.devicePixelRatio);
@@ -729,10 +734,8 @@ bool SceneRenderer::render(QRhiCommandBuffer * cb, QRhiRenderTarget * rt, const 
     if (f.mesh && !f.mesh->edges.empty()) {
       std::vector<LineVertex> ev;
       ev.reserve(f.mesh->edges.size() * 6);
-      for (const btui::LineSeg & s : f.mesh->edges) {
-        const float a = s.color.a / 255.0f;
-        addLine(ev, s, std::uint8_t(std::lround(255.0f * (d->linear ? 1.0f - std::pow(1.0f - a, 2.2f) : a))));
-      }
+      for (const btui::LineSeg & s : f.mesh->edges)
+        addLine(ev, s, edgeAlpha(s.color.a));
       const quint32 bytes = quint32(ev.size() * sizeof(LineVertex));
       d->edgeVbuf.reset(rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, bytes));
       d->edgeVbuf->create();
@@ -745,21 +748,25 @@ bool SceneRenderer::render(QRhiCommandBuffer * cb, QRhiRenderTarget * rt, const 
   // the frame's lines
   std::vector<LineVertex> & lv = d->lineVertices;
   lv.clear();
-  lv.reserve((f.lines.size() + 2 * (f.ghostLines.size() + f.hintLines.size())) * 6);
+  lv.reserve((f.lines.size() + 2 * (f.ghostLines.size() + f.hintLines.size() + f.wireLines.size())) * 6);
   for (const btui::LineSeg & s : f.lines)
     addLine(lv, s, s.color.a);
   const quint32 frameLineCount = quint32(lv.size());
   const quint32 lineCount = frameLineCount;
-  /* the ghosts' outlines and the hint, then the same for where voxels hide
-   * them: the outlines faint, the hint as strong */
+  /* the ghosts' outlines, the hint and the wireframe lines, then the same
+   * for where voxels hide them: the outlines faint, the hint as strong */
   for (const auto * list : { &f.ghostLines, &f.hintLines })
     for (const btui::LineSeg & s : *list)
       addLine(lv, s, s.color.a);
+  for (const btui::LineSeg & s : f.wireLines)
+    addLine(lv, s, edgeAlpha(s.color.a));
   for (const btui::LineSeg & s : f.ghostLines)
     addLine(lv, s, std::uint8_t(std::lround(s.color.a * kGhostHidden)));
   for (const btui::LineSeg & s : f.hintLines)
     addLine(lv, s, s.color.a);
-  const quint32 ghostLineCount = quint32((f.ghostLines.size() + f.hintLines.size()) * 6);
+  for (const btui::LineSeg & s : f.wireLines)
+    addLine(lv, s, std::uint8_t(std::lround(edgeAlpha(s.color.a) * kGhostHidden)));
+  const quint32 ghostLineCount = quint32((f.ghostLines.size() + f.hintLines.size() + f.wireLines.size()) * 6);
   if (!lv.empty()) {
     const quint32 bytes = quint32(lv.size() * sizeof(LineVertex));
     d->lineVbuf.ensure(rhi, bytes, QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer);
