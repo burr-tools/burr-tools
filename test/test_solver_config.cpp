@@ -13,10 +13,10 @@ namespace {
 /* every variable resolve() reads and the names 0.8 shipped, unset for the
  * scope, so that none from the shell reaches these tests */
 struct CleanEnv {
-  ScopedEnv vars[24] = {
+  ScopedEnv vars[25] = {
     { "BURRTOOLS_THREADS", nullptr }, { "BURRTOOLS_BITPARALLEL", nullptr },
     { "BURRTOOLS_RANGE_SYMBREAK", nullptr },
-    { "BURRTOOLS_VECTOR", nullptr }, { "BURRTOOLS_DISASM_VECTOR", nullptr }, { "BURRTOOLS_CLOSURE16", nullptr },
+    { "BURRTOOLS_VECTOR", nullptr }, { "BURRTOOLS_DISASM_VECTOR", nullptr }, { "BURRTOOLS_CLOSURE16", nullptr }, { "BURRTOOLS_SHARED_MOVEMENT_CACHE", nullptr },
     { "BURRTOOLS_DISASM_POOL", nullptr }, { "BURRTOOLS_HUANG_MEM_MB", nullptr },
     { "BURRTOOLS_DONATE", nullptr },
     { "BURRTOOLS_THREAD_BUDGET", nullptr }, { "BURRTOOLS_ROT_MODE", nullptr },
@@ -53,6 +53,7 @@ TEST_CASE("solver settings: defaults without a choice or an environment", "[conf
   CHECK(s.vector == VECTOR_AUTO);
   CHECK(s.disassemblerVector);
   CHECK(s.closure16);
+  CHECK(s.sharedMovementCache);
   CHECK(s.disassemblerPool);
   CHECK(s.huangMemoryBytes == d.huangMemoryBytes);
   CHECK(s.splitFanout == SplitFanout::kDefault);
@@ -72,7 +73,8 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
             donate("BURRTOOLS_DONATE", "0"), every("BURRTOOLS_DONATE_EVERY", "5"),
             budget("BURRTOOLS_THREAD_BUDGET", "0"), mode("BURRTOOLS_ROT_MODE", "slow"),
             symbreak("BURRTOOLS_RANGE_SYMBREAK", "0"),
-            merge("BURRTOOLS_MERGE_COLUMNS", "0"), c16("BURRTOOLS_CLOSURE16", "0");
+            merge("BURRTOOLS_MERGE_COLUMNS", "0"), c16("BURRTOOLS_CLOSURE16", "0"),
+            shared("BURRTOOLS_SHARED_MOVEMENT_CACHE", "0");
 
   const solverSettings_t s = solverConfig_t{}.resolve();
   CHECK(s.threads == 3);
@@ -84,6 +86,7 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
   CHECK_FALSE(s.neon());
   CHECK_FALSE(s.disassemblerVector);
   CHECK_FALSE(s.closure16);
+  CHECK_FALSE(s.sharedMovementCache);
   CHECK_FALSE(s.disassemblerPool);
   CHECK(s.huangMemoryBytes == (uint64_t(7) << 20));
   /* the fan-out and the donation interval have no variable */

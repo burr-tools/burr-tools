@@ -31,7 +31,8 @@
 #include <algorithm>
 
 disassembler_a_c::disassembler_a_c(std::shared_ptr<const solverSpec_t> sp, const solverSettings_t & settings,
-                                   std::shared_ptr<rotationContext_c> rotationContext) :
+                                   std::shared_ptr<rotationContext_c> rotationContext,
+                                   std::shared_ptr<movementCache_c> sharedCache) :
   disassembler_c(), spec(std::move(sp)), puzzle(*spec), groups(std::make_unique<grouping_c>()) {
 
   const solverSpec_t & puz = puzzle;
@@ -50,7 +51,7 @@ disassembler_a_c::disassembler_a_c(std::shared_ptr<const solverSpec_t> sp, const
     for (unsigned int j = 0; j < puz.getPartMaximum(i); j++)
       piece2shape[p++] = i;
 
-  analyse = std::make_unique<movementAnalysator_c>(spec, settings, std::move(rotationContext));
+  analyse = std::make_unique<movementAnalysator_c>(spec, settings, std::move(rotationContext), std::move(sharedCache));
 }
 
 disassembler_a_c::~disassembler_a_c() = default;
