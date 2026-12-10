@@ -24,7 +24,7 @@
 #include "localpath.h"
 #include "shapesmodel.h"
 
-#include "../uicore/solver.h"
+#include "../uicore/stlnames.h"
 
 #include "../halfedge/polyhedron.h"
 #include "../halfedge/volume.h"
@@ -338,10 +338,19 @@ void StlExportController::setSolutionShapes(const QList<int> & shapes) {
   emit solutionChanged();
 }
 
-QString StlExportController::solutionPath(const QString & folder, int shape) const {
+QStringList StlExportController::solutionPaths(const QString & folder) const {
+  // named together, so shapes whose names clash get files of their own
   const puzzle_c & p = m_doc->session().puzzle();
-  const std::string name = unsigned(shape) < p.getNumberOfShapes() ? p.getShape(unsigned(shape))->getName() : std::string();
-  return QDir(folder).filePath(QString::fromStdString(btui::solutionStlName(name, shape)));
+  std::vector<std::string> names;
+  std::vector<unsigned int> numbers;
+  for (int shape : m_solution) {
+    names.push_back(unsigned(shape) < p.getNumberOfShapes() ? p.getShape(unsigned(shape))->getName() : std::string());
+    numbers.push_back(unsigned(shape) + 1);
+  }
+  QStringList out;
+  for (const std::string & name : btui::pieceFileNames(names, numbers))
+    out << QDir(folder).filePath(QString::fromStdString(name + ".stl"));
+  return out;
 }
 
 int StlExportController::existingSolutionFiles(const QUrl & folder) const {
@@ -349,8 +358,8 @@ int StlExportController::existingSolutionFiles(const QUrl & folder) const {
   if (dir.isEmpty())
     return 0;
   int n = 0;
-  for (int shape : m_solution)
-    n += QFileInfo::exists(solutionPath(dir, shape)) ? 1 : 0;
+  for (const QString & path : solutionPaths(dir))
+    n += QFileInfo::exists(path) ? 1 : 0;
   return n;
 }
 
@@ -362,10 +371,12 @@ int StlExportController::exportSolution(const QUrl & folder) {
   m_stl->setBinaryMode(m_binary);
   int written = 0;
   QStringList errors;
-  for (int shape : m_solution) {
+  const QStringList paths = solutionPaths(dir);
+  for (qsizetype i = 0; i < m_solution.size(); i++) {
+    const int shape = m_solution[i];
     if (unsigned(shape) >= p.getNumberOfShapes())
       continue;
-    const QString path = solutionPath(dir, shape);
+    const QString & path = paths[i];
     try {
       // fopen() inside: a local 8-bit name, as exportTo()
       m_stl->write(QFile::encodeName(QDir::toNativeSeparators(path)).constData(), *p.getShape(unsigned(shape)));

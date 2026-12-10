@@ -115,15 +115,13 @@ struct SolverController::Analysis {
   int total = 0;
   std::atomic<int> done{ 0 };
   std::mutex mutex;
-  using Result = btui::AnalysisResult;      ///< a null tree: cannot be taken apart
+  using Result = btui::AnalysisResult;      ///< a null tree: the search found none
   std::vector<Result> results;              ///< under mutex
   std::atomic<bool> failed{ false };
   std::atomic<bool> stop{ false };          ///< Stop pressed: the search gives up (disassembler_a_c::setStop)
   std::atomic<bool> finished{ false };      ///< the worker has returned, or is about to: joining is quick
   bool stopped = false;                     ///< Stop pressed (the GUI thread's)
-  /* each assembly's place in the saved list, found once: the list does not
-   * change while the analysis runs (the document is busy) */
-  std::unordered_map<unsigned int, unsigned int> where;
+  int kept = 0;                             ///< found none, a stored disassembly kept (storeAnalysis)
   std::jthread worker;
 };
 
@@ -158,8 +156,10 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
     else
       m_stale = true;
   });
+  /* an undo or redo keeps the problems it does not change, and so their
+   * options (puzzleHistory_c::restore); those of the problems it removes go */
   connect(m_doc, &DocumentController::historyApplied, this, [this] {
-    forgetProblemState(Forget::Rebuilt);
+    forgetProblemState(Forget::Structure);
     if (shown())
       documentChanged();
     else
@@ -410,9 +410,6 @@ void SolverController::setDropDisassemblies(bool v) {
   setOptions(o);
 }
 
-void SolverController::setJustCount(bool v) { btui::SolverOptions o = m_options; o.justCount = v; setOptions(o); }
-void SolverController::setKeepMirror(bool v) { btui::SolverOptions o = m_options; o.keepMirror = v; setOptions(o); }
-void SolverController::setKeepRotated(bool v) { btui::SolverOptions o = m_options; o.keepRotated = v; setOptions(o); }
 void SolverController::setThoroughRotation(bool v) {
   btui::SolverOptions o = m_options;
   o.thoroughRotation = v;
@@ -742,13 +739,12 @@ void SolverController::refreshRun(void) {
   }
 
   QString act;
-  switch (btui::activity(f, m_options.justCount)) {
+  switch (btui::activity(f)) {
     case btui::Activity::None:          act = QString(); break;
     case btui::Activity::Preparing:     act = tr("preparing"); break;
     case btui::Activity::Optimising:    act = tr("optimising"); break;
     case btui::Activity::Assembling:    act = tr("assembling"); break;
     case btui::Activity::Disassembling: act = tr("disassembling"); break;
-    case btui::Activity::Counting:      act = tr("counting"); break;
     case btui::Activity::Stopping:      act = tr("please wait"); break;
     case btui::Activity::Paused:        act = tr("stopped"); break;
     case btui::Activity::Ready:         act = tr("ready (placements prepared)"); break;
@@ -777,7 +773,6 @@ static_assert(int(SolverController::NotEmpty) == int(btui::EmptyList::NotEmpty) 
               int(SolverController::NoAssemblies) == int(btui::EmptyList::NoAssemblies) &&
               int(SolverController::NoneDisassemblable) == int(btui::EmptyList::NoneDisassemblable) &&
               int(SolverController::NeverRun) == int(btui::EmptyList::NeverRun) &&
-              int(SolverController::JustCounted) == int(btui::EmptyList::JustCounted) &&
               int(SolverController::NoProblem) == int(btui::EmptyList::NoProblem) &&
               int(SolverController::NotFinished) == int(btui::EmptyList::NotFinished) &&
               int(SolverController::NoneKept) == int(btui::EmptyList::NoneKept));
@@ -813,8 +808,8 @@ void SolverController::refreshSolutions(bool force) {
   if (pr) {
     auto lock = pr->lockSolutions();
     auto it = m_cannot.find(m_problem);
-    const std::vector<unsigned> none;
-    const std::vector<unsigned> & cannot = it == m_cannot.end() ? none : it->second;
+    const std::vector<btui::SolutionKey> none;
+    const std::vector<btui::SolutionKey> & cannot = it == m_cannot.end() ? none : it->second;
     // after an analysis only its solutions changed: their rows alone are read again
     if (!m_analysed.empty() && m_analysedProblem == m_problem)
       change = m_list.readChanged(*pr, cannot, m_analysed, btui::checksDisassembly(m_options), m_sort);
@@ -853,7 +848,6 @@ void SolverController::refreshSolutions(bool force) {
   lf.solveState = sig.state;
   lf.assemblies = sig.assemblies;
   lf.solutions = sig.solutions;
-  lf.justCount = m_options.justCount;
   lf.checksDisassembly = btui::checksDisassembly(m_options);
   const EmptyState e = EmptyState(btui::emptyList(lf));
   const bool messageChanged = e != m_empty;
@@ -906,7 +900,6 @@ QString SolverController::emptyTitle(void) const {
     case NoAssemblies:       return tr("No assemblies found");
     case NoneDisassemblable: return tr("No solutions to show");
     case NeverRun:           return tr("No results yet");
-    case JustCounted:        return tr("Only counted");
     case NoProblem:          return tr("No problem to solve");
     case NotFinished:        return tr("Search not finished");
     case NoneKept:           return tr("No solutions kept");
@@ -924,7 +917,7 @@ QString SolverController::emptyText(void) const {
       const btui::NoneShownWhy w = btui::noneShown(
         m_list.all(), btui::checksDisassembly(m_options),
         pr && pr->numAssembliesKnown() ? std::optional<unsigned long>(pr->getNumAssemblies()) : std::nullopt);
-      const QString found = w.found == 1 ? tr("1 assembly was found") : tr("%1 assemblies were found").arg(w.found);
+      const QString found = w.found == 1 ? tr("1 assembly was found") : tr("%1 assemblies were found").arg(qulonglong(w.found));
       switch (w.why) {
         case btui::NoneShown::NotKept:
           return tr("%1, but none is kept.").arg(found);
@@ -936,13 +929,12 @@ QString SolverController::emptyText(void) const {
       return QString();
     }
     case NeverRun:     return tr("Press Start to search for assemblies.");
-    case JustCounted:  return tr("Just count was on: the solutions were counted, not kept.");
     case NoProblem:    return tr("Make a problem in the Puzzle workspace first.");
     case NotFinished:  return tr("No assembly found so far. Continue the search, or Start it again.");
     case NoneKept: {
-      const int n = pr && pr->numAssembliesKnown() ? int(pr->getNumAssemblies()) : 0;
+      const unsigned long n = pr && pr->numAssembliesKnown() ? pr->getNumAssemblies() : 0;
       return n == 1 ? tr("1 assembly was found; it was removed or not kept.")
-                    : tr("%1 assemblies were found; they were removed or not kept (Keep every).").arg(n);
+                    : tr("%1 assemblies were found; they were removed or not kept.").arg(qulonglong(n));
     }
   }
   return QString();
@@ -953,7 +945,7 @@ void SolverController::refreshSelection(void) {
   if (!m_list.shown().empty()) {
     if (m_hasSelection)
       for (size_t r = 0; r < m_list.shown().size(); r++)
-        if (m_list.all()[size_t(m_list.shown()[r])].assembly == m_selectedAssembly) {
+        if (m_list.all()[size_t(m_list.shown()[r])].key() == m_selected) {
           row = int(r);
           break;
         }
@@ -974,8 +966,8 @@ void SolverController::refreshSelection(void) {
     return;
   }
   const btui::SolutionFacts & f = m_list.all()[size_t(m_list.shown()[size_t(row)])];
-  const bool solutionChanged = !m_hasSelection || f.assembly != m_selectedAssembly;
-  m_selectedAssembly = f.assembly;
+  const bool solutionChanged = !m_hasSelection || f.key() != m_selected;
+  m_selected = f.key();
   m_hasSelection = true;
   if (solutionChanged) {
     // a new solution starts assembled and still (C20)
@@ -1007,9 +999,9 @@ void SolverController::selectRowNow(int row, bool deferScene) {
     return;
   row = std::clamp(row, 0, int(m_list.shown().size()) - 1);
   const btui::SolutionFacts & f = m_list.all()[size_t(m_list.shown()[size_t(row)])];
-  if (m_hasSelection && f.assembly == m_selectedAssembly && !m_assemblerState)
+  if (m_hasSelection && f.key() == m_selected && !m_assemblerState)
     return;
-  m_selectedAssembly = f.assembly;
+  m_selected = f.key();
   m_hasSelection = true;
   m_row = row;
   stopPlaying();
@@ -1093,6 +1085,20 @@ QString SolverController::tagText(void) const {
   return tr("Solution %1 of %2").arg(m_row + 1).arg(m_list.shown().size());
 }
 
+QString SolverController::tagShortText(void) const {
+  if (m_assemblerState || !selectedFacts())
+    return tagText();
+  //: the view tag where "Solution 1 of 100" does not fit: Solution 1 / 100
+  return tr("Soln %1/%2").arg(m_row + 1).arg(m_list.shown().size());
+}
+
+QString SolverController::tagStackedText(void) const {
+  if (m_assemblerState || !selectedFacts())
+    return tagText();
+  //: the view tag on two lines, where even the short form does not fit
+  return tr("Solution\n%1 of %2").arg(m_row + 1).arg(m_list.shown().size());
+}
+
 void SolverController::toggleExplorer(const QString & kind) {
   const bool ok = (kind == QLatin1String("placements") && canPlacements())
                || (kind == QLatin1String("movements") && canMovements());
@@ -1141,10 +1147,13 @@ void SolverController::keepExplorer(void) {
 // --- the player ----------------------------------------------------------------------------
 
 int SolverController::playerState(void) const {
-  if (!selectedFacts())
+  const btui::SolutionFacts * f = selectedFacts();
+  if (!f)
     return NothingToPlay;
   switch (btui::DaState(selectedDa())) {
-    case btui::DaState::Stored:     return m_moves && m_total > 0 ? Playable : NoneStored;
+    // the scene moves pieces only: a turn would play as a slide through the
+    // others (#231 brings turns to the player)
+    case btui::DaState::Stored:     return f->turns ? HasTurns : m_moves && m_total > 0 ? Playable : NoneStored;
     case btui::DaState::LevelOnly:  return LevelOnly;
     case btui::DaState::Cannot:     return CannotDisassemble;
     case btui::DaState::NotChecked: return canDisassemble() ? NotChecked : NoDisassembler;
@@ -1182,8 +1191,10 @@ void SolverController::togglePlay(void) {
     stopPlaying();
     return;
   }
-  if (playerState() != Playable) {
-    emit flashRequested(m_row < 0 ? tr("Nothing to play yet") : tr("No disassembly is stored for this solution"));
+  if (const int state = playerState(); state != Playable) {
+    emit flashRequested(m_row < 0 ? tr("Nothing to play yet")
+                        : state == HasTurns ? tr("This disassembly turns pieces; the player can't show turns yet")
+                        : tr("No disassembly is stored for this solution"));
     return;
   }
   if (m_position >= m_total)
@@ -1332,11 +1343,12 @@ void SolverController::buildScene(void) {
         m_chips = btui::pieceChips(*pr, m_assemblerState.get());
       } else if (m_hasSelection) {
         // copies of what the thread may change, read under its lock; found by
-        // its assembly number, as a live-sorted search moves it between polls
+        // its key, as a live-sorted search moves it between polls
         auto lock = pr->lockSolutions();
+        unsigned twin = 0;
         for (unsigned i = 0; i < pr->getNumberOfSavedSolutions(); i++) {
           const solution_c * s = pr->getSavedSolution(i);
-          if (s->getAssemblyNumber() != m_selectedAssembly)
+          if (s->getAssemblyNumber() != m_selected.assembly || twin++ != m_selected.twin)
             continue;
           m_scene = btui::SolutionScene::build(*pr, s->getAssembly(), opt);
           m_chips = btui::pieceChips(*pr, s->getAssembly());
@@ -1433,7 +1445,6 @@ QString SolverController::sceneMessage(void) const {
     case NoneKept:           return tr("No solution kept — nothing to show");
     case NoAssemblies:       return tr("No assemblies found — nothing to show");
     case NotFinished:        return tr("The search is not finished — Continue it to find assemblies");
-    case JustCounted:        return tr("The solutions were counted, not kept");
     case NoProblem:          return tr("No problem to solve");
     case NotEmpty:
     case Searching:
@@ -1448,8 +1459,8 @@ QString SolverController::statusText(void) const {
     return QString();
   QString found;
   if (pr->numAssembliesKnown()) {
-    const int n = int(pr->getNumAssemblies());
-    found = n == 1 ? tr("1 assembly found") : tr("%1 assemblies found").arg(n);
+    const unsigned long n = pr->getNumAssemblies();
+    found = n == 1 ? tr("1 assembly found") : tr("%1 assemblies found").arg(qulonglong(n));
     if (btui::checksDisassembly(m_options) && pr->numSolutionsKnown())
       found = tr("%1, %2 can be disassembled").arg(found).arg(pr->getNumSolutions());
   } else
@@ -1509,6 +1520,16 @@ void SolverController::removeSolutions(int kind) {
     m_doc->editResults([&](puzzle_c & p) {
       problem_c * pr = p.getProblem(unsigned(m_problem));
       auto lock = pr->lockSolutions();
+      // a twin after a removed one of its number moves up: the keys kept
+      // here follow it (btui::SolutionKey)
+      const std::vector<btui::SolutionKey> before = btui::solutionKeys(*pr);
+      if (auto c = m_cannot.find(m_problem); c != m_cannot.end())
+        c->second = btui::keysAfterRemoval(before, gone, c->second);
+      if (m_hasSelection && !selectedGone) {
+        const std::vector<btui::SolutionKey> sel = btui::keysAfterRemoval(before, gone, { m_selected });
+        if (!sel.empty())
+          m_selected = sel.front();
+      }
       for (auto it = gone.rbegin(); it != gone.rend(); ++it)
         if (unsigned(*it) < pr->getNumberOfSavedSolutions())
           pr->removeSolution(unsigned(*it));
@@ -1555,19 +1576,26 @@ void SolverController::analyse(const QString & which) {
     // the ones an analysis already found cannot come apart: their search is
     // the slowest, and it would say the same
     const auto c = m_cannot.find(m_problem);
-    auto knownCannot = [&](unsigned assembly) {
-      return c != m_cannot.end() && std::binary_search(c->second.begin(), c->second.end(), assembly);
+    auto knownCannot = [&](btui::SolutionKey k) {
+      return c != m_cannot.end() && std::binary_search(c->second.begin(), c->second.end(), k);
     };
-    std::vector<std::pair<unsigned, std::unique_ptr<assembly_c>>> work;
+    // each with the saved solution it comes from: the list stays as it is
+    // while the analysis runs (the document is busy)
+    struct Work {
+      unsigned index, assembly;
+      std::unique_ptr<assembly_c> copy;
+    };
+    std::vector<Work> work;
     {
       auto lock = pr->lockSolutions();
+      const std::vector<btui::SolutionKey> keys = btui::solutionKeys(*pr);
       for (unsigned i = 0; i < pr->getNumberOfSavedSolutions(); i++) {
         const solution_c * s = pr->getSavedSolution(i);
         const bool want = which == QLatin1String("all") ? true
-                        : which == QLatin1String("missing") ? s->getDisassembly() == nullptr && !knownCannot(s->getAssemblyNumber())
+                        : which == QLatin1String("missing") ? s->getDisassembly() == nullptr && !knownCannot(keys[i])
                         : int(i) == selected;
         if (want && s->getAssembly())
-          work.emplace_back(s->getAssemblyNumber(), std::make_unique<assembly_c>(s->getAssembly()));
+          work.push_back({ i, s->getAssemblyNumber(), std::make_unique<assembly_c>(s->getAssembly()) });
       }
     }
     if (work.empty()) {
@@ -1591,15 +1619,15 @@ void SolverController::analyse(const QString & which) {
       try {
         disassembler_0_c dis(*prob, settings);
         dis.setStop(&raw->stop);
-        for (auto & [number, assembly] : work) {
+        for (Work & w : work) {
           if (stop.stop_requested())
             return;
-          auto tree = dis.disassemble(assembly.get());
+          auto tree = dis.disassemble(w.copy.get());
           // given up on: that says nothing of the assembly
           if (dis.stopped())
             return;
           std::lock_guard<std::mutex> g(raw->mutex);
-          raw->results.push_back({ number, std::move(tree) });
+          raw->results.push_back({ w.index, w.assembly, std::move(tree) });
           raw->done++;
         }
       } catch (...) {
@@ -1648,8 +1676,9 @@ void SolverController::finishAnalysis(void) {
         return;
       problem_c * pr = p.getProblem(unsigned(a.problem));
       auto lock = pr->lockSolutions();
-      const std::vector<unsigned> stored = btui::storeAnalysis(*pr, results, a.where, m_cannot[a.problem]);
-      m_analysed.insert(m_analysed.end(), stored.begin(), stored.end());
+      const btui::StoredAnalysis stored = btui::storeAnalysis(*pr, results, m_cannot[a.problem]);
+      m_analysed.insert(m_analysed.end(), stored.assemblies.begin(), stored.assemblies.end());
+      a.kept += stored.kept;
       m_analysedProblem = a.problem;
     });
     m_quietResults = false;
@@ -1658,6 +1687,7 @@ void SolverController::finishAnalysis(void) {
     const bool failed = a.failed;
     const int total = a.total, done = a.done.load();
     const bool stopped = a.stopped && done < total;
+    const int kept = a.kept;
     if (a.worker.joinable())
       a.worker.join();
     m_analysis.reset();
@@ -1668,10 +1698,20 @@ void SolverController::finishAnalysis(void) {
       refreshSolutions(true);
     else
       m_listStale = true;
+    // a search that found none leaves a stored disassembly as it is: said, as
+    // the analysis may lack what found it
+    const QString keptText = kept == 0 ? QString()
+      : kept == 1 ? tr("Kept the stored disassembly: this search found none (it may need turns)")
+                  : tr("Kept %1 stored disassemblies: this search found none for them (they may need turns)").arg(kept);
     if (failed)
       emit messageRequested(tr("Solver"), tr("The disassembly could not be analysed."));
+    else if (kept > 0 && total == 1)
+      emit flashRequested(keptText);
     else if (stopped)
-      emit flashRequested(tr("%1 of %2 assemblies analysed").arg(done).arg(total));
+      emit flashRequested(kept > 0 ? tr("%1 of %2 assemblies analysed. %3").arg(done).arg(total).arg(keptText)
+                                   : tr("%1 of %2 assemblies analysed").arg(done).arg(total));
+    else if (kept > 0)
+      emit flashRequested(tr("%1 assemblies analysed. %2").arg(total).arg(keptText));
     else
       emit flashRequested(total == 1 ? tr("1 assembly analysed") : tr("%1 assemblies analysed").arg(total));
   }

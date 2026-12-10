@@ -349,37 +349,126 @@ Rectangle {
     }
 
     // --- the Solver's view tag (C21) ---
-    Row { // ⑪
+    /* It stays clear of the toolbar. The problem's name elides at a quarter
+     * of the view; where the solution's words still do not fit beside the
+     * chip they shorten ("Soln 1/100"), then go to a line of their own under
+     * the chip, stacked ("Solution" over "1 of 100"); only then does the name
+     * give way. Where not even that fits beside the toolbar, the tag goes
+     * under it. Without a name, no "·" before the words. */
+    Item { // ⑪
+        id: solverTag
         objectName: "solver.viewport.tag"
         visible: root.solver && App.solver.problem >= 0
-        anchors { left: parent.left; top: parent.top; margins: 14 }
-        spacing: 8
-        Chip {
-            anchors.verticalCenter: parent.verticalCenter
-            kind: Chip.Header
-            text: App.solver.problemIdText
-            fill: Theme.accent
-            textColor: Theme.onAccent
+        anchors { left: parent.left; leftMargin: 14; top: parent.top
+                  topMargin: solverTag.below ? toolbar.y + toolbar.height + 6 : 14 }
+        width: Math.max(tagRow.width, stackedWords.visible ? stackedWords.width : 0)
+        height: tagRow.height + (stackedWords.visible ? stackedWords.height + 2 : 0)
+        readonly property real spacing: 8
+        readonly property bool named: App.solver.problemLabel.length > 0
+        readonly property bool tagged: App.solver.tagText.length > 0 && !App.solver.assemblerStateShown
+        // the width up to the toolbar, or the view's where it hides itself
+        readonly property bool toolbarAside: !root.autoHide && toolbar.visible
+        readonly property real besideToolbar: solverTag.toolbarAside ? toolbar.x - 8 - 14 : root.width - 28
+        // not even the chip over the stacked words fits beside it: under it
+        readonly property bool below: solverTag.toolbarAside && solverTag.tagged
+            && solverTag.besideToolbar < Math.max(problemChip.width, stackedMeasure.implicitWidth)
+        readonly property real room: solverTag.below ? root.width - 28 : solverTag.besideToolbar
+        readonly property real nameWanted: solverTag.named ? Math.min(nameMeasure.implicitWidth, root.width * 0.25) + solverTag.spacing : 0
+        readonly property real dotWidth: solverTag.named ? dotMeasure.implicitWidth : 0
+        // the first form that fits: 0 full and 1 short beside the chip, 2 stacked under it
+        readonly property int form: !solverTag.tagged ? 0
+            : problemChip.width + solverTag.nameWanted + solverTag.spacing + solverTag.dotWidth
+              + longMeasure.implicitWidth <= solverTag.room ? 0
+            : problemChip.width + solverTag.nameWanted + solverTag.spacing + solverTag.dotWidth
+              + shortMeasure.implicitWidth <= solverTag.room ? 1 : 2
+        // what the words take in the chip's row
+        readonly property real wordsWidth: !solverTag.tagged || solverTag.form === 2 ? 0
+            : solverTag.spacing + solverTag.dotWidth
+              + (solverTag.form === 0 ? longMeasure.implicitWidth : shortMeasure.implicitWidth)
+        readonly property real nameWidth: !solverTag.named ? 0
+            : Math.max(0, Math.min(solverTag.nameWanted - solverTag.spacing,
+                                   solverTag.room - problemChip.width - solverTag.wordsWidth - solverTag.spacing))
+        readonly property bool nameShown: solverTag.nameWidth >= 24
+        readonly property string dot: solverTag.nameShown ? qsTr("· ") : ""
+
+        Row {
+            id: tagRow
+            spacing: solverTag.spacing
+            Chip {
+                id: problemChip
+                anchors.verticalCenter: parent.verticalCenter
+                kind: Chip.Header
+                text: App.solver.problemIdText
+                fill: Theme.accent
+                textColor: Theme.onAccent
+            }
+            Text {
+                objectName: "solver.viewport.tag.name"
+                anchors.verticalCenter: parent.verticalCenter
+                visible: solverTag.nameShown
+                width: solverTag.nameWidth
+                elide: Text.ElideRight
+                text: App.solver.problemLabel
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.pixelSize: Theme.fontSecondary
+            }
+            Text {
+                objectName: "solver.viewport.tag.solution"
+                anchors.verticalCenter: parent.verticalCenter
+                visible: solverTag.tagged && solverTag.form < 2
+                text: solverTag.dot + (solverTag.form === 0 ? App.solver.tagText : App.solver.tagShortText)
+                textFormat: Text.PlainText
+                color: Theme.muted
+                font.pixelSize: Theme.fontSecondary
+            }
         }
         Text {
-            anchors.verticalCenter: parent.verticalCenter
-            visible: text.length > 0
-            // a long label stops short of the toolbar
-            width: Math.min(implicitWidth, root.width * 0.25)
-            elide: Text.ElideRight
-            text: App.solver.problemLabel
-            textFormat: Text.PlainText
-            color: Theme.text
-            font.pixelSize: Theme.fontSecondary
-        }
-        Text {
-            anchors.verticalCenter: parent.verticalCenter
-            visible: App.solver.tagText.length > 0 && !App.solver.assemblerStateShown
-            text: qsTr("· %1").arg(App.solver.tagText)
+            id: stackedWords
+            objectName: "solver.viewport.tag.stacked"
+            anchors { left: parent.left; top: tagRow.bottom; topMargin: 2 }
+            visible: solverTag.tagged && solverTag.form === 2
+            text: App.solver.tagStackedText
             textFormat: Text.PlainText
             color: Theme.muted
             font.pixelSize: Theme.fontSecondary
         }
+    }
+    // the forms measured, and the "·"
+    Text {
+        id: dotMeasure
+        visible: false
+        text: qsTr("· ")
+        textFormat: Text.PlainText
+        font.pixelSize: Theme.fontSecondary
+    }
+    Text {
+        id: nameMeasure
+        visible: false
+        text: App.solver.problemLabel
+        textFormat: Text.PlainText
+        font.pixelSize: Theme.fontSecondary
+    }
+    Text {
+        id: longMeasure
+        visible: false
+        text: App.solver.tagText
+        textFormat: Text.PlainText
+        font.pixelSize: Theme.fontSecondary
+    }
+    Text {
+        id: shortMeasure
+        visible: false
+        text: App.solver.tagShortText
+        textFormat: Text.PlainText
+        font.pixelSize: Theme.fontSecondary
+    }
+    Text {
+        id: stackedMeasure
+        visible: false
+        text: App.solver.tagStackedText
+        textFormat: Text.PlainText
+        font.pixelSize: Theme.fontSecondary
     }
     Text { // ⑫
         objectName: "solver.viewport.assembler"

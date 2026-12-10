@@ -57,9 +57,6 @@ namespace btui {
   struct SolverOptions {
     bool disassemble = false;         ///< "Assemblies and disassembly"
     bool dropDisassemblies = false;   ///< "Don't keep the disassemblies"; implies disassemble
-    bool justCount = false;
-    bool keepMirror = false;
-    bool keepRotated = false;
     bool thoroughRotation = false;
     SearchSort sort = SearchSort::Moves;
     int keepEvery = 1;                ///< legacy "Drop": keep every n-th solution (OQ-26)
@@ -140,10 +137,10 @@ namespace btui {
 
   /* the Activity cell (legacy's words, mainWindow_c::updateInterface) */
   enum class Activity {
-    None, Preparing, Optimising, Assembling, Disassembling, Counting, Stopping,
+    None, Preparing, Optimising, Assembling, Disassembling, Stopping,
     Paused, Ready, Finished, Partial, Error,
   };
-  Activity activity(const RunFacts & f, bool justCount);
+  Activity activity(const RunFacts & f);
 
   /* legacy timeToString: a number of seconds in the largest fitting unit */
   struct TimeText {
@@ -164,22 +161,46 @@ namespace btui {
   /* the DA column and the Disassembly tile */
   enum class DaState { Stored, LevelOnly, Cannot, NotChecked };
 
+  /* A saved solution told apart from the others: its assembly number, and
+   * for solutions sharing one, which of them in the saved order (`twin`, 0
+   * for the first). A search numbers its assemblies uniquely, so the twin is
+   * 0 there; a file whose solutions carry no number (older files: asmNum
+   * missing) gives them all 0, and they are told apart by the twin alone. */
+  struct SolutionKey {
+    unsigned int assembly = 0;
+    unsigned int twin = 0;
+    auto operator<=>(const SolutionKey &) const = default;
+  };
+
+  /* every saved solution's key, in the saved order; under its lockSolutions() */
+  std::vector<SolutionKey> solutionKeys(const problem_c & prob);
+  /* the saved index of the solution with key `k`, -1 when none has it */
+  int savedIndexOf(const std::vector<SolutionKey> & keys, SolutionKey k);
+  /* The keys `keep` names again after the saved solutions at `gone` (indices
+   * into `before`, the keys before) are removed: a twin after a removed one
+   * of its number moves up. Those removed are left out; the result ascends. */
+  std::vector<SolutionKey> keysAfterRemoval(const std::vector<SolutionKey> & before, const std::vector<int> & gone,
+                                            const std::vector<SolutionKey> & keep);
+
   /* a saved solution as the list reads it */
   struct SolutionFacts {
     int index = 0;                 ///< in the problem's saved list
     unsigned int assembly = 0;     ///< its assembly number: the search order
+    unsigned int twin = 0;         ///< which among those sharing the number (SolutionKey)
     int pieces = 0;                ///< the pieces it places
     DaState da = DaState::NotChecked;
     std::vector<unsigned int> level;   ///< moves to remove each piece in turn; empty when unknown
     std::string levelText;         ///< "3.1.1"; empty when unknown
     int moves = -1;                ///< the disassembly's sum of moves, -1 when unknown
+    bool turns = false;            ///< the stored disassembly turns pieces (the player can't show that yet)
+    SolutionKey key(void) const { return { assembly, twin }; }
     bool operator==(const SolutionFacts &) const = default;
   };
 
   /* Every saved solution of the problem; call it under its lockSolutions().
-   * `cannot` are assembly numbers an analysis found cannot be taken apart,
+   * `cannot` are the solutions an analysis found cannot be taken apart,
    * ascending: the library keeps no mark for that. */
-  std::vector<SolutionFacts> solutionFacts(const problem_c & prob, const std::vector<unsigned int> & cannot = {});
+  std::vector<SolutionFacts> solutionFacts(const problem_c & prob, const std::vector<SolutionKey> & cannot = {});
 
   /* the list's sort (C20): the column headers and the Sort-by segment */
   enum class ListKey { Number, Level, Moves, Pieces };
@@ -202,9 +223,11 @@ namespace btui {
    * Level or Moves that is not available sorts by Number. */
   std::vector<int> shownSolutions(const std::vector<SolutionFacts> & all, bool onlyDisassemblable, ListSort sort);
 
-  /* One saved solution's facts, `index` its place in the saved list; what
-   * solutionFacts reads for each */
-  SolutionFacts solutionFactsOf(const solution_c & s, int index, const std::vector<unsigned int> & cannot = {});
+  /* One saved solution's facts, `index` its place in the saved list and
+   * `twin` its place among those sharing its number; what solutionFacts
+   * reads for each */
+  SolutionFacts solutionFactsOf(const solution_c & s, int index, unsigned int twin = 0,
+                                const std::vector<SolutionKey> & cannot = {});
 
   /* The list's solutions kept from one read to the next (C20), for a solve
    * that adds thousands while the list shows them. A read takes the facts of
@@ -233,20 +256,20 @@ namespace btui {
     struct Basis {
       const void * owner = nullptr;
       unsigned long long changes = 0;
-      std::vector<unsigned int> cannot;
+      std::vector<SolutionKey> cannot;
       bool operator==(const Basis &) const = default;
     };
 
     /* a list of `count` solutions: the i-th's assembly number, and its facts
-     * (asked only for the ones not seen) */
+     * given its twin (asked only for the ones not seen) */
     struct Source {
       unsigned int count = 0;
       std::function<unsigned int(unsigned int)> assembly;
-      std::function<SolutionFacts(unsigned int)> facts;
+      std::function<SolutionFacts(unsigned int index, unsigned int twin)> facts;
     };
 
     /* the problem's saved solutions; under its lockSolutions() */
-    Change read(const problem_c & prob, const std::vector<unsigned int> & cannot, bool onlyDisassemblable, ListSort sort);
+    Change read(const problem_c & prob, const std::vector<SolutionKey> & cannot, bool onlyDisassemblable, ListSort sort);
     Change read(const Source & src, const Basis & basis, bool onlyDisassemblable, ListSort sort);
     /* After the solutions with these assembly numbers changed inside -- an
      * analysis stored or dropped their disassembly, or found they cannot
@@ -254,7 +277,7 @@ namespace btui {
      * taken out and put back where they belong now, the other rows left
      * alone. A list not read before, of another problem or another length,
      * or a number it does not know, is read whole instead. */
-    Change readChanged(const problem_c & prob, const std::vector<unsigned int> & cannot,
+    Change readChanged(const problem_c & prob, const std::vector<SolutionKey> & cannot,
                        const std::vector<unsigned int> & assemblies, bool onlyDisassemblable, ListSort sort);
     Change readChanged(const Source & src, const Basis & basis, const std::vector<unsigned int> & assemblies,
                        bool onlyDisassemblable, ListSort sort);
@@ -315,7 +338,7 @@ namespace btui {
   // --- the list without rows (C20 alternate states) -------------------------
 
   /* What the list area says when it shows no row. */
-  enum class EmptyList { NotEmpty, Searching, NoAssemblies, NoneDisassemblable, NeverRun, JustCounted,
+  enum class EmptyList { NotEmpty, Searching, NoAssemblies, NoneDisassemblable, NeverRun,
                          NoProblem,
                          NotFinished,   ///< prepared, or stopped before the first assembly
                          NoneKept };    ///< assemblies found, none kept (removed, or Keep every)
@@ -327,7 +350,6 @@ namespace btui {
     int solveState = 0;            ///< problem_c's solveState_e
     unsigned long assemblies = 0;  ///< found, 0 when unknown
     unsigned long solutions = 0;   ///< found to come apart, 0 when unknown
-    bool justCount = false;
     bool checksDisassembly = false;
   };
   EmptyList emptyList(const ListFacts & f);
@@ -338,7 +360,7 @@ namespace btui {
   enum class NoneShown { NotKept, NotChecked, NoneApart };
   struct NoneShownWhy {
     NoneShown why = NoneShown::NotKept;
-    int found = 0;
+    unsigned long found = 0;
     bool operator==(const NoneShownWhy &) const = default;
   };
   NoneShownWhy noneShown(const std::vector<SolutionFacts> & all, bool checksDisassembly,
@@ -346,22 +368,28 @@ namespace btui {
 
   // --- Manage ▸ Analyse (C20) ------------------------------------------------
 
-  /* an assembly analysed off the GUI thread: its disassembly, null when it
-   * cannot be taken apart */
+  /* an assembly analysed off the GUI thread: the saved solution it was
+   * copied from, and its disassembly, null when the search found none */
   struct AnalysisResult {
-    unsigned int assembly = 0;
+    unsigned int index = 0;        ///< in the saved list when copied
+    unsigned int assembly = 0;     ///< that solution's assembly number, to check it is still there
     std::unique_ptr<separation_c> tree;
   };
+  /* what storeAnalysis did */
+  struct StoredAnalysis {
+    std::vector<unsigned int> assemblies;   ///< the numbers stored, for the list to read again
+    int kept = 0;                  ///< found none, but a disassembly (or its level) was stored: kept
+  };
   /* Stores `results` into the problem's saved solutions, the caller holding
-   * its solutions lock: each by its assembly number (the first saved with
-   * it), a disassembly set or, for none, removed and the number added to
-   * `cannot` (ascending, the verdicts for the numbers analysed replaced).
-   * `where` caches each number's place between calls and is read again,
-   * once a call, when it no longer matches; a result whose solution is gone
-   * is dropped. Returns the numbers stored, for the list to read again. */
-  std::vector<unsigned int> storeAnalysis(problem_c & prob, std::vector<AnalysisResult> & results,
-                                          std::unordered_map<unsigned int, unsigned int> & where,
-                                          std::vector<unsigned int> & cannot);
+   * its solutions lock: each into the solution it was copied from (the
+   * saved list does not change while an analysis runs: the document is
+   * busy), dropped when that is no longer there. A disassembly found is set.
+   * None found leaves a stored disassembly, or a level without one, as it is
+   * -- the search may lack what found it (turns: FLTK keeps it too) -- and
+   * counts it in `kept`; a solution with none is added to `cannot`
+   * (ascending, the verdicts for the solutions analysed replaced). */
+  StoredAnalysis storeAnalysis(problem_c & prob, std::vector<AnalysisResult> & results,
+                               std::vector<SolutionKey> & cannot);
 
   // --- the pieces (C20 piece display, C21) ---------------------------------
 
@@ -379,11 +407,9 @@ namespace btui {
   std::vector<PieceChip> pieceChips(const problem_c & prob);
 
   /* Export Solution to STL (legacy stlExportSolution_c): the shapes the
-   * assembly places, each once, ascending; and the file a shape is written
-   * to -- its name, or "S3" without one, with every character but letters,
-   * digits, '-' and '_' made '_', and ".stl" */
+   * assembly places, each once, ascending. Their files are named by
+   * stlnames.h's pieceFileNames, as legacy's are. */
   std::vector<int> placedShapes(const problem_c & prob, const assembly_c * assembly);
-  std::string solutionStlName(const std::string & shapeName, int shape);
 
   enum class PieceState { Solid, Wireframe, Hidden };
   /* a click: solid -> wireframe -> hidden -> solid */

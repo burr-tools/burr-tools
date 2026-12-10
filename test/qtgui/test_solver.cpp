@@ -12,6 +12,7 @@
 #include "stlexportcontroller.h"
 #include "viewportcontroller.h"
 
+#include "../../src/lib/disassembly.h"
 #include "../../src/lib/problem.h"
 #include "../../src/lib/puzzle.h"
 #include "../../src/lib/solution.h"
@@ -515,7 +516,7 @@ void TestSolver::optionsArePerProblemAndCountTheirChanges() {
   SolverFixture f;
   SolverController * s = f.solver();
   QCOMPARE(s->changedOptions(), 0);
-  s->setKeepMirror(true);
+  s->setThoroughRotation(true);
   s->setLimit(50);
   QCOMPARE(s->changedOptions(), 2);
   // Level and Moves need the disassembly
@@ -662,20 +663,21 @@ void TestSolver::aProblemWithoutAResultDoesNotRun() {
 void TestSolver::everySearchOptionCountsAsAChange() {
   SolverFixture f;
   SolverController * s = f.solver();
-  s->setJustCount(true);
-  s->setKeepRotated(true);
   s->setThoroughRotation(true);
   s->setKeepEvery(3);
   s->setSearchSort(int(btui::SearchSort::Pieces));
-  QCOMPARE(s->changedOptions(), 5);
+  s->setLimit(50);
+  QCOMPARE(s->changedOptions(), 4);
   s->setSearchSort(99);                    // no such sort: nothing changes
   QCOMPARE(s->searchSort(), int(btui::SearchSort::Pieces));
-  QVERIFY(s->justCount() && s->keepRotated() && s->thoroughRotation());
+  QVERIFY(s->thoroughRotation());
   QCOMPARE(s->keepEvery(), 3);
-  // Just count: counted, not kept, and the list says so
+  // Just count, Keep mirror and Keep rotated are not offered (#226)
+  for (const char * gone : { "justCount", "keepMirror", "keepRotated" })
+    QCOMPARE(s->metaObject()->indexOfProperty(gone), -1);
+  // every 3rd of the 12 assemblies kept
   QVERIFY(f.solve(false));
-  QCOMPARE(s->savedCount(), 0);
-  QCOMPARE(s->emptyState(), int(SolverController::JustCounted));
+  QCOMPARE(s->savedCount(), 4);
   QCOMPARE(s->assembliesText(), QStringLiteral("12"));
 }
 
@@ -775,23 +777,37 @@ void TestSolver::anEditForgetsTheAssemblersState() {
   QVERIFY(s->explorer().isEmpty());
 }
 
-void TestSolver::optionsFollowTheirProblemAndAnUndoForgetsThem() {
+void TestSolver::optionsFollowTheirProblemThroughAnUndo() {
   // options are kept per problem for the session; a structure edit keeps them
-  // with their problem, an undo rebuilds the problems and forgets them
+  // with their problem, and so does an undo or redo, which leaves the
+  // problems it does not change in place
   SolverFixture f;
   SolverController * s = f.solver();
   DocumentController * d = f.app->document();
-  s->setKeepMirror(true);
+  s->setThoroughRotation(true);
   QVERIFY(d->editStructure(-1, [](puzzle_c & p) { p.addProblem(); return true; }));
   QCOMPARE(s->changedOptions(), 1);
   s->selectProblem(1);
   s->setLimit(50);
   s->selectProblem(0);
   QCOMPARE(s->changedOptions(), 1);
-  QVERIFY(s->keepMirror());
-  d->undo();                                      // the added problem goes
+  QVERIFY(s->thoroughRotation());
+  d->undo();                                      // the added problem goes, its options with it
   QCOMPARE(s->problem(), 0);
+  QCOMPARE(s->changedOptions(), 1);
+  QVERIFY(s->thoroughRotation());
+  d->redo();                                      // a new problem: the defaults
+  s->selectProblem(1);
   QCOMPARE(s->changedOptions(), 0);
+  s->selectProblem(0);
+  QVERIFY(s->thoroughRotation());
+
+  // an unrelated edit undone (an empty shape added): the options stay
+  s->setKeepEvery(3);
+  QVERIFY(d->editStructure(-1, [](puzzle_c & p) { p.addShape(1, 1, 1); return true; }));
+  d->undo();
+  QCOMPARE(s->keepEvery(), 3);
+  QCOMPARE(s->changedOptions(), 2);
 }
 
 void TestSolver::scrubbingSelectsAtOnceAndDrawsOnceAFrame() {
@@ -998,4 +1014,133 @@ void TestSolver::anUndoThatCostsSolutionsAsksOnceASession() {
   QCOMPARE(asked.count(), 2);
   QCOMPARE(f.problem().getShapeMaximum(shape), max + 1);
   QCOMPARE(int(f.problem().getNumberOfSavedSolutions()), 0);
+}
+
+void TestSolver::anAnalysisThatFindsNothingKeepsATurningDisassembly() {
+  /* akoehn's case on #216: solved with turns (burrTxt -d -R balanced), then
+   * Analyse, which searches without them and finds nothing. The stored
+   * disassembly stays, as legacy keeps it, and the flash says why; the
+   * player does not play the turns as slides meanwhile (#231). */
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(QStringLiteral("test/data/turning-disassembly.xmpuzzle")));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  s->selectRow(0);
+  QCOMPARE(s->selectedDa(), int(btui::DaState::Stored));
+  QCOMPARE(s->playerState(), int(SolverController::HasTurns));
+  QSignalSpy flash(s, &SolverController::flashRequested);
+  s->togglePlay();
+  QVERIFY(!s->playing());
+  QCOMPARE(flash.count(), 1);
+  QCOMPARE(flash.last().at(0).toString(), QStringLiteral("This disassembly turns pieces; the player can't show turns yet"));
+
+  const problem_c & pr = *app.document()->session().puzzle().getProblem(0);
+  const std::string level = pr.getSavedSolution(0)->getDisassembly()->movesText();
+  QVERIFY(s->canAnalyse());
+  s->analyse(QStringLiteral("current"));
+  QVERIFY(QTest::qWaitFor([&] { return !s->analysing(); }, kSolveTimeout));
+  QCOMPARE(flash.last().at(0).toString(),
+           QStringLiteral("Kept the stored disassembly: this search found none (it may need turns)"));
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly() != nullptr);
+  QCOMPARE(pr.getSavedSolution(0)->getDisassembly()->movesText(), level);
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly()->sumRotations() > 0);
+  QCOMPARE(s->selectedDa(), int(btui::DaState::Stored));          // not "cannot be taken apart"
+  QCOMPARE(s->playerState(), int(SolverController::HasTurns));
+}
+
+void TestSolver::solutionsSharingANumberAreSelectedAndAnalysedApart() {
+  /* A file whose solutions carry no asmNum (older files) reads them all as
+   * assembly 0: each row is still its own, for the selection, the scene,
+   * an analysis and a removal. */
+  QString path;
+  QTemporaryDir dir;
+  {
+    SolverFixture f;
+    QVERIFY(f.solve(false));
+    std::ostringstream out;
+    {
+      xmlWriter_c xml(out);
+      f.app->document()->session().puzzle().save(xml);
+    }
+    std::string text = out.str();
+    const std::string attr = " asmNum=\"";
+    for (size_t at = text.find(attr); at != std::string::npos; at = text.find(attr, at))
+      text.erase(at, text.find('"', at + attr.size()) + 1 - at);
+    path = dir.filePath(QStringLiteral("numberless.xmpuzzle"));
+    std::ofstream(path.toStdString(), std::ios::binary) << text;
+  }
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(path));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  QCOMPARE(s->shownCount(), 12);
+  const problem_c & pr = *app.document()->session().puzzle().getProblem(0);
+  QCOMPARE(pr.getSavedSolution(5)->getAssemblyNumber(), 0u);
+
+  // each row selects its own solution, and the view tag says which
+  s->selectRow(0);
+  s->selectRow(5);
+  QCOMPARE(s->selectedRow(), 5);
+  QCOMPARE(s->tagText(), QStringLiteral("Solution 6 of 12"));
+
+  // Analyse this one: its result goes to it, not to the first of number 0
+  s->analyse(QStringLiteral("current"));
+  QVERIFY(QTest::qWaitFor([&] { return !s->analysing(); }, kSolveTimeout));
+  QCOMPARE(s->selectedRow(), 5);
+  QVERIFY(s->selectedDa() != int(btui::DaState::NotChecked));
+  s->selectRow(0);
+  QCOMPARE(s->selectedDa(), int(btui::DaState::NotChecked));
+
+  // a removal above it: the analysed one keeps its verdict and its selection
+  s->selectRow(5);
+  const int verdict = s->selectedDa();
+  s->removeSolutions(int(btui::RemoveKind::Before));
+  QCOMPARE(s->shownCount(), 7);
+  QCOMPARE(s->selectedRow(), 0);
+  QCOMPARE(s->selectedDa(), verdict);
+  for (int row = 1; row < 7; row++) {            // a mark that did not move would land on one of these
+    s->selectRow(row);
+    QCOMPARE(s->selectedDa(), int(btui::DaState::NotChecked));
+  }
+}
+
+void TestSolver::shapesOfOneNameExportToFilesOfTheirOwn() {
+  // legacy pieceFileNames (now btui's): clashing names get S<n>_ in front
+  SolverFixture f(false);
+  QVERIFY(f.app->document()->editStructure(-1, [](puzzle_c & p) {
+    for (unsigned i = 0; i < p.getNumberOfShapes(); i++)
+      p.getShape(i)->setName("piece");
+    return true;
+  }));
+  f.solver()->selectRow(0);
+  const QList<int> shapes = f.solver()->selectedShapes();
+  QVERIFY(shapes.size() > 1);
+  StlExportController * stl = f.app->stl();
+  stl->setSolutionShapes(shapes);
+  stl->begin();
+  QTemporaryDir out;
+  const QUrl folder = QUrl::fromLocalFile(out.path());
+  QCOMPARE(stl->exportSolution(folder), int(shapes.size()));
+  const QStringList files = QDir(out.path()).entryList({ QStringLiteral("*.stl") });
+  QCOMPARE(files.size(), shapes.size());
+  for (int shape : shapes)
+    QVERIFY2(files.contains(QStringLiteral("S%1_piece.stl").arg(shape + 1)), qPrintable(files.join(u' ')));
+  QCOMPARE(stl->existingSolutionFiles(folder), int(shapes.size()));
+  stl->end();
+}
+
+void TestSolver::theViewTagHasAShortAndAStackedForm() {
+  // what the view tag falls back to where "Solution 1 of 12" does not fit
+  SolverFixture f;
+  QVERIFY(f.solve(false));
+  SolverController * s = f.solver();
+  s->selectRow(1);
+  QCOMPARE(s->tagText(), QStringLiteral("Solution 2 of 12"));
+  QCOMPARE(s->tagShortText(), QStringLiteral("Soln 2/12"));
+  QCOMPARE(s->tagStackedText(), QStringLiteral("Solution\n2 of 12"));
 }

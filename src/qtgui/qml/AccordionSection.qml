@@ -6,7 +6,8 @@ import BurrTools.Ui
 // right-aligned in 12 muted -- over a body shown while `open`. A click,
 // Enter or Space on the header toggles it (`toggled`; the owner keeps
 // `open`, persisted). Header Theme.accordionHeader high, body padding
-// 2 10 10 (Minimal 2 8 8); a 1 dp line under the section. Minimal hides
+// 2 10 10 (Minimal 2 8 8; `inset` the sides, header and body, for a card
+// whose other rows sit elsewhere); a 1 dp line under the section. Minimal hides
 // the summary: the header's tooltip says it then (density.md section 2),
 // with `hint`, the help its body hides in Minimal.
 // Focusing the section focuses its header. A toggle slides the body open or
@@ -21,6 +22,8 @@ FocusScope {
     readonly property string minimalTip: summary.length > 0 && hint.length > 0
                                          ? qsTr("%1. %2").arg(summary).arg(hint) : summary + hint
     property bool open: true
+    // the header's and the body's distance from the sides
+    property real inset: Theme.minimal ? 8 : 10
     default property alias content: body.data
     readonly property alias header: headerButton
     signal toggled()
@@ -42,8 +45,8 @@ FocusScope {
         focus: true
         focusPolicy: Qt.StrongFocus
         hoverEnabled: true
-        leftPadding: Theme.minimal ? 8 : 10
-        rightPadding: Theme.minimal ? 8 : 10
+        leftPadding: root.inset
+        rightPadding: root.inset
         onClicked: root.toggle()
         Keys.onReturnPressed: root.toggle()
         Keys.onEnterPressed: root.toggle()
@@ -117,7 +120,7 @@ FocusScope {
             property real topPadding: 2
             property real bottomPadding: Theme.minimal ? 8 : 10
             anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: topPadding
-                      leftMargin: Theme.minimal ? 8 : 10; rightMargin: Theme.minimal ? 8 : 10 }
+                      leftMargin: root.inset; rightMargin: root.inset }
             spacing: 0
         }
     }

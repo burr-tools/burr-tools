@@ -91,7 +91,7 @@ TestCase {
         const options = item("solver.options")
         verify(!options.open)
         compare(options.summary, "")
-        App.solver.keepMirror = true
+        App.solver.thoroughRotation = true
         App.solver.limit = 40
         compare(options.summary, "· 2 changed")
         mouseClick(item("solver.options.header"))
@@ -388,22 +388,22 @@ TestCase {
         // a click on a switch row's words is a click on its switch
         mouseClick(item("solver.options.header"))
         tryVerify(() => App.solver.optionsOpen)
-        const label = item("solver.options.keepMirror.label")
+        const label = item("solver.options.thorough.label")
         // the section slides open
         tryVerify(() => label.visible)
         wait(Theme.durCollapse + 50)
-        const toggle = item("solver.options.keepMirror.switch")
+        const toggle = item("solver.options.thorough.switch")
         // the card scrolled to the row
         const flick = item("solver.left.sections")
         flick.contentY = Math.max(0, Math.min(label.mapToItem(flick.contentItem, 0, 0).y - 40,
                                               flick.contentHeight - flick.height))
         waitForRendering(win.contentItem)
-        verify(!App.solver.keepMirror)
+        verify(!App.solver.thoroughRotation)
         mouseClick(label, 4, label.height / 2)
-        verify(App.solver.keepMirror)
+        verify(App.solver.thoroughRotation)
         verify(toggle.checked)
         mouseClick(label, 4, label.height / 2)
-        verify(!App.solver.keepMirror)
+        verify(!App.solver.thoroughRotation)
         verify(!toggle.checked)
         App.solver.resetOptions()
         App.solver.optionsOpen = false
@@ -437,15 +437,15 @@ TestCase {
         // an option's help: over its words, which flip its switch, as over the switch
         mouseClick(item("solver.options.header"))
         tryVerify(() => App.solver.optionsOpen)
-        const label = item("solver.options.keepMirror.label")
+        const label = item("solver.options.thorough.label")
         tryVerify(() => label.visible)
         wait(Theme.durCollapse + 50)
         flick.contentY = Math.max(0, Math.min(label.mapToItem(flick.contentItem, 0, 0).y - 40,
                                               flick.contentHeight - flick.height))
         waitForRendering(win.contentItem)
         mouseMove(label, 4, label.height / 2)
-        compare(tipOpens("solver.options.keepMirror.tip").text,
-                "Do not remove solutions that are mirror images of others (useful with piece ranges).")
+        compare(tipOpens("solver.options.thorough.tip").text,
+                "More thorough, slower check for duplicate (rotated) solutions.")
 
         // the explorer's note, over the greyed-out buttons
         flick.contentY = flick.contentHeight - flick.height
@@ -539,6 +539,63 @@ TestCase {
         compare(App.solver.selectedRow, 5)
         compare(item("solver.slider"), slider)
         verify(item("solver.sort").visible)
+    }
+
+    function test_theViewTagStopsShortOfTheToolbar() {
+        // akoehn on #216: "Solution 1 of 100" ran under the toolbar. It
+        // shortens ("Soln 1/12"), then goes to a line of its own, stacked,
+        // and where not even that fits beside the toolbar, under it
+        solveAssemblies()
+        App.solver.selectRow(0)
+        const tag = item("solver.viewport.tag")
+        const words = item("solver.viewport.tag.solution")
+        const toolbar = item("entities.viewport.toolbar")
+        const steps = []
+        for (const width of [1600, 1280, 1100, 960]) {
+            win.width = width
+            win.height = 640
+            waitForRendering(win.contentItem)
+            const right = tag.mapToItem(null, tag.width, 0).x
+            const top = tag.mapToItem(null, 0, 0).y
+            const toolbarLeft = toolbar.mapToItem(null, 0, 0).x
+            const toolbarBottom = toolbar.mapToItem(null, 0, toolbar.height).y
+            verify(right <= toolbarLeft || top >= toolbarBottom,
+                   width + ": the tag (to " + right + ", from " + top + ") under the toolbar (from "
+                   + toolbarLeft + ", to " + toolbarBottom + "); form " + tag.form + ", room " + tag.room)
+            // 0 full, 1 short, 2 stacked under the chip, 3 under the toolbar
+            steps.push(tag.below ? 3 : tag.form)
+            if (tag.form === 2)
+                compare(item("solver.viewport.tag.stacked").text, "Solution\n1 of 12")
+        }
+        compare(steps[0], 0)
+        // narrower windows take the narrower forms, in order, never back
+        for (let i = 1; i < steps.length; i++)
+            verify(steps[i] >= steps[i - 1], steps.join(" "))
+        verify(steps[steps.length - 1] > 0, "the narrowest window gives way: " + steps.join(" "))
+
+        // a problem without a name: no "·" before the solution's words
+        win.width = 1600
+        waitForRendering(win.contentItem)
+        compare(words.text, "· Solution 1 of 12")
+        App.puzzle.renameProblem(0, "")
+        waitForRendering(win.contentItem)
+        verify(!item("solver.viewport.tag.name").visible)
+        compare(words.text, "Solution 1 of 12")
+    }
+
+    function test_thePieceDisplayStaysWholeInASmallWindow() {
+        // akoehn on #216: at 960 x 640 the list pushed the piece buttons out
+        // of the card. The list gives way first, down to three rows
+        win.width = 960
+        win.height = 640
+        waitForRendering(win.contentItem)
+        const card = item("solver.right")
+        const pieces = item("solver.pieces")
+        const cardBottom = card.mapToItem(null, 0, card.height).y
+        const piecesBottom = pieces.mapToItem(null, 0, pieces.height).y
+        verify(piecesBottom <= cardBottom + 1, "the piece display ends at " + piecesBottom + ", the card at " + cardBottom)
+        verify(pieces.height >= Theme.cardHeader + Theme.pieceDisplay - 1, "the piece display whole: " + pieces.height)
+        verify(item("solver.list").height >= 3 * Theme.solverListRow - 1, "three rows of the list at least")
     }
 
     function test_theViewIsReadOnly() {

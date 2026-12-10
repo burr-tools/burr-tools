@@ -26,9 +26,6 @@ import BurrTools.Ui
 //   │ ③   Don't keep the disassemblies   [  ] │   with the disassembly only
 //   ├──────────────────────────────────────────┤
 //   │ ④⌄ Search options             · 2 changed│   collapsed by default
-//   │   Just count                       [  ]  │
-//   │   Keep mirror solutions            [  ]  │
-//   │   Keep rotated solutions           [  ]  │
 //   │   Thorough rotation check          [  ]  │
 //   │   Sort found solutions by  [Moves ⌄]     │
 //   │   Keep every              [−  1  +]      │
@@ -366,6 +363,8 @@ Card {
                 id: options
                 objectName: "solver.options"
                 width: parent.width
+                // its rows in line with the card's others
+                inset: root.pad
                 title: qsTr("Search options")
                 summary: App.solver.changedOptions > 0 && !open ? qsTr("· %1 changed").arg(App.solver.changedOptions) : ""
                 open: App.solver.optionsOpen
@@ -374,27 +373,6 @@ Card {
                 Column {
                     width: parent.width
                     spacing: 2
-                    OptionRow {
-                        objectName: "solver.options.justCount"
-                        title: qsTr("Just count")
-                        help: qsTr("Only count solutions; they are dropped as soon as they are found.")
-                        checked: App.solver.justCount
-                        onToggled: (on) => App.solver.justCount = on
-                    }
-                    OptionRow {
-                        objectName: "solver.options.keepMirror"
-                        title: qsTr("Keep mirror solutions")
-                        help: qsTr("Do not remove solutions that are mirror images of others (useful with piece ranges).")
-                        checked: App.solver.keepMirror
-                        onToggled: (on) => App.solver.keepMirror = on
-                    }
-                    OptionRow {
-                        objectName: "solver.options.keepRotated"
-                        title: qsTr("Keep rotated solutions")
-                        help: qsTr("Do not remove solutions that are only rotations of others.")
-                        checked: App.solver.keepRotated
-                        onToggled: (on) => App.solver.keepRotated = on
-                    }
                     OptionRow {
                         objectName: "solver.options.thorough"
                         title: qsTr("Thorough rotation check")
@@ -406,6 +384,8 @@ Card {
                         width: parent.width
                         spacing: 4
                         topPadding: 4
+                        // the gap to Keep every below, as between the other options
+                        bottomPadding: 6
                         Text {
                             text: qsTr("Sort found solutions by")
                             color: Theme.text

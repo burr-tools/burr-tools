@@ -203,11 +203,17 @@ Card {
             id: area
             Layout.fillWidth: true
             // the list ten rows, the same while a solve adds rows; the Slider
-            // view only what it needs. The piece display takes the rest
-            Layout.preferredHeight: !root.listView && App.solver.shownCount > 0
-                                    ? sliderView.implicitHeight + 2 * root.vpad
-                                    : listHeader.height + 10 * Theme.solverListRow
-                                      + (Theme.minimal ? root.vpad : keysHint.implicitHeight + 4 + root.vpad)
+            // view only what it needs. The piece display takes the rest. In a
+            // short card the list gives way first, down to three rows, so the
+            // piece display below stays whole
+            readonly property real listChrome: listHeader.height
+                                               + (Theme.minimal ? root.vpad : keysHint.implicitHeight + 4 + root.vpad)
+            readonly property bool sliderShown: !root.listView && App.solver.shownCount > 0
+            Layout.preferredHeight: sliderShown ? sliderView.implicitHeight + 2 * root.vpad
+                                                : listChrome + 10 * Theme.solverListRow
+            Layout.maximumHeight: Layout.preferredHeight
+            Layout.minimumHeight: sliderShown ? Layout.preferredHeight : listChrome + 3 * Theme.solverListRow
+            Layout.fillHeight: true
 
             // the list's sticky header (PR-28): one Tab stop, ← → between the columns
             FocusScope { // ②
@@ -649,8 +655,10 @@ Card {
             Layout.maximumHeight: Theme.player
             readonly property bool playable: App.solver.playerState === SolverController.Playable
 
+            // centred in its fixed height: the room it leaves, as much above as below
             Column {
-                anchors { fill: parent; leftMargin: root.pad; rightMargin: root.pad; topMargin: root.vpad; bottomMargin: root.vpad }
+                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter
+                          leftMargin: root.pad; rightMargin: root.pad }
                 spacing: Theme.minimal ? 4 : 8
                 visible: parent.playable
                 RowLayout {
@@ -779,6 +787,7 @@ Card {
                         case SolverController.NoneStored: return qsTr("No disassembly stored.")
                         case SolverController.CannotDisassemble: return qsTr("This assembly cannot be taken apart.")
                         case SolverController.NoDisassembler: return qsTr("This voxel type has no disassembler: there are no moves to play.")
+                        case SolverController.HasTurns: return qsTr("This disassembly turns pieces; the player can't show turns yet.")
                         default: return qsTr("Nothing to play yet — run the solver to find assemblies.")
                         }
                     }
@@ -872,11 +881,11 @@ Card {
                         Repeater {
                             id: manageItems
                             // btui::RemoveKind: At, Before, After, WithoutDisassembly, All
-                            model: [ { kind: 0, label: qsTr("This solution only"), hint: "At" },
-                                     { kind: 1, label: qsTr("All before this one"), hint: "Before" },
-                                     { kind: 2, label: qsTr("All after this one"), hint: "After" },
-                                     { kind: 3, label: qsTr("All without a disassembly"), hint: "w/o DA" },
-                                     { kind: 4, label: qsTr("All solutions"), hint: "All" } ]
+                            model: [ { kind: 0, label: qsTr("This solution only") },
+                                     { kind: 1, label: qsTr("All before this one") },
+                                     { kind: 2, label: qsTr("All after this one") },
+                                     { kind: 3, label: qsTr("All without a disassembly") },
+                                     { kind: 4, label: qsTr("All solutions") } ]
                             delegate: CheckRow {
                                 id: removeItem
                                 required property var modelData
@@ -888,7 +897,6 @@ Card {
                                 width: manageMenu.availableWidth
                                 implicitHeight: Theme.listRow - 4
                                 text: modelData.label
-                                hint: modelData.hint
                                 enabled: count > 0
                                 Accessible.description: count === 1 ? qsTr("Removes 1 solution") : qsTr("Removes %1 solutions").arg(count)
                                 // the rows it would take are tinted and struck through
@@ -919,7 +927,6 @@ Card {
                         ManageRow {
                             objectName: "solver.manage.deleteCurrent"
                             text: qsTr("Delete the disassembly of this solution")
-                            hint: "D DA"
                             enabled: App.solver.selectedDa === 0
                             Accessible.description: qsTr("Keeps its level")
                             onClicked: { manageMenu.close(); App.solver.deleteDisassembly(false) }
@@ -927,28 +934,24 @@ Card {
                         ManageRow {
                             objectName: "solver.manage.deleteAll"
                             text: qsTr("Delete all disassemblies")
-                            hint: "D A DA"
                             Accessible.description: qsTr("Keeps the assemblies and their levels")
                             onClicked: { manageMenu.close(); App.solver.deleteDisassembly(true) }
                         }
                         ManageRow {
                             objectName: "solver.manage.analyseCurrent"
                             text: qsTr("Analyse this assembly's disassembly")
-                            hint: "A DA"
                             enabled: App.solver.canAnalyse && App.solver.selectedRow >= 0
                             onClicked: { manageMenu.close(); App.solver.analyse("current") }
                         }
                         ManageRow {
                             objectName: "solver.manage.analyseAll"
                             text: qsTr("Analyse the disassembly of every assembly")
-                            hint: "A A DA"
                             enabled: App.solver.canAnalyse
                             onClicked: { manageMenu.close(); App.solver.analyse("all") }
                         }
                         ManageRow {
                             objectName: "solver.manage.analyseMissing"
                             text: qsTr("Analyse only the missing disassemblies")
-                            hint: "A M DA"
                             enabled: App.solver.canAnalyse
                             onClicked: { manageMenu.close(); App.solver.analyse("missing") }
                         }

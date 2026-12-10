@@ -79,13 +79,14 @@ public:
   enum RunStateId { Idle, Preparing, Ready, Running, Stopping, Paused, Finished };
   Q_ENUM(RunStateId)
   /* what the list's area shows instead of rows (C20 empty states) */
-  enum EmptyState { NotEmpty, Searching, NoAssemblies, NoneDisassemblable, NeverRun, JustCounted, NoProblem,
+  enum EmptyState { NotEmpty, Searching, NoAssemblies, NoneDisassemblable, NeverRun, NoProblem,
                     NotFinished,   ///< prepared or stopped before the first assembly
                     NoneKept };    ///< assemblies found, none kept (removed, or Keep every)
   Q_ENUM(EmptyState)
   /* what the player shows (C20 alternate states) */
   enum PlayerState { Playable, NothingToPlay, NotChecked, LevelOnly, NoneStored, CannotDisassemble,
-                     NoDisassembler };   ///< the grid cannot take pieces apart at all
+                     NoDisassembler,     ///< the grid cannot take pieces apart at all
+                     HasTurns };         ///< it turns pieces, which the player can't show yet (#231)
   Q_ENUM(PlayerState)
 
 private:
@@ -99,9 +100,6 @@ private:
   // --- what to check and the search options (C19 §2, §3) ----------------------
   Q_PROPERTY(bool disassemble READ disassemble WRITE setDisassemble NOTIFY optionsChanged FINAL)
   Q_PROPERTY(bool dropDisassemblies READ dropDisassemblies WRITE setDropDisassemblies NOTIFY optionsChanged FINAL)
-  Q_PROPERTY(bool justCount READ justCount WRITE setJustCount NOTIFY optionsChanged FINAL)
-  Q_PROPERTY(bool keepMirror READ keepMirror WRITE setKeepMirror NOTIFY optionsChanged FINAL)
-  Q_PROPERTY(bool keepRotated READ keepRotated WRITE setKeepRotated NOTIFY optionsChanged FINAL)
   Q_PROPERTY(bool thoroughRotation READ thoroughRotation WRITE setThoroughRotation NOTIFY optionsChanged FINAL)
   Q_PROPERTY(int searchSort READ searchSort WRITE setSearchSort NOTIFY optionsChanged FINAL)
   Q_PROPERTY(int keepEvery READ keepEvery WRITE setKeepEvery NOTIFY optionsChanged FINAL)
@@ -176,6 +174,9 @@ private:
   Q_PROPERTY(bool xray READ xray WRITE setXray NOTIFY sceneChanged FINAL)
   Q_PROPERTY(QString sceneMessage READ sceneMessage NOTIFY sceneChanged FINAL)
   Q_PROPERTY(QString tagText READ tagText NOTIFY selectionChanged FINAL)
+  // the view tag's narrower forms: "Soln 1/100", and "Solution" over "1 of 100"
+  Q_PROPERTY(QString tagShortText READ tagShortText NOTIFY selectionChanged FINAL)
+  Q_PROPERTY(QString tagStackedText READ tagStackedText NOTIFY selectionChanged FINAL)
 
 public:
 
@@ -192,12 +193,6 @@ public:
   void setDisassemble(bool v);
   bool dropDisassemblies(void) const { return m_options.dropDisassemblies; }
   void setDropDisassemblies(bool v);
-  bool justCount(void) const { return m_options.justCount; }
-  void setJustCount(bool v);
-  bool keepMirror(void) const { return m_options.keepMirror; }
-  void setKeepMirror(bool v);
-  bool keepRotated(void) const { return m_options.keepRotated; }
-  void setKeepRotated(bool v);
   bool thoroughRotation(void) const { return m_options.thoroughRotation; }
   void setThoroughRotation(bool v);
   int searchSort(void) const { return int(m_options.sort); }
@@ -279,6 +274,8 @@ public:
   void setXray(bool v);
   QString sceneMessage(void) const;
   QString tagText(void) const;
+  QString tagShortText(void) const;
+  QString tagStackedText(void) const;
 
   /* the status bar's sentence (C21) */
   QString statusText(void) const;
@@ -383,9 +380,9 @@ private:
   void rebuildRows(void);
   /* the piece chips from m_chips and m_states */
   void refreshChips(void);
-  /* problems edited (Structure: added, removed or moved), or rebuilt (undo,
-   * redo, another document): what was kept per problem position no longer
-   * names the same problem. Options follow their problem through a
+  /* problems edited (Structure: added, removed or moved -- an undo or redo
+   * too), or rebuilt (another document): what was kept per problem position
+   * no longer names the same problem. Options follow their problem through a
    * structure edit; a rebuild forgets them */
   enum class Forget { Edited, Structure, Rebuilt };
   void forgetProblemState(Forget how);
@@ -432,14 +429,14 @@ private:
   bool shown(void) const;
   btui::SolverOptions m_options;
   /* per problem, this session; keyed by the problem itself, which an edit
-   * that adds, removes or moves problems keeps (an undo rebuilds them) */
+   * that adds, removes or moves problems keeps, and an undo or redo too */
   std::map<const problem_c *, btui::SolverOptions> m_optionsOf;
   bool m_optionsOpen = false;
 
   std::unique_ptr<solveThread_c> m_thread;
   int m_threadProblem = -1;
   std::map<int, bool> m_prepared;                   ///< the last run of a problem was Prepare
-  std::map<int, std::vector<unsigned>> m_cannot;    ///< per problem: assemblies found not to come apart, ascending
+  std::map<int, std::vector<btui::SolutionKey>> m_cannot;   ///< per problem: solutions found not to come apart, ascending
   QTimer m_poll;
   QTimer m_sceneTimer;                              ///< scrubTo's one build a frame
   /* what refreshSolutions last read, to skip a poll that would find the same */
@@ -483,7 +480,7 @@ private:
   EmptyState m_empty = NoProblem;
   RowsModel * m_rows;
   int m_row = -1;
-  unsigned int m_selectedAssembly = 0;
+  btui::SolutionKey m_selected;                     ///< the selected solution, while m_hasSelection
   bool m_hasSelection = false;
   QString m_view = QStringLiteral("list");
   QString m_explorer;

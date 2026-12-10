@@ -38,7 +38,7 @@ private slots:
   void escPausesOnlyWhilePlaying();
   void theEmptyListSaysWhy();
   void anEditForgetsTheAssemblersState();
-  void optionsFollowTheirProblemAndAnUndoForgetsThem();
+  void optionsFollowTheirProblemThroughAnUndo();
   void scrubbingSelectsAtOnceAndDrawsOnceAFrame();
   void theExplorerClosesWhenTheSelectionCannotShowIt();
   void quittingStopsTheSolverFirst();
@@ -47,6 +47,10 @@ private slots:
   void stopEndsAnAnalysisFromAnotherProblem();
   void aContinueThatResetsTheSearchMarksTheFileUnsaved();
   void anUndoThatCostsSolutionsAsksOnceASession();
+  void anAnalysisThatFindsNothingKeepsATurningDisassembly();
+  void solutionsSharingANumberAreSelectedAndAnalysedApart();
+  void shapesOfOneNameExportToFilesOfTheirOwn();
+  void theViewTagHasAShortAndAStackedForm();
 };
 
 #endif

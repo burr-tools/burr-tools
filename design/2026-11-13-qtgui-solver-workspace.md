@@ -57,7 +57,7 @@ part lands; this file is the checklist while it is built.
 | OQ-29 Prepare / Start / Continue / Stop / Step | `cb_BtnStart` removes all solutions and resets the problem, then runs; `cb_BtnPrepare` = Start that returns after preparation; `cb_BtnCont` continues the problem as it is (a prepared or a stopped search); `cb_BtnStop` → `stop()`, the thread ends at `ACT_PAUSING`; Step = `assembler->debug_step(1)` on the GUI thread, enabled with an assembler, no thread and the problem not solved | as legacy. **Deviation:** Continue is enabled in *ready* too (legacy: it runs the prepared search; the spec's table disables it, which would leave Prepare useless but for the explorer) |
 | OQ-30 "Move 19 (14.2)" | `SolutionAnim` range 0…`sumMoves()`, value the position; `MovesInfo` "sumMoves (movesText)" | "Move 14.2 / 19" as the spec says |
 | OQ-31 Groups | the disassembler moves a group's pieces together; nothing in the player | no extra UI (default) |
-| OQ-32 Just count | nothing is saved; the counters count | counters only; the list's empty state says the run only counted |
+| OQ-32 Just count | nothing is saved; the counters count | counters only; the list's empty state says the run only counted. Since 2026-12-10 not offered (with Keep mirror and Keep rotated; PR #216 review) |
 | OQ-33 Export Solution to STL | `stlexportsolution.cpp`: the exporter's parameters, file name, binary; exports the selected solution's assembly | ported as its own dialog (P11c); until then the button says so |
 
 Other facts read there:

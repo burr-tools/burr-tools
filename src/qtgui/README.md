@@ -65,6 +65,7 @@ below, lists them per phase).
 | A press that may change nothing still warns | C08 | Only when the solutions are too big for the undo history to keep (a voxel edit asks nothing otherwise, since 2026-11-14): a stroke's first press asks before anyone knows the stroke will change a voxel, and a resize that is then blocked has asked too. A 3D click and every Puzzle change are tried on a copy first | P8 |
 | Deletes keep their solutions for undo | PR 181 review | Voxel edits and changes to what a problem asks for keep theirs in the undo step (2026-11-14). A problem's delete, a shape's delete and a colour's remove still clear them for good behind the once-a-session warning: the history's kept records go by problem index, which a delete moves | P8 |
 | The solver QML's AOT count | `qtgui_qml_aot` | The Solver's QML took CI's Qt 6.11 count from 917 to 1052 (baseline raised 2026-11-16 from #216's report), 1026 after the same day's Solutions card changes (the drawer removed; the transport's RovingFocus lookups, which stay with the engine as ActionButton's do): SolverRightCard 61, SolverLeftCard 17, PieceChipButton 19, Main 70 -> 80, StlExportDialog 22 -> 25, RadioCard 1 (LibraryChip 4 -> 2). Most are the known causes above (QColor, fonts, shadowable methods); the new files have not had the typing pass yet | P8 |
+| Playing a disassembly that turns pieces | #231 | The player moves pieces along the axes only; a stored disassembly with rotations (`separation_c::sumRotations()`) is listed with its level and moves, but its player says "This disassembly turns pieces; the player can't show turns yet" (`PlayerState::HasTurns`). An analysis, which searches without turns, keeps such a disassembly rather than calling the assembly *cannot be disassembled* (2026-12-10) | After P8 |
 | The step-by-step explorer's Placements and Movements | C21, AC-C21-05, OQ-28 | Off for #216 (product decision 2026-11-16): the buttons show disabled ("Not in this version") and the docked drawer is gone. Placements browsed the assembler's state piece by piece, Movements the selected disassembly's levels, neither as legacy's browsers do (Movements without legacy's node tree: analyse a node, the next levels, add a movement, prune). `SolverController`'s explorer state and its tests stay for when it comes back. Step stays (`assembler_c::debug_step`); #226, which replaces the assembler, removes it when it lands | After P8 |
 | Fade-out of removed pieces as a setting | legacy `fadeout` | Pieces that leave the assembly fade (legacy's default); legacy's setting to turn that off has no Settings row yet | P8 |
 | Small piece buttons | WCAG 2.5.8 (2.2) | The library chip's − and + are 16 x 20, the tile's 22 wide (18 in Minimal): fine for 2.1 AA, short of 2.2's 24 x 24. Wider ones change the fixed sizes of C16 | P8 |
@@ -1289,8 +1290,9 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
   it): legacy's Continue runs a prepared search, and Start would throw the
   preparation away.
 - **Delete the disassembly keeps the level** (OQ-25): legacy's
-  `removeDisassembly()` turns a stored disassembly into its level, so D DA
-  and D A DA make solutions *level only*, not *not checked*.
+  `removeDisassembly()` turns a stored disassembly into its level, so
+  Delete the disassembly of this solution and Delete all disassemblies make
+  solutions *level only*, not *not checked*.
 - **Cannot be disassembled is remembered for the session only**: the file
   has no mark for an assembly an analysis could not take apart; after a
   reload such assemblies read *not checked* again.
@@ -1327,7 +1329,11 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
   piece and drives the player. Legacy's movement tree waits (deferred).
 - **Export Solution to STL** is the Export ▸ STL dialog in a solution mode:
   the solution's shapes, the exporter's parameters and preview, a folder,
-  one file per shape (legacy's names), one overwrite question.
+  one file per shape, one overwrite question. The file names are legacy's,
+  from one function both GUIs call (`btui::pieceFileNames`,
+  `src/uicore/stlnames`): `S<n>` for a nameless shape and `S<n>_` before a
+  name another shape also has once made safe for a file, ignoring case, so
+  no two shapes write the same file (2026-12-10).
 - **The solver's keys** are claimed before window shortcuts
   (`ShortcutOverride`) while the list, the solution slider, the seekbar or a
   chip has the focus: otherwise PageDown or Space went to a window command.
@@ -1336,8 +1342,9 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
 Changed after the review of 2026-11-13 (the review's items, all fixed):
 
 - **Options follow their problem** through an edit that adds, removes or
-  moves problems (kept by the problem itself, not its row); an undo or redo
-  rebuilds the problems and forgets them, as does another document.
+  moves problems (kept by the problem itself, not its row), and through an
+  undo or redo, which keeps a problem it does not change as the same object
+  (2026-12-10; they used to be forgotten); another document forgets them.
 - **An edit forgets the search state it no longer matches**: a prepared
   search, the assembler's stepped state and the explorer drawer showing it,
   "cannot be disassembled" marks and the progress floor.
@@ -1419,6 +1426,29 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
   is busy until it ends). The list's empty states, a problem's first
   options, where an analysis's results go and what a Remove does to the
   selection moved to `src/uicore/solver` with Catch2 tests (rule 1).
+- **From the review of 2026-12-07** (2026-12-10).
+  - *Keep mirror solutions*, *Keep rotated solutions* and *Just count* are
+    gone from Search options (product decision): the solver's defaults
+    apply, and *n changed* counts Thorough rotation check, Sort, Keep every
+    and Limit.
+  - An analysis that finds no disassembly for an assembly whose stored one
+    it cannot reproduce (one that turns pieces, found by a rotating search)
+    keeps the stored disassembly and says so in the status bar ("Kept the
+    stored disassembly: this search found none (it may need turns)");
+    *cannot be disassembled* is only for an assembly with none stored.
+  - Solutions that share an assembly number (a file written without
+    `asmNum` reads them all as 0) are told apart by their place among
+    those of that number (`btui::SolutionKey`): selection, analysis results
+    and *cannot be disassembled* marks no longer go to the first of them.
+  - The selection area gives way in a short window, the list down to three
+    rows, so the piece display stays whole; the player is centred in its
+    height. Search options lines up with the rows above it. Manage's
+    entries lost their legacy hints (*D DA*, *A M DA*, ...).
+  - The 3D view's tag stops short of the toolbar: the problem's name elides
+    at a quarter of the view, then "Solution 1 of 12" shortens to "Soln
+    1/12", then goes to a line of its own under the chip ("Solution" over
+    "1 of 12"), and where not even that fits beside the toolbar the tag sits
+    under it. Without a name there is no "·".
 - **Manage > Analyse stores its results by assembly number** (2026-11-16).
   Each result used to be looked for along the saved list (a quadratic
   walk), and each poll's results made the list read every solution again;

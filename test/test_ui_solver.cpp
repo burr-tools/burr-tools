@@ -16,12 +16,14 @@
 #include "../src/lib/solution.h"
 #include "../src/lib/solvethread.h"
 #include "../src/lib/voxel.h"
+#include "../src/tools/xml.h"
 
 #include <algorithm>
 #include <chrono>
 #include <iterator>
 #include <memory>
 #include <random>
+#include <sstream>
 #include <thread>
 #include <unordered_map>
 
@@ -90,12 +92,12 @@ TEST_CASE("Level and Moves need the disassembly and fall back to the search orde
 TEST_CASE("the options map onto the solver's flags and limits", "[ui][solver]") {
   SolverOptions o;
   CHECK(solverParameters(o).flags == solveThread_c::PAR_REDUCE);
-  o.justCount = o.keepMirror = o.keepRotated = o.thoroughRotation = true;
+  o.thoroughRotation = true;
   o.keepEvery = 3;
   o.limit = 0;                                         // below the solver's bounds
   const SolverParameters p = solverParameters(o);
-  CHECK(p.flags == (solveThread_c::PAR_REDUCE | solveThread_c::PAR_JUST_COUNT | solveThread_c::PAR_KEEP_MIRROR
-                    | solveThread_c::PAR_KEEP_ROTATIONS | solveThread_c::PAR_COMPLETE_ROTATIONS));
+  // Just count, Keep mirror and Keep rotated are not offered (#226 drops the last two)
+  CHECK(p.flags == (solveThread_c::PAR_REDUCE | solveThread_c::PAR_COMPLETE_ROTATIONS));
   CHECK(p.drop == 3);
   CHECK(p.limit == 1);
 }
@@ -106,7 +108,7 @@ TEST_CASE("the Search options count the rows changed from their defaults", "[ui]
   CHECK(changedOptions(o) == 0);
   o.disassemble = true;                                // not a Search options row
   CHECK(changedOptions(o) == 0);
-  o.keepMirror = true;
+  o.thoroughRotation = true;
   o.limit = 50;
   o.sort = SearchSort::Level;
   CHECK(changedOptions(o) == 3);
@@ -130,8 +132,7 @@ TEST_CASE("the Run buttons follow the state table", "[ui][solver]") {
   f.action = solveThread_c::ACT_ASSEMBLING;
   CHECK(runState(f) == RunState::Running);
   CHECK(runButtons(f).stop);
-  CHECK(activity(f, false) == Activity::Assembling);
-  CHECK(activity(f, true) == Activity::Counting);
+  CHECK(activity(f) == Activity::Assembling);
 
   f.action = solveThread_c::ACT_WAIT_TO_STOP;
   CHECK(runState(f) == RunState::Stopping);
@@ -148,7 +149,7 @@ TEST_CASE("the Run buttons follow the state table", "[ui][solver]") {
   // prepared: the same buttons, the state named Ready
   f.prepared = true;
   CHECK(runState(f) == RunState::Ready);
-  CHECK(activity(f, false) == Activity::Ready);
+  CHECK(activity(f) == Activity::Ready);
   CHECK(runButtons(f).cont);
 
   f.prepared = false;
@@ -327,9 +328,6 @@ TEST_CASE("the list without rows says why", "[ui][solver]") {
   f.solveState = SS_SOLVED;
   CHECK(emptyList(f) == EmptyList::NoAssemblies);
   f.assemblies = 12;
-  f.justCount = true;
-  CHECK(emptyList(f) == EmptyList::JustCounted);
-  f.justCount = false;
   f.checksDisassembly = true;
   CHECK(emptyList(f) == EmptyList::NoneDisassemblable);
   f.solutions = 1;
@@ -378,39 +376,166 @@ TEST_CASE("an analysis's results go to their solutions by assembly number", "[ui
     disassembler_0_c dis(prob, bttest::settings());
     for (unsigned i : indices) {
       assembly_c a(prob.getSavedSolution(i)->getAssembly());
-      out.push_back({ prob.getSavedSolution(i)->getAssemblyNumber(), dis.disassemble(&a) });
+      out.push_back({ i, prob.getSavedSolution(i)->getAssemblyNumber(), dis.disassemble(&a) });
     }
     return out;
   };
-  std::unordered_map<unsigned, unsigned> where;
-  std::vector<unsigned> cannot;
+  std::vector<SolutionKey> cannot;
   std::vector<AnalysisResult> results = analyse({ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 });
   const int apart = int(std::count_if(results.begin(), results.end(), [](const AnalysisResult & r) { return r.tree != nullptr; }));
   CHECK(apart == 1);                      // Pelikan: one of the twelve comes apart
   std::vector<unsigned> numbers;
   for (const AnalysisResult & r : results)
     numbers.push_back(r.assembly);
-  CHECK(storeAnalysis(prob, results, where, cannot) == numbers);
+  const StoredAnalysis first = storeAnalysis(prob, results, cannot);
+  CHECK(first.assemblies == numbers);
+  CHECK(first.kept == 0);
   CHECK(cannot.size() == 11);
   CHECK(std::is_sorted(cannot.begin(), cannot.end()));
-  CHECK(where.size() == 12);
+  const std::vector<SolutionKey> keys = solutionKeys(prob);
   for (unsigned i = 0; i < 12; i++) {
     const solution_c * s = prob.getSavedSolution(i);
-    CHECK((s->getDisassembly() != nullptr)
-          == !std::binary_search(cannot.begin(), cannot.end(), s->getAssemblyNumber()));
+    CHECK((s->getDisassembly() != nullptr) == !std::binary_search(cannot.begin(), cannot.end(), keys[i]));
   }
 
-  // the list changed meanwhile: places are found again, a removed one's result dropped
-  const unsigned goneNumber = prob.getSavedSolution(0)->getAssemblyNumber();
+  // a result whose solution is no longer where it was copied from is dropped
   results = analyse({ 0, 5 });
   const unsigned fifth = prob.getSavedSolution(5)->getAssemblyNumber();
   prob.removeSolution(0);
-  const std::vector<unsigned> stored = storeAnalysis(prob, results, where, cannot);
-  CHECK(stored == std::vector<unsigned>{ fifth });
-  CHECK(where.size() == 11);
-  // the verdicts replaced for both numbers analysed: the gone one's too
-  CHECK_FALSE(std::binary_search(cannot.begin(), cannot.end(), goneNumber));
-  CHECK(std::binary_search(cannot.begin(), cannot.end(), fifth) == (prob.getSavedSolution(4)->getDisassembly() == nullptr));
+  results[1].index = 4;                   // the fifth moved up: where the caller would look
+  const StoredAnalysis second = storeAnalysis(prob, results, cannot);
+  CHECK(second.assemblies == std::vector<unsigned>{ fifth });
+  CHECK(std::binary_search(cannot.begin(), cannot.end(), SolutionKey{ fifth, 0 })
+        == (prob.getSavedSolution(4)->getDisassembly() == nullptr));
+}
+
+TEST_CASE("an analysis that finds nothing keeps a stored disassembly", "[ui][solver]") {
+  /* A disassembly found with turns, which this analysis does not search
+   * (#231): legacy keeps it (cb_AddDisasm only ever sets one), and so does
+   * storeAnalysis, without calling the assembly one that cannot come apart. */
+  auto p = puzzle_c::load("test/data/turning-disassembly.xmpuzzle");
+  REQUIRE(p);
+  problem_c & prob = *p->getProblem(0);
+  auto g = prob.lockSolutions();
+  REQUIRE(prob.getNumberOfSavedSolutions() == 1);
+  const separation_c * stored = prob.getSavedSolution(0)->getDisassembly();
+  REQUIRE(stored != nullptr);
+  REQUIRE(stored->sumRotations() > 0);
+  const std::string level = stored->movesText();
+
+  std::vector<AnalysisResult> results;
+  {
+    disassembler_0_c dis(prob, bttest::settings());
+    assembly_c a(prob.getSavedSolution(0)->getAssembly());
+    results.push_back({ 0, prob.getSavedSolution(0)->getAssemblyNumber(), dis.disassemble(&a) });
+  }
+  REQUIRE(results[0].tree == nullptr);    // without turns it does not come apart
+  std::vector<SolutionKey> cannot;
+  const StoredAnalysis out = storeAnalysis(prob, results, cannot);
+  CHECK(out.kept == 1);
+  CHECK(out.assemblies.size() == 1);
+  CHECK(cannot.empty());
+  REQUIRE(prob.getSavedSolution(0)->getDisassembly() != nullptr);
+  CHECK(prob.getSavedSolution(0)->getDisassembly()->movesText() == level);
+  // the list says it turns pieces: the player shows a message instead (#231)
+  CHECK(solutionFacts(prob)[0].turns);
+  CHECK(solutionFacts(prob)[0].da == DaState::Stored);
+
+  SECTION("a level kept without its moves is kept too") {
+    prob.getSavedSolution(0)->removeDisassembly();      // keeps the level
+    REQUIRE(prob.getSavedSolution(0)->getDisassemblyInfo() != nullptr);
+    disassembler_0_c dis(prob, bttest::settings());
+    assembly_c a(prob.getSavedSolution(0)->getAssembly());
+    results.clear();
+    results.push_back({ 0, prob.getSavedSolution(0)->getAssemblyNumber(), dis.disassemble(&a) });
+    CHECK(storeAnalysis(prob, results, cannot).kept == 1);
+    CHECK(cannot.empty());
+    CHECK(solutionFacts(prob)[0].da == DaState::LevelOnly);
+  }
+}
+
+namespace {
+  /* the puzzle as a file without asmNum would bring it (older files): saved,
+   * its solutions' numbers taken out, read again -- every one reads as 0 */
+  std::unique_ptr<puzzle_c> withoutAssemblyNumbers(const puzzle_c & p) {
+    std::ostringstream out;
+    {
+      xmlWriter_c xml(out);
+      p.save(xml);
+    }
+    std::string text = out.str();
+    const std::string attr = " asmNum=\"";
+    for (size_t at = text.find(attr); at != std::string::npos; at = text.find(attr, at))
+      text.erase(at, text.find('"', at + attr.size()) + 1 - at);
+    std::istringstream in(text);
+    xmlParser_c pars(in);
+    return std::make_unique<puzzle_c>(pars);
+  }
+}
+
+TEST_CASE("solutions sharing an assembly number are told apart by their twin", "[ui][solver]") {
+  auto solved = puzzle_c::load("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(solved);
+  solved->getProblem(0)->removeAllSolutions();
+  solve(*solved->getProblem(0), SolverOptions{});
+  auto p = withoutAssemblyNumbers(*solved);
+  problem_c & prob = *p->getProblem(0);
+  auto g = prob.lockSolutions();
+  const std::vector<SolutionKey> keys = solutionKeys(prob);
+  REQUIRE(keys.size() == 12);
+  for (unsigned i = 0; i < 12; i++)
+    CHECK(keys[i] == SolutionKey{ 0, i });
+  CHECK(savedIndexOf(keys, { 0, 5 }) == 5);
+  CHECK(savedIndexOf(keys, { 0, 12 }) == -1);
+
+  // the facts carry it, and a "cannot" mark names one of them only
+  const auto marked = solutionFacts(prob, { SolutionKey{ 0, 5 } });
+  for (unsigned i = 0; i < 12; i++) {
+    CHECK(marked[i].twin == i);
+    CHECK((marked[i].da == DaState::Cannot) == (i == 5));
+  }
+
+  // the list reads them whole (one number twelve times) and keeps them apart
+  SolutionList list;
+  list.read(prob, {}, false, {});
+  REQUIRE(list.all().size() == 12);
+  for (int r = 0; r < 12; r++)
+    CHECK(list.all()[size_t(list.shown()[size_t(r)])].index == r);   // twins in their saved order
+  list.read(prob, {}, false, { ListKey::Number, true });
+  CHECK(list.all()[size_t(list.shown()[0])].index == 11);            // and reversed with the numbers
+
+  // an analysis's result goes to the solution it was copied from, not the first
+  std::vector<AnalysisResult> results;
+  {
+    disassembler_0_c dis(prob, bttest::settings());
+    for (unsigned i : { 5u, 7u }) {
+      assembly_c a(prob.getSavedSolution(i)->getAssembly());
+      results.push_back({ i, 0, dis.disassemble(&a) });
+    }
+  }
+  std::vector<bool> apart;
+  for (const AnalysisResult & r : results)
+    apart.push_back(r.tree != nullptr);
+  std::vector<SolutionKey> cannot;
+  storeAnalysis(prob, results, cannot);
+  for (unsigned i = 0; i < 12; i++) {
+    const bool analysed = i == 5 || i == 7;
+    const bool found = analysed && apart[i == 5 ? 0 : 1];
+    CHECK((prob.getSavedSolution(i)->getDisassembly() != nullptr) == found);
+    CHECK(std::binary_search(cannot.begin(), cannot.end(), SolutionKey{ 0, i }) == (analysed && !found));
+  }
+}
+
+TEST_CASE("keys move up when an earlier twin is removed", "[ui][solver]") {
+  // numbers 4, 0, 0, 7, 0: the zeros are twins 0, 1, 2
+  const std::vector<SolutionKey> before = { { 4, 0 }, { 0, 0 }, { 0, 1 }, { 7, 0 }, { 0, 2 } };
+  // the first zero and the 7 removed: the other zeros become twins 0 and 1
+  CHECK(keysAfterRemoval(before, { 1, 3 }, { { 0, 1 }, { 0, 2 }, { 4, 0 } })
+        == std::vector<SolutionKey>{ { 0, 0 }, { 0, 1 }, { 4, 0 } });
+  // a key removed is left out; one not there at all too
+  CHECK(keysAfterRemoval(before, { 1 }, { { 0, 0 }, { 9, 0 } }).empty());
+  // nothing removed: the same keys, ascending
+  CHECK(keysAfterRemoval(before, {}, { { 7, 0 }, { 0, 2 } }) == std::vector<SolutionKey>{ { 0, 2 }, { 7, 0 } });
 }
 
 // --- the list kept between reads ------------------------------------------------
@@ -427,7 +552,7 @@ namespace {
       SolutionList::Source s;
       s.count = unsigned(saved.size());
       s.assembly = [this](unsigned i) { return saved[i].assembly; };
-      s.facts = [this](unsigned i) { factsRead++; return saved[i]; };
+      s.facts = [this](unsigned i, unsigned twin) { factsRead++; SolutionFacts f = saved[i]; f.twin = twin; return f; };
       return s;
     }
     SolutionList::Change read(SolutionList & l, bool only, ListSort sort) {
@@ -652,14 +777,14 @@ TEST_CASE("the kept list follows a problem's saved solutions", "[ui][solver]") {
   CHECK(ch.removed == std::vector<int>{ 3 });
   CHECK(list.shown().size() == 11);
   // an analysis's verdict changes a fact: read anew
-  ch = list.read(prob, { prob.getSavedSolution(0)->getAssemblyNumber() }, false, {});
+  ch = list.read(prob, { SolutionKey{ prob.getSavedSolution(0)->getAssemblyNumber(), 0 } }, false, {});
   CHECK(ch.reset);
   CHECK(list.all()[size_t(list.shown()[0])].da == DaState::Cannot);
   // a disassembly deleted counts as a change inside a solution
-  ch = list.read(prob, { prob.getSavedSolution(0)->getAssemblyNumber() }, false, {});
+  ch = list.read(prob, { SolutionKey{ prob.getSavedSolution(0)->getAssemblyNumber(), 0 } }, false, {});
   CHECK(ch.none());
   prob.getSavedSolution(1)->removeDisassembly();
-  CHECK(list.read(prob, { prob.getSavedSolution(0)->getAssemblyNumber() }, false, {}).reset);
+  CHECK(list.read(prob, { SolutionKey{ prob.getSavedSolution(0)->getAssemblyNumber(), 0 } }, false, {}).reset);
   for (const SolutionFacts & f : list.all())
     CHECK(f.assembly != third);
 }
@@ -683,7 +808,7 @@ TEST_CASE("a solved problem's solutions read with their disassembly state", "[ui
     }
     CHECK(shownSolutions(all, true, {}).empty());
     // an analysis that failed marks its assembly
-    const auto marked = solutionFacts(prob, { all[2].assembly });
+    const auto marked = solutionFacts(prob, { all[2].key() });
     CHECK(marked[2].da == DaState::Cannot);
   }
 
@@ -753,11 +878,7 @@ TEST_CASE("a solution's STL files are one per placed shape, named safely", "[ui]
   CHECK(std::is_sorted(shapes.begin(), shapes.end()));
   CHECK(std::adjacent_find(shapes.begin(), shapes.end()) == shapes.end());
   CHECK(placedShapes(prob, nullptr).empty());
-  // legacy safeName(): only letters, digits, '-' and '_'
-  CHECK(solutionStlName("", 2) == "S3.stl");
-  CHECK(solutionStlName("Cage 2/b", 0) == "Cage_2_b.stl");
-  CHECK(solutionStlName("a-b_c", 0) == "a-b_c.stl");
-  CHECK(solutionStlName("\xc3\xa9", 0) == "__.stl");     // a UTF-8 letter is two bytes
+  // their files' names: test_ui_stlnames.cpp
 }
 
 TEST_CASE("a chip cycles solid, wireframe, hidden", "[ui][solver]") {
@@ -828,34 +949,33 @@ TEST_CASE("the thread's every action names the run and its activity", "[ui][solv
 
   f.action = solveThread_c::ACT_DISASSEMBLING;
   CHECK(runState(f) == RunState::Running);
-  CHECK(activity(f, false) == Activity::Disassembling);
-  CHECK(activity(f, true) == Activity::Counting);
+  CHECK(activity(f) == Activity::Disassembling);
 
   f.action = solveThread_c::ACT_REDUCE;
   CHECK(runState(f) == RunState::Preparing);
-  CHECK(activity(f, false) == Activity::Optimising);
+  CHECK(activity(f) == Activity::Optimising);
 
   f.action = solveThread_c::ACT_WAIT_TO_STOP;
-  CHECK(activity(f, false) == Activity::Stopping);
+  CHECK(activity(f) == Activity::Stopping);
 
   // the thread has stopped and not yet been retired
   f.action = solveThread_c::ACT_PAUSING;
   CHECK(runState(f) == RunState::Paused);
-  CHECK(activity(f, false) == Activity::Paused);
+  CHECK(activity(f) == Activity::Paused);
   f.prepared = true;
   CHECK(runState(f) == RunState::Ready);
-  CHECK(activity(f, false) == Activity::Ready);
+  CHECK(activity(f) == Activity::Ready);
   f.prepared = false;
 
   f.action = solveThread_c::ACT_FINISHED;
   CHECK(runState(f) == RunState::Finished);
-  CHECK(activity(f, false) == Activity::Finished);
+  CHECK(activity(f) == Activity::Finished);
 
   // an error or an internal error ends the run
   for (int a : { int(solveThread_c::ACT_ERROR), int(solveThread_c::ACT_ASSERT) }) {
     f.action = a;
     CHECK(runState(f) == RunState::Idle);
-    CHECK(activity(f, false) == Activity::Error);
+    CHECK(activity(f) == Activity::Error);
   }
 
   // without a thread, a changed problem reads as partial; no problem as nothing
@@ -863,9 +983,9 @@ TEST_CASE("the thread's every action names the run and its activity", "[ui][solv
   f.action = -1;
   f.solveState = SS_UNKNOWN;
   CHECK(runState(f) == RunState::Idle);
-  CHECK(activity(f, false) == Activity::Partial);
+  CHECK(activity(f) == Activity::Partial);
   f.problem = false;
-  CHECK(activity(f, false) == Activity::None);
+  CHECK(activity(f) == Activity::None);
   CHECK(runButtons(f) == RunButtons{});
 }
 

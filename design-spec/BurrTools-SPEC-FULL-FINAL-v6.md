@@ -2471,13 +2471,11 @@ When *Assemblies and disassembly* is selected a sub-switch appears: **"Don't kee
 Header "Search options" with chevron and, when collapsed and not at defaults, "· n changed". Rows (13 dp title + 11 dp muted help; switches right-aligned):
 | Row | Control | Default | Help text | Legacy |
 |---|---|---|---|---|
-| Just count | switch | off | "Only count solutions; they are dropped as soon as they are found." | Just Count |
-| Keep mirror solutions | switch | off | "Do not remove solutions that are mirror images of others (useful with piece ranges)." | Keep Mirror Solutions |
-| Keep rotated solutions | switch | off | "Do not remove solutions that are only rotations of others." | Keep Rotated Solutions |
 | Thorough rotation check | switch | off | "More thorough, slower check for duplicate (rotated) solutions." | Expnsv Rot Check |
 | **Sort found solutions by** | select | *Moves for complete disassembly* | "Order the solver keeps them in" (+ "— level and moves need the disassembly check" in Assemblies mode) | Sort by |
 | Drop below level | stepper (min 0, step 1) | 1 | "Solutions with a lower level are dropped" `[OQ-26]` | Drop |
 | Limit | stepper (min 1, step 10) | 100 | "Keep at most this many solutions" | Limit |
+*Just count*, *Keep mirror solutions* and *Keep rotated solutions* (legacy's Just Count, Keep Mirror Solutions, Keep Rotated Solutions) are not offered (product decision 2026-12-10, PR #216 review): the solver's defaults apply, which drop mirror and rotated duplicates and keep the solutions found. The command-line solver keeps them (`-c`, `-m`, `-r`).
 **Sort-by options:** *Search order (original id)* · *Number of pieces in the assembly* · *Level* · *Moves for complete disassembly*. The first two work in **both** modes; **Level** and **Moves** need the disassembly check — in Assemblies mode they are shown **disabled with the suffix "(needs disassembly)"** and the effective choice falls back to *Search order*. (This option decides how the solver ranks and which solutions it keeps when the limit is reached; it is separate from the display sort in C20.)
 
 ## 4. Run
@@ -2488,7 +2486,7 @@ Four buttons in one row (34 dp, grid 1 : 1.4 : 1 : 1): **Prepare**, **Start** (p
 | idle / finished | "finished" (or empty before the first run) | ✓ | ✓ | – | – |
 | preparing | "preparing" | – | – | – | – |
 | ready | "ready (placements prepared)" | ✓ | ✓ | – | – |
-| running | "assembling" → "disassembling" (or "counting" with Just count) | – | – | – | ✓ |
+| running | "assembling" → "disassembling" | – | – | – | ✓ |
 | paused (after Stop) | "stopped" | ✓ | – | ✓ | – |
 Assemblies/Solutions counters rise while running; **Solutions** reads "—" in Assemblies mode. *Time left* is an estimate shown after ≈ 6 % progress. Results appear in the right card **as they are found**. **Prepare** builds the search structures only; **Start** runs from the beginning (clearing earlier results); **Continue** resumes a stopped search `[OQ-29]`. Buttons have tooltips ("Build the search structures without solving", "Run the search from the start", "Resume a stopped search", "Pause the search").
 
@@ -3324,7 +3322,7 @@ Build the **framework-neutral controller layer** against `overview/06-ui-contrac
 | OQ-29 Prepare/Start/Continue/Stop/Step semantics | As legacy: Start clears the results and solves, Prepare stops after the preparation, Continue runs the problem as it is, Stop pauses, Step is one assembler step on the GUI thread. Continue is enabled after Prepare (the spec's table disables it) | `gui/mainwindow.cpp` `cb_BtnStart` …; `uicore/solver.cpp` (`runButtons`) | C19 deviation | 2026-11-13 / implementation |
 | OQ-30 Move label / slider semantics | The seekbar runs 0…`sumMoves()`; the label is "Move 14.2 / 19", as the spec says | legacy `SolutionAnim`; `uicore/solver.cpp` (player arithmetic) | — | 2026-11-13 / implementation |
 | OQ-31 Groups in Solver UI | The disassembler moves a group's pieces together; nothing extra in the player | `lib/disassembler_*` | — | 2026-11-13 / implementation |
-| OQ-32 Just count UI | Nothing is saved, the counters count; the list's empty state says the run only counted | `lib/solvethread.cpp` `PAR_JUST_COUNT`; `qtgui/solvercontroller.cpp` | — | 2026-11-13 / implementation |
+| OQ-32 Just count UI | Moot: Just count is not offered (2026-12-10, PR #216 review); it was: nothing saved, the counters count, the list's empty state says the run only counted | `lib/solvethread.cpp` `PAR_JUST_COUNT` | — | 2026-11-13 / implementation; 2026-12-10 / product |
 | OQ-33 STL export | Legacy's Export Solution to STL ported as the STL dialog's solution mode: the selected solution's assembly | legacy `gui/stlexportsolution.cpp`; `qtgui/stlexportcontroller.cpp` | — | 2026-11-13 / implementation |
 | OQ-34 Legacy menu-only features | existing dialogs kept; Config = Settings; bulk range → Puzzle ⋯ menu | product owner | Rev 5.2 | resolved |
 | *OQ-25 note:* Before/After = current sorted list order (confirmed by product owner) |  |  |  |  |

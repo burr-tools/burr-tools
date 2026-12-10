@@ -28,7 +28,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <unordered_set>
+#include <map>
+#include <unordered_map>
 
 namespace btui {
 
@@ -69,8 +70,7 @@ namespace btui {
 
   int changedOptions(const SolverOptions & o) {
     const SolverOptions d;
-    return int(o.justCount != d.justCount) + int(o.keepMirror != d.keepMirror) + int(o.keepRotated != d.keepRotated)
-         + int(o.thoroughRotation != d.thoroughRotation) + int(o.sort != d.sort) + int(o.keepEvery != d.keepEvery)
+    return int(o.thoroughRotation != d.thoroughRotation) + int(o.sort != d.sort) + int(o.keepEvery != d.keepEvery)
          + int(o.limit != d.limit);
   }
 
@@ -86,11 +86,8 @@ namespace btui {
     const SolverOptions o = normalised(opt);
     SolverParameters p;
     p.flags = solveThread_c::PAR_REDUCE;
-    if (o.keepMirror) p.flags |= solveThread_c::PAR_KEEP_MIRROR;
-    if (o.keepRotated) p.flags |= solveThread_c::PAR_KEEP_ROTATIONS;
     if (o.dropDisassemblies) p.flags |= solveThread_c::PAR_DROP_DISASSEMBLIES;
     if (checksDisassembly(o)) p.flags |= solveThread_c::PAR_DISASSM;
-    if (o.justCount) p.flags |= solveThread_c::PAR_JUST_COUNT;
     if (o.thoroughRotation) p.flags |= solveThread_c::PAR_COMPLETE_ROTATIONS;
     switch (effectiveSort(o)) {
       case SearchSort::Id:     p.sortMethod = solveThread_c::SRT_UNSORT; break;
@@ -163,15 +160,15 @@ namespace btui {
     return b;
   }
 
-  Activity activity(const RunFacts & f, bool justCount) {
+  Activity activity(const RunFacts & f) {
     if (!f.problem)
       return Activity::None;
     if (f.threadHere)
       switch (f.action) {
         case solveThread_c::ACT_PREPARATION:   return Activity::Preparing;
         case solveThread_c::ACT_REDUCE:        return Activity::Optimising;
-        case solveThread_c::ACT_ASSEMBLING:    return justCount ? Activity::Counting : Activity::Assembling;
-        case solveThread_c::ACT_DISASSEMBLING: return justCount ? Activity::Counting : Activity::Disassembling;
+        case solveThread_c::ACT_ASSEMBLING:    return Activity::Assembling;
+        case solveThread_c::ACT_DISASSEMBLING: return Activity::Disassembling;
         case solveThread_c::ACT_WAIT_TO_STOP:  return Activity::Stopping;
         case solveThread_c::ACT_PAUSING:       return f.prepared ? Activity::Ready : Activity::Paused;
         case solveThread_c::ACT_FINISHED:      return Activity::Finished;
@@ -208,10 +205,49 @@ namespace btui {
 
   // --- the solutions -----------------------------------------------------------
 
-  SolutionFacts solutionFactsOf(const solution_c & s, int index, const std::vector<unsigned int> & cannot) {
+  std::vector<SolutionKey> solutionKeys(const problem_c & prob) {
+    const unsigned n = prob.getNumberOfSavedSolutions();
+    std::vector<SolutionKey> out;
+    out.reserve(n);
+    std::unordered_map<unsigned, unsigned> seen;
+    for (unsigned i = 0; i < n; i++) {
+      const unsigned a = prob.getSavedSolution(i)->getAssemblyNumber();
+      out.push_back({ a, seen[a]++ });
+    }
+    return out;
+  }
+
+  int savedIndexOf(const std::vector<SolutionKey> & keys, SolutionKey k) {
+    const auto it = std::find(keys.begin(), keys.end(), k);
+    return it == keys.end() ? -1 : int(it - keys.begin());
+  }
+
+  std::vector<SolutionKey> keysAfterRemoval(const std::vector<SolutionKey> & before, const std::vector<int> & gone,
+                                            const std::vector<SolutionKey> & keep) {
+    std::vector<char> removed(before.size(), 0);
+    for (int g : gone)
+      if (g >= 0 && size_t(g) < before.size())
+        removed[size_t(g)] = 1;
+    // each kept solution's key before and after, walking the saved order
+    std::map<SolutionKey, SolutionKey> moved;
+    std::unordered_map<unsigned, unsigned> seen;
+    for (size_t i = 0; i < before.size(); i++)
+      if (!removed[i])
+        moved[before[i]] = { before[i].assembly, seen[before[i].assembly]++ };
+    std::vector<SolutionKey> out;
+    for (const SolutionKey & k : keep)
+      if (const auto it = moved.find(k); it != moved.end())
+        out.push_back(it->second);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+  }
+
+  SolutionFacts solutionFactsOf(const solution_c & s, int index, unsigned int twin, const std::vector<SolutionKey> & cannot) {
     SolutionFacts f;
     f.index = index;
     f.assembly = s.getAssemblyNumber();
+    f.twin = twin;
     if (const assembly_c * a = s.getAssembly())
       for (unsigned k = 0; k < a->placementCount(); k++)
         f.pieces += a->isPlaced(k) ? 1 : 0;
@@ -234,17 +270,19 @@ namespace btui {
       if (digits)
         f.level.push_back(n);
       f.moves = int(d->sumMoves());
-    } else if (std::binary_search(cannot.begin(), cannot.end(), f.assembly))
+      if (const separation_c * tree = s.getDisassembly())
+        f.turns = tree->sumRotations() > 0;
+    } else if (std::binary_search(cannot.begin(), cannot.end(), f.key()))
       f.da = DaState::Cannot;
     return f;
   }
 
-  std::vector<SolutionFacts> solutionFacts(const problem_c & prob, const std::vector<unsigned int> & cannot) {
+  std::vector<SolutionFacts> solutionFacts(const problem_c & prob, const std::vector<SolutionKey> & cannot) {
     std::vector<SolutionFacts> out;
-    const unsigned n = prob.getNumberOfSavedSolutions();
-    out.reserve(n);
-    for (unsigned i = 0; i < n; i++)
-      out.push_back(solutionFactsOf(*prob.getSavedSolution(i), int(i), cannot));
+    const std::vector<SolutionKey> keys = solutionKeys(prob);
+    out.reserve(keys.size());
+    for (unsigned i = 0; i < keys.size(); i++)
+      out.push_back(solutionFactsOf(*prob.getSavedSolution(i), int(i), keys[i].twin, cannot));
     return out;
   }
 
@@ -311,9 +349,10 @@ namespace btui {
       const int c = compareBy(a, b, effective.key);
       if (c != 0)
         return effective.descending ? c > 0 : c < 0;
+      // twins (one number) in their saved order, the order the number would have
       if (effective.key == ListKey::Number && effective.descending)
-        return a.assembly > b.assembly;
-      return a.assembly < b.assembly;
+        return a.key() > b.key();
+      return a.key() < b.key();
     }
   }
 
@@ -332,12 +371,12 @@ namespace btui {
 
   // --- the list kept between reads ------------------------------------------------
 
-  SolutionList::Change SolutionList::read(const problem_c & prob, const std::vector<unsigned int> & cannot,
+  SolutionList::Change SolutionList::read(const problem_c & prob, const std::vector<SolutionKey> & cannot,
                                           bool onlyDisassemblable, ListSort sort) {
     Source src;
     src.count = prob.getNumberOfSavedSolutions();
     src.assembly = [&](unsigned i) { return prob.getSavedSolution(i)->getAssemblyNumber(); };
-    src.facts = [&](unsigned i) { return solutionFactsOf(*prob.getSavedSolution(i), int(i), cannot); };
+    src.facts = [&](unsigned i, unsigned twin) { return solutionFactsOf(*prob.getSavedSolution(i), int(i), twin, cannot); };
     Basis basis;
     basis.owner = &prob;
     basis.changes = solution_c::changeCount();
@@ -345,13 +384,13 @@ namespace btui {
     return read(src, basis, onlyDisassemblable, sort);
   }
 
-  SolutionList::Change SolutionList::readChanged(const problem_c & prob, const std::vector<unsigned int> & cannot,
+  SolutionList::Change SolutionList::readChanged(const problem_c & prob, const std::vector<SolutionKey> & cannot,
                                                  const std::vector<unsigned int> & assemblies,
                                                  bool onlyDisassemblable, ListSort sort) {
     Source src;
     src.count = prob.getNumberOfSavedSolutions();
     src.assembly = [&](unsigned i) { return prob.getSavedSolution(i)->getAssemblyNumber(); };
-    src.facts = [&](unsigned i) { return solutionFactsOf(*prob.getSavedSolution(i), int(i), cannot); };
+    src.facts = [&](unsigned i, unsigned twin) { return solutionFactsOf(*prob.getSavedSolution(i), int(i), twin, cannot); };
     Basis basis;
     basis.owner = &prob;
     basis.changes = solution_c::changeCount();
@@ -377,7 +416,7 @@ namespace btui {
       const int index = f.index;
       if (index < 0 || unsigned(index) >= src.count || src.assembly(unsigned(index)) != a)
         return readAll(src, basis, onlyDisassemblable, sort);
-      f = src.facts(unsigned(index));
+      f = src.facts(unsigned(index), 0);   // a keyed list: every number once
       f.index = index;
       f.assembly = a;
       changed.push_back(id);
@@ -450,9 +489,12 @@ namespace btui {
     m_all.reserve(src.count);
     m_ids.clear();
     m_keyed = true;
+    std::unordered_map<unsigned, unsigned> twins;
     for (unsigned i = 0; i < src.count; i++) {
-      m_all.push_back(src.facts(i));
+      const unsigned twin = twins[src.assembly(i)]++;
+      m_all.push_back(src.facts(i, twin));
       m_all.back().index = int(i);
+      m_all.back().twin = twin;
       m_keyed = m_ids.emplace(m_all.back().assembly, int(i)).second && m_keyed;
     }
     m_seen.assign(m_all.size(), m_walk);
@@ -510,9 +552,10 @@ namespace btui {
       const auto it = m_ids.find(a);
       if (it == m_ids.end()) {
         m_ids.emplace(a, int(m_all.size()));
-        m_all.push_back(src.facts(i));
+        m_all.push_back(src.facts(i, 0));   // a keyed list: every number once
         m_all.back().index = int(i);
         m_all.back().assembly = a;
+        m_all.back().twin = 0;
         m_seen.push_back(m_walk);
       } else if (m_seen[size_t(it->second)] == m_walk)
         return readAll(src, basis, onlyDisassemblable, sort);   // two of one number
@@ -638,8 +681,6 @@ namespace btui {
       return EmptyList::NotFinished;
     if (f.assemblies == 0)
       return EmptyList::NoAssemblies;
-    if (f.justCount)
-      return EmptyList::JustCounted;
     if (f.checksDisassembly && f.solutions == 0)
       return EmptyList::NoneDisassemblable;
     return EmptyList::NoneKept;
@@ -648,7 +689,7 @@ namespace btui {
   NoneShownWhy noneShown(const std::vector<SolutionFacts> & all, bool checks,
                          std::optional<unsigned long> assembliesKnown) {
     NoneShownWhy w;
-    w.found = all.empty() && assembliesKnown ? int(*assembliesKnown) : int(all.size());
+    w.found = all.empty() && assembliesKnown ? *assembliesKnown : (unsigned long)all.size();
     if (!checks)
       w.why = NoneShown::NotKept;
     else if (std::any_of(all.begin(), all.end(), [](const SolutionFacts & f) { return f.da == DaState::NotChecked; }))
@@ -660,46 +701,35 @@ namespace btui {
 
   // --- Manage ▸ Analyse ----------------------------------------------------
 
-  std::vector<unsigned int> storeAnalysis(problem_c & prob, std::vector<AnalysisResult> & results,
-                                          std::unordered_map<unsigned int, unsigned int> & where,
-                                          std::vector<unsigned int> & cannot) {
-    // a result's solution by its assembly number: the first, as a walk would find
-    bool fresh = false;
-    auto place = [&](unsigned assembly) -> int {
-      auto it = where.find(assembly);
-      const bool stale = it == where.end() || it->second >= prob.getNumberOfSavedSolutions()
-                      || prob.getSavedSolution(it->second)->getAssemblyNumber() != assembly;
-      if (stale && !fresh) {
-        where.clear();
-        for (unsigned i = prob.getNumberOfSavedSolutions(); i-- > 0;)
-          where[prob.getSavedSolution(i)->getAssemblyNumber()] = i;
-        fresh = true;
-        it = where.find(assembly);
-      } else if (stale)
-        return -1;
-      return it == where.end() ? -1 : int(it->second);
-    };
-    // the verdicts anew for the assemblies analysed, the list kept ascending
-    std::unordered_set<unsigned> analysed;
-    for (const auto & r : results)
-      analysed.insert(r.assembly);
-    std::erase_if(cannot, [&](unsigned x) { return analysed.count(x) != 0; });
-    std::vector<unsigned int> stored;
+  StoredAnalysis storeAnalysis(problem_c & prob, std::vector<AnalysisResult> & results,
+                               std::vector<SolutionKey> & cannot) {
+    StoredAnalysis out;
+    if (results.empty())
+      return out;
+    const std::vector<SolutionKey> keys = solutionKeys(prob);
+    std::vector<SolutionKey> apart;   // analysed, and found to come apart or kept
     for (auto & r : results) {
-      const int i = place(r.assembly);
-      if (i < 0)
+      // the solution it came from, unless that is gone
+      if (r.index >= keys.size() || keys[r.index].assembly != r.assembly)
         continue;
-      if (r.tree)
-        prob.getSavedSolution(unsigned(i))->setDisassembly(std::move(r.tree));
-      else {
-        prob.getSavedSolution(unsigned(i))->removeDisassembly();
-        cannot.push_back(r.assembly);
-      }
-      stored.push_back(r.assembly);
+      solution_c * s = prob.getSavedSolution(r.index);
+      if (r.tree) {
+        s->setDisassembly(std::move(r.tree));
+        apart.push_back(keys[r.index]);
+      } else if (s->getDisassemblyInfo()) {
+        out.kept++;
+        apart.push_back(keys[r.index]);
+      } else
+        cannot.push_back(keys[r.index]);
+      out.assemblies.push_back(r.assembly);
     }
+    // the verdicts anew for the solutions analysed: an earlier "cannot" of
+    // one that comes apart now goes
+    std::sort(apart.begin(), apart.end());
+    std::erase_if(cannot, [&](const SolutionKey & k) { return std::binary_search(apart.begin(), apart.end(), k); });
     std::sort(cannot.begin(), cannot.end());
     cannot.erase(std::unique(cannot.begin(), cannot.end()), cannot.end());
-    return stored;
+    return out;
   }
 
 
@@ -746,17 +776,6 @@ namespace btui {
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
-  }
-
-  std::string solutionStlName(const std::string & shapeName, int shape) {
-    std::string out = shapeName.empty() ? "S" + std::to_string(shape + 1) : shapeName;
-    for (char & c : out) {
-      const unsigned char u = static_cast<unsigned char>(c);
-      const bool keep = (u >= '0' && u <= '9') || (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || c == '-' || c == '_';
-      if (!keep)
-        c = '_';
-    }
-    return out + ".stl";
   }
 
   PieceState nextPieceState(PieceState s) {

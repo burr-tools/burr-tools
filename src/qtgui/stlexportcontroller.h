@@ -24,6 +24,7 @@
 #include "scenecontroller.h"
 
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -154,8 +155,9 @@ private:
   bool m_open = false;             // between begin() and end()
   int m_shape = 0;
   QList<int> m_solution;
-  /* where a solution's shape is written in the folder */
-  QString solutionPath(const QString & folder, int shape) const;
+  /* where each of the solution's shapes is written in the folder, in
+   * m_solution's order (legacy's names: btui::pieceFileNames) */
+  QStringList solutionPaths(const QString & folder) const;
   int m_revision = 0;
   bool m_binary = true;
   bool m_insides = false;
