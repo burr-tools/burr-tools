@@ -51,7 +51,8 @@ class movementAnalysator_c {
 
   private:
 
-    std::unique_ptr<movementCache_c> cache;
+    /* this analysator's, or the one the workers of a pool share */
+    std::shared_ptr<movementCache_c> cache;
 
     /* the cache's cyclicX(), and per direction the most steps a move has (0:
      * removals only) and whether a piece nothing stops has left */
@@ -214,7 +215,8 @@ class movementAnalysator_c {
      * kernels (disassemblerVector and the vector instructions).
      */
     movementAnalysator_c(std::shared_ptr<const solverSpec_t> puz, const solverSettings_t & settings,
-                         std::shared_ptr<rotationContext_c> rotationContext = nullptr);
+                         std::shared_ptr<rotationContext_c> rotationContext = nullptr,
+                         std::shared_ptr<movementCache_c> sharedCache = nullptr);
 
     /** The rotation tables in use, nullptr when rotation moves are off. */
     rotationContext_c * getRotationContext(void) const { return rotation.get(); }

@@ -120,7 +120,8 @@ class disassembler_a_c : public disassembler_c {
      * The settings choose the movement analysis kernels.
      */
     disassembler_a_c(std::shared_ptr<const solverSpec_t> puz, const solverSettings_t & settings,
-                     std::shared_ptr<rotationContext_c> rotationContext = nullptr);
+                     std::shared_ptr<rotationContext_c> rotationContext = nullptr,
+                     std::shared_ptr<movementCache_c> sharedCache = nullptr);
     ~disassembler_a_c(void);
 
     /** True if this disassembler considers rotation moves. */

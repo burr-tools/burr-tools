@@ -23,8 +23,10 @@
 
 #include "symmetries.h"
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <vector>
 
@@ -68,26 +70,45 @@ class movementCache_c {
    * Words 0..6 are the key: the two shapes, the offset of the 2nd piece
    * (dx, dy, dz) and the two orientations, all of them 16-bit numbers as a
    * disassembler node holds them; word 7 is 1 for a used slot; the values
-   * follow, one per direction (at most 32000). Every disassembly worker
-   * keeps one such cache for the whole run, so its size counts once per
-   * thread: 22 bytes per entry on the cube grid where it was 40 in two
-   * tables. A key or a value that does not fit is not stored, only
+   * follow, one per direction (at most 32000): 22 bytes per entry on the
+   * cube grid. A key or a value that does not fit is not stored, only
    * calculated (none does in practice).
+   *
+   * The disassembly workers of a pool share one cache (see
+   * disassemblerPool_c), so it is safe to use from several threads: the
+   * table is split into shards by hash; a lookup takes no lock (the used
+   * flag is stored last, with release, and read with acquire, and a slot
+   * is never changed once used); an insert takes its shard's mutex, and a
+   * shard grows into a new table published atomically. Readers may still
+   * be in the old one, so the old tables stay until the cache goes; they
+   * are at most as large as the live one.
    */
   static constexpr unsigned int moKeyWords = 7;
+  static constexpr unsigned int moShardBits = 6;
   const unsigned int moSlotWords;
-  std::vector<uint16_t> moSlots;
-  size_t moCount = 0;
-  size_t moMask = 0;
 
-  void rehashMoTable(size_t new_cap);
+  struct moTable_t {
+    std::vector<uint16_t> slots;
+    size_t mask;
+    moTable_t(size_t cap, unsigned int slotWords) : slots(cap * slotWords, 0), mask(cap - 1) {}
+  };
+  struct moShard_t {
+    std::atomic<moTable_t *> table{nullptr};
+    std::mutex insertMutex;
+    size_t count = 0;                           // under insertMutex
+    std::vector<std::unique_ptr<moTable_t>> tables;   // the live one last
+  };
+  std::unique_ptr<moShard_t[]> moShards;
+
+  /** the values of the key in table t, written to movements; false: not there */
+  bool moFind(const moTable_t & t, const uint16_t * key, unsigned int hash, unsigned int * movements) const;
 
   /**
    * Saves the shapes in all orientations.
    * The voxel spaces are calculated on demand. The entry at the zero-th position are
    * pointers into the puzzle, so we must not free them
    */
-  std::vector<std::vector<const voxel_c*>> shapes;
+  std::unique_ptr<std::atomic<const voxel_c *>[]> shapes;   // num_shapes * num_transformations, filled by CAS
 
   /** the mapping of piece numbers to shape ids */
   std::vector<unsigned int> pieces;

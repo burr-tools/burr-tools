@@ -621,8 +621,9 @@ bool movementAnalysator_c::checkmovement(unsigned int maxPieces, unsigned int ne
 }
 
 movementAnalysator_c::movementAnalysator_c(std::shared_ptr<const solverSpec_t> spec, const solverSettings_t & settings,
-                                           std::shared_ptr<rotationContext_c> rotationContext) :
-  cache(spec->getGridType()->getMovementCache(spec)),
+                                           std::shared_ptr<rotationContext_c> rotationContext,
+                                           std::shared_ptr<movementCache_c> sharedCache) :
+  cache(sharedCache ? std::move(sharedCache) : std::shared_ptr<movementCache_c>(spec->getGridType()->getMovementCache(spec))),
   cyclicX(cache ? (int)cache->cyclicX() : 0),
   matrix(cache ? cache->numDirections() * spec->getNumberOfPieces() * spec->getNumberOfPieces() : 0, 0),
   movement(spec->getNumberOfPieces()),

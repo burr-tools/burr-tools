@@ -2,6 +2,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <thread>
+
 #include "test_helpers.h"
 #include "lib/disassemblernode.h"
 #include "lib/disassemblerhashes.h"
@@ -1170,7 +1172,7 @@ class CountingMovementCache : public movementCache_c {
 public:
   explicit CountingMovementCache(const problem_c & p, unsigned int dirs = 3) : movementCache_c(makeSolverSpec(p), dirs) {}
 
-  unsigned int calculations = 0;
+  std::atomic<unsigned int> calculations{0};
   /** added to every value: past 0xFFFF the cache stores nothing */
   unsigned int bias = 0;
 
@@ -1190,7 +1192,9 @@ private:
   void moCalcValues(const voxel_c *, const voxel_c *,
                     int dx, int dy, int dz, std::span<unsigned int> move) override {
     calculations++;
-    REQUIRE(move.size() == numDirections());
+    // bt_assert, not REQUIRE: the shared-cache test calls this from several
+    // threads, and Catch's assertions are not thread-safe
+    bt_assert(move.size() == numDirections());
     for (unsigned int d = 0; d < move.size(); d++)
       move[d] = value(dx, dy, dz, d) + bias;
   }
@@ -1259,6 +1263,48 @@ TEST_CASE("movement cache: the table still holds every entry after it has grown"
      assertion above is not satisfied by a counter that never increments */
   check(-1, 0, 0);
   REQUIRE(cache.calculations == afterFill + 1);
+}
+
+TEST_CASE("movement cache: shared by threads, through its growth",
+          "[disasm][movementcache][parallel]") {
+  /* the disassembly workers of a pool share one cache: lookups without a
+     lock while others insert and grow the table. Every thread must get the
+     right values, each key must end up in the table once, and a replay
+     afterwards must find all of them. */
+  problem_c & problem = cubeInCageProblem();
+  CountingMovementCache cache(problem, 9);
+  MoQuery q = queryFromSolution(problem, 0, 1);
+  const unsigned int SIDE = 12, OFFSETS = 20, THREADS = 4;
+
+  std::atomic<unsigned int> wrong{0};
+  auto work = [&](unsigned int seed) {
+    std::vector<unsigned int> v(9);
+    for (unsigned int i = 0; i < SIDE * SIDE * OFFSETS; i++) {
+      const unsigned int k = (i * 7919u + seed * 104729u) % (SIDE * SIDE * OFFSETS);
+      const int off = (int)(k / (SIDE * SIDE));
+      const unsigned int t1 = (k / SIDE) % SIDE, t2 = k % SIDE;
+      cache.getMoValue(q.dx + off, q.dy, q.dz, t1, t2, q.p1, q.p2, v.data());
+      for (unsigned int d = 0; d < 9; d++)
+        if (v[d] != CountingMovementCache::value(q.dx + off, q.dy, q.dz, d))
+          wrong++;
+    }
+  };
+  {
+    std::vector<std::thread> ts;
+    for (unsigned int t = 0; t < THREADS; t++)
+      ts.emplace_back(work, t);
+    for (auto & t : ts)
+      t.join();
+  }
+  CHECK(wrong == 0);
+  /* a key two threads missed at once is computed by both, entered once */
+  CHECK(cache.calculations >= SIDE * SIDE * OFFSETS);
+  CHECK(cache.calculations <= THREADS * SIDE * SIDE * OFFSETS);
+
+  const unsigned int before = cache.calculations;
+  work(99);
+  CHECK(wrong == 0);
+  CHECK(cache.calculations == before);
 }
 
 TEST_CASE("movement cache: values past 16 bits are given but not kept",

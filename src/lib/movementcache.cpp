@@ -48,9 +48,7 @@ static unsigned int moHashValue(unsigned int s1, unsigned int s2, int dx, int dy
 movementCache_c::movementCache_c(std::shared_ptr<const solverSpec_t> puz, unsigned int dirs)
   : directions(dirs),
     moSlotWords(moKeyWords + 1 + dirs),
-    moSlots(size_t(1024) * moSlotWords, 0),
-    moMask(1023),
-    shapes(puz->getNumberOfParts(), std::vector<const voxel_c*>(puz->getGridType()->getSymmetries()->getNumTransformations(), nullptr)),
+    moShards(new moShard_t[size_t(1) << moShardBits]),
     pieces(puz->getNumberOfPieces()),
     num_shapes(puz->getNumberOfParts()),
     num_transformations(puz->getGridType()->getSymmetries()->getNumTransformations()),
@@ -69,8 +67,16 @@ movementCache_c::movementCache_c(std::shared_ptr<const solverSpec_t> puz, unsign
    * puzzle problem. The shape with transformation 0 is just
    * a pointer into the puzzle, so don't delete them later on
    */
+  shapes.reset(new std::atomic<const voxel_c *>[(size_t)num_shapes * num_transformations]);
+  for (size_t i = 0; i < (size_t)num_shapes * num_transformations; i++)
+    shapes[i].store(nullptr, std::memory_order_relaxed);
   for (unsigned int s = 0; s < num_shapes; s++) {
-    shapes[s][0] = puzzle.getPartShape(s);
+    shapes[(size_t)s * num_transformations].store(puzzle.getPartShape(s), std::memory_order_relaxed);
+  }
+
+  for (size_t i = 0; i < (size_t(1) << moShardBits); i++) {
+    moShards[i].tables.push_back(std::make_unique<moTable_t>(64, moSlotWords));
+    moShards[i].table.store(moShards[i].tables.back().get(), std::memory_order_release);
   }
 
   /* Initialise the piece array */
@@ -90,39 +96,36 @@ movementCache_c::~movementCache_c() {
    */
   for (unsigned int s = 0; s < num_shapes; s++) {
     for (unsigned int t = 1; t < num_transformations; t++)
-      if (shapes[s][t])
-        delete shapes[s][t];
+      delete shapes[(size_t)s * num_transformations + t].load(std::memory_order_relaxed);
   }
 }
 
 const voxel_c * movementCache_c::getTransformedShape(unsigned int s, trans_t t) {
 
-  if (!shapes[s][t])
-  {
-    // our required orientation doesn't exist, so we calculate it
+  std::atomic<const voxel_c *> & slot = shapes[(size_t)s * num_transformations + t];
+  const voxel_c * have = slot.load(std::memory_order_acquire);
+  if (have)
+    return have;
 
-    voxel_c * sh = gt->getVoxel(shapes[s][0]);
-    bt_assert2(sh->transform(t));
-
-    // in the single threaded case simply enter our new shape
-    shapes[s][t] = sh;
-  }
-
-  return shapes[s][t];
+  // our required orientation doesn't exist, so we calculate it; of two
+  // threads doing so at once the first to store wins
+  voxel_c * sh = gt->getVoxel(shapes[(size_t)s * num_transformations].load(std::memory_order_relaxed));
+  bt_assert2(sh->transform(t));
+  if (slot.compare_exchange_strong(have, sh, std::memory_order_acq_rel, std::memory_order_acquire))
+    return sh;
+  delete sh;
+  return have;
 }
 
-void movementCache_c::rehashMoTable(size_t new_cap) {
-  std::vector<uint16_t> old = std::exchange(moSlots, std::vector<uint16_t>(new_cap * moSlotWords, 0));
-  moMask = new_cap - 1;
-
-  for (size_t from = 0; from < old.size(); from += moSlotWords) {
-    const uint16_t * e = &old[from];
-    if (!e[moKeyWords])
-      continue;
-    size_t idx = moHashValue(e[0], e[1], int16_t(e[2]), int16_t(e[3]), int16_t(e[4]), e[5], e[6]) & moMask;
-    while (moSlots[idx * moSlotWords + moKeyWords])
-      idx = (idx + 1) & moMask;
-    std::copy_n(e, moSlotWords, moSlots.begin() + idx * moSlotWords);
+bool movementCache_c::moFind(const moTable_t & tab, const uint16_t * key, unsigned int hash, unsigned int * movements) const {
+  for (size_t idx = hash & tab.mask; ; idx = (idx + 1) & tab.mask) {
+    const uint16_t * e = &tab.slots[idx * moSlotWords];
+    if (!std::atomic_ref<const uint16_t>(e[moKeyWords]).load(std::memory_order_acquire))
+      return false;
+    if (std::equal(key, key + moKeyWords, e)) {
+      std::copy_n(e + moKeyWords + 1, directions, movements);
+      return true;
+    }
   }
 }
 
@@ -140,32 +143,50 @@ void movementCache_c::getMoValue(int dx, int dy, int dz, trans_t t1, trans_t t2,
   }
 
   const uint16_t key[moKeyWords] = { uint16_t(s1), uint16_t(s2), uint16_t(dx), uint16_t(dy), uint16_t(dz), t1, t2 };
-  size_t idx = moHashValue(s1, s2, dx, dy, dz, t1, t2) & moMask;
+  const unsigned int hash = moHashValue(s1, s2, dx, dy, dz, t1, t2);
+  moShard_t & shard = moShards[(hash * 2654435769u) >> (32 - moShardBits)];
 
-  for (;;) {
-    const uint16_t * e = &moSlots[idx * moSlotWords];
-    if (!e[moKeyWords])
-      break;
-    if (std::equal(key, key + moKeyWords, e)) {
-      std::copy_n(e + moKeyWords + 1, directions, movements);
-      return;
-    }
-    idx = (idx + 1) & moMask;
-  }
+  if (moFind(*shard.table.load(std::memory_order_acquire), key, hash, movements))
+    return;
 
-  /* key not found, calculate and enter a new entry into the table */
+  /* key not found, calculate (outside the lock: the subclasses' calculation
+   * is safe from several threads) and enter it */
   moCalcValues(getTransformedShape(s1, t1), getTransformedShape(s2, t2), dx, dy, dz,
                std::span<unsigned int>(movements, directions));
   if (std::any_of(movements, movements + directions, [](unsigned int v) { return v > 0xFFFF; })) [[unlikely]]
     return;
 
-  uint16_t * e = &moSlots[idx * moSlotWords];
+  std::lock_guard<std::mutex> lock(shard.insertMutex);
+  moTable_t * tab = shard.table.load(std::memory_order_relaxed);
+  size_t idx = hash & tab->mask;
+  for (;; idx = (idx + 1) & tab->mask) {
+    const uint16_t * e = &tab->slots[idx * moSlotWords];
+    if (!e[moKeyWords])
+      break;
+    if (std::equal(key, key + moKeyWords, e))
+      return;   // another thread entered it meanwhile
+  }
+  uint16_t * e = &tab->slots[idx * moSlotWords];
   std::copy_n(key, moKeyWords, e);
-  e[moKeyWords] = 1;
-  std::copy_n(movements, directions, e + moKeyWords + 1);
-  moCount++;
+  for (unsigned int d = 0; d < directions; d++)
+    e[moKeyWords + 1 + d] = (uint16_t)movements[d];
+  std::atomic_ref<uint16_t>(e[moKeyWords]).store(1, std::memory_order_release);
+  shard.count++;
 
-  if (moCount * 10 >= (moMask + 1) * 7) {
-    rehashMoTable((moMask + 1) * 2);
+  if (shard.count * 10 >= (tab->mask + 1) * 7) {
+    /* a new table, twice the size; readers still in the old one find what
+     * it holds, and what it lacks they calculate and enter here */
+    auto grown = std::make_unique<moTable_t>((tab->mask + 1) * 2, moSlotWords);
+    for (size_t from = 0; from <= tab->mask; from++) {
+      const uint16_t * o = &tab->slots[from * moSlotWords];
+      if (!o[moKeyWords])
+        continue;
+      size_t to = moHashValue(o[0], o[1], int16_t(o[2]), int16_t(o[3]), int16_t(o[4]), o[5], o[6]) & grown->mask;
+      while (grown->slots[to * moSlotWords + moKeyWords])
+        to = (to + 1) & grown->mask;
+      std::copy_n(o, moSlotWords, &grown->slots[to * moSlotWords]);
+    }
+    shard.table.store(grown.get(), std::memory_order_release);
+    shard.tables.push_back(std::move(grown));
   }
 }

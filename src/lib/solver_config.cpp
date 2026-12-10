@@ -209,6 +209,7 @@ solverSettings_t solverConfig_t::resolve(void) const {
 
   s.disassemblerVector = flag("BURRTOOLS_DISASM_VECTOR", disassemblerVector, s.disassemblerVector);
   s.closure16 = flag("BURRTOOLS_CLOSURE16", closure16, s.closure16);
+  s.sharedMovementCache = flag("BURRTOOLS_SHARED_MOVEMENT_CACHE", sharedMovementCache, s.sharedMovementCache);
   s.disassemblerPool = flag("BURRTOOLS_DISASM_POOL", disassemblerPool, s.disassemblerPool);
   s.huangMemoryBytes = number("BURRTOOLS_HUANG_MEM_MB", "the Huang memory budget", widen(huangMemoryMB), s.huangMemoryBytes >> 20, 0, uint64_t(1) << 40) << 20;
   /* fan-out and donation interval are for tests: no variable */

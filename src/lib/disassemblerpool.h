@@ -28,6 +28,7 @@ class disassembler_0_c;
 class ThreadBudget;
 
 class rotationContext_c;
+class movementCache_c;
 
 #include "solver_config.h"
 
@@ -143,6 +144,9 @@ private:
   ResultCallback on_result;
   /* shared by all workers; thread-safe */
   std::shared_ptr<rotationContext_c> rotationContext;
+  /* the workers' movement cache, one for all of them (thread-safe; null:
+   * each worker makes its own, settings.sharedMovementCache off) */
+  std::shared_ptr<movementCache_c> movementCache;
 
   std::atomic<bool> aborted{false};
   std::atomic<bool> finished{false};
