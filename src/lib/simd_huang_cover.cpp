@@ -125,8 +125,11 @@ uint32_t SimdHuangCover<BitsetType>::addRow(
   r.shape_col = shape_col;
   r.shape_row_idx = shape_row_idx;
   r.range_weight = range_weight;
-  r.columns = cols;
-  r.weights = weights;
+  bt_assert(cols.size() == weights.size());
+  r.cells_begin = static_cast<uint32_t>(cells.size());
+  r.cells_count = static_cast<uint32_t>(cols.size());
+  for (size_t i = 0; i < cols.size(); i++)
+    cells.push_back({cols[i], weights[i]});
 
   for (size_t i = 0; i < cols.size(); i++) {
     unsigned int c = cols[i];
@@ -435,8 +438,8 @@ bool SimdHuangCover<BitsetType>::replayPrefix(
 
     // Place candidate
     ctx.placed_voxels = ctx.placed_voxels | cand.voxel_mask;
-    for (size_t i = 0; i < cand.columns.size(); i++) {
-      ctx.col_weights[cand.columns[i]] += cand.weights[i];
+    for (const Cell & cell : cellsOf(cand)) {
+      ctx.col_weights[cell.col] += cell.weight;
     }
     ctx.current_solution.push_back(cand.node_id);
 
@@ -543,8 +546,8 @@ void SimdHuangCover<BitsetType>::generateTasks(
     std::fill(ctx.col_counts.begin(), ctx.col_counts.end(), 0);
     for (uint32_t r_idx : curr_active) {
       const auto &r = rows[r_idx];
-      for (size_t i = 0; i < r.columns.size(); i++) {
-        ctx.col_counts[r.columns[i]] += r.weights[i];
+      for (const Cell & cell : cellsOf(r)) {
+        ctx.col_counts[cell.col] += cell.weight;
       }
     }
 
@@ -626,8 +629,8 @@ void SimdHuangCover<BitsetType>::generateTasks(
         continue;
 
       ctx.placed_voxels = ctx.placed_voxels | cand.voxel_mask;
-      for (size_t i = 0; i < cand.columns.size(); i++) {
-        ctx.col_weights[cand.columns[i]] += cand.weights[i];
+      for (const Cell & cell : cellsOf(cand)) {
+        ctx.col_weights[cell.col] += cell.weight;
       }
       ctx.current_solution.push_back(cand.node_id);
 
@@ -646,8 +649,8 @@ void SimdHuangCover<BitsetType>::generateTasks(
       pivot_path.pop_back();
 
       ctx.current_solution.pop_back();
-      for (size_t i = 0; i < cand.columns.size(); i++) {
-        ctx.col_weights[cand.columns[i]] -= cand.weights[i];
+      for (const Cell & cell : cellsOf(cand)) {
+        ctx.col_weights[cell.col] -= cell.weight;
       }
       ctx.placed_voxels = ctx.placed_voxels ^ cand.voxel_mask;
     }
@@ -960,12 +963,8 @@ void SimdHuangCover<BitsetType>::search(
   std::fill(ctx.col_counts.begin(), ctx.col_counts.end(), 0);
   for (uint32_t r_idx : curr_active) {
     const auto &r = rows[r_idx];
-    const unsigned int *cols = r.columns.data();
-    const unsigned int *wgts = r.weights.data();
-    size_t sz = r.columns.size();
-    for (size_t i = 0; i < sz; i++) {
-      ctx.col_counts[cols[i]] += wgts[i];
-    }
+    for (const Cell & cell : cellsOf(r))
+      ctx.col_counts[cell.col] += cell.weight;
   }
 
   // Hole pruning: an empty hole no active row can fill stays empty below
@@ -1103,8 +1102,8 @@ void SimdHuangCover<BitsetType>::search(
 
     // Place candidate row
     ctx.placed_voxels = ctx.placed_voxels | cand.voxel_mask;
-    for (size_t i = 0; i < cand.columns.size(); i++) {
-      ctx.col_weights[cand.columns[i]] += cand.weights[i];
+    for (const Cell & cell : cellsOf(cand)) {
+      ctx.col_weights[cell.col] += cell.weight;
     }
     ctx.current_solution.push_back(cand.node_id);
 
@@ -1128,8 +1127,8 @@ void SimdHuangCover<BitsetType>::search(
 
     // Backtrack (zero heap allocation, zero pointer re-linking)
     ctx.current_solution.pop_back();
-    for (size_t i = 0; i < cand.columns.size(); i++) {
-      ctx.col_weights[cand.columns[i]] -= cand.weights[i];
+    for (const Cell & cell : cellsOf(cand)) {
+      ctx.col_weights[cell.col] -= cell.weight;
     }
     ctx.placed_voxels = ctx.placed_voxels ^ cand.voxel_mask;
 
