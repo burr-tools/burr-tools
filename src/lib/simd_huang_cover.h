@@ -341,6 +341,11 @@ private:
   /* splitting of parallelSolve, from the settings */
   unsigned int fanout = 16;
   bool donate = true;
+  /* search() tests a node for dead ends on the union of its rows' voxel
+   * masks before it counts columns (settings.coverPrecheck); that is the
+   * same test as a zero count only while no row has a voxel cell of
+   * weight 0, which addRow watches */
+  bool cover_precheck = true;
   unsigned long donateEvery = 0;
 
   struct StopTrace;

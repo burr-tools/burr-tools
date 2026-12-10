@@ -2796,6 +2796,40 @@ TEST_CASE("Huang parallel assembly progress is monotone and ends at 1.0",
  * Dancing Cells: without them 5 to 8 distinct values of 149; with them 149
  * of 149 and a 0.7% plateau.
  */
+/* The bit-parallel engine's dead-end test on the union of the active rows
+ * (solverSettings_t::coverPrecheck) only finds earlier what the column
+ * counts find: the same assemblies, in the same order, after the same
+ * number of nodes. Puzzles with and without variable voxels (holes). */
+TEST_CASE("bit-parallel: the cover precheck changes nothing but speed", "[assembler][simd]") {
+  const std::string path = GENERATE(as<std::string>{}, "examples/CubeInCage.xmpuzzle",
+                                    "examples/PelikanBurr.xmpuzzle", "examples/PiecesOfEight.xmpuzzle",
+                                    "examples/DraculasDentalDesaster.xmpuzzle");
+  INFO(path);
+  auto p = puzzle_c::load(path);
+  REQUIRE(p != nullptr);
+  auto problem = p->getProblem(0);
+  REQUIRE(problem != nullptr);
+
+  auto run = [&](bool precheck, unsigned long & iterations) {
+    ScopedSettings s;
+    s->bitParallel = true;
+    s->coverPrecheck = precheck;
+    RecordingAssemblerCallback cb;
+    assembler_1_c assm(makeSolverSpec(*problem), bttest::settings());
+    assm.setNumThreads(1);
+    REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
+    assm.assemble(&cb);
+    iterations = assm.getIterations();
+    return cb.fingerprints;
+  };
+  unsigned long withIt = 0, withoutIt = 0;
+  const auto with = run(true, withIt);
+  const auto without = run(false, withoutIt);
+  CHECK(with.size() > 0);
+  CHECK(with == without);
+  CHECK(withIt == withoutIt);
+}
+
 TEST_CASE("Huang parallel assembly progress advances smoothly",
           "[assembler][parallel][progress]") {
   const bool cells = GENERATE(true, false);

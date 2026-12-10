@@ -74,6 +74,9 @@ struct solverSettings_t {
   bool closure16 = true;
   /** the disassembly workers of a pool share one movement cache */
   bool sharedMovementCache = true;
+  /** the bit-parallel assembler tests nodes for dead ends on the union of
+   *  their rows before counting columns */
+  bool coverPrecheck = true;
   /** disassemble in a pool of worker threads; false: inline, in order */
   bool disassemblerPool = true;
   /** Memory the Huang SIMD engine's matrix may take before assembler_1
@@ -127,6 +130,7 @@ struct solverSettings_t {
  * | disassemblerVector | BURRTOOLS_DISASM_VECTOR=0\|1                      |
  * | closure16          | BURRTOOLS_CLOSURE16=0\|1                          |
  * | sharedMovementCache | BURRTOOLS_SHARED_MOVEMENT_CACHE=0\|1             |
+ * | coverPrecheck      | BURRTOOLS_COVER_PRECHECK=0\|1                     |
  * | disassemblerPool   | BURRTOOLS_DISASM_POOL=0\|1                        |
  * | huangMemoryMB      | BURRTOOLS_HUANG_MEM_MB=N                          |
  * | donate             | BURRTOOLS_DONATE=0\|1                             |
@@ -146,6 +150,7 @@ struct solverConfig_t {
   std::optional<bool> disassemblerVector;
   std::optional<bool> closure16;
   std::optional<bool> sharedMovementCache;
+  std::optional<bool> coverPrecheck;
   std::optional<bool> disassemblerPool;
   std::optional<uint64_t> huangMemoryMB;
   std::optional<unsigned int> splitFanout;

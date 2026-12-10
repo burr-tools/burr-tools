@@ -21,6 +21,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "src/lib/simd_bitset.h"
 
 #include <vector>
@@ -511,8 +512,12 @@ TEMPLATE_TEST_CASE("SimdHuangCover applies the hole budget", "[simd][huang][hole
 
   // col 1: the shape, exactly one piece. cols 2,3: voxels that must be filled.
   // col 4: a variable voxel - it may stay empty, budget permitting.
-  auto build = [](unsigned int budget) {
-    auto solver = std::make_unique<TestType>(4, 1, solverSettings_t{});
+  const bool precheck = GENERATE(true, false);
+  INFO("cover precheck " << precheck);
+  auto build = [precheck](unsigned int budget) {
+    solverSettings_t settings;
+    settings.coverPrecheck = precheck;
+    auto solver = std::make_unique<TestType>(4, 1, settings);
     solver->setHoles(budget);
     solver->setColumnBounds(1, 1, 1, false, true, false, false);
     solver->setColumnBounds(2, 1, 1, true, false, false, false);

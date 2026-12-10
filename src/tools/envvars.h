@@ -60,6 +60,7 @@ namespace btenv {
     { "BURRTOOLS_MERGE_COLUMNS", Scope::Solver, "0|1", "0: the exact cover engines get one column per voxel instead of one for voxels that every placement covers together; same results and search (benchmarking)" },
     { "BURRTOOLS_VECTOR", Scope::Solver, "auto|scalar|avx2|avx512|neon", "the most of the vector instructions a run may use (default auto: what the CPU has); scalar is the portable word loop, avx2 keeps AVX2 but not AVX-512; naming one the CPU lacks is an error (benchmarking)" },
     { "BURRTOOLS_DISASM_VECTOR", Scope::Solver, "0|1", "0: the disassembler's movement analysis without vector kernels (benchmarking)" },
+    { "BURRTOOLS_COVER_PRECHECK", Scope::Solver, "0|1", "0: the bit-parallel assembler finds dead ends only from its column counts, not first on the union of the rows (benchmarking)" },
     { "BURRTOOLS_SHARED_MOVEMENT_CACHE", Scope::Solver, "0|1", "0: each disassembly worker keeps its own movement cache instead of one for all (benchmarking)" },
     { "BURRTOOLS_CLOSURE16", Scope::Solver, "0|1", "0: the disassembler's vector closure in 32-bit lanes instead of 16-bit ones (benchmarking)" },
     { "BURRTOOLS_DISASM_POOL", Scope::Solver, "0|1", "0: disassemble on the solving thread instead of a pool of workers (benchmarking)" },
