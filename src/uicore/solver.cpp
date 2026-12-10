@@ -706,21 +706,23 @@ namespace btui {
     StoredAnalysis out;
     if (results.empty())
       return out;
-    const std::vector<SolutionKey> keys = solutionKeys(prob);
+    // the key each result carries: no key list built for every batch, which
+    // the poll stores ten times a second over the whole saved list
     std::vector<SolutionKey> apart;   // analysed, and found to come apart or kept
     for (auto & r : results) {
       // the solution it came from, unless that is gone
-      if (r.index >= keys.size() || keys[r.index].assembly != r.assembly)
+      if (r.index >= prob.getNumberOfSavedSolutions() || prob.getSavedSolution(r.index)->getAssemblyNumber() != r.assembly)
         continue;
       solution_c * s = prob.getSavedSolution(r.index);
+      const SolutionKey key{ r.assembly, r.twin };
       if (r.tree) {
         s->setDisassembly(std::move(r.tree));
-        apart.push_back(keys[r.index]);
+        apart.push_back(key);
       } else if (s->getDisassemblyInfo()) {
         out.kept++;
-        apart.push_back(keys[r.index]);
+        apart.push_back(key);
       } else
-        cannot.push_back(keys[r.index]);
+        cannot.push_back(key);
       out.assemblies.push_back(r.assembly);
     }
     // the verdicts anew for the solutions analysed: an earlier "cannot" of

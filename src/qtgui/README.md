@@ -1454,6 +1454,31 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
     1/12", then goes to a line of its own under the chip ("Solution" over
     "1 of 12"), and where not even that fits beside the toolbar the tag sits
     under it. Without a name there is no "·".
+- **Performance and accessibility review after the merge** (2026-12-10).
+  - Manage ▸ Remove takes the solutions out in one pass
+    (`problem_c::removeSolutions`): one at a time it was quadratic, and
+    "All before this one" near the end of 40,000 solutions held the
+    solutions lock on the GUI thread for long.
+  - The Remove items count their rows only while the menu shows: each
+    count walks every solution, and the list changes five times a second
+    in a solve.
+  - An analysis result carries its solution's key from when it was copied,
+    so storing a batch no longer builds every saved solution's key (ten
+    times a second while an analysis runs).
+  - The Slider view's Sort keeps its four buttons: the direction is the
+    option's suffix (`Segmented.onSuffix`), not a new options array, which
+    rebuilt them at every refresh and could lose a click. Level and Moves
+    are greyed out there, and the arrows skip them, while they cannot sort,
+    as in the list's headers.
+  - *Analyse disassembly* hands the keyboard to Manage (the analysis's
+    Stop) when the analysis it starts greys it out. A piece chip cycles
+    once per key press, not on the key's repeats. The problem picker's
+    rows and the list's Texts are plain text; a problem's name is never
+    markup. The picker's hover keeps its grey line at 4.5:1 and its edge.
+  - The problem picker lists the problems of a file opened outside the
+    Puzzle workspace: `PuzzleController` refreshes its lists in the Solver
+    workspace too (a solve's results refresh nothing there). Before, the
+    picker was greyed out, or listed the previous file's problems.
 - **Manage > Analyse stores its results by assembly number** (2026-11-16).
   Each result used to be looked for along the saved list (a quadratic
   walk), and each poll's results made the list read every solution again;

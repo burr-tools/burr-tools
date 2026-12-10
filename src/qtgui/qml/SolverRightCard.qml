@@ -52,6 +52,9 @@ Card {
     // the Disassembly tile's shorter words (C20)
     readonly property list<string> daTileWords: [ qsTr("stored"), qsTr("level only"), qsTr("none exists"), qsTr("not checked") ]
     readonly property list<string> keyWords: [ qsTr("Number"), qsTr("Level"), qsTr("Moves"), qsTr("Pieces") ]
+    // the Slider view's sort options, made once (they depend on the words only)
+    readonly property var sortOptions: [0, 1, 2, 3].map((k) => ({ value: k, label: root.keyWords[k] }))
+    readonly property var sortOptionsWithoutLevel: [0, 1, 2, 3].map((k) => ({ value: k, label: root.keyWords[k], enabled: k === 0 || k === 3 }))
     readonly property string keysHelp: qsTr("↑↓ solution · ←→ move · Space play")
     readonly property real flexWidth: list.width - Theme.solverColNumber - Theme.solverColMoves - Theme.solverColPieces - Theme.solverColDa
 
@@ -91,6 +94,13 @@ Card {
     function focusList(): void {
         if (list.visible)
             list.forceActiveFocus(App.keyboardCues.navigating ? Qt.TabFocusReason : Qt.OtherFocusReason)
+    }
+    // to Manage, the analysis's Stop while one runs; the list when it cannot take it
+    function focusManage(): void {
+        if (manageButton.enabled && manageButton.visible)
+            manageButton.forceActiveFocus(App.keyboardCues.navigating ? Qt.TabFocusReason : Qt.OtherFocusReason)
+        else
+            focusList()
     }
 
     /* a button of the player's transport: the group's one Tab stop when it
@@ -299,6 +309,7 @@ Card {
                         font.weight: Font.DemiBold
                         verticalAlignment: Text.AlignVCenter
                         Accessible.ignored: true
+                        textFormat: Text.PlainText
                     }
                 }
             }
@@ -402,6 +413,7 @@ Card {
                             elide: Text.ElideRight
                             verticalAlignment: Text.AlignVCenter
                             Accessible.ignored: true
+                            textFormat: Text.PlainText
                         }
                         Text {
                             id: levelText
@@ -442,6 +454,7 @@ Card {
                                 font.strikeout: row.willDelete
                                 color: Theme.text
                                 Accessible.ignored: true
+                                textFormat: Text.PlainText
                             }
                         }
                         Text {
@@ -454,6 +467,7 @@ Card {
                             color: Theme.text
                             verticalAlignment: Text.AlignVCenter
                             Accessible.ignored: true
+                            textFormat: Text.PlainText
                         }
                         DaMark {
                             width: Theme.solverColDa
@@ -495,6 +509,7 @@ Card {
                         color: Theme.text
                         font.pixelSize: Theme.fontActionTitle
                         font.weight: Font.Bold
+                        textFormat: Text.PlainText
                     }
                     Text {
                         anchors.baseline: sliderTitle.baseline
@@ -502,6 +517,7 @@ Card {
                                                      : qsTr("of %1 assemblies").arg(App.solver.shownCount)
                         color: Theme.muted
                         font.pixelSize: Theme.fontSecondary
+                        textFormat: Text.PlainText
                     }
                 }
                 RowLayout {
@@ -578,11 +594,15 @@ Card {
                         Accessible.name: qsTr("Sort by")
                         Accessible.description: qsTr("Space or Enter on the option on reverses it")
                         value: App.solver.sortKey
-                        options: [0, 1, 2, 3].map((k) => ({
-                            value: k,
-                            label: App.solver.sortKey === k ? qsTr("%1 %2").arg(root.keyWords[k]).arg(App.solver.sortDescending ? "▼" : "▲")
-                                                            : root.keyWords[k]
-                        }))
+                        /* two arrays made once, chosen by a bool that changes rarely: a
+                         * new array would rebuild the buttons at every refresh (5 Hz in a
+                         * solve), and a click between press and release would be lost.
+                         * Level and Moves wait for disassembly information, as the list's
+                         * headers do; the direction is the option's suffix */
+                        readonly property bool levelUsable: App.solver.levelSortable
+                        options: levelUsable ? root.sortOptions : root.sortOptionsWithoutLevel
+                        onSuffix: App.solver.sortDescending ? "▼" : "▲"
+                        onDescription: App.solver.sortDescending ? qsTr("descending") : qsTr("ascending")
                         onActivated: (v) => App.solver.clickSort(v)
                     }
                 }
@@ -672,6 +692,7 @@ Card {
                         font.pixelSize: Theme.fontMicro
                         font.weight: Font.DemiBold
                         font.capitalization: Font.AllUppercase
+                        textFormat: Text.PlainText
                     }
                     Item { Layout.fillWidth: true; visible: Theme.minimal }
                     Text {
@@ -803,7 +824,17 @@ Card {
                     small: true
                     text: qsTr("Analyse disassembly")
                     onClicked: App.solver.analyse("current")
-                    onActiveFocusChanged: if (!activeFocus && !visible) Qt.callLater(root.focusList)
+                    /* hidden, it hands the keyboard to the list; greyed out by the
+                     * analysis it starts, to Manage, which stops it then (as the
+                     * Run row's Start hands it to Stop) */
+                    onActiveFocusChanged: {
+                        if (activeFocus)
+                            return
+                        if (!visible)
+                            Qt.callLater(root.focusList)
+                        else if (!enabled)
+                            Qt.callLater(root.focusManage)
+                    }
                 }
             }
         }
@@ -877,6 +908,7 @@ Card {
                             font.weight: Font.DemiBold
                             font.capitalization: Font.AllUppercase
                             Accessible.ignored: true
+                            textFormat: Text.PlainText
                         }
                         Repeater {
                             id: manageItems
@@ -890,9 +922,12 @@ Card {
                                 id: removeItem
                                 required property var modelData
                                 readonly property int kind: modelData.kind
-                                // through what notifies: a method call alone is read once
-                                readonly property int count: App.solver.solutions.revision >= 0 && App.solver.selectedRow >= -1
-                                                             && App.solver.savedCount >= 0 ? App.solver.removeCount(kind) : 0
+                                /* through what notifies: a method call alone is read once. Only
+                                 * while the menu shows: each count walks every solution, and the
+                                 * list changes five times a second during a solve */
+                                readonly property int count: manageMenu.visible && App.solver.solutions.revision >= 0
+                                                             && App.solver.selectedRow >= -1 && App.solver.savedCount >= 0
+                                                             ? App.solver.removeCount(kind) : 0
                                 objectName: "solver.manage.remove." + kind
                                 width: manageMenu.availableWidth
                                 implicitHeight: Theme.listRow - 4
@@ -923,6 +958,7 @@ Card {
                             font.weight: Font.DemiBold
                             font.capitalization: Font.AllUppercase
                             Accessible.ignored: true
+                            textFormat: Text.PlainText
                         }
                         ManageRow {
                             objectName: "solver.manage.deleteCurrent"
@@ -986,6 +1022,7 @@ Card {
                     color: Theme.text
                     font.pixelSize: Theme.fontBody
                     font.weight: Font.DemiBold
+                    textFormat: Text.PlainText
                 }
             }
             Flickable {

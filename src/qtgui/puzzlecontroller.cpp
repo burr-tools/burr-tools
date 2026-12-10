@@ -105,7 +105,7 @@ PuzzleController::PuzzleController(DocumentController * doc, ShapesModel * shape
   if (const Theme * t = Theme::instance())
     connect(t, &Theme::shapeColoursChanged, this, [this] { stale(); });
   connect(layout, &LayoutController::changed, this, [this] {
-    if (m_stale && m_layout->workspace() == LayoutController::Puzzle)
+    if (m_stale && listsShown())
       refresh();
   });
   stale();
@@ -115,11 +115,18 @@ int PuzzleController::maxCount(void) const {
   return btui::maxPieceCount;
 }
 
-/* The lists follow the puzzle while the workspace shows; a paint stroke in
- * Entities costs them nothing. A view that needs them sooner calls refresh(). */
+/* The lists follow the puzzle while a workspace that shows them does: the
+ * Puzzle's, and the Solver's, whose problem picker lists the problems (a
+ * solve's results are not edits: they refresh nothing here). A paint stroke
+ * in Entities costs them nothing. A view that needs them sooner calls refresh(). */
+bool PuzzleController::listsShown(void) const {
+  const int w = m_layout->workspace();
+  return w == LayoutController::Puzzle || w == LayoutController::Solver;
+}
+
 void PuzzleController::stale(void) {
   m_stale = true;
-  if (m_layout->workspace() == LayoutController::Puzzle)
+  if (listsShown())
     refresh();
 }
 

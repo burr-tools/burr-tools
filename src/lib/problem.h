@@ -630,6 +630,12 @@ public:
   /** remove the i-th solution from the solution list */
   void removeSolution(unsigned int sol);
 
+  /** remove the saved solutions at these indices, in one pass: linear in
+   *  the list where one removeSolution() per index is quadratic. Indices
+   *  past the end, and repeated ones, are ignored; the order does not matter.
+   *  Returns how many were removed. */
+  unsigned int removeSolutions(const std::vector<unsigned int> & indices);
+
   /** sort solutions by 0=assembly, 1=level, 2=sumMoves, 3=pieces */
   void sortSolutions(int by);
 

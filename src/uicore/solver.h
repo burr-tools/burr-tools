@@ -374,6 +374,7 @@ namespace btui {
     unsigned int index = 0;        ///< in the saved list when copied
     unsigned int assembly = 0;     ///< that solution's assembly number, to check it is still there
     std::unique_ptr<separation_c> tree;
+    unsigned int twin = 0;         ///< its SolutionKey's twin when copied: storing needs no key list
   };
   /* what storeAnalysis did */
   struct StoredAnalysis {

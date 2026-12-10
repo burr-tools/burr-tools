@@ -193,11 +193,14 @@ Card {
                     onClicked: problemPopup.open()
                     Keys.onDownPressed: App.solver.selectProblem(App.solver.problem + 1)
                     Keys.onUpPressed: App.solver.selectProblem(App.solver.problem - 1)
+                    /* hover lifts it to the card's fill, a stronger edge: the grey second
+                     * line keeps 4.5:1 on both fills (a fill of Theme.line took it below,
+                     * and hid the edge in its own colour) */
                     background: Rectangle {
                         radius: 10
-                        color: problemButton.hovered ? Theme.line : Theme.panel2
+                        color: problemButton.hovered ? Theme.panel : Theme.panel2
                         border.width: problemButton.visualFocus ? 2 : 1
-                        border.color: problemButton.visualFocus ? Theme.accent : Theme.line
+                        border.color: problemButton.visualFocus ? Theme.accent : problemButton.hovered ? Theme.line2 : Theme.line
                     }
                     contentItem: Item {
                         RowLayout {
@@ -277,6 +280,7 @@ Card {
                                 font.pixelSize: Theme.fontMicro
                                 font.weight: Font.DemiBold
                                 font.capitalization: Font.AllUppercase
+                                textFormat: Text.PlainText
                                 Accessible.ignored: true
                             }
                             Repeater {
@@ -354,7 +358,6 @@ Card {
 
             // --- Search options -----------------------------------------------------------
             AccordionSection { // ③
-                id: options
                 objectName: "solver.options"
                 width: parent.width
                 // its rows in line with the card's others
@@ -642,18 +645,15 @@ Card {
                         text: explorerRow.laterNote
                     }
                     BtButton {
-                        id: placementsButton
                         objectName: "solver.explorer.placements"
                         Layout.fillWidth: true
                         small: true
                         text: qsTr("Placements")
                         // not in this version: the explorer drawer comes later (README, deferred)
                         enabled: false
-                        Accessible.role: Accessible.Button
                         Accessible.description: qsTr("Not in this version")
                     }
                     BtButton {
-                        id: movementsButton
                         objectName: "solver.explorer.movements"
                         Layout.fillWidth: true
                         small: true

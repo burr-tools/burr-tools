@@ -31,9 +31,10 @@ AbstractButton {
     Keys.onShortcutOverride: (event) => event.accepted = event.modifiers === Qt.NoModifier
                              && (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter
                                  || event.key === Qt.Key_Left || event.key === Qt.Key_Right)
-    Keys.onSpacePressed: clicked()
-    Keys.onReturnPressed: clicked()
-    Keys.onEnterPressed: clicked()
+    // once per press: a key held down would cycle it round and round
+    Keys.onSpacePressed: (event) => { if (!event.isAutoRepeat) root.clicked() }
+    Keys.onReturnPressed: (event) => { if (!event.isAutoRepeat) root.clicked() }
+    Keys.onEnterPressed: (event) => { if (!event.isAutoRepeat) root.clicked() }
 
     function repaint(): void {
         edge.requestPaint()

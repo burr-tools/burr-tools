@@ -1022,6 +1022,29 @@ void problem_c::removeSolution(unsigned int sol) {
   solutionsRev++;
 }
 
+unsigned int problem_c::removeSolutions(const std::vector<unsigned int> & indices) {
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  std::vector<bool> gone(solutions.size(), false);
+  unsigned int n = 0;
+  for (unsigned int i : indices)
+    if (i < gone.size() && !gone[i]) {
+      gone[i] = true;
+      n++;
+    }
+  if (n == 0)
+    return 0;
+  size_t kept = 0;
+  for (size_t i = 0; i < solutions.size(); i++)
+    if (!gone[i]) {
+      if (kept != i)
+        solutions[kept] = std::move(solutions[i]);
+      kept++;
+    }
+  solutions.resize(kept);
+  solutionsRev++;
+  return n;
+}
+
 void problem_c::stashAssemblies(std::vector<std::unique_ptr<assembly_c>> v) {
   if (v.empty())
     return;

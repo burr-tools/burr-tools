@@ -512,7 +512,7 @@ TEST_CASE("solutions sharing an assembly number are told apart by their twin", "
     disassembler_0_c dis(prob, bttest::settings());
     for (unsigned i : { 5u, 7u }) {
       assembly_c a(prob.getSavedSolution(i)->getAssembly());
-      results.push_back({ i, 0, dis.disassemble(&a) });
+      results.push_back({ i, 0, dis.disassemble(&a), i });   // the twin it carries
     }
   }
   std::vector<bool> apart;

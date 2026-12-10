@@ -459,7 +459,6 @@ private:
   btui::RunButtons m_buttons;
   double m_progress = 0;
   QString m_activityText, m_assembliesText, m_solutionsText, m_timeUsedText, m_timeLeftText;
-  int m_lastState = -1;
 
   /* the solutions read, kept from one read to the next: a refresh during a
    * solve reads only the new ones and inserts their rows */

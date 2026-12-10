@@ -9,10 +9,17 @@ import BurrTools.Ui
 // buttons are -- accent-tinted, with an accent edge and text -- not PR-05's
 // panel fill and shadow, which read as hardly different from the track in
 // the light theme (user decision 2026-10-28).
+//
+// An option with `enabled: false` is greyed out and skipped by the arrows.
+// `onSuffix` follows the label of the option on, and `onDescription` is its
+// accessible description: a state that changes often (the Solver's sort
+// direction) without a new `options` array, which would rebuild the buttons.
 FocusScope {
     id: root
-    property var options: []          // [{ value, label }]
+    property var options: []          // [{ value, label, enabled (optional) }]
     property var value
+    property string onSuffix: ""
+    property string onDescription: ""
     signal activated(var value)
 
     implicitHeight: Theme.segmentedButton + 4      // the options on a 2 dp padded track
@@ -26,8 +33,17 @@ FocusScope {
             if (options[i].value === value) return i
         return -1
     }
-    Keys.onLeftPressed: { const i = indexOfValue(); if (i > 0) activated(options[i - 1].value) }
-    Keys.onRightPressed: { const i = indexOfValue(); if (i >= 0 && i < options.length - 1) activated(options[i + 1].value) }
+    // the next option that can be chosen, from the one on: -1 when none
+    function nextUsable(by: int): int {
+        const from = indexOfValue()
+        if (from < 0)
+            return -1
+        for (let i = from + by; i >= 0 && i < options.length; i += by)
+            if (options[i].enabled !== false) return i
+        return -1
+    }
+    Keys.onLeftPressed: { const i = nextUsable(-1); if (i >= 0) activated(options[i].value) }
+    Keys.onRightPressed: { const i = nextUsable(1); if (i >= 0) activated(options[i].value) }
     // the option on, again: what a second click does (the Solver's sort reverses)
     Keys.onSpacePressed: { if (indexOfValue() >= 0) activated(value) }
     Keys.onReturnPressed: { if (indexOfValue() >= 0) activated(value) }
@@ -55,8 +71,10 @@ FocusScope {
                 width: segLabel.implicitWidth + 24
                 hoverEnabled: true
                 focusPolicy: Qt.NoFocus
+                enabled: modelData.enabled !== false
                 Accessible.role: Accessible.RadioButton
                 Accessible.name: modelData.label
+                Accessible.description: segment.on ? root.onDescription : ""
                 Accessible.checked: root.value === modelData.value
                 onClicked: {
                     root.forceActiveFocus(Qt.MouseFocusReason)      // Tab goes on from here
@@ -71,8 +89,11 @@ FocusScope {
                 }
                 contentItem: Text {
                     id: segLabel
-                    text: segment.modelData.label
+                    text: segment.on && root.onSuffix !== "" ? segment.modelData.label + " " + root.onSuffix
+                                                             : segment.modelData.label
                     color: segment.on ? Theme.accent : (segment.hovered ? Theme.text : Theme.muted)
+                    opacity: segment.enabled ? 1 : 0.5
+                    textFormat: Text.PlainText
                     font.pixelSize: Theme.fontSecondary
                     font.weight: Font.DemiBold
                     horizontalAlignment: Text.AlignHCenter

@@ -175,8 +175,11 @@ TestCase {
         mouseClick(item("solver.act.manage"))
         tryVerify(() => menu.opened, 2000)
         tryVerify(() => findChild(menu.contentItem, "solver.manage.remove.1").enabled)
+        compare(findChild(menu.contentItem, "solver.manage.remove.4").count, App.solver.savedCount)
         menu.close()
         tryVerify(() => !menu.visible)
+        // closed, nothing is counted: each count walks every solution
+        compare(findChild(menu.contentItem, "solver.manage.remove.4").count, 0)
     }
 
     function test_aRunButtonThatGreysOutHandsTheFocusOn() {
@@ -187,6 +190,22 @@ TestCase {
         tryVerify(() => !App.solver.solving, 30000)
         const run = ["solver.run.prep", "solver.run.start", "solver.run.cont", "solver.run.stop"].map((n) => item(n))
         tryVerify(() => run.some((b) => b.activeFocus && b.enabled), 2000, "a Run button keeps the keys")
+    }
+
+    function test_analyseDisassemblyHandsTheKeyboardOn() {
+        // the analysis it starts greys it out: the keys go on to Manage, which
+        // stops the analysis then, never to nowhere
+        solveAssemblies()
+        App.solver.selectRow(0)
+        tryCompare(App.solver, "playerState", SolverController.NotChecked)
+        const analyse = item("solver.player.analyse")
+        verify(analyse.visible && analyse.enabled)
+        analyse.forceActiveFocus(Qt.TabFocusReason)
+        tryVerify(() => analyse.activeFocus)
+        keyClick(Qt.Key_Space)
+        tryVerify(() => item("solver.act.manage").activeFocus, 2000, "Manage has the keys")
+        tryVerify(() => !App.solver.analysing, 30000)
+        verify(win.activeFocusItem !== null && win.activeFocusItem !== win.contentItem)
     }
 
     function test_hoveringARemoveItemPreviewsItsRows() {
@@ -218,6 +237,70 @@ TestCase {
         // hidden: the chip at 42 % opacity, in grey (PR-30)
         tryCompare(chip.contentItem, "opacity", 0.42)
         compare((chip.contentItem.children[1] as Text).color, Theme.muted)
+        mouseClick(item("solver.showAll"))
+        tryCompare(chip, "pieceState", 0)
+    }
+
+    // every Text under `it` whose text holds `part` (as tst_puzzle finds them)
+    function textsHolding(it, part, out) {
+        const kids = it.children
+        for (let i = 0; i < kids.length; i++) {
+            const k = kids[i]
+            if (k.text !== undefined && k.textFormat !== undefined && String(k.text).indexOf(part) >= 0)
+                out.push(k)
+            textsHolding(k, part, out)
+        }
+        return out
+    }
+
+    function test_theProblemListShowsNamesAsText() {
+        // a name someone typed is never markup, in the button or its list
+        // the file was opened in Entities: the picker lists its problems all the same
+        compare(App.puzzle.problems.count, 1)
+        verify(item("solver.problem").enabled)
+        App.puzzle.renameProblem(0, "<b>bold</b>")
+        tryVerify(() => App.solver.problemLabel.indexOf("<b>") >= 0)
+        mouseClick(item("solver.problem"))
+        let list = null
+        tryVerify(() => (list = findChild(win, "solver.problem.list")) !== null && list.opened, 2000)
+        const inList = textsHolding(list.contentItem, "<b>", [])
+        const inButton = textsHolding(item("solver.problem"), "<b>", [])
+        const found = inList.concat(inButton)
+        verify(inList.length >= 1 && inButton.length >= 1,
+               "the name shows in the list (" + inList.length + ") and the button (" + inButton.length + ")")
+        for (const t of found)
+            compare(t.textFormat, Text.PlainText, "rich text: " + t.text)
+        // the row of the problem shown takes the keys (once the popup has them)
+        tryVerify(() => findChild(list.contentItem, "solver.problem.list.0").activeFocus)
+        keyClick(Qt.Key_Escape)
+        tryVerify(() => !list.visible)
+    }
+
+    function test_theProblemButtonKeepsItsContrastOnHover() {
+        // the grey detail line on the hover fill: a fill the theme's contrast
+        // test covers (tst_quality), and an edge that is not the fill's colour
+        const button = item("solver.problem")
+        mouseMove(button, button.width / 2, button.height / 2)
+        tryVerify(() => button.hovered)
+        const bg = button.background as Rectangle
+        verify(Qt.colorEqual(bg.color, Theme.panel) || Qt.colorEqual(bg.color, Theme.panel2), "fill " + bg.color)
+        verify(!Qt.colorEqual(bg.border.color, bg.color), "the edge shows")
+        mouseMove(win.contentItem, 1, 1)
+    }
+
+    function test_aChipCyclesOncePerKeyPress() {
+        // a key held down repeats: the chip goes on one step, not round and round
+        const chip = item("solver.pieces.chip." + App.solver.pieces.value(0, "pid"))
+        compare(chip.pieceState, 0)
+        chip.forceActiveFocus(Qt.TabFocusReason)
+        tryVerify(() => chip.activeFocus)
+        keyClick(Qt.Key_Space)
+        tryCompare(chip, "pieceState", 1)
+        for (const key of [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter])
+            for (let i = 0; i < 3; i++)
+                TestKeys.pressAutoRepeat(chip, key)
+        wait(50)
+        compare(chip.pieceState, 1, "the repeats left it as it was")
         mouseClick(item("solver.showAll"))
         tryCompare(chip, "pieceState", 0)
     }
@@ -601,6 +684,38 @@ TestCase {
         compare(App.solver.selectedRow, 5)
         compare(item("solver.slider"), slider)
         verify(item("solver.sort").visible)
+    }
+
+    function test_theSliderSortKeepsItsButtonsAndSkipsWhatCannotSort() {
+        // assemblies alone: Level and Moves cannot sort, so they are greyed out
+        // and the arrows go from Number to Pieces, as the list's headers do
+        solveAssemblies()
+        App.solver.view = "slider"
+        waitForRendering(win.contentItem)
+        verify(!App.solver.levelSortable)
+        const sort = item("solver.sort")
+        const number = item("solver.sort.0")
+        verify(!item("solver.sort.1").enabled)
+        verify(!item("solver.sort.2").enabled)
+        verify(item("solver.sort.3").enabled)
+        compare(App.solver.sortKey, 0)
+        sort.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Right)
+        compare(App.solver.sortKey, 3)
+        keyClick(Qt.Key_Right)
+        compare(App.solver.sortKey, 3, "nothing past Pieces")
+        keyClick(Qt.Key_Left)
+        compare(App.solver.sortKey, 0)
+        // the direction changes the option's words, not the buttons: a new
+        // button would lose a click begun on the old one
+        compare(number.contentItem.text, "Number ▲")
+        keyClick(Qt.Key_Space)
+        verify(App.solver.sortDescending)
+        compare(number.contentItem.text, "Number ▼")
+        App.solver.selectRow(4)
+        compare(item("solver.sort.0"), number)
+        keyClick(Qt.Key_Space)
+        verify(!App.solver.sortDescending)
     }
 
     function test_theViewTagStopsShortOfTheToolbar() {
