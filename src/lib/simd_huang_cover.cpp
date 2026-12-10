@@ -137,14 +137,14 @@ uint32_t SimdHuangCover<BitsetType>::addRow(
     }
   }
 
-  node_to_row_idx[node_id] = idx;
+  setNodeRow(node_id, idx);
   rows.push_back(std::move(r));
   return idx;
 }
 
 template <typename BitsetType>
 void SimdHuangCover<BitsetType>::registerNodeAlias(unsigned int node_id, uint32_t row_idx) {
-  node_to_row_idx[node_id] = row_idx;
+  setNodeRow(node_id, row_idx);
 }
 
 #if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
@@ -414,11 +414,10 @@ bool SimdHuangCover<BitsetType>::replayPrefix(
   SearchContext &ctx
 ) const {
   for (unsigned int d = 0; d < prefix_node_ids.size(); d++) {
-    auto it = node_to_row_idx.find(prefix_node_ids[d]);
-    if (it == node_to_row_idx.end()) {
+    const uint32_t r_idx = nodeRow(prefix_node_ids[d]);
+    if (r_idx == kNoRow) {
       return false;
     }
-    uint32_t r_idx = it->second;
     const auto &cand = rows[r_idx];
 
     // Check voxel conflict
@@ -473,9 +472,9 @@ void SimdHuangCover<BitsetType>::solveSubtree(
   std::vector<bool> is_hidden(rows.size(), false);
   for (unsigned int h : hidden_node_ids) {
     if (h == 0) continue;
-    auto it = node_to_row_idx.find(h);
-    if (it != node_to_row_idx.end()) {
-      is_hidden[it->second] = true;
+    const uint32_t r = nodeRow(h);
+    if (r != kNoRow) {
+      is_hidden[r] = true;
     }
   }
 

@@ -305,7 +305,19 @@ private:
    * column by column. */
   BitsetType hole_mask;
   bool holes_are_voxels = true;
-  std::unordered_map<unsigned int, uint32_t> node_to_row_idx;
+  /* the row of each matrix node id, kNoRow for none: node ids are the
+   * matrix's dense node numbers, so a vector, at 4 bytes a node where an
+   * unordered_map took about 40 (huang_memory::kPerNodeOverheadBytes) */
+  static constexpr uint32_t kNoRow = UINT32_MAX;
+  std::vector<uint32_t> node_to_row_idx;
+  void setNodeRow(unsigned int node_id, uint32_t row) {
+    if (node_id >= node_to_row_idx.size())
+      node_to_row_idx.resize(size_t(node_id) + 1, kNoRow);
+    node_to_row_idx[node_id] = row;
+  }
+  uint32_t nodeRow(unsigned int node_id) const {
+    return node_id < node_to_row_idx.size() ? node_to_row_idx[node_id] : kNoRow;
+  }
   [[maybe_unused]] bool use_avx2 = false;
   [[maybe_unused]] bool use_avx512 = false;
 
@@ -634,8 +646,9 @@ inline size_t tierMaskBytes(unsigned int num_cols) {
 }
 
 /** Bytes per matrix node beyond the row itself: the column/weight payload
- * in the row's heap vectors plus one unordered_map alias-table node. */
-inline constexpr size_t kPerNodeOverheadBytes = 2 * sizeof(unsigned int) + 40;
+ * in the row's heap vectors plus its entry in the alias table (a vector
+ * by node id; an unordered_map node of about 40 bytes until 2026-12). */
+inline constexpr size_t kPerNodeOverheadBytes = 2 * sizeof(unsigned int) + sizeof(uint32_t);
 
 size_t tierRowBytes(unsigned int num_cols);
 /** budget: solverSettings_t::huangMemoryBytes */
