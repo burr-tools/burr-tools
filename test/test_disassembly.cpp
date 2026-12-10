@@ -1435,7 +1435,10 @@ TEST_CASE("movement analysator: differential comparison with and without BURRTOO
   /* Prisgon problem 0 has 9 pieces. With n = 9, the Roy-Floyd-Warshall
      closure in movementanalysator.cpp exercises the AVX2 vector loop (x + 8 <= n).
      Verify that running with SIMD enabled and with BURRTOOLS_DISASM_VECTOR=0
-     produces identical successor node sets. */
+     produces identical successor node sets, the vector closure in 16-bit
+     lanes (BURRTOOLS_CLOSURE16) and in 32-bit ones. */
+  const bool narrow = GENERATE(true, false);
+  INFO("closure16 " << narrow);
   problem_c & problem = prisgonProblem();
   REQUIRE(problem.getNumberOfSavedSolutions() > 0);
   const assembly_c * assm = problem.getSavedSolution(0)->getAssembly();
@@ -1454,6 +1457,7 @@ TEST_CASE("movement analysator: differential comparison with and without BURRTOO
   {
     ScopedSettings env;
     env->disassemblerVector = true;
+    env->closure16 = narrow;
     movementAnalysator_c analysSimd(makeSolverSpec(problem), bttest::settings());
     analysSimd.init_find(&root, pieces);
     while (disassemblerNode_c * n = analysSimd.find()) {

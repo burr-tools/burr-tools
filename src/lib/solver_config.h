@@ -69,6 +69,9 @@ struct solverSettings_t {
   vectorIsa_e vector = VECTOR_AUTO;
   /** vector kernels in the disassembler's movement closure */
   bool disassemblerVector = true;
+  /** the vector closure in 16-bit lanes, twice as many per instruction
+   *  (exact: the values are at most 32000) */
+  bool closure16 = true;
   /** disassemble in a pool of worker threads; false: inline, in order */
   bool disassemblerPool = true;
   /** Memory the Huang SIMD engine's matrix may take before assembler_1
@@ -120,6 +123,7 @@ struct solverSettings_t {
  * | mergeColumns       | BURRTOOLS_MERGE_COLUMNS=0\|1                      |
  * | vector             | BURRTOOLS_VECTOR=auto\|scalar\|avx2\|avx512\|neon |
  * | disassemblerVector | BURRTOOLS_DISASM_VECTOR=0\|1                      |
+ * | closure16          | BURRTOOLS_CLOSURE16=0\|1                          |
  * | disassemblerPool   | BURRTOOLS_DISASM_POOL=0\|1                        |
  * | huangMemoryMB      | BURRTOOLS_HUANG_MEM_MB=N                          |
  * | donate             | BURRTOOLS_DONATE=0\|1                             |
@@ -137,6 +141,7 @@ struct solverConfig_t {
   std::optional<bool> mergeColumns;
   std::optional<vectorIsa_e> vector;
   std::optional<bool> disassemblerVector;
+  std::optional<bool> closure16;
   std::optional<bool> disassemblerPool;
   std::optional<uint64_t> huangMemoryMB;
   std::optional<unsigned int> splitFanout;
