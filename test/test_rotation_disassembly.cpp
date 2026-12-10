@@ -20,6 +20,8 @@
 #include "lib/solution.h"
 #include "lib/voxel.h"
 #include "tools/xml.h"
+
+#include <pugixml.hpp>
 #include "../src/uicore/puzzlehistory.h"
 
 #include <algorithm>
@@ -289,9 +291,10 @@ TEST_CASE("a turn of the group with piece 0 is saved as that group following the
   CHECK(out.str().find("inverse") == std::string::npos);
 
   std::istringstream in(out.str());
-  xmlParser_c pars(in);
-  pars.nextTag();
-  const state_c back(pars, 4);
+  pugi::xml_document doc;
+  std::vector<char> buf;
+  xmlLoadStream(in, doc, buf);
+  const state_c back(doc.document_element(), 4);
   REQUIRE(back.getRotation() != nullptr);
   CHECK(back.getRotation()->inverse);
   CHECK(back.getRotation()->pieces == std::vector<unsigned int>{ 1, 3 });
@@ -387,9 +390,10 @@ TEST_CASE("AAA_most_rotations comes apart only with rotation moves", "[rotations
       da->save(xml);
     }
     std::istringstream in(out.str());
-    xmlParser_c pars(in);
-    pars.nextTag();
-    separation_c back(pars, problem.getNumberOfPieces());
+    pugi::xml_document doc;
+    std::vector<char> buf;
+    xmlLoadStream(in, doc, buf);
+    separation_c back(doc.document_element(), problem.getNumberOfPieces());
 
     CHECK(back.movesText() == da->movesText());
     CHECK(back.sumRotations() == da->sumRotations());
@@ -398,8 +402,9 @@ TEST_CASE("AAA_most_rotations comes apart only with rotation moves", "[rotations
     replay.check(back);
     CHECK(replay.rotations == da->sumRotations());
 
-    /* a puzzle saved with a rotation disassembly writes version="3" so older
-     * BurrTools versions refuse the file instead of skipping <dt>/<rotation> */
+    /* a puzzle saved with a rotation disassembly writes version 3 in the v2
+     * envelope, so older BurrTools versions show an empty puzzle telling to
+     * upgrade instead of skipping <dt>/<rotation> */
     puzzle_c withTurn(aaa().puzzle.get());
     problem_c & pr = *withTurn.getProblem(0);
     pr.setAssembler(std::unique_ptr<assembler_c>());
@@ -410,18 +415,17 @@ TEST_CASE("AAA_most_rotations comes apart only with rotation moves", "[rotations
       xmlWriter_c xml(puzzleXml);
       withTurn.save(xml);
     }
-    CHECK(puzzleXml.str().find("<puzzle version=\"3\">") != std::string::npos);
+    CHECK(puzzleXml.str().find("<burrtools version=\"3\">") != std::string::npos);
     std::istringstream puzzleIn(puzzleXml.str());
-    xmlParser_c puzzlePars(puzzleIn);
-    puzzle_c reloaded(puzzlePars);
+    auto reloaded_ptr = puzzle_c::load(puzzleIn);
+    puzzle_c & reloaded = *reloaded_ptr;
     REQUIRE(reloaded.getProblem(0)->getNumberOfSavedSolutions() == 1);
     CHECK(reloaded.getProblem(0)->getSavedSolution(0)->getDisassembly()->sumRotations() == da->sumRotations());
 
     std::string v4 = puzzleXml.str();
-    v4.replace(v4.find("<puzzle version=\"3\">"), 20, "<puzzle version=\"4\">");
+    v4.replace(v4.find("<burrtools version=\"3\">"), 23, "<burrtools version=\"4\">");
     std::istringstream v4In(v4);
-    xmlParser_c v4Pars(v4In);
-    CHECK_THROWS_AS(puzzle_c(v4Pars), xmlParserException_c);
+    CHECK_THROWS_AS(puzzle_c::load(v4In), xmlParserException_c);
   }
 
   SECTION("a solution with an orientation the grid does not have is rejected") {
@@ -434,9 +438,10 @@ TEST_CASE("AAA_most_rotations comes apart only with rotation moves", "[rotations
     const gridType_c * gt = problem.getPuzzle().getGridType();
     auto load = [&](const std::string & text) {
       std::istringstream in(text);
-      xmlParser_c pars(in);
-      pars.nextTag();
-      solution_c(pars, problem.getNumberOfPieces(), gt);
+      pugi::xml_document doc;
+      std::vector<char> buf;
+      xmlLoadStream(in, doc, buf);
+      solution_c(doc.document_element(), problem.getNumberOfPieces(), gt);
     };
     CHECK_NOTHROW(load(out.str()));
 
@@ -458,9 +463,10 @@ TEST_CASE("AAA_most_rotations comes apart only with rotation moves", "[rotations
     }
     auto load = [&](const std::string & text) {
       std::istringstream in(text);
-      xmlParser_c pars(in);
-      pars.nextTag();
-      solution_c(pars, problem.getNumberOfPieces(), problem.getPuzzle().getGridType());
+      pugi::xml_document doc;
+      std::vector<char> buf;
+      xmlLoadStream(in, doc, buf);
+      solution_c(doc.document_element(), problem.getNumberOfPieces(), problem.getPuzzle().getGridType());
     };
     CHECK_NOTHROW(load(out.str()));
 

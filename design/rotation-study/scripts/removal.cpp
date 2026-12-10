@@ -37,8 +37,8 @@ static std::vector<cell_t> place(const gridType_c * gt, const voxel_c * shape, u
 int main(int argc, char ** argv) {
   if (argc < 4) { fprintf(stderr, "removal file snapshot play,bevel...\n"); return 2; }
   auto str = openGzFile(argv[1]);
-  xmlParser_c pars(*str);
-  puzzle_c puz(pars);
+  auto puz_ptr = puzzle_c::load(*str);
+  puzzle_c & puz = *puz_ptr;
   problem_c * pr = puz.getProblem(0);
   const assembly_c * a = pr->getSavedSolution(atoi(argv[2]))->getAssembly();
   std::vector<std::vector<cell_t>> pc;

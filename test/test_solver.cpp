@@ -16,6 +16,8 @@
 #include "lib/gridtype.h"
 #include "lib/progressmodel.h"
 #include "tools/xml.h"
+
+#include <pugixml.hpp>
 #include "tools/gzstream.h"
 #include "test_helpers.h"
 
@@ -229,22 +231,19 @@ TEST_CASE("Malformed XML input rejection", "[parser][malformed]") {
   SECTION("too_many_voxels.xmpuzzle must throw xmlParserException_c") {
     std::unique_ptr<std::istream> str(openGzFile("test/malformed/too_many_voxels.xmpuzzle"));
     REQUIRE(str != nullptr);
-    xmlParser_c pars(*str);
-    CHECK_THROWS_AS(puzzle_c(pars), xmlParserException_c);
+    CHECK_THROWS_AS(puzzle_c::load(*str), xmlParserException_c);
   }
 
   SECTION("oversized_dimensions.xmpuzzle must throw xmlParserException_c") {
     std::unique_ptr<std::istream> str(openGzFile("test/malformed/oversized_dimensions.xmpuzzle"));
     REQUIRE(str != nullptr);
-    xmlParser_c pars(*str);
-    CHECK_THROWS_AS(puzzle_c(pars), xmlParserException_c);
+    CHECK_THROWS_AS(puzzle_c::load(*str), xmlParserException_c);
   }
 
   SECTION("separation_before_assembly.xmpuzzle must throw xmlParserException_c") {
     std::unique_ptr<std::istream> str(openGzFile("test/malformed/separation_before_assembly.xmpuzzle"));
     REQUIRE(str != nullptr);
-    xmlParser_c pars(*str);
-    CHECK_THROWS_AS(puzzle_c(pars), xmlParserException_c);
+    CHECK_THROWS_AS(puzzle_c::load(*str), xmlParserException_c);
   }
 }
 
@@ -1941,8 +1940,8 @@ TEST_CASE("solveThread on an already solved problem stops instead of wedging", "
   std::unique_ptr<std::istream> str(openGzFile("examples/PelikanBurr.xmpuzzle"));
   REQUIRE(str != nullptr);
 
-  xmlParser_c pars(*str);
-  puzzle_c p(pars);
+  auto p_ptr = puzzle_c::load(*str);
+  puzzle_c & p = *p_ptr;
 
   REQUIRE(p.getNumberOfProblems() > 0);
   problem_c * problem = p.getProblem(0);
@@ -2044,11 +2043,13 @@ TEST_CASE("Parallel exact-once search: completed search does not replay on secon
     xmlWriter_c writer(ss);
     assm->save(writer);
   }
-  xmlParser_c parser(ss);
-  parser.nextTag();
-  parser.require(xmlParser_c::START_TAG, "assembler");
-  std::string version = parser.getAttributeValue("version");
-  std::string state = parser.nextText();
+  pugi::xml_document doc;
+  std::vector<char> buf;
+  xmlLoadStream(ss, doc, buf);
+  pugi::xml_node root = doc.document_element();
+  xmlRequireNode(root, "assembler");
+  std::string version = root.attribute("version").value();
+  std::string state = root.child_value();
 
   std::unique_ptr<assembler_c> assm2 = std::make_unique<assembler_1_c>(*problem, bttest::settings());
   REQUIRE(assm2 != nullptr);
@@ -2091,11 +2092,13 @@ TEST_CASE("Single-threaded exact-once search: completed search does not replay o
     xmlWriter_c writer(ss);
     assm->save(writer);
   }
-  xmlParser_c parser(ss);
-  parser.nextTag();
-  parser.require(xmlParser_c::START_TAG, "assembler");
-  std::string version = parser.getAttributeValue("version");
-  std::string state = parser.nextText();
+  pugi::xml_document doc;
+  std::vector<char> buf;
+  xmlLoadStream(ss, doc, buf);
+  pugi::xml_node root = doc.document_element();
+  xmlRequireNode(root, "assembler");
+  std::string version = root.attribute("version").value();
+  std::string state = root.child_value();
 
   std::unique_ptr<assembler_c> assm2 = std::make_unique<assembler_1_c>(*problem, bttest::settings());
   REQUIRE(assm2 != nullptr);
@@ -2136,11 +2139,13 @@ TEST_CASE("Parallel assembler 1 SIMD: completed search does not replay on second
     xmlWriter_c writer(ss);
     assm->save(writer);
   }
-  xmlParser_c parser(ss);
-  parser.nextTag();
-  parser.require(xmlParser_c::START_TAG, "assembler");
-  std::string version = parser.getAttributeValue("version");
-  std::string state = parser.nextText();
+  pugi::xml_document doc;
+  std::vector<char> buf;
+  xmlLoadStream(ss, doc, buf);
+  pugi::xml_node root = doc.document_element();
+  xmlRequireNode(root, "assembler");
+  std::string version = root.attribute("version").value();
+  std::string state = root.child_value();
 
   std::unique_ptr<assembler_c> assm2 = std::make_unique<assembler_1_c>(*problem, bttest::settings());
   REQUIRE(assm2 != nullptr);
@@ -2183,11 +2188,13 @@ TEST_CASE("Single-threaded assembler 1 SIMD: completed search does not replay on
     xmlWriter_c writer(ss);
     assm->save(writer);
   }
-  xmlParser_c parser(ss);
-  parser.nextTag();
-  parser.require(xmlParser_c::START_TAG, "assembler");
-  std::string version = parser.getAttributeValue("version");
-  std::string state = parser.nextText();
+  pugi::xml_document doc;
+  std::vector<char> buf;
+  xmlLoadStream(ss, doc, buf);
+  pugi::xml_node root = doc.document_element();
+  xmlRequireNode(root, "assembler");
+  std::string version = root.attribute("version").value();
+  std::string state = root.child_value();
 
   std::unique_ptr<assembler_c> assm2 = std::make_unique<assembler_1_c>(*problem, bttest::settings());
   REQUIRE(assm2 != nullptr);
