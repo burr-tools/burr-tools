@@ -10,7 +10,8 @@ import BurrTools.Ui
 // panel fill and shadow, which read as hardly different from the track in
 // the light theme (user decision 2026-10-28).
 //
-// The options at `disabledIndices` are greyed out and skipped by the arrows.
+// The options whose bit is set in `disabledMask` (bit i: option i) are
+// greyed out and skipped by the arrows.
 // `currentSuffix` follows the label of the option on, and
 // `currentDescription` is its accessible description: a state that changes
 // often (the Solver's sort direction) without a new `options` array, which
@@ -19,7 +20,7 @@ FocusScope {
     id: root
     property var options: []          // [{ value, label }]
     property var value
-    property list<int> disabledIndices: []
+    property int disabledMask: 0
     property string currentSuffix: ""
     property string currentDescription: ""
     signal activated(var value)
@@ -40,7 +41,7 @@ FocusScope {
         if (from < 0)
             return -1
         for (let i = from + by; i >= 0 && i < segments.count; i += by)
-            if (!root.disabledIndices.includes(i)) return i
+            if ((root.disabledMask & (1 << i)) === 0) return i
         return -1
     }
     Keys.onLeftPressed: { const i = nextUsable(indexOfValue(), -1); if (i >= 0) activated(options[i].value) }
@@ -75,7 +76,7 @@ FocusScope {
                 hoverEnabled: true
                 focusPolicy: Qt.NoFocus
                 // this option alone: the whole control's own state fades it as a whole
-                readonly property bool usable: !root.disabledIndices.includes(segment.index)
+                readonly property bool usable: (root.disabledMask & (1 << segment.index)) === 0
                 enabled: segment.usable
                 Accessible.role: Accessible.RadioButton
                 Accessible.name: modelData.label

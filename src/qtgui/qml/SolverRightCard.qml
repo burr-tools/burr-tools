@@ -597,7 +597,7 @@ Card {
                          * state goes to the typed properties below. Level and Moves wait
                          * for disassembly information, as the list's headers do */
                         options: [0, 1, 2, 3].map((k) => ({ value: k, label: root.keyWords[k] }))
-                        disabledIndices: App.solver.levelSortable ? [] : [1, 2]
+                        disabledMask: App.solver.levelSortable ? 0 : 0b0110   // Level, Moves
                         currentSuffix: App.solver.sortDescending ? "▼" : "▲"
                         currentDescription: App.solver.sortDescending ? qsTr("descending") : qsTr("ascending")
                         onActivated: (v) => App.solver.clickSort(v)
