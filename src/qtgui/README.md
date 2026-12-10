@@ -37,7 +37,7 @@ it can replace it.
 | — Entities review (2026-10-29) | The Shapes tab against the spec: every AC of C00–C14 and C22, the element ids both ways, the docs; saving after every kind of edit tested (`TestSaving`) | Done; findings in *Spec review of the Entities workspace* below |
 | — Puzzle review (2026-11-14) | The Puzzle tab against the spec: every AC of C16–C18 and those of C11, C15 and the density that name it, the element ids, the test plan's T-C16 … T-C18 | Done; findings in *Spec review of the Puzzle workspace* below |
 | P10 Puzzle (C16, C17, C18) | The problems (new, duplicate, delete, rename inline, reorder by the grip, the list's keys), the Result card, In this puzzle as tiles or a table, All pieces with add by +, double-click or drag, the summary strip and status sentence; the Piece & rules card: the selected piece's count, range and groups, Groups, the labelled colour matrix; both collapsed rails; the 3D scene: one object per copy, each turning in place; the PieceTile, LibraryChip, SummaryStrip, MatrixToggle, DashedFrame primitives | Done (third cut); decisions in *P10 decisions* |
-| P11 Solver (C19, C20, C21) | Solver card: the problem, What to check, Search options (n changed), Prepare / Start / Continue / Stop with the progress bar, activity, counters and times, Placements / Movements / Step; Solutions card: List (sortable headers, DA marks, moves bars) and Slider views, the empty states, the disassembly player (0.5×–8×, fixed height), Manage (remove with hover preview and confirmation, delete and analyse disassemblies in the background), Export Solution to STL, the piece chips; the 3D scene of the selected solution at the player's move, wireframe pieces (the outlines Entities draws round variable voxels, Show through solid pieces), the assembler's state (the docked explorer drawer built, then taken out for #216); edits refused while a solve or an analysis runs; the PieceChipButton and DaMark primitives. Beyond the spec (2026-11-15/16): lists of tens of thousands of solutions (incremental reads, 5 / 2 Hz), Analyse (opening a large file in stages and the faster XML parser moved to `feat/staged-loading` and the XML stack of #232-#234) by assembly number | Done (fourth cut, draft #216): every AC of C19–C21 built; decisions in *P11 decisions*, plan and resolved open questions in `design/2026-11-13-qtgui-solver-workspace.md`; *Spec review of the Solver workspace* below lists the criteria still without a test |
+| P11 Solver (C19, C20, C21) | Solver card: the problem, What to check, Search options (n changed), Prepare / Start / Continue / Stop with the progress bar, activity, counters and times, Movements / Step (Placements removed 2026-12-10); Solutions card: List (sortable headers, DA marks, moves bars) and Slider views, the empty states, the disassembly player (0.5×–8×, fixed height), Manage (remove with hover preview and confirmation, delete and analyse disassemblies in the background), Export Solution to STL, the piece chips; the 3D scene of the selected solution at the player's move, wireframe pieces (the outlines Entities draws round variable voxels, Show through solid pieces), the assembler's state (the docked explorer drawer built, then taken out for #216); edits refused while a solve or an analysis runs; the PieceChipButton and DaMark primitives. Beyond the spec (2026-11-15/16): lists of tens of thousands of solutions (incremental reads, 5 / 2 Hz), Analyse (opening a large file in stages and the faster XML parser moved to `feat/staged-loading` and the XML stack of #232-#234) by assembly number | Done (fourth cut, draft #216): every AC of C19–C21 built; decisions in *P11 decisions*, plan and resolved open questions in `design/2026-11-13-qtgui-solver-workspace.md`; *Spec review of the Solver workspace* below lists the criteria still without a test |
 
 ### Deferred to the next phase
 
@@ -66,7 +66,7 @@ below, lists them per phase).
 | Deletes keep their solutions for undo | PR 181 review | Voxel edits and changes to what a problem asks for keep theirs in the undo step (2026-11-14). A problem's delete, a shape's delete and a colour's remove still clear them for good behind the once-a-session warning: the history's kept records go by problem index, which a delete moves | P8 |
 | The solver QML's AOT count | `qtgui_qml_aot` | The Solver's QML took CI's Qt 6.11 count from 917 to 1052 (baseline raised 2026-11-16 from #216's report), 1026 after the same day's Solutions card changes (the drawer removed; the transport's RovingFocus lookups, which stay with the engine as ActionButton's do): SolverRightCard 61, SolverLeftCard 17, PieceChipButton 19, Main 70 -> 80, StlExportDialog 22 -> 25, RadioCard 1 (LibraryChip 4 -> 2). Most are the known causes above (QColor, fonts, shadowable methods); the new files have not had the typing pass yet | P8 |
 | Playing a disassembly that turns pieces | #231 | The player moves pieces along the axes only; a stored disassembly with rotations (`separation_c::sumRotations()`) is listed with its level and moves, but its player says "This disassembly turns pieces; the player can't show turns yet" (`PlayerState::HasTurns`). An analysis, which searches without turns, keeps such a disassembly rather than calling the assembly *cannot be disassembled* (2026-12-10) | After P8 |
-| The step-by-step explorer's Placements and Movements | C21, AC-C21-05, OQ-28 | Off for #216 (product decision 2026-11-16): the buttons show disabled ("Not in this version") and the docked drawer is gone. Placements browsed the assembler's state piece by piece, Movements the selected disassembly's levels, neither as legacy's browsers do (Movements without legacy's node tree: analyse a node, the next levels, add a movement, prune). `SolverController`'s explorer state and its tests stay for when it comes back. Step stays (`assembler_c::debug_step`); #226, which replaces the assembler, removes it when it lands | After P8 |
+| The movements explorer | C21, AC-C21-05, OQ-28 | Off for #216 (product decision 2026-11-16): the Movements button shows disabled ("Not in this version") and the docked drawer is gone. It comes back as a movements explorer built on legacy's node tree (analyse a step, analyse all, prune; loops shown; the solution's path marked): `design/2026-12-10-qtgui-movements-explorer.md`. **Placements is removed for good** (product decision 2026-12-10): legacy's placement browser is not ported, and its button, list and tests are gone. Step stays (`assembler_c::debug_step`); #226, which replaces the assembler, removes it when it lands | After P8 |
 | Fade-out of removed pieces as a setting | legacy `fadeout` | Pieces that leave the assembly fade (legacy's default); legacy's setting to turn that off has no Settings row yet | P8 |
 | Small piece buttons | WCAG 2.5.8 (2.2) | The library chip's − and + are 16 x 20, the tile's 22 wide (18 in Minimal): fine for 2.1 AA, short of 2.2's 24 x 24. Wider ones change the fixed sizes of C16 | P8 |
 | The matrix at the top colour counts | performance guide | A shut section builds nothing, but an open matrix at 63 colours is 3969 items, about 3 s to first draw (20 colours 155 ms). A view that reuses its cells would need a table model | After P8 |
@@ -1323,10 +1323,11 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
   they look the same either way.
   Heavier shapes stay still because the disassembler already moves the
   lighter side (`movementAnalysator_c::newNode`), AC-C21-06.
-- **The explorer drawer** (OQ-28; taken out for #216 on 2026-11-16, see the Solutions card entry below): Placements lists each piece with the
-  assembler's placements for it and the pieces the stepped state places;
-  Step and Run are C19's. Movements lists the selected disassembly piece by
-  piece and drives the player. Legacy's movement tree waits (deferred).
+- **The explorer drawer** (OQ-28; taken out for #216 on 2026-11-16, see the Solutions card entry below):
+  Movements listed the selected disassembly piece by piece and drove the
+  player; legacy's movement tree waits (deferred). Placements, which listed
+  each piece with the assembler's placements for it, was removed on
+  2026-12-10 (product decision: legacy's placement browser is not ported).
 - **Export Solution to STL** is the Export ▸ STL dialog in a solution mode:
   the solution's shapes, the exporter's parameters and preview, a folder,
   one file per shape, one overwrite question. The file names are legacy's,
@@ -1405,8 +1406,8 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
     rows' height (the same while a solve adds rows), the Slider view only
     what it needs. The piece display takes the rest, at least its own
     height (AC-C20-08 fixed it).
-  - Placements and Movements are disabled and the explorer drawer is gone
-    (*Deferred to the next phase*); Step stays.
+  - Movements is disabled and the explorer drawer is gone (*Deferred to
+    the next phase*); Step stays. Placements was removed on 2026-12-10.
 - **Opening a large file in stages moved to a branch of its own**
   (2026-12-07). Reading a large puzzle's definitions first and its
   solutions after, on threads (`src/lib/puzzleloader`), the open on a
@@ -1640,7 +1641,7 @@ built and tested but the explorer drawer, which is off for this version
 | AC-C21-02 wireframe edges, X-ray | yes, as variable voxels look (*Deviations*) | `test_solver`, `test_ui_solutionscene` |
 | AC-C21-03 assembler-state mode | yes | `test_solver` |
 | AC-C21-04 read-only view, toolbar, Display menu | yes | `tst_solver` `test_theViewIsReadOnly` |
-| AC-C21-05 docked drawer (250 dp), cards unchanged | not in this version (2026-11-16): Placements and Movements disabled, the drawer removed | `tst_solver` `test_theExplorerIsNotInThisVersion`; the controller's explorer in `test_solver` |
+| AC-C21-05 docked drawer (250 dp), cards unchanged | not in this version (2026-11-16): Movements disabled, the drawer removed; Placements removed (2026-12-10) | `tst_solver` `test_theExplorerIsNotInThisVersion`; the controller's explorer in `test_solver` |
 | AC-C21-06 heavier shapes stay (T-C21-4) | yes, by the disassembler (`movementAnalysator_c::newNode` moves the lighter side) | `test_ui_solver` (a piece that moves stays put once its shape weighs 3, at every step the player shows) |
 
 Journeys J14–J16 and J19 run through these; they are not scripted as a

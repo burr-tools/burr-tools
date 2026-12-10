@@ -39,8 +39,8 @@ import BurrTools.Ui
 //   │  Time used   3 seconds  Time left  ...   │
 //   ├──────────────────────────────────────────┤
 //   │ STEP-BY-STEP EXPLORER — ADVANCED         │
-//   │ ⑧[Placements][Movements][  Step  ]       │
-//   │   Placements browses the assembly ...    │
+//   │ ⑧[   Movements   ][      Step      ]    │
+//   │   Step advances the assembler ...        │
 //   └──────────────────────────────────────────┘
 Card {
     id: root
@@ -634,9 +634,9 @@ Card {
                     objectName: "solver.explorer"
                     width: parent.width - 2 * root.pad
                     spacing: 6
-                    readonly property string laterNote: qsTr("Browsing the placements and the movements comes in a later version.")
-                    /* Minimal hides the note: over the greyed-out buttons, which get no
-                     * hover of their own, it is the row's tooltip; Step's, which the
+                    readonly property string laterNote: qsTr("Browsing the movements comes in a later version.")
+                    /* Minimal hides the note: over the greyed-out button, which gets no
+                     * hover of its own, it is the row's tooltip; Step's, which the
                      * keyboard reaches, says it all (AC-DEN-03) */
                     HoverHandler { id: explorerHover }
                     BtToolTip {
@@ -645,20 +645,14 @@ Card {
                         text: explorerRow.laterNote
                     }
                     BtButton {
-                        objectName: "solver.explorer.placements"
-                        Layout.fillWidth: true
-                        small: true
-                        text: qsTr("Placements")
-                        // not in this version: the explorer drawer comes later (README, deferred)
-                        enabled: false
-                        Accessible.description: qsTr("Not in this version")
-                    }
-                    BtButton {
+                        id: movementsButton
                         objectName: "solver.explorer.movements"
                         Layout.fillWidth: true
                         small: true
                         text: qsTr("Movements")
+                        // not in this version: the movements explorer comes later (README, deferred)
                         enabled: false
+                        Accessible.role: Accessible.Button
                         Accessible.description: qsTr("Not in this version")
                     }
                     BtButton {

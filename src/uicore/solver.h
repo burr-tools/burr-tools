@@ -127,10 +127,10 @@ namespace btui {
 
   RunState runState(const RunFacts & f);
 
-  /* the Run row's and the explorer's buttons (C19 table; OQ-29) */
+  /* the Run row's buttons and Step (C19 table; OQ-29) */
   struct RunButtons {
     bool prepare = false, start = false, cont = false, stop = false;
-    bool placements = false, step = false;
+    bool step = false;
     bool operator==(const RunButtons &) const = default;
   };
   RunButtons runButtons(const RunFacts & f);
@@ -404,8 +404,6 @@ namespace btui {
     bool operator==(const PieceChip &) const = default;
   };
   std::vector<PieceChip> pieceChips(const problem_c & prob, const assembly_c * assembly);
-  /* every piece the problem may hold, placed or not (the explorer's list) */
-  std::vector<PieceChip> pieceChips(const problem_c & prob);
 
   /* Export Solution to STL (legacy stlExportSolution_c): the shapes the
    * assembly places, each once, ascending. Their files are named by

@@ -131,7 +131,6 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
   m_rows(new RowsModel({ "number", "level", "moves", "movesFraction", "pieces", "da", "willDelete" }, this)),
   m_pieces(new RowsModel({ "pid", "chipColor", "pieceState", "tip" }, this))
 {
-  m_placements = new RowsModel({ "pid", "chipColor", "count", "placed" }, this);
   m_poll.setInterval(kPollMs);
   connect(&m_poll, &QTimer::timeout, this, &SolverController::poll);
   m_play.setInterval(kFrameMs);
@@ -351,7 +350,6 @@ void SolverController::selectProblem(int row) {
     refreshRun();
     refreshSolutions(true);
     keepExplorer();
-    refreshPlacements();
   });
 }
 
@@ -566,7 +564,6 @@ void SolverController::step(void) {
     emit selectionChanged();
     refreshRun();
     refreshSolutions(false);
-    refreshPlacements();
   });
 }
 
@@ -981,7 +978,6 @@ void SolverController::refreshSelection(void) {
   }
   emit selectionChanged();
   keepExplorer();
-  refreshPlacements();
 }
 
 void SolverController::selectRow(int row) {
@@ -1018,7 +1014,6 @@ void SolverController::selectRowNow(int row, bool deferScene) {
   emit positionChanged();
   emit selectionChanged();
   keepExplorer();
-  refreshPlacements();
 }
 
 void SolverController::clickSort(int key) {
@@ -1098,16 +1093,14 @@ QString SolverController::tagStackedText(void) const {
 }
 
 void SolverController::toggleExplorer(const QString & kind) {
-  const bool ok = (kind == QLatin1String("placements") && canPlacements())
-               || (kind == QLatin1String("movements") && canMovements());
-  if (!ok) {
+  if (kind != QLatin1String("movements"))
+    return;
+  if (!canMovements()) {
     // a refusal is no close: an open drawer stays as it is, and says why
-    emit flashRequested(kind == QLatin1String("movements") ? tr("Movements needs a solution with its disassembly stored")
-                                                          : tr("Placements needs a prepared or stopped search"));
+    emit flashRequested(tr("Movements needs a solution with its disassembly stored"));
     return;
   }
   m_explorer = m_explorer == kind ? QString() : kind;
-  refreshPlacements();
   emit explorerChanged();
 }
 
@@ -1118,27 +1111,9 @@ void SolverController::closeExplorer(void) {
   emit explorerChanged();
 }
 
-/* legacy placementBrowser_c's list: each piece and the assembler's
- * placements for it (getPiecePlacementCount), and whether the assembler's
- * state places it now */
-void SolverController::refreshPlacements(void) {
-  std::vector<RowsModel::Row> rows;
-  const problem_c * pr = currentProblem();
-  if (pr && m_explorer == QLatin1String("placements") && !m_thread)
-    if (const assembler_c * assm = pr->getAssembler())
-      for (const btui::PieceChip & c : btui::pieceChips(*pr)) {
-        const bool placed = m_assemblerState && unsigned(c.piece) < m_assemblerState->placementCount()
-                         && m_assemblerState->isPlaced(unsigned(c.piece));
-        const int count = assm->getPiecePlacementSupported() ? int(assm->getPiecePlacementCount(unsigned(c.piece))) : -1;
-        rows.push_back({ QString::fromStdString(c.id), toQColor(Theme::shapeColours().of(c.shape, c.copy)), count, placed });
-      }
-  m_placements->setRows(std::move(rows));
-}
-
-/* each drawer shuts itself when what it browses goes (AC-C19-05) */
+/* the drawer shuts itself when what it browses goes (AC-C19-05) */
 void SolverController::keepExplorer(void) {
-  if ((m_explorer == QLatin1String("movements") && !canMovements())
-      || (m_explorer == QLatin1String("placements") && !canPlacements()))
+  if (m_explorer == QLatin1String("movements") && !canMovements())
     closeExplorer();
 }
 
