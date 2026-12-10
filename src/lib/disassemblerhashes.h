@@ -21,18 +21,61 @@
 #ifndef __DISASSEMBLER_HASHES_H__
 #define __DISASSEMBLER_HASHES_H__
 
-#include <unordered_set>
+#include <cstddef>
 #include <vector>
 
 class disassemblerNode_c;
 
-/** hash/equality for node pointers: hash and compare by node value */
-struct disassemblerNodePtrHash {
-  size_t operator()(const disassemblerNode_c * n) const noexcept;
-};
+/**
+ * A set of nodes by their state: open addressing with linear probing,
+ * each slot the node and its hash, so that a probe touches the node only
+ * when the hashes agree. Insert only, then cleared; nodes are not owned.
+ * It replaced std::unordered_set, which allocated a list node per entry
+ * (about 40 bytes and a malloc per state; here 16 bytes per slot at a load
+ * of at most 3/4) and read every node it passed.
+ */
+class nodeStateSet {
 
-struct disassemblerNodePtrEqual {
-  bool operator()(const disassemblerNode_c * a, const disassemblerNode_c * b) const noexcept;
+  private:
+
+    struct slot_t {
+      disassemblerNode_c * node = nullptr;
+      unsigned int hash = 0;
+    };
+
+    std::vector<slot_t> slots;
+    size_t count = 0;
+    /** 32 - log2 of the slot count: the node hash mixes upwards only (its
+     *  low bits see only low bits of the coordinates), so the slot is the
+     *  top bits of hash * 2^32/phi */
+    unsigned int shift = 32;
+
+    size_t home(unsigned int h) const { return size_t((h * 2654435769u) >> shift); }
+
+    void grow(void);
+
+  public:
+
+    /** the node of the same state, or nullptr when there is none, after
+     *  which n is in the set */
+    disassemblerNode_c * findOrInsert(disassemblerNode_c * n);
+
+    /** the node of the same state, or nullptr */
+    disassemblerNode_c * find(const disassemblerNode_c * n) const;
+
+    /** call f on every node, in no particular order */
+    template <class F> void forEach(F f) const {
+      for (const slot_t & s : slots)
+        if (s.node)
+          f(s.node);
+    }
+
+    /** empty, keeping no memory */
+    void clear(void) {
+      std::vector<slot_t>().swap(slots);
+      count = 0;
+      shift = 32;
+    }
 };
 
 
@@ -47,7 +90,7 @@ class nodeHash {
   private:
 
     /** the hashtable: node pointers hashed/compared by node value */
-    std::unordered_set<disassemblerNode_c*, disassemblerNodePtrHash, disassemblerNodePtrEqual> tab;
+    nodeStateSet tab;
 
   public:
 
@@ -93,7 +136,7 @@ class countingNodeHash {
   private:
 
     /** the hashtable: node pointers hashed/compared by node value */
-    std::unordered_set<disassemblerNode_c*, disassemblerNodePtrHash, disassemblerNodePtrEqual> tab;
+    nodeStateSet tab;
     /** insertion order (oldest first); backing for the reverse-order scan */
     std::vector<disassemblerNode_c*> order;
 
