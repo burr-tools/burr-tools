@@ -26,6 +26,7 @@
 #include "solver/solverspec.h"
 #include "gridtype.h"
 #include "assembler.h"
+#include "movementcache.h"
 
 #include <chrono>
 #include <algorithm>
@@ -52,9 +53,14 @@ disassemblerPool_c::disassemblerPool_c(
   if (puzzle->resultValid())
     assembler_c::prewarmSharedShapeCaches(*puzzle);
 
+  /* One movement cache for all workers: each worker's own held the same
+   * entries again, the larger part of a disassembling run's memory. */
+  if (settings.sharedMovementCache && puzzle->getGridType())
+    movementCache = std::shared_ptr<movementCache_c>(puzzle->getGridType()->getMovementCache(puzzle));
+
   if (!settings.disassemblerPool) {
     is_inline = true;
-    inline_dis = std::make_unique<disassembler_0_c>(puzzle, settings, rotationContext);
+    inline_dis = std::make_unique<disassembler_0_c>(puzzle, settings, rotationContext, movementCache);
     inline_dis->setStop(&stop_requested);
     return;
   }
@@ -73,7 +79,7 @@ disassemblerPool_c::disassemblerPool_c(
 
   if (num_threads == 1) {
     is_inline = true;
-    inline_dis = std::make_unique<disassembler_0_c>(puzzle, settings, rotationContext);
+    inline_dis = std::make_unique<disassembler_0_c>(puzzle, settings, rotationContext, movementCache);
     inline_dis->setStop(&stop_requested);
     return;
   }
@@ -196,7 +202,7 @@ bool disassemblerPool_c::submit(std::unique_ptr<assembly_c> a) {
 
 void disassemblerPool_c::worker_loop(std::stop_token st) {
   try {
-    disassembler_0_c dis(puzzle, settings, rotationContext);
+    disassembler_0_c dis(puzzle, settings, rotationContext, movementCache);
     // a pause gives up the job in hand too (requestStop())
     dis.setStop(&stop_requested);
 

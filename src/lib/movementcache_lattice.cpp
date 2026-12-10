@@ -39,6 +39,9 @@ void movementCache_lattice_c::getDirection(unsigned int dir, int * x, int * y, i
 
 const std::vector<movementCache_lattice_c::filledCell_s> &
 movementCache_lattice_c::filledCellsOf(const voxel_c * sh) {
+  // an unordered_map's elements stay where they are, so the reference
+  // returned stays good after the lock
+  std::lock_guard<std::mutex> lock(filledMutex);
   auto it = filledCache.find(sh);
   if (it != filledCache.end())
     return it->second;

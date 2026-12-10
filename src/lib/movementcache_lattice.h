@@ -23,6 +23,7 @@
 
 #include "movementcache.h"
 
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -61,6 +62,8 @@ class movementCache_lattice_c : public movementCache_c {
      * filled cells avoids scanning empty padding on every cache miss. Keys are
      * the stable voxel_c pointers owned by movementCache_c::shapes. */
     std::unordered_map<const voxel_c *, std::vector<filledCell_s>> filledCache;
+    /* the cache is shared by the workers of a pool: filledCache under this */
+    std::mutex filledMutex;
 
     movementCache_lattice_c(const movementCache_lattice_c &) = delete;
     movementCache_lattice_c & operator=(const movementCache_lattice_c &) = delete;
