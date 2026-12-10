@@ -52,9 +52,6 @@ Card {
     // the Disassembly tile's shorter words (C20)
     readonly property list<string> daTileWords: [ qsTr("stored"), qsTr("level only"), qsTr("none exists"), qsTr("not checked") ]
     readonly property list<string> keyWords: [ qsTr("Number"), qsTr("Level"), qsTr("Moves"), qsTr("Pieces") ]
-    // the Slider view's sort options, made once (they depend on the words only)
-    readonly property var sortOptions: [0, 1, 2, 3].map((k) => ({ value: k, label: root.keyWords[k] }))
-    readonly property var sortOptionsWithoutLevel: [0, 1, 2, 3].map((k) => ({ value: k, label: root.keyWords[k], enabled: k === 0 || k === 3 }))
     readonly property string keysHelp: qsTr("↑↓ solution · ←→ move · Space play")
     readonly property real flexWidth: list.width - Theme.solverColNumber - Theme.solverColMoves - Theme.solverColPieces - Theme.solverColDa
 
@@ -594,15 +591,15 @@ Card {
                         Accessible.name: qsTr("Sort by")
                         Accessible.description: qsTr("Space or Enter on the option on reverses it")
                         value: App.solver.sortKey
-                        /* two arrays made once, chosen by a bool that changes rarely: a
-                         * new array would rebuild the buttons at every refresh (5 Hz in a
-                         * solve), and a click between press and release would be lost.
-                         * Level and Moves wait for disassembly information, as the list's
-                         * headers do; the direction is the option's suffix */
-                        readonly property bool levelUsable: App.solver.levelSortable
-                        options: levelUsable ? root.sortOptions : root.sortOptionsWithoutLevel
-                        onSuffix: App.solver.sortDescending ? "▼" : "▲"
-                        onDescription: App.solver.sortDescending ? qsTr("descending") : qsTr("ascending")
+                        /* made once: the options depend on the words alone. A new array
+                         * would rebuild the buttons at every refresh (5 Hz in a solve),
+                         * and a click between press and release would be lost; the sort's
+                         * state goes to the typed properties below. Level and Moves wait
+                         * for disassembly information, as the list's headers do */
+                        options: [0, 1, 2, 3].map((k) => ({ value: k, label: root.keyWords[k] }))
+                        disabledIndices: App.solver.levelSortable ? [] : [1, 2]
+                        currentSuffix: App.solver.sortDescending ? "▼" : "▲"
+                        currentDescription: App.solver.sortDescending ? qsTr("descending") : qsTr("ascending")
                         onActivated: (v) => App.solver.clickSort(v)
                     }
                 }
