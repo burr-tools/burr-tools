@@ -232,6 +232,51 @@ static void rfw_neon(unsigned int * block, unsigned int n) {
 }
 #endif
 
+#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
+/* The closure in 16-bit lanes. Exact: a row is relaxed only through an
+ * entry below 30000 and every entry is at most 32767 (closure16 checks),
+ * so a sum stays below 65536 and the minimum is the 32-bit one. Rows are
+ * stride entries apart, stride a multiple of the vector width, so there is
+ * no scalar tail; the padding columns take part and are never read. */
+__attribute__((target("avx2")))
+static void rfw16_avx2(uint16_t * block, unsigned int n, unsigned int stride) {
+  for (unsigned int k = 0; k < n; k++) {
+    const uint16_t * row_k = block + (size_t)k * stride;
+    for (unsigned int y = 0; y < n; y++) {
+      if (y == k) continue;
+      uint16_t * row_y = block + (size_t)y * stride;
+      const unsigned int yk = row_y[k];
+      if (yk >= 30000) continue;
+      const __m256i vyk = _mm256_set1_epi16((short)yk);
+      for (unsigned int x = 0; x < stride; x += 16) {
+        __m256i rk = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(row_k + x));
+        __m256i ry = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(row_y + x));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(row_y + x), _mm256_min_epu16(ry, _mm256_add_epi16(vyk, rk)));
+      }
+    }
+  }
+}
+
+__attribute__((target("avx512f,avx512bw")))
+static void rfw16_avx512bw(uint16_t * block, unsigned int n, unsigned int stride) {
+  for (unsigned int k = 0; k < n; k++) {
+    const uint16_t * row_k = block + (size_t)k * stride;
+    for (unsigned int y = 0; y < n; y++) {
+      if (y == k) continue;
+      uint16_t * row_y = block + (size_t)y * stride;
+      const unsigned int yk = row_y[k];
+      if (yk >= 30000) continue;
+      const __m512i vyk = _mm512_set1_epi16((short)yk);
+      for (unsigned int x = 0; x < stride; x += 32) {
+        __m512i rk = _mm512_loadu_si512(reinterpret_cast<const void*>(row_k + x));
+        __m512i ry = _mm512_loadu_si512(reinterpret_cast<const void*>(row_y + x));
+        _mm512_storeu_si512(reinterpret_cast<void*>(row_y + x), _mm512_min_epu16(ry, _mm512_add_epi16(vyk, rk)));
+      }
+    }
+  }
+}
+#endif
+
 static void rfw_scalar(unsigned int * block, unsigned int n) {
   for (unsigned int k = 0; k < n; k++) {
     const unsigned int * row_k = block + (size_t)k * n;
@@ -250,6 +295,43 @@ static void rfw_scalar(unsigned int * block, unsigned int n) {
   }
 }
 
+bool movementAnalysator_c::closure16(unsigned int d, unsigned int n, unsigned int rowStep, unsigned int dirs) {
+#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
+  const unsigned int stride = (n + 31) & ~31u;
+  if (planar16.size() < (size_t)n * stride)
+    planar16.assign((size_t)n * stride, 32000);
+
+  unsigned int most = 0;
+  for (unsigned int y = 0; y < n; y++) {
+    const unsigned int * src = matrix.data() + (size_t)y * rowStep + d;
+    uint16_t * dst = planar16.data() + (size_t)y * stride;
+    for (unsigned int x = 0; x < n; x++) {
+      const unsigned int v = src[x * dirs];
+      most |= v;
+      dst[x] = (uint16_t)v;
+    }
+  }
+  if (most > 0x7FFF)
+    return false;
+
+  if (use_avx512bw_16)
+    rfw16_avx512bw(planar16.data(), n, stride);
+  else
+    rfw16_avx2(planar16.data(), n, stride);
+
+  for (unsigned int y = 0; y < n; y++) {
+    const uint16_t * src = planar16.data() + (size_t)y * stride;
+    unsigned int * dst = matrix.data() + (size_t)y * rowStep + d;
+    for (unsigned int x = 0; x < n; x++)
+      dst[x * dirs] = src[x];
+  }
+  return true;
+#else
+  (void)d; (void)n; (void)rowStep; (void)dirs;
+  return false;
+#endif
+}
+
 void movementAnalysator_c::closureFull(void) {
 
   const unsigned int n = pieces->size();
@@ -264,6 +346,9 @@ void movementAnalysator_c::closureFull(void) {
    * Planar memory layout enables contiguous vector loads/stores/mins.
    * Kernel choice was fixed by the constructor, from the settings. */
   for (unsigned int d = 0; d < dirs; d++) {
+    if ((use_avx2_16 || use_avx512bw_16) && closure16(d, n, rowStep, dirs))
+      continue;
+
     // 1. Pack direction d into contiguous planar block
     for (unsigned int y = 0; y < n; y++) {
       const unsigned int * src = matrix.data() + (size_t)y * rowStep + d;
@@ -557,6 +642,10 @@ movementAnalysator_c::movementAnalysator_c(std::shared_ptr<const solverSpec_t> s
   use_avx512_kernel = settings.disassemblerVector && settings.avx512();
   use_avx2_kernel = settings.disassemblerVector && settings.avx2();
   use_neon_kernel = settings.disassemblerVector && settings.neon();
+#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
+  use_avx512bw_16 = settings.closure16 && use_avx512_kernel && __builtin_cpu_supports("avx512bw");
+  use_avx2_16 = settings.closure16 && use_avx2_kernel && !use_avx512bw_16;
+#endif
 
   /* we assert that there must be a cache, otherwise no disassembly
    * analysis is possible anyway and this should not

@@ -82,6 +82,14 @@ class movementAnalysator_c {
     bool use_avx512_kernel = false;
     bool use_avx2_kernel = false;
     bool use_neon_kernel = false;
+    /* the 16-bit closure kernels (settings.closure16) */
+    bool use_avx2_16 = false;
+    bool use_avx512bw_16 = false;
+    /* the closure's 16-bit block, rows padded to a multiple of 32 */
+    std::vector<uint16_t> planar16;
+    /* closure of direction d in 16 bits; false (nothing changed) when a
+     * value does not fit */
+    bool closure16(unsigned int d, unsigned int n, unsigned int rowStep, unsigned int dirs);
 
     /* Cached input/output of the previous prepare() call for the incremental
      * fast path. prevSearch is refcounted (see prepare): the compared node
