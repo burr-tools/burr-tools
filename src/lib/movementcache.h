@@ -63,33 +63,22 @@ class movementCache_c {
   const unsigned int directions;
 
   /**
-   * Cache key: the two involved shapes, their orientations and the
-   * relative offset of the 2nd piece. Orientations are unsigned char,
-   * as a disassembler node stores them.
+   * The table: open addressing, one slot of moSlotWords 16-bit words per
+   * entry, key and values together, so that a lookup reads one place.
+   * Words 0..6 are the key: the two shapes, the offset of the 2nd piece
+   * (dx, dy, dz) and the two orientations, all of them 16-bit numbers as a
+   * disassembler node holds them; word 7 is 1 for a used slot; the values
+   * follow, one per direction (at most 32000). Every disassembly worker
+   * keeps one such cache for the whole run, so its size counts once per
+   * thread: 22 bytes per entry on the cube grid where it was 40 in two
+   * tables. A key or a value that does not fit is not stored, only
+   * calculated (none does in practice).
    */
-  struct moKey {
-    unsigned int s1 = 0; ///< id of the first involved shape
-    unsigned int s2 = 0; ///< id of the second involved shape
-    int dx = 0;          ///< relative x position of the 2nd piece
-    int dy = 0;          ///< relative y position of the 2nd piece
-    int dz = 0;          ///< relative z position of the 2nd piece
-    trans_t t1 = 0; ///< orientation of the first shape
-    trans_t t2 = 0; ///< orientation of the second shape
-
-    bool operator==(const moKey & o) const = default;
-  };
-
-  struct moEntry {
-    moKey key;
-    bool occupied = false;
-  };
-
-  std::vector<moEntry> moTable;
+  static constexpr unsigned int moKeyWords = 7;
+  const unsigned int moSlotWords;
+  std::vector<uint16_t> moSlots;
   size_t moCount = 0;
   size_t moMask = 0;
-
-  /** the values of the entry in slot s, at s * directions */
-  std::vector<unsigned int> moValues;
 
   void rehashMoTable(size_t new_cap);
 
