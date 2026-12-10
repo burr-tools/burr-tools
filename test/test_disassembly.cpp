@@ -1171,6 +1171,8 @@ public:
   explicit CountingMovementCache(const problem_c & p, unsigned int dirs = 3) : movementCache_c(makeSolverSpec(p), dirs) {}
 
   unsigned int calculations = 0;
+  /** added to every value: past 0xFFFF the cache stores nothing */
+  unsigned int bias = 0;
 
   void getDirection(unsigned int dir, int * x, int * y, int * z) override {
     *x = (dir == 0) ? 1 : 0;
@@ -1178,9 +1180,10 @@ public:
     *z = (dir == 2) ? 1 : 0;
   }
 
-  /* what moCalcValues gives for a key; different in every direction */
+  /* what moCalcValues gives for a key; different in every direction, and
+     at most 32000 as the real caches' values are */
   static unsigned int value(int dx, int dy, int dz, unsigned int dir) {
-    return static_cast<unsigned int>((dx & 0xff) + 256 * (dy & 0xff) + 65536 * (dz & 0xff)) * 31u + dir;
+    return static_cast<unsigned int>((dx & 0xff) * 97 + (dy & 0xff) * 13 + (dz & 0xff) * 3) % 2000 * 16 + dir;
   }
 
 private:
@@ -1189,7 +1192,7 @@ private:
     calculations++;
     REQUIRE(move.size() == numDirections());
     for (unsigned int d = 0; d < move.size(); d++)
-      move[d] = value(dx, dy, dz, d);
+      move[d] = value(dx, dy, dz, d) + bias;
   }
 };
 
@@ -1208,7 +1211,7 @@ TEST_CASE("movement cache: the table still holds every entry after it has grown"
      replayed values. Count the computations instead -- a replay that
      recomputes anything is a replay that found something missing.
 
-     The values live in an array beside the table, `directions` per slot,
+     The values live in each slot behind the key, `directions` of them,
      which the rehash has to move along: 3 directions (cubes) up to 13
      (NG's rhombic tetrahedra). An entry once held 8 values and a grid with
      more read past it, so 8 and 9 stay in the list. */
@@ -1256,6 +1259,23 @@ TEST_CASE("movement cache: the table still holds every entry after it has grown"
      assertion above is not satisfied by a counter that never increments */
   check(-1, 0, 0);
   REQUIRE(cache.calculations == afterFill + 1);
+}
+
+TEST_CASE("movement cache: values past 16 bits are given but not kept",
+          "[disasm][movementcache]") {
+  /* the table holds values in 16 bits; a grid giving more must still get
+     its value, every time computed anew */
+  problem_c & problem = cubeInCageProblem();
+  CountingMovementCache cache(problem, 3);
+  cache.bias = 0x10000;
+  MoQuery q = queryFromSolution(problem, 0, 1);
+  for (int round = 1; round <= 2; round++) {
+    std::vector<unsigned int> v(3, 0);
+    cache.getMoValue(q.dx, q.dy, q.dz, 0, 0, q.p1, q.p2, v.data());
+    for (unsigned int d = 0; d < 3; d++)
+      CHECK(v[d] == CountingMovementCache::value(q.dx, q.dy, q.dz, d) + 0x10000);
+    CHECK(cache.calculations == (unsigned int)round);
+  }
 }
 
 TEST_CASE("movement cache: a grid without movement directions is refused when the cache is made",

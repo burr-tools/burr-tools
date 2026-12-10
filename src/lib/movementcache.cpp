@@ -25,6 +25,7 @@
 #include "solver/solverspec.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <utility>
 
 /* the hash function. I don't know how well it performs, but it seems to be okay */
@@ -46,9 +47,9 @@ static unsigned int moHashValue(unsigned int s1, unsigned int s2, int dx, int dy
 
 movementCache_c::movementCache_c(std::shared_ptr<const solverSpec_t> puz, unsigned int dirs)
   : directions(dirs),
-    moTable(1024),
+    moSlotWords(moKeyWords + 1 + dirs),
+    moSlots(size_t(1024) * moSlotWords, 0),
     moMask(1023),
-    moValues(moTable.size() * directions),
     shapes(puz->getNumberOfParts(), std::vector<const voxel_c*>(puz->getGridType()->getSymmetries()->getNumTransformations(), nullptr)),
     pieces(puz->getNumberOfPieces()),
     num_shapes(puz->getNumberOfParts()),
@@ -111,20 +112,17 @@ const voxel_c * movementCache_c::getTransformedShape(unsigned int s, trans_t t) 
 }
 
 void movementCache_c::rehashMoTable(size_t new_cap) {
-  std::vector<moEntry> old_table = std::exchange(moTable, std::vector<moEntry>(new_cap));
-  std::vector<unsigned int> old_values = std::exchange(moValues, std::vector<unsigned int>(new_cap * directions));
+  std::vector<uint16_t> old = std::exchange(moSlots, std::vector<uint16_t>(new_cap * moSlotWords, 0));
   moMask = new_cap - 1;
 
-  for (size_t slot = 0; slot < old_table.size(); slot++) {
-    const moEntry & entry = old_table[slot];
-    if (!entry.occupied)
+  for (size_t from = 0; from < old.size(); from += moSlotWords) {
+    const uint16_t * e = &old[from];
+    if (!e[moKeyWords])
       continue;
-    const moKey & k = entry.key;
-    size_t idx = moHashValue(k.s1, k.s2, k.dx, k.dy, k.dz, k.t1, k.t2) & moMask;
-    while (moTable[idx].occupied)
+    size_t idx = moHashValue(e[0], e[1], int16_t(e[2]), int16_t(e[3]), int16_t(e[4]), e[5], e[6]) & moMask;
+    while (moSlots[idx * moSlotWords + moKeyWords])
       idx = (idx + 1) & moMask;
-    moTable[idx] = entry;
-    std::copy_n(old_values.begin() + slot * directions, directions, moValues.begin() + idx * directions);
+    std::copy_n(e, moSlotWords, moSlots.begin() + idx * moSlotWords);
   }
 }
 
@@ -134,12 +132,22 @@ void movementCache_c::getMoValue(int dx, int dy, int dz, trans_t t1, trans_t t2,
   unsigned int s1 = pieces[p1];
   unsigned int s2 = pieces[p2];
 
-  moKey key{s1, s2, dx, dy, dz, t1, t2};
+  auto fits = [](int v) { return v >= INT16_MIN && v <= INT16_MAX; };
+  if (s1 > 0xFFFF || s2 > 0xFFFF || !fits(dx) || !fits(dy) || !fits(dz)) [[unlikely]] {
+    moCalcValues(getTransformedShape(s1, t1), getTransformedShape(s2, t2), dx, dy, dz,
+                 std::span<unsigned int>(movements, directions));
+    return;
+  }
+
+  const uint16_t key[moKeyWords] = { uint16_t(s1), uint16_t(s2), uint16_t(dx), uint16_t(dy), uint16_t(dz), t1, t2 };
   size_t idx = moHashValue(s1, s2, dx, dy, dz, t1, t2) & moMask;
 
-  while (moTable[idx].occupied) {
-    if (moTable[idx].key == key) {
-      std::copy_n(moValues.begin() + idx * directions, directions, movements);
+  for (;;) {
+    const uint16_t * e = &moSlots[idx * moSlotWords];
+    if (!e[moKeyWords])
+      break;
+    if (std::equal(key, key + moKeyWords, e)) {
+      std::copy_n(e + moKeyWords + 1, directions, movements);
       return;
     }
     idx = (idx + 1) & moMask;
@@ -148,12 +156,16 @@ void movementCache_c::getMoValue(int dx, int dy, int dz, trans_t t1, trans_t t2,
   /* key not found, calculate and enter a new entry into the table */
   moCalcValues(getTransformedShape(s1, t1), getTransformedShape(s2, t2), dx, dy, dz,
                std::span<unsigned int>(movements, directions));
-  moTable[idx].occupied = true;
-  moTable[idx].key = key;
-  std::copy_n(movements, directions, moValues.begin() + idx * directions);
+  if (std::any_of(movements, movements + directions, [](unsigned int v) { return v > 0xFFFF; })) [[unlikely]]
+    return;
+
+  uint16_t * e = &moSlots[idx * moSlotWords];
+  std::copy_n(key, moKeyWords, e);
+  e[moKeyWords] = 1;
+  std::copy_n(movements, directions, e + moKeyWords + 1);
   moCount++;
 
-  if (moCount * 10 >= moTable.size() * 7) {
-    rehashMoTable(moTable.size() * 2);
+  if (moCount * 10 >= (moMask + 1) * 7) {
+    rehashMoTable((moMask + 1) * 2);
   }
 }
