@@ -125,7 +125,7 @@ namespace btui {
     MoveNode r;
     r.kind = MoveKind::Root;
     r.expanded = true;
-    r.state = new disassemblerNode_c(&assembly);
+    r.state = disassemblerNode_c::create(&assembly);
     /* with turns, as the disassembler searches: each piece in its canonical
      * orientation, so that a symmetric piece does not double the states */
     if (rotationContext_c * rc = m_analysator->getRotationContext()) {
@@ -415,7 +415,7 @@ namespace btui {
   int MovementTree::newPart(std::vector<unsigned> pieces, const disassemblerNode_c & from, const std::vector<unsigned> & fromPieces,
                             int rootNode) {
     // as disassembler_a_c's create_new_params: the positions before the removal
-    auto * st = new disassemblerNode_c(unsigned(pieces.size()));
+    auto * st = disassemblerNode_c::create(unsigned(pieces.size()));
     unsigned num = 0;
     for (size_t i = 0; i < fromPieces.size(); i++)
       if (contains(pieces, fromPieces[i])) {
@@ -1003,7 +1003,7 @@ namespace btui {
     if (r && !turns())
       return;
     const int dir = r ? int(disassemblerNode_c::ROTATION_DIR_BASE + 4 * r->axis + 2 * (r->inverse ? 1 : 0) + r->path.sense) : 0;
-    auto * f = new disassemblerNode_c(unsigned(p.pieces.size()), before, dir, 0);
+    auto * f = disassemblerNode_c::create(unsigned(p.pieces.size()), before, dir, 0);
     uint32_t group = 0;
     for (unsigned i = 0; i < p.pieces.size(); i++) {
       const unsigned j = p.solutionIndex[i];
