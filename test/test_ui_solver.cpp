@@ -124,12 +124,12 @@ TEST_CASE("the Run buttons follow the state table", "[ui][solver]") {
   f.problem = f.solvable = true;
   f.solveState = SS_UNSOLVED;
   CHECK(runState(f) == RunState::Idle);
-  CHECK(runButtons(f) == RunButtons{ true, true, false, false, false, false });
+  CHECK(runButtons(f) == RunButtons{ true, true, false, false, false });
 
   f.threadHere = true;
   f.action = solveThread_c::ACT_PREPARATION;
   CHECK(runState(f) == RunState::Preparing);
-  CHECK(runButtons(f) == RunButtons{ false, false, false, true, false, false });
+  CHECK(runButtons(f) == RunButtons{ false, false, false, true, false });
 
   f.action = solveThread_c::ACT_ASSEMBLING;
   CHECK(runState(f) == RunState::Running);
@@ -140,13 +140,13 @@ TEST_CASE("the Run buttons follow the state table", "[ui][solver]") {
   CHECK(runState(f) == RunState::Stopping);
   CHECK(runButtons(f) == RunButtons{});
 
-  // stopped: Continue resumes, the explorer may look
+  // stopped: Continue resumes, Step may step
   f.threadHere = false;
   f.action = -1;
   f.solveState = SS_SOLVING;
   f.canContinue = f.hasAssembler = true;
   CHECK(runState(f) == RunState::Paused);
-  CHECK(runButtons(f) == RunButtons{ true, true, true, false, true, true });
+  CHECK(runButtons(f) == RunButtons{ true, true, true, false, true });
 
   // prepared: the same buttons, the state named Ready
   f.prepared = true;
@@ -158,7 +158,7 @@ TEST_CASE("the Run buttons follow the state table", "[ui][solver]") {
   f.solveState = SS_SOLVED;
   f.hasAssembler = false;
   CHECK(runState(f) == RunState::Finished);
-  CHECK(runButtons(f) == RunButtons{ true, true, false, false, false, false });
+  CHECK(runButtons(f) == RunButtons{ true, true, false, false, false });
 }
 
 TEST_CASE("nothing runs while another problem is solved or an analysis runs", "[ui][solver]") {
@@ -179,10 +179,10 @@ TEST_CASE("an analysis is stopped with Stop, from any problem, and nothing else 
   f.problem = f.solvable = true;
   f.solveState = SS_SOLVED;
   f.busy = f.analysing = true;
-  CHECK(runButtons(f) == RunButtons{ false, false, false, true, false, false });
+  CHECK(runButtons(f) == RunButtons{ false, false, false, true, false });
   // another problem selected meanwhile, unsolved: still Stop, and only Stop
   f.solveState = SS_UNSOLVED;
-  CHECK(runButtons(f) == RunButtons{ false, false, false, true, false, false });
+  CHECK(runButtons(f) == RunButtons{ false, false, false, true, false });
   // told to stop: nothing to press until it has
   f.analysing = false;
   CHECK(runButtons(f) == RunButtons{});
@@ -863,8 +863,6 @@ TEST_CASE("pieces are named by shape, copies of one shape S5.1, S5.2", "[ui][sol
     CHECK(chips[i].id == (copies > 1 ? base + "." + std::to_string(chips[i].copy + 1) : base));
   }
   CHECK(pieceChips(prob, nullptr).empty());
-  // every piece the problem may hold: the placed ones and more
-  CHECK(pieceChips(prob).size() == prob.getNumberOfPieces());
 }
 
 TEST_CASE("a solution's STL files are one per placed shape, named safely", "[ui][solver]") {

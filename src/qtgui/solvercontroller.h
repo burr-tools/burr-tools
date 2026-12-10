@@ -126,13 +126,11 @@ private:
   Q_PROPERTY(QString timeLeftText READ timeLeftText NOTIFY runChanged FINAL)
 
   // --- the step-by-step explorer (C19 §5) ------------------------------------------
-  Q_PROPERTY(bool canPlacements READ canPlacements NOTIFY runChanged FINAL)
   Q_PROPERTY(bool canMovements READ canMovements NOTIFY selectionChanged FINAL)
   Q_PROPERTY(bool canStep READ canStep NOTIFY runChanged FINAL)
-  // the docked drawer (C21): "", "placements" or "movements"
+  /* the docked drawer (C21): "" or "movements". Legacy's placement browser
+   * is not ported (product decision 2026-12-10) */
   Q_PROPERTY(QString explorer READ explorer NOTIFY explorerChanged FINAL)
-  // Placements: each piece, how many places the search has for it, placed now
-  Q_PROPERTY(RowsModel * placements READ placements CONSTANT FINAL)
   Q_PROPERTY(bool assemblerStateShown READ assemblerStateShown NOTIFY sceneChanged FINAL)
   Q_PROPERTY(QString assemblerCaption READ assemblerCaption NOTIFY sceneChanged FINAL)
 
@@ -225,13 +223,11 @@ public:
   QString timeUsedText(void) const { return m_timeUsedText; }
   QString timeLeftText(void) const { return m_timeLeftText; }
 
-  bool canPlacements(void) const { return m_buttons.placements; }
   bool canMovements(void) const;
   bool canStep(void) const { return m_buttons.step; }
   bool assemblerStateShown(void) const { return m_assemblerState != nullptr; }
   QString explorer(void) const { return m_explorer; }
-  RowsModel * placements(void) const { return m_placements; }
-  /* a Placements or Movements button: opens its drawer, or shuts it */
+  /* the Movements button: opens its drawer, or shuts it */
   Q_INVOKABLE void toggleExplorer(const QString & kind);
   Q_INVOKABLE void closeExplorer(void);
   QString assemblerCaption(void) const { return m_assemblerCaption; }
@@ -484,8 +480,6 @@ private:
   QString m_view = QStringLiteral("list");
   QString m_explorer;
   void keepExplorer(void);
-  RowsModel * m_placements = nullptr;
-  void refreshPlacements(void);
   int m_preview = -1;
 
   // the player

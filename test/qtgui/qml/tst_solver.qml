@@ -460,8 +460,9 @@ TestCase {
     }
 
     function test_theExplorerIsNotInThisVersion() {
-        // Placements and Movements are off, with no drawer; Step works
-        verify(!item("solver.explorer.placements").enabled)
+        // Movements is off, with no drawer; Step works. Placements is gone
+        // for good (product decision 2026-12-10)
+        compare(findChild(win.contentItem, "solver.explorer.placements"), null)
         verify(!item("solver.explorer.movements").enabled)
         verify(item("solver.explorer.step").visible)
         compare(findChild(win.contentItem, "solver.drawer"), null)
@@ -592,13 +593,13 @@ TestCase {
         compare(tipOpens("solver.options.thorough.tip").text,
                 "More thorough, slower check for duplicate (rotated) solutions.")
 
-        // the explorer's note, over the greyed-out buttons
+        // the explorer's note, over the greyed-out button
         flick.contentY = flick.contentHeight - flick.height
         waitForRendering(win.contentItem)
-        const placements = item("solver.explorer.placements")
-        mouseMove(placements, placements.width / 2, placements.height / 2)
+        const movements = item("solver.explorer.movements")
+        mouseMove(movements, movements.width / 2, movements.height / 2)
         compare(tipOpens("solver.explorer.tip").text,
-                "Browsing the placements and the movements comes in a later version.")
+                "Browsing the movements comes in a later version.")
 
         // the list's keys: below the list, not over its sort headers
         const list = item("solver.list")
