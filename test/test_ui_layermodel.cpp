@@ -27,12 +27,12 @@ Point2 centroid(const std::vector<Point2> & poly) {
 }
 
 const gridType_c::gridType PRISMS[] = {
-  gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM, gridType_c::GT_HEXAGONAL_PRISM, gridType_c::GT_CAIRO_PRISM,
+  gridType_c::GT_TRIANGULAR_PRISM, gridType_c::GT_HEXAGONAL_PRISM, gridType_c::GT_CAIRO_PRISM,
 };
 
 size_t cornersOf(gridType_c::gridType t) {
   switch (t) {
-    case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM: return 3;
+    case gridType_c::GT_TRIANGULAR_PRISM: return 3;
     case gridType_c::GT_HEXAGONAL_PRISM: return 6;
     default: return 5;  // Cairo pentagons
   }

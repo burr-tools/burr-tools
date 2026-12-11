@@ -22,9 +22,7 @@
 
 #include "assembler_1.h"
 #include "movementcache_0.h"
-#include "movementcache_1.h"
 #include "voxel_0.h"
-#include "voxel_1.h"
 #include "voxel_2.h"
 #include "voxel_3.h"
 #include "voxel_4.h"
@@ -33,7 +31,6 @@
 #include "symmetries_lattice.h"
 #include "movementcache_lattice.h"
 #include "symmetries_0.h"
-#include "symmetries_1.h"
 #include "symmetries_2.h"
 #include "stl_0.h"
 #include "stl_2.h"
@@ -104,7 +101,7 @@ gridType_c::gridType_c(gridType gt) {
     case GT_BRICKS:
       break;
 
-    case GT_TRIANGULAR_PRISM:
+    case GT_LEGACY_TRIANGULAR_PRISM:
       break;
 
     case GT_SPHERES:
@@ -128,7 +125,6 @@ std::unique_ptr<movementCache_c> gridType_c::getMovementCache(std::shared_ptr<co
 {
   switch (type) {
     case GT_BRICKS:           return std::make_unique<movementCache_0_c>(puz);
-    case GT_TRIANGULAR_PRISM: return std::make_unique<movementCache_1_c>(puz);
     default:
       if (isDescribed(type) && latticeGridInfo_c::get(type).canDisassemble())
         return std::make_unique<movementCache_lattice_c>(puz, latticeGridInfo_c::get(type));
@@ -140,7 +136,8 @@ voxel_c * gridType_c::getVoxel(unsigned int x, unsigned int y, unsigned int z, v
 {
   switch (type) {
     case GT_BRICKS:           return new voxel_0_c(x, y, z, this, init);
-    case GT_TRIANGULAR_PRISM: return new voxel_1_c(x, y, z, this, init);
+    // type 1, the native triangular prisms: only read, to be converted (C3)
+    case GT_LEGACY_TRIANGULAR_PRISM: return new voxel_0_c(x, y, z, this, init);
     case GT_SPHERES:          return new voxel_2_c(x, y, z, this, init);
     case GT_RHOMBIC:          return new voxel_3_c(x, y, z, this, init);
     case GT_TETRA_OCTA:       return new voxel_4_c(x, y, z, this, init);
@@ -153,11 +150,11 @@ voxel_c * gridType_c::getVoxel(unsigned int x, unsigned int y, unsigned int z, v
 voxel_c * gridType_c::getVoxel(const pugi::xml_node & node) const
 {
   switch (type) {
-    case GT_BRICKS:           return new voxel_0_c(node, this);
-    case GT_TRIANGULAR_PRISM: return new voxel_1_c(node, this);
-    case GT_SPHERES:          return new voxel_2_c(node, this);
-    case GT_RHOMBIC:          return new voxel_3_c(node, this);
-    case GT_TETRA_OCTA:       return new voxel_4_c(node, this);
+    case GT_BRICKS:                  return new voxel_0_c(node, this);
+    case GT_LEGACY_TRIANGULAR_PRISM: return new voxel_0_c(node, this);
+    case GT_SPHERES:                 return new voxel_2_c(node, this);
+    case GT_RHOMBIC:                 return new voxel_3_c(node, this);
+    case GT_TETRA_OCTA:              return new voxel_4_c(node, this);
     default:
       if (isDescribed(type)) return new voxel_lattice_c(node, this);
       return 0;
@@ -168,7 +165,7 @@ voxel_c * gridType_c::getVoxel(const voxel_c & orig) const
 {
   switch (type) {
     case GT_BRICKS:           return new voxel_0_c(orig);
-    case GT_TRIANGULAR_PRISM: return new voxel_1_c(orig);
+    case GT_LEGACY_TRIANGULAR_PRISM: return new voxel_0_c(orig);
     case GT_SPHERES:          return new voxel_2_c(orig);
     case GT_RHOMBIC:          return new voxel_3_c(orig);
     case GT_TETRA_OCTA:       return new voxel_4_c(orig);
@@ -182,7 +179,7 @@ voxel_c * gridType_c::getVoxel(const voxel_c * orig) const
 {
   switch (type) {
     case GT_BRICKS:           return new voxel_0_c(orig);
-    case GT_TRIANGULAR_PRISM: return new voxel_1_c(orig);
+    case GT_LEGACY_TRIANGULAR_PRISM: return new voxel_0_c(orig);
     case GT_SPHERES:          return new voxel_2_c(orig);
     case GT_RHOMBIC:          return new voxel_3_c(orig);
     case GT_TETRA_OCTA:       return new voxel_4_c(orig);
@@ -201,8 +198,10 @@ const symmetries_c * gridType_c::getSymmetries(void) const
       case GT_TETRA_OCTA:
         sym = std::make_unique<symmetries_0_c>();
         break;
-      case GT_TRIANGULAR_PRISM:
-        sym = std::make_unique<symmetries_1_c>();
+      case GT_LEGACY_TRIANGULAR_PRISM:
+        /* type 1 is only read, to be converted (C3): reading checks a
+         * transformation against the count, which NG's prism grid shares */
+        sym = std::make_unique<symmetries_lattice_c>(latticeGridInfo_c::get(GT_TRIANGULAR_PRISM));
         break;
       case GT_SPHERES:
         sym = std::make_unique<symmetries_2_c>();
@@ -226,10 +225,7 @@ unsigned int gridType_c::getCapabilities(void) const
                                    | CAP_STLEXPORT
                                    ;
 
-    case GT_TRIANGULAR_PRISM: return CAP_ASSEMBLE
-                                   | CAP_DISASSEMBLE
-                                   | CAP_STLEXPORT
-                                   ;
+    case GT_LEGACY_TRIANGULAR_PRISM: return 0;  // only read, to be converted (C3)
 
     case GT_SPHERES:          return CAP_ASSEMBLE
                                    | CAP_STLEXPORT
@@ -265,7 +261,6 @@ stlExporter_c * gridType_c::getStlExporter(void) const
 {
   switch (type) {
     case GT_BRICKS:           return new stlExporter_0_c(true);
-    case GT_TRIANGULAR_PRISM: return new stlExporter_0_c();
     case GT_SPHERES:          return new stlExporter_2_c();
     case GT_RHOMBIC:          return new stlExporter_0_c();
     case GT_TETRA_OCTA:       return new stlExporter_0_c();
@@ -293,11 +288,6 @@ static const int kCubeRotMatrices[][9] = {
 };
 constexpr unsigned int kNumCubeTurns = sizeof(kCubeRotMatrices) / sizeof(kCubeRotMatrices[0]);
 
-// Native triangular prism rotation/mirror matrices (GT_TRIANGULAR_PRISM)
-static const double kPrismRotMatrices[][9] = {
-#include "tabs_1/rotmatrix.inc"
-};
-constexpr unsigned int kNumPrismTurns = sizeof(kPrismRotMatrices) / sizeof(kPrismRotMatrices[0]);
 
 // Native sphere rotation/mirror matrices (GT_SPHERES)
 static const double kSphereRotMatrices[][9] = {
@@ -347,24 +337,6 @@ int tetraOctaBaseIndex(int rx, int ry, int rz) {
   return -1;
 }
 
-// Exact native triangular prism voxel point transform (matches voxel_1_c::transformPoint)
-Vector<int> transformPrismVoxel(Vector<int> v, unsigned int turn) {
-  const double xs = 0.5 + 0.5 * v.x();
-  double ys = v.y() * std::sqrt(0.75);
-  const double zs = v.z();
-  ys += ((v.x() + v.y()) & 1) ? std::sqrt(1.0 / 3.0) : std::sqrt(1.0 / 12.0);
-
-  const double * rm = kPrismRotMatrices[turn];
-  double xpn = rm[0] * xs + rm[1] * ys + rm[2] * zs;
-  double ypn = rm[3] * xs + rm[4] * ys + rm[5] * zs;
-  double zpn = rm[6] * xs + rm[7] * ys + rm[8] * zs;
-
-  xpn = (xpn - 0.5) * 2.0;
-  ypn /= std::sqrt(0.75);
-
-  return { roundNear(xpn), static_cast<int>(std::floor(ypn)), roundNear(zpn) };
-}
-
 // Exact voxel-space point transform for periodic grids (not GT_SPHERES).
 // For GT_RHOMBIC and GT_TETRA_OCTA, negating an axis reflects about the
 // cell-period centre (x -> -x - 1), matching voxel_3_c / voxel_4_c's
@@ -391,8 +363,6 @@ Vector<int> transformPeriodicVoxel(const gridType_c & gt, Vector<int> v, unsigne
         rm[6] * v.x() + rm[7] * v.y() + rm[8] * v.z() + sz
       };
     }
-    case gridType_c::GT_TRIANGULAR_PRISM:
-      return transformPrismVoxel(v, turn);
     default: {
       bt_assert(gt.isDescribed());
       int x = v.x(), y = v.y(), z = v.z();
@@ -468,7 +438,6 @@ const periodicCellTable_s & periodicCellTable(gridType_c::gridType t) {
 unsigned int gridType_c::kindCount(void) const {
   switch (type) {
     case GT_BRICKS:           return 1;
-    case GT_TRIANGULAR_PRISM: return 2;
     case GT_SPHERES:          return 1;
     case GT_RHOMBIC:          return 24;
     case GT_TETRA_OCTA:       return 10;
@@ -486,9 +455,6 @@ Vector<int> gridType_c::cellToVoxel(cellAddr_t c) const {
   switch (type) {
     case GT_BRICKS:
       return c.n;
-
-    case GT_TRIANGULAR_PRISM:
-      return { 2 * c.n.x() + c.n.y() + static_cast<int>(c.k), c.n.y(), c.n.z() };
 
     case GT_SPHERES:
       return { 2 * c.n.x() + c.n.y() + c.n.z(), c.n.y(), c.n.z() };
@@ -528,13 +494,6 @@ std::optional<cellAddr_t> gridType_c::voxelToCell(Vector<int> v) const {
   switch (type) {
     case GT_BRICKS:
       return cellAddr_t{ v, 0 };
-
-    case GT_TRIANGULAR_PRISM: {
-      const uint16_t k = static_cast<uint16_t>((v.x() + v.y()) & 1);
-      // v.x - v.y - k is always even because (v.x - v.y) has same parity as (v.x + v.y).
-      const int n0 = (v.x() - v.y() - static_cast<int>(k)) / 2;
-      return cellAddr_t{ { n0, v.y(), v.z() }, k };
-    }
 
     case GT_SPHERES: {
       if (((v.x() + v.y() + v.z()) & 1) != 0)
@@ -586,8 +545,6 @@ Vector<int> gridType_c::latticeToVoxelDelta(Vector<int> dn) const {
   switch (type) {
     case GT_BRICKS:
       return dn;
-    case GT_TRIANGULAR_PRISM:
-      return { 2 * dn.x() + dn.y(), dn.y(), dn.z() };
     case GT_SPHERES:
       return { 2 * dn.x() + dn.y() + dn.z(), dn.y(), dn.z() };
     case GT_RHOMBIC:
@@ -614,9 +571,6 @@ std::optional<Vector<int>> gridType_c::voxelDeltaToLattice(Vector<int> dv) const
   switch (type) {
     case GT_BRICKS:
       return dv;
-    case GT_TRIANGULAR_PRISM:
-      if ((dv.x() + dv.y()) & 1) return std::nullopt;
-      return Vector<int>{ (dv.x() - dv.y()) / 2, dv.y(), dv.z() };
     case GT_SPHERES:
       if ((dv.x() + dv.y() + dv.z()) & 1) return std::nullopt;
       return Vector<int>{ (dv.x() - dv.y() - dv.z()) / 2, dv.y(), dv.z() };
@@ -737,8 +691,6 @@ std::optional<Vector<int>> gridType_c::transformVoxelOffset(Vector<int> p, Vecto
         rm[6] * d.x() + rm[7] * d.y() + rm[8] * d.z()
       };
     }
-    case GT_TRIANGULAR_PRISM:
-      return transformPrismVoxel(p, turn) - transformPrismVoxel(ref, turn);
     case GT_SPHERES: {
       const Vector<int> d = p - ref;
       const double * rm = kSphereRotMatrices[turn];
@@ -771,8 +723,6 @@ Matrix<double> gridType_c::physicalTransformMatrix(unsigned int turn) const {
     case GT_TETRA_OCTA:
       for (int i = 0; i < 9; i++) m[i] = static_cast<double>(kCubeRotMatrices[turn][i]);
       return matrixFromArray(m);
-    case GT_TRIANGULAR_PRISM:
-      return matrixFromArray(kPrismRotMatrices[turn]);
     case GT_SPHERES:
       return matrixFromArray(kSphereRotMatrices[turn]);
     default:

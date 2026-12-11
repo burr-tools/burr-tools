@@ -121,7 +121,7 @@ TEST_CASE("a file from a newer release opens with a notice", "[ui][document]") {
 TEST_CASE("a puzzle on a described grid loads cleanly", "[ui][document]") {
   for (int type : { int(gridType_c::GT_HEXAGONAL_PRISM), int(gridType_c::GT_CAIRO_PRISM),
                     int(gridType_c::GT_RHOMBIC_TETRAHEDRA), int(gridType_c::GT_OCTAHEDRAL_TETRAHEDRA),
-                    int(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM) }) {
+                    int(gridType_c::GT_TRIANGULAR_PRISM) }) {
     INFO("grid type " << type);
     DocumentSession d;
     std::istringstream in("<?xml version=\"1.0\"?><puzzle version=\"2\"><gridType type=\"" + std::to_string(type) +

@@ -221,7 +221,7 @@ TEST_CASE("Cube in Cage solver regression (GT_BRICKS / Assembler 1)", "[solver][
   REQUIRE(res.firstSolutionAssembly != nullptr);
 }
 
-TEST_CASE("Bermuda solver regression (GT_TRIANGULAR_PRISM)", "[solver][bermuda]") {
+TEST_CASE("Bermuda solver regression (triangular prisms)", "[solver][bermuda]") {
   SolveResult res = solvePuzzle("examples/Bermuda.xmpuzzle", 0, true);
 
   CHECK(res.assemblies == 1);
@@ -3902,5 +3902,5 @@ void checkCompleteRotations(gridType_c::gridType type) {
 TEST_CASE("The complete rotation check finds every turned copy", "[solver][assembler][symmetries]") {
   checkCompleteRotations(GENERATE(gridType_c::GT_BRICKS, gridType_c::GT_TRIANGULAR_PRISM,
                                   gridType_c::GT_HEXAGONAL_PRISM, gridType_c::GT_CAIRO_PRISM,
-                                  gridType_c::GT_DESCRIBED_BRICKS, gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM));
+                                  gridType_c::GT_DESCRIBED_BRICKS));
 }

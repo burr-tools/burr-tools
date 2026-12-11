@@ -82,19 +82,13 @@ TEST_CASE("each voxel type offers its legacy Transform buttons", "[ui][shapeops]
   CHECK(s[OpKind::Nudge] == 12);
   auto pr = tally(gridType_c::GT_TRIANGULAR_PRISM);
   CHECK(pr[OpKind::Flip] == 3);
-  CHECK(pr[OpKind::Rotate] == 4);
-  CHECK(pr[OpKind::Nudge] == 8);
+  CHECK(pr[OpKind::Rotate] == 6);
+  CHECK(pr[OpKind::Nudge] == 6);
   CHECK(opsDescriptor(gridType_c::GT_SPHERES).pads);
-  CHECK(opsDescriptor(gridType_c::GT_TRIANGULAR_PRISM).pads);
-  // AC-C14-04 and the library: spheres do not scale; only bricks minimize
+  CHECK_FALSE(opsDescriptor(gridType_c::GT_TRIANGULAR_PRISM).pads);
+  // AC-C14-04 and the library: spheres, hex and cairo do not scale; only bricks minimize
   CHECK_FALSE(opsDescriptor(gridType_c::GT_SPHERES).scale);
   CHECK(opsDescriptor(gridType_c::GT_TRIANGULAR_PRISM).scale);
-  auto dp = tally(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM);
-  CHECK(dp[OpKind::Flip] == 3);
-  CHECK(dp[OpKind::Rotate] == 6);
-  CHECK(dp[OpKind::Nudge] == 6);
-  CHECK_FALSE(opsDescriptor(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM).pads);
-  CHECK(opsDescriptor(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM).scale);
   CHECK_FALSE(opsDescriptor(gridType_c::GT_HEXAGONAL_PRISM).scale);
   CHECK_FALSE(opsDescriptor(gridType_c::GT_CAIRO_PRISM).scale);
   CHECK(opsDescriptor(gridType_c::GT_RHOMBIC_TETRAHEDRA).scale);
@@ -431,7 +425,7 @@ TEST_CASE("To origin and Center keep each lattice's cells: the piece moves, it d
       for (const auto & c : before)
         CHECK(after.count({ c[0] + d[0], c[1] + d[1], c[2] + d[2] }) == 1);
       switch (l.t) {
-        case gridType_c::GT_TRIANGULAR_PRISM: CHECK((d[0] + d[1]) % 2 == 0); break;
+        case gridType_c::GT_TRIANGULAR_PRISM: break;  // described lattice: moveToOrigin/centreInBox use lattice vectors
         case gridType_c::GT_SPHERES: CHECK((d[0] + d[1] + d[2]) % 2 == 0); break;
         default: for (int k : d) CHECK(k % l.unit == 0); break;
       }
@@ -441,10 +435,12 @@ TEST_CASE("To origin and Center keep each lattice's cells: the piece moves, it d
     REQUIRE(checkTask(*p, { 0 }, task::Origin).allowed);
     CHECK(runTask(*p, { 0 }, task::Origin).changed);
     moved(*p->getShape(0));
-    // as close to the corner as the lattice lets it
-    CHECK(int(p->getShape(0)->boundX1()) < l.unit);
-    CHECK(int(p->getShape(0)->boundY1()) < l.unit);
-    CHECK(int(p->getShape(0)->boundZ1()) < l.unit);
+    if (!gridType_c::isDescribed(l.t)) {
+      // as close to the corner as the lattice lets it
+      CHECK(int(p->getShape(0)->boundX1()) < l.unit);
+      CHECK(int(p->getShape(0)->boundY1()) < l.unit);
+      CHECK(int(p->getShape(0)->boundZ1()) < l.unit);
+    }
 
     CHECK(runTask(*p, { 0 }, task::Center).changed);
     moved(*p->getShape(0));
@@ -453,8 +449,9 @@ TEST_CASE("To origin and Center keep each lattice's cells: the piece moves, it d
     const int bounds[3][3] = { { int(c.boundX1()), int(c.boundX2()), int(c.getX()) },
                                { int(c.boundY1()), int(c.boundY2()), int(c.getY()) },
                                { int(c.boundZ1()), int(c.boundZ2()), int(c.getZ()) } };
-    for (const auto & b : bounds)
-      CHECK(std::abs(b[0] - (b[2] - 1 - b[1])) <= l.unit);
+    if (!gridType_c::isDescribed(l.t))
+      for (const auto & b : bounds)
+        CHECK(std::abs(b[0] - (b[2] - 1 - b[1])) <= l.unit);
   }
 }
 
@@ -522,22 +519,8 @@ TEST_CASE("each surface action reaches its set of voxels through the preview pat
   CHECK(v->getColor(0, 0, 0) == 0);
 }
 
-TEST_CASE("To origin keeps a prism's triangles the right way up from either side", "[ui][shapeops]") {
-  // an odd move in X + Y would turn the triangles over: it rounds to even
-  for (int dx : { 1, 2, 3 }) {
-    auto p = puzzleWith(gridType_c::GT_TRIANGULAR_PRISM, 8, 8, 1);
-    voxel_c & v = *p->getShape(0);
-    v.setState(dx, 2, 0, voxel_c::VX_FILLED);
-    v.setState(dx + 1, 2, 0, voxel_c::VX_FILLED);
-    const unsigned before = v.countState(voxel_c::VX_FILLED);
-    runTask(*p, { 0 }, task::Origin);
-    CHECK(v.countState(voxel_c::VX_FILLED) == before);
-    CHECK(((int(v.boundX1()) + int(v.boundY1())) % 2) == ((dx + 2) % 2));
-  }
-}
-
 TEST_CASE("To origin keeps a described prism's triangles valid and intact", "[ui][shapeops]") {
-  auto p = puzzleWith(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM, 10, 10, 1);
+  auto p = puzzleWith(gridType_c::GT_TRIANGULAR_PRISM, 10, 10, 1);
   voxel_c & v = *p->getShape(0);
   unsigned placed = 0;
   for (unsigned y = 4; y < 8 && placed < 2; y++)

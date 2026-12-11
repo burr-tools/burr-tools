@@ -224,7 +224,7 @@ void TestEditor::theStatusLineFollowsTheAreaAndTheLayer() {
 void TestEditor::aCellKeepsItsPlaceWhenTheLayerChanges_data() {
   QTest::addColumn<int>("type");
   QTest::newRow("bricks") << int(gridType_c::GT_BRICKS);
-  QTest::newRow("triangular prism") << int(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM);
+  QTest::newRow("triangular prism") << int(gridType_c::GT_TRIANGULAR_PRISM);
   QTest::newRow("hexagonal prism") << int(gridType_c::GT_HEXAGONAL_PRISM);
   QTest::newRow("Cairo prism") << int(gridType_c::GT_CAIRO_PRISM);
   QTest::newRow("rhombic") << int(gridType_c::GT_RHOMBIC_TETRAHEDRA);
@@ -931,7 +931,7 @@ void TestEditor::onlyBricksHaveTheXzAndYzPlanes() {
   f.click(0, 0);
   QCOMPARE(f.state(2, 0, 0), int(voxel_c::VX_FILLED));
   // prisms: XY only, and a plane they lack falls back
-  f.app->document()->newDocument(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM);
+  f.app->document()->newDocument(gridType_c::GT_TRIANGULAR_PRISM);
   f.app->document()->editStructure(0, [](puzzle_c & p) { p.addShape(4, 4, 4); return true; });
   f.app->shapes()->select(0);
   QVERIFY(!e->allPlanes());

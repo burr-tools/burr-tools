@@ -32,7 +32,6 @@ namespace btui {
 
   namespace {
 
-    constexpr double kTriHeight = 0.8660254037844386;   // sqrt(3)/2
     constexpr double kSphereR = 0.7071067811865476;      // touching the diagonal neighbours
 
     // floor division, as legacy's intdiv_inf
@@ -47,14 +46,6 @@ namespace btui {
       }
       if (area < 0)
         std::reverse(poly.begin(), poly.end());
-    }
-
-    /* a prism layer's triangle (legacy gridEditor_1_c::drawNormalTile) */
-    std::vector<Pt> prismTriangle(int x, int y) {
-      const double x1 = x / 2.0;
-      if ((x + y) & 1)      // base at the top
-        return { { x1, (y + 1) * kTriHeight }, { x1 + 1, (y + 1) * kTriHeight }, { x1 + 0.5, y * kTriHeight } };
-      return { { x1, y * kTriHeight }, { x1 + 1, y * kTriHeight }, { x1 + 0.5, (y + 1) * kTriHeight } };
     }
 
     /* a rhombic layer's triangle (legacy gridEditor_3: getTriangle) */
@@ -212,10 +203,6 @@ namespace btui {
         out.width = cols;
         out.height = rows;
         break;
-      case gridType_c::GT_TRIANGULAR_PRISM:
-        out.width = (cols + 1) / 2.0;
-        out.height = rows * kTriHeight;
-        break;
       case gridType_c::GT_SPHERES:
         out.width = cols - 1 + 2 * kSphereR;
         out.height = rows - 1 + 2 * kSphereR;
@@ -228,13 +215,14 @@ namespace btui {
         out.width = (cols + 2) / 3;
         out.height = (rows + 2) / 3;
         break;
-      // the described grids
+      // the described grids, and the legacy prism grid, which no loaded puzzle has
+      case gridType_c::GT_TRIANGULAR_PRISM:
       case gridType_c::GT_HEXAGONAL_PRISM:
       case gridType_c::GT_CAIRO_PRISM:
       case gridType_c::GT_RHOMBIC_TETRAHEDRA:
       case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
       case gridType_c::GT_DESCRIBED_BRICKS:
-      case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM:
+      case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
       case gridType_c::GT_NUM_GRIDS:
         return GridLayout{};
     }
@@ -251,9 +239,6 @@ namespace btui {
         switch (type) {
           case gridType_c::GT_BRICKS:
             cell.outline = { { double(c), double(r) }, { c + 1.0, double(r) }, { c + 1.0, r + 1.0 }, { double(c), r + 1.0 } };
-            break;
-          case gridType_c::GT_TRIANGULAR_PRISM:
-            cell.outline = prismTriangle(c, r);
             break;
           case gridType_c::GT_SPHERES: {
             cell.round = true;
@@ -273,13 +258,14 @@ namespace btui {
           case gridType_c::GT_TETRA_OCTA:
             cell.outline = tetraOctaPolygon(c, r, layer);
             break;
-          // the described grids
+          // the described grids, and the legacy prism grid, which no loaded puzzle has
+          case gridType_c::GT_TRIANGULAR_PRISM:
           case gridType_c::GT_HEXAGONAL_PRISM:
           case gridType_c::GT_CAIRO_PRISM:
           case gridType_c::GT_RHOMBIC_TETRAHEDRA:
           case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
           case gridType_c::GT_DESCRIBED_BRICKS:
-          case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM:
+          case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
           case gridType_c::GT_NUM_GRIDS:
             break;
         }

@@ -371,7 +371,7 @@ TEST_CASE("file version: the streaming load ignores the envelope's grid", "[file
 
   auto full = loadText(text, 0);
   auto chunked = loadText(text, 64);
-  CHECK(chunked->getGridType()->getType() == gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM);
+  CHECK(chunked->getGridType()->getType() == gridType_c::GT_TRIANGULAR_PRISM);
   CHECK(chunked->getComment() == "inner");
   REQUIRE(chunked->getProblem(0)->getNumberOfSavedSolutions() == 2);
   CHECK(saveText(*chunked) == saveText(*full));

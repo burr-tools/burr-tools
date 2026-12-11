@@ -98,13 +98,6 @@ namespace btui {
         return cache[i];
       }
       static const std::vector<Move> bricks = cubicMoves(1), rhombic = cubicMoves(5), tetra = cubicMoves(6);
-      // ToolTab_1
-      static const std::vector<Move> prism = {
-        { 0, -1, 1, 1, 0 }, { 1, -1, -1, 1, 0 }, { 2, -1, 2, 0, 0 }, { 3, -1, -2, 0, 0 },
-        { 4, -1, 0, 0, 1 }, { 5, -1, 0, 0, -1 }, { 27, -1, 1, -1, 0 }, { 28, -1, -1, -1, 0 },
-        { 6, 9, 0, 0, 0 }, { 9, 6, 0, 0, 0 }, { 10, 5, 0, 0, 0 }, { 11, 1, 0, 0, 0 },
-        { 12, 12, 0, 0, 0 }, { 13, 15, 0, 0, 0 }, { 14, 18, 0, 0, 0 },
-      };
       // ToolTab_2
       static const std::vector<Move> spheres = {
         { 0, -1, 1, 0, 1 }, { 1, -1, 0, 1, 1 }, { 2, -1, -1, 0, 1 }, { 3, -1, 0, -1, 1 },
@@ -115,17 +108,17 @@ namespace btui {
         { 12, 120, 0, 0, 0 }, { 13, 124, 0, 0, 0 }, { 14, 141, 0, 0, 0 },
       };
       switch (t) {
-        case gridType_c::GT_TRIANGULAR_PRISM: return prism;
         case gridType_c::GT_SPHERES: return spheres;
         case gridType_c::GT_RHOMBIC: return rhombic;
         case gridType_c::GT_TETRA_OCTA: return tetra;
         case gridType_c::GT_BRICKS:
+        case gridType_c::GT_TRIANGULAR_PRISM:
         case gridType_c::GT_HEXAGONAL_PRISM:
         case gridType_c::GT_CAIRO_PRISM:
         case gridType_c::GT_RHOMBIC_TETRAHEDRA:
         case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
         case gridType_c::GT_DESCRIBED_BRICKS:
-        case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM:
+        case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
         case gridType_c::GT_NUM_GRIDS: return bricks;
       }
       return bricks;
@@ -160,12 +153,6 @@ namespace btui {
       }
       int dx = -int(s.boundX1()), dy = -int(s.boundY1()), dz = -int(s.boundZ1());
       switch (typeOf(s)) {
-        case gridType_c::GT_TRIANGULAR_PRISM:
-          // an even move in X + Y, or the triangles turn over
-          if ((dx + dy) & 1) {
-            if (dx < 0) dx++; else dy++;
-          }
-          break;
         case gridType_c::GT_SPHERES:
           if ((dx + dy + dz) & 1) {
             if (dx < 0) dx++; else if (dy < 0) dy++; else dz++;
@@ -178,13 +165,14 @@ namespace btui {
           dx = -(int(s.boundX1()) / 6) * 6; dy = -(int(s.boundY1()) / 6) * 6; dz = -(int(s.boundZ1()) / 6) * 6;
           break;
         case gridType_c::GT_BRICKS:
-        // the described grids
+        // the described grids, and the legacy prism grid, which no loaded puzzle has
+        case gridType_c::GT_TRIANGULAR_PRISM:
         case gridType_c::GT_HEXAGONAL_PRISM:
         case gridType_c::GT_CAIRO_PRISM:
         case gridType_c::GT_RHOMBIC_TETRAHEDRA:
         case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
         case gridType_c::GT_DESCRIBED_BRICKS:
-        case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM:
+        case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
         case gridType_c::GT_NUM_GRIDS:
           break;
       }
@@ -224,10 +212,8 @@ namespace btui {
         fz += fz & 1;
       }
       int dx = fx / 2 - int(s.boundX1()), dy = fy / 2 - int(s.boundY1()), dz = fz / 2 - int(s.boundZ1());
-      // and the lattice's parity kept (prisms: X + Y even, spheres: X + Y + Z)
-      const bool odd = t == gridType_c::GT_TRIANGULAR_PRISM ? ((dx + dy) & 1) != 0
-                     : t == gridType_c::GT_SPHERES          ? ((dx + dy + dz) & 1) != 0 : false;
-      if (odd) {
+      // and the lattice's parity kept (spheres: X + Y + Z even)
+      if (t == gridType_c::GT_SPHERES && ((dx + dy + dz) & 1) != 0) {
         s.resize(s.getX() + 2, s.getY(), s.getZ(), 0);
         fx += 2;
         dx = fx / 2 - int(s.boundX1());
@@ -291,23 +277,6 @@ namespace btui {
     static const OpsDescriptor bricks{ false, true, true, matrix };
     static const OpsDescriptor rhombic{ false, true, false, matrix };
     static const OpsDescriptor tetra{ false, true, false, matrix };
-    // ToolTab_1's TransformButtons type 1: 180° about X and Y, ±60° about Z;
-    // the nudge pad along the triangles' edges, then a layer down and up
-    static const OpsDescriptor prism{ true, true, false, {
-      matrix[0], matrix[1], matrix[2],
-      { 6, K::Rotate, 0, 0, "rotate-x-pos", 0, 0, "180°", "Rotate about X by 180°", "rotate.x" },
-      { 9, K::Rotate, 1, 0, "rotate-y-pos", 0, 0, "180°", "Rotate about Y by 180°", "rotate.y" },
-      { 10, K::Rotate, 2, -1, "rotate-z-neg", 0, 0, "−60°", "Rotate about Z by −60°", "rotate.z.neg" },
-      { 11, K::Rotate, 2, 1, "rotate-z-pos", 0, 0, "+60°", "Rotate about Z by +60°", "rotate.z.pos" },
-      { 1, K::Nudge, 0, 0, "", 120, 0, "", "Nudge up and left in the layer", "nudge.upLeft" },
-      { 0, K::Nudge, 0, 0, "", 60, 0, "", "Nudge up and right in the layer", "nudge.upRight" },
-      { 3, K::Nudge, 0, 0, "", 180, 0, "", "Nudge left in the layer", "nudge.left" },
-      { 2, K::Nudge, 0, 0, "", 0, 0, "", "Nudge right in the layer", "nudge.right" },
-      { 28, K::Nudge, 0, 0, "", 240, 0, "", "Nudge down and left in the layer", "nudge.downLeft" },
-      { 27, K::Nudge, 0, 0, "", 300, 0, "", "Nudge down and right in the layer", "nudge.downRight" },
-      { 5, K::Nudge, 2, -1, "nudge-z-neg", 0, -1, "−1", "Nudge a layer down (Z −1)", "nudge.z.neg" },
-      { 4, K::Nudge, 2, 1, "nudge-z-pos", 0, 1, "+1", "Nudge a layer up (Z +1)", "nudge.z.pos" },
-    } };
     // ToolTab_2's type 2: 12 nudges, four up a layer, four in it, four down
     static const OpsDescriptor spheres{ true, false, false, {
       matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5], matrix[6], matrix[7], matrix[8],
@@ -404,17 +373,17 @@ namespace btui {
     }
 
     switch (t) {
-      case gridType_c::GT_TRIANGULAR_PRISM: return prism;
       case gridType_c::GT_SPHERES: return spheres;
       case gridType_c::GT_RHOMBIC: return rhombic;
       case gridType_c::GT_TETRA_OCTA: return tetra;
       case gridType_c::GT_BRICKS:
+      case gridType_c::GT_TRIANGULAR_PRISM:
       case gridType_c::GT_HEXAGONAL_PRISM:
       case gridType_c::GT_CAIRO_PRISM:
       case gridType_c::GT_RHOMBIC_TETRAHEDRA:
       case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
       case gridType_c::GT_DESCRIBED_BRICKS:
-      case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM:
+      case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
       case gridType_c::GT_NUM_GRIDS: return bricks;
     }
     return bricks;
