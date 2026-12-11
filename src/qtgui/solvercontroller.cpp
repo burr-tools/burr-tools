@@ -235,11 +235,6 @@ void SolverController::forgetProblemState(Forget how) {
   m_prepared.clear();
   m_cannot.clear();
   m_floor.clear();
-  // the assembler it showed is gone with the edit, or belongs to another puzzle
-  if (m_assemblerState) {
-    m_assemblerState.reset();
-    m_sceneBuilt = false;
-  }
   closeExplorer();
   if (how == Forget::Edited)
     return;
@@ -344,7 +339,6 @@ void SolverController::selectProblem(int row) {
     m_problem = want;
     m_options = optionsFor(want);
     m_hasSelection = false;
-    m_assemblerState.reset();
     m_preview = -1;
     emit problemChanged();
     emit optionsChanged();
@@ -472,7 +466,6 @@ void SolverController::run(bool fresh, bool prepareOnly) {
       return;
 
     stopPlaying();
-    m_assemblerState.reset();
     /* The problem the thread changes. The solve thread is the one writer
      * outside the document's edits: the document is busy while it runs,
      * and what it did reads unsaved once it ends (retireThread) -- or, for
@@ -536,38 +529,6 @@ void SolverController::stopAnalysis(void) {
   m_analysis->stop = true;
   m_analysis->worker.request_stop();
   updateBusy();
-}
-
-void SolverController::step(void) {
-  guarded([&] {
-    const problem_c * pr = currentProblem();
-    if (!pr || !m_buttons.step || !pr->getAssembler())
-      return;
-    /* legacy cb_BtnAssemblerStep: one step, on this thread; no solve runs.
-     * The search's position is the problem's saved state: a change of the
-     * document, which reads unsaved after it */
-    m_doc->editResults([&](puzzle_c & p) {
-      problem_c * q = p.getProblem(unsigned(m_problem));
-      assembler_c * assm = q->getAssembler();
-      assm->debug_step(1);
-      if (assm->getFinished() >= 1)
-        q->finishedSolving();
-      m_assemblerState = assm->getAssembly();
-    });
-    if (m_assemblerState) {
-      int placed = 0;
-      for (unsigned i = 0; i < m_assemblerState->placementCount(); i++)
-        placed += m_assemblerState->isPlaced(i) ? 1 : 0;
-      m_assemblerCaption = tr("Assembler state — %1 of %2 pieces placed")
-                             .arg(placed).arg(m_assemblerState->placementCount());
-    }
-    stopPlaying();
-    buildScene();
-    emit selectionChanged();
-    refreshRun();
-    refreshSolutions(false);
-    refreshPlacements();
-  });
 }
 
 void SolverController::poll(void) {
@@ -971,7 +932,6 @@ void SolverController::refreshSelection(void) {
     // a new solution starts assembled and still (C20)
     stopPlaying();
     m_position = 0;
-    m_assemblerState.reset();
     buildScene();
   } else {
     // its disassembly may have come or gone (Analyse, Delete): the player follows
@@ -997,14 +957,13 @@ void SolverController::selectRowNow(int row, bool deferScene) {
     return;
   row = std::clamp(row, 0, int(m_list.shown().size()) - 1);
   const btui::SolutionFacts & f = m_list.all()[size_t(m_list.shown()[size_t(row)])];
-  if (m_hasSelection && f.key() == m_selected && !m_assemblerState)
+  if (m_hasSelection && f.key() == m_selected)
     return;
   m_selected = f.key();
   m_hasSelection = true;
   m_row = row;
   stopPlaying();
   m_position = 0;
-  m_assemblerState.reset();
   if (m_preview >= 0)
     rebuildRows();
   if (deferScene) {
@@ -1072,26 +1031,24 @@ int SolverController::selectedDa(void) const {
 }
 
 bool SolverController::canMovements(void) const {
-  return selectedFacts() && !m_thread && !m_assemblerState && selectedDa() == int(btui::DaState::Stored);
+  return selectedFacts() && !m_thread && selectedDa() == int(btui::DaState::Stored);
 }
 
 QString SolverController::tagText(void) const {
-  if (m_assemblerState)
-    return m_assemblerCaption;
   if (!selectedFacts())
     return QString();
   return tr("Solution %1 of %2").arg(m_row + 1).arg(m_list.shown().size());
 }
 
 QString SolverController::tagShortText(void) const {
-  if (m_assemblerState || !selectedFacts())
+  if (!selectedFacts())
     return tagText();
   //: the view tag where "Solution 1 of 100" does not fit: Solution 1 / 100
   return tr("Soln %1/%2").arg(m_row + 1).arg(m_list.shown().size());
 }
 
 QString SolverController::tagStackedText(void) const {
-  if (m_assemblerState || !selectedFacts())
+  if (!selectedFacts())
     return tagText();
   //: the view tag on two lines, where even the short form does not fit
   return tr("Solution\n%1 of %2").arg(m_row + 1).arg(m_list.shown().size());
@@ -1127,10 +1084,8 @@ void SolverController::refreshPlacements(void) {
   if (pr && m_explorer == QLatin1String("placements") && !m_thread)
     if (const assembler_c * assm = pr->getAssembler())
       for (const btui::PieceChip & c : btui::pieceChips(*pr)) {
-        const bool placed = m_assemblerState && unsigned(c.piece) < m_assemblerState->placementCount()
-                         && m_assemblerState->isPlaced(unsigned(c.piece));
         const int count = assm->getPiecePlacementSupported() ? int(assm->getPiecePlacementCount(unsigned(c.piece))) : -1;
-        rows.push_back({ QString::fromStdString(c.id), toQColor(Theme::shapeColours().of(c.shape, c.copy)), count, placed });
+        rows.push_back({ QString::fromStdString(c.id), toQColor(Theme::shapeColours().of(c.shape, c.copy)), count, false });
       }
   m_placements->setRows(std::move(rows));
 }
@@ -1336,10 +1291,7 @@ void SolverController::buildScene(void) {
       opt.shapeColours = m_built.shapeColours;
       opt.colors = m_built.colours;
       opt.palette = m_built.palette;
-      if (m_assemblerState) {
-        m_scene = btui::SolutionScene::build(*pr, m_assemblerState.get(), opt);
-        m_chips = btui::pieceChips(*pr, m_assemblerState.get());
-      } else if (m_hasSelection) {
+      if (m_hasSelection) {
         // copies of what the thread may change, read under its lock; found by
         // its key, as a live-sorted search moves it between polls
         auto lock = pr->lockSolutions();

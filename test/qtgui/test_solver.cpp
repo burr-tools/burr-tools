@@ -474,19 +474,8 @@ void TestSolver::prepareThenStepShowsTheAssemblersState() {
   s->prepare();
   QVERIFY(QTest::qWaitFor([&] { return !s->solving(); }, kSolveTimeout));
   QCOMPARE(s->runState(), int(SolverController::Ready));
-  QVERIFY(s->canStep());
   QVERIFY(s->canPlacements());
   QVERIFY(s->canContinue());
-  // saved prepared: a step moves the search on, which the file keeps -- unsaved then
-  DocumentController * d = f.app->document();
-  d->saveAsFile(QUrl::fromLocalFile(f.dir.filePath(QStringLiteral("prepared.xmpuzzle"))));
-  QVERIFY(!d->modified());
-  s->step();
-  QVERIFY(d->modified());
-  for (int i = 0; i < 2; i++)
-    s->step();
-  QVERIFY(s->assemblerStateShown());
-  QVERIFY(s->assemblerCaption().startsWith(QStringLiteral("Assembler state")));
   s->toggleExplorer(QStringLiteral("placements"));
   QCOMPARE(s->explorer(), QStringLiteral("placements"));
   QCOMPARE(s->placements()->count(), int(f.problem().getNumberOfPieces()));
@@ -495,9 +484,6 @@ void TestSolver::prepareThenStepShowsTheAssemblersState() {
   QVERIFY(QTest::qWaitFor([&] { return !s->solving(); }, kSolveTimeout));
   QCOMPARE(s->runState(), int(SolverController::Finished));
   QVERIFY(s->explorer().isEmpty());               // the search it browsed is gone
-  // choosing a solution leaves the assembler's state
-  s->selectRow(0);
-  QVERIFY(!s->assemblerStateShown());
 }
 
 void TestSolver::theMovementsDrawerClosesWithItsDisassembly() {
@@ -780,17 +766,14 @@ void TestSolver::theEmptyListSaysWhy() {
 }
 
 void TestSolver::anEditForgetsTheAssemblersState() {
-  // the assembler stepped through belongs to the puzzle before the edit
+  // the explorer belongs to the puzzle before the edit
   SolverFixture f;
   SolverController * s = f.solver();
   s->prepare();
   QVERIFY(QTest::qWaitFor([&] { return !s->solving(); }, kSolveTimeout));
-  s->step();
-  QVERIFY(s->assemblerStateShown());
   s->toggleExplorer(QStringLiteral("placements"));
   QCOMPARE(s->explorer(), QStringLiteral("placements"));
   QVERIFY(f.app->document()->editStructure(0, [](puzzle_c & p) { p.getShape(0)->setName("renamed"); return true; }));
-  QVERIFY(!s->assemblerStateShown());
   QVERIFY(s->explorer().isEmpty());
 }
 

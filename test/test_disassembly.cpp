@@ -419,7 +419,7 @@ const separation_c & cubeInCageSeparation() {
 
     std::unique_ptr<assembler_c> assm(gt->findAssembler(*problem, bttest::settings()));
     REQUIRE(assm != nullptr);
-    REQUIRE(assm->createMatrix(false, false, false) == assembler_c::ERR_NONE);
+    REQUIRE(assm->createMatrix(false) == assembler_c::ERR_NONE);
 
     disassembler_0_c disasm(*problem, bttest::settings());
 
@@ -1761,7 +1761,7 @@ TEST_CASE("A disassembler told to stop gives up, says so, and then disassembles 
   REQUIRE(problem != nullptr);
 
   std::unique_ptr<assembler_c> assm(p.getGridType()->findAssembler(*problem, bttest::settings()));
-  REQUIRE(assm->createMatrix(false, false, false) == assembler_c::ERR_NONE);
+  REQUIRE(assm->createMatrix(false) == assembler_c::ERR_NONE);
 
   // the assemblies, each kept to be disassembled three times
   struct Collect : public assembler_cb {
