@@ -33,16 +33,16 @@
 #include <stdexcept>
 
 /* template function to get space separated integer values
- * from a string and enter these into an iterator
- * the count of numbers need to exactly fill the range
- * defined by the 2 iterators
+ * from a string and enter these into a destination range.
+ * Exactly `count` numbers must be present; written at dst[i * stride].
  */
-template<typename iter>
-void getNumbers(const std::string & str, iter start, iter end, bool neg_allowed) {
+template<typename T>
+void getNumbers(const std::string & str, T * dst, size_t count, bool neg_allowed, size_t stride = 1) {
 
   int val = 0;
   bool gotNum = false;
   bool negative = false;
+  size_t idx = 0;
 
   for (unsigned int pos = 0; pos < str.length(); pos++)
   {
@@ -65,12 +65,12 @@ void getNumbers(const std::string & str, iter start, iter end, bool neg_allowed)
 
       if (gotNum) {
 
-        if (start == end)
+        if (idx == count)
           throw xmlParserException_c("too many numbers in disassembly");
 
         if (negative) val = -val;
-        *start = val;
-        start++;
+        dst[idx * stride] = val;
+        idx++;
         val = 0;
         gotNum = negative = false;
       }
@@ -91,16 +91,16 @@ void getNumbers(const std::string & str, iter start, iter end, bool neg_allowed)
    */
   if (gotNum) {
 
-    if (start == end)
+    if (idx == count)
       throw xmlParserException_c("too many numbers in disassembly");
 
     if (negative) val = -val;
-    *start = val;
-    start++;
+    dst[idx * stride] = val;
+    idx++;
   }
 
   // check, if we filled the range
-  if (start != end)
+  if (idx != count)
     throw xmlParserException_c("too few number in disassembly");
 }
 
@@ -117,7 +117,7 @@ void state_c::save(xmlWriter_c & xml, unsigned int piecenumber) const
     std::ostream & str = xml.addContent();
     for (unsigned int ii = 0; ii < piecenumber; ii++)
     {
-      str << dx[ii];
+      str << pos[3 * size_t(ii)];
       if (ii < piecenumber-1)
         str << " ";
     }
@@ -129,7 +129,7 @@ void state_c::save(xmlWriter_c & xml, unsigned int piecenumber) const
     std::ostream & str = xml.addContent();
     for (unsigned int ii = 0; ii < piecenumber; ii++)
     {
-      str << dy[ii];
+      str << pos[3 * size_t(ii) + 1];
       if (ii < piecenumber-1)
         str << " ";
     }
@@ -141,7 +141,7 @@ void state_c::save(xmlWriter_c & xml, unsigned int piecenumber) const
     std::ostream & str = xml.addContent();
     for (unsigned int ii = 0; ii < piecenumber; ii++)
     {
-      str << dz[ii];
+      str << pos[3 * size_t(ii) + 2];
       if (ii < piecenumber-1)
         str << " ";
     }
@@ -264,6 +264,7 @@ stateRotation_t loadRotation(xmlParser_c & pars)
 }
 
 state_c::state_c(xmlParser_c & pars, unsigned int pn)
+  : pos(3 * size_t(pn), 0)
 {
   pars.require(xmlParser_c::START_TAG, "state");
 
@@ -279,27 +280,24 @@ state_c::state_c(xmlParser_c & pars, unsigned int pn)
 
     if (pars.getName() == "dx")
     {
-      dx.resize(pn);
       pars.next();
-      getNumbers(pars.getText(), dx.begin(), dx.end(), true);
+      getNumbers(pars.getText(), pos.data(), pn, true, 3);
       pars.next();
       pars.require(xmlParser_c::END_TAG, "dx");
       has_dx = true;
     }
     else if (pars.getName() == "dy")
     {
-      dy.resize(pn);
       pars.next();
-      getNumbers(pars.getText(), dy.begin(), dy.end(), true);
+      getNumbers(pars.getText(), pos.data() + 1, pn, true, 3);
       pars.next();
       pars.require(xmlParser_c::END_TAG, "dy");
       has_dy = true;
     }
     else if (pars.getName() == "dz")
     {
-      dz.resize(pn);
       pars.next();
-      getNumbers(pars.getText(), dz.begin(), dz.end(), true);
+      getNumbers(pars.getText(), pos.data() + 2, pn, true, 3);
       pars.next();
       pars.require(xmlParser_c::END_TAG, "dz");
       has_dz = true;
@@ -308,7 +306,7 @@ state_c::state_c(xmlParser_c & pars, unsigned int pn)
     {
       std::vector<unsigned int> t(pn);
       pars.next();
-      getNumbers(pars.getText(), t.begin(), t.end(), false);
+      getNumbers(pars.getText(), t.data(), pn, false);
       pars.next();
       pars.require(xmlParser_c::END_TAG, "dt");
       /* the grid's range is checked with the solution (solution_c) */
@@ -367,10 +365,10 @@ state_c::state_c(xmlParser_c & pars, unsigned int pn)
 }
 
 state_c::state_c(const state_c * cpy, unsigned int pn)
-  : dx(cpy->dx), dy(cpy->dy), dz(cpy->dz)
+  : pos(cpy->pos)
 {
   (void)pn;
-  bt_assert(dx.size() == pn && dy.size() == pn && dz.size() == pn);
+  bt_assert(pos.size() == 3 * size_t(pn));
   if (cpy->rot)
   {
     rot = std::make_unique<rotData_t>();
@@ -381,25 +379,25 @@ state_c::state_c(const state_c * cpy, unsigned int pn)
 }
 
 state_c::state_c(unsigned int pn)
-  : dx(pn, 0), dy(pn, 0), dz(pn, 0)
+  : pos(3 * size_t(pn), 0)
 {
 }
 
 state_c::~state_c() = default;
 
 void state_c::set(unsigned int piece, int x, int y, int z) {
-  bt_assert(piece < dx.size());
-  dx[piece] = x;
-  dy[piece] = y;
-  dz[piece] = z;
+  bt_assert(3 * size_t(piece) < pos.size());
+  pos[3 * size_t(piece)] = x;
+  pos[3 * size_t(piece) + 1] = y;
+  pos[3 * size_t(piece) + 2] = z;
 }
 
 void state_c::setTrans(unsigned int piece, unsigned int trans) {
-  bt_assert(piece < dx.size() && trans < 256);
+  bt_assert(3 * size_t(piece) < pos.size() && trans < 256);
   if (!rot)
     rot = std::make_unique<rotData_t>();
   if (rot->dt.empty())
-    rot->dt.resize(dx.size(), 0);
+    rot->dt.resize(pos.size() / 3, 0);
   rot->dt[piece] = (unsigned char)trans;
 }
 
@@ -410,8 +408,10 @@ void state_c::setRotation(const stateRotation_t & r) {
 }
 
 bool state_c::pieceRemoved(unsigned int i) const {
-  bt_assert(i < dx.size());
-  return (abs(dx[i]) > 10000) || (abs(dy[i]) > 10000) || (abs(dz[i]) > 10000);
+  bt_assert(3 * size_t(i) < pos.size());
+  return (abs(pos[3 * size_t(i)]) > 10000) ||
+         (abs(pos[3 * size_t(i) + 1]) > 10000) ||
+         (abs(pos[3 * size_t(i) + 2]) > 10000);
 }
 
 /************************************************************************
@@ -460,7 +460,7 @@ void separation_c::save(xmlWriter_c & xml, int type) const
 
   // now add all the states
   for (unsigned int jj = 0; jj < states.size(); jj++)
-    states[jj]->save(xml, pieces.size());
+    states[jj].save(xml, pieces.size());
 
   // finally save the removed and left over part
   // we add an attribute to the node of the subseparations to later distinguish
@@ -502,7 +502,7 @@ separation_c::separation_c(xmlParser_c & pars, unsigned int pieceCnt)
 
       pars.next();
       pars.require(xmlParser_c::TEXT, "");
-      getNumbers(pars.getText(), pieces.begin(), pieces.begin()+piecenumber, false);
+      getNumbers(pars.getText(), pieces.data(), piecenumber, false);
       pars.next();
       pars.require(xmlParser_c::END_TAG, "pieces");
     }
@@ -515,14 +515,14 @@ separation_c::separation_c(xmlParser_c & pars, unsigned int pieceCnt)
         pars.exception("there are states behind the sub separations");
 
       // get the states
-      states.push_back(std::make_unique<state_c>(pars, piecenumber));
+      states.emplace_back(pars, piecenumber);
     }
     else if (pars.getName() == "separation")
     {
       if (removedPc == 0)
       {
         for (unsigned int i = 0; i < pieceCnt; i++)
-          if (states[states.size()-1]->pieceRemoved(i))
+          if (states[states.size()-1].pieceRemoved(i))
             removedPc++;
           else
             leftPc++;
@@ -560,6 +560,8 @@ separation_c::separation_c(xmlParser_c & pars, unsigned int pieceCnt)
   if (states.size() == 0)
     pars.exception("there are no state nodes in the separation");
 
+  states.shrink_to_fit();
+
   pars.require(xmlParser_c::END_TAG, "separation");
 
   numSequences = (left?left->numSequences:0) + (removed?removed->numSequences:0) + 1;
@@ -591,7 +593,7 @@ unsigned int separation_c::sumMoves(void) const {
 void separation_c::clearTrans(void) {
   bt_assert(sumRotations() == 0);
   for (auto & st : states)
-    st->clearTrans();
+    st.clearTrans();
   if (removed)
     removed->clearTrans();
   if (left)
@@ -602,7 +604,7 @@ void separation_c::shiftPiece(unsigned int name, int dx, int dy, int dz) {
   for (unsigned int i = 0; i < pieces.size(); i++)
     if (pieces[i] == name)
       for (auto & st : states)
-        st->set(i, st->getX(i) + dx, st->getY(i) + dy, st->getZ(i) + dz);
+        st.set(i, st.getX(i) + dx, st.getY(i) + dy, st.getZ(i) + dz);
   if (removed)
     removed->shiftPiece(name, dx, dy, dz);
   if (left)
@@ -612,7 +614,7 @@ void separation_c::shiftPiece(unsigned int name, int dx, int dy, int dz) {
 unsigned int separation_c::sumRotations(void) const {
   unsigned int erg = 0;
   for (const auto & s : states)
-    if (s->getRotation())
+    if (s.getRotation())
       erg++;
   if (removed)
     erg += removed->sumRotations();
@@ -622,20 +624,25 @@ unsigned int separation_c::sumRotations(void) const {
   return erg;
 }
 
-void separation_c::addstate(std::unique_ptr<state_c> st) {
-  bt_assert(st->getPiecenumber() == pieces.size());
-  states.push_front(std::move(st));
-}
-
-void separation_c::addstate(state_c *st) {
-  addstate(std::unique_ptr<state_c>(st));
+void separation_c::addstates(std::vector<state_c> && sts) {
+#ifndef NDEBUG
+  for (const auto & st : sts)
+    bt_assert(st.getPiecenumber() == pieces.size());
+#endif
+  if (states.empty()) {
+    states = std::move(sts);
+  } else {
+    sts.insert(sts.end(), std::make_move_iterator(states.begin()), std::make_move_iterator(states.end()));
+    states = std::move(sts);
+  }
 }
 
 separation_c::separation_c(const separation_c * cpy)
   : pieces(cpy->pieces), numSequences(cpy->numSequences) {
 
+  states.reserve(cpy->states.size());
   for (unsigned int i = 0; i < cpy->states.size(); i++)
-    states.push_back(std::make_unique<state_c>(cpy->states[i].get(), pieces.size()));
+    states.emplace_back(&cpy->states[i], pieces.size());
 
   if (cpy->left)
     left = std::make_unique<separation_c>(cpy->left.get());
@@ -941,9 +948,10 @@ unsigned int separationInfo_c::getNumSequences(void) const
 
 
 size_t separation_c::memoryBytes(void) const {
-  size_t bytes = sizeof(*this) + pieces.capacity() * sizeof(unsigned int);
+  size_t bytes = sizeof(*this) + pieces.capacity() * sizeof(unsigned int) +
+                 states.capacity() * sizeof(state_c);
   for (const auto & s : states)
-    bytes += sizeof(s) + s->memoryBytes();
+    bytes += s.memoryBytes() - sizeof(state_c);
   if (removed) bytes += removed->memoryBytes();
   if (left) bytes += left->memoryBytes();
   return bytes;
