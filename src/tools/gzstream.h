@@ -35,7 +35,8 @@
 #include <memory>
 #include <filesystem>
 #include <vector>
-#include <zlib.h>
+
+struct gzFile_s;
 
 // ----------------------------------------------------------------------------
 // Internal classes to implement gzstream. See below for user classes.
@@ -45,7 +46,7 @@ class gzstreambuf : public std::streambuf {
 private:
     static const int bufferSize = 4 + 65536; // 4-byte putback area + 64 KiB I/O buffer
 
-    gzFile            file;               // file handle for compressed file
+    gzFile_s *        file;               // file handle for compressed file
     std::vector<char> buffer;             // data buffer
     char              opened;             // open/close state of stream
     int               mode;               // I/O mode
