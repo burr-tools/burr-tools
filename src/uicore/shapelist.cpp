@@ -47,19 +47,19 @@ namespace btui {
       case gridType_c::GT_RHOMBIC: return 5;
       case gridType_c::GT_SPHERES: return 3;
       /* the prisms lie along the labels' (1,1,1): a cube of 7 has 7 layers
-       * of 1, 10, 28, 37, 28, 10, 1 hexagons, the middle one a regular
-       * hexagon (a cube of 6: 1, 10, 25, 25, 10, 1) */
+       * of 1, 10, 28, 37, 28, 10, 1 hexagons (6, 18, 24, 18, 6 triangles),
+       * the middle one a regular hexagon (a cube of 6: 1, 10, 25, 25, 10, 1) */
+      case gridType_c::GT_TRIANGULAR_PRISM:
       case gridType_c::GT_HEXAGONAL_PRISM:
         return 7;
       case gridType_c::GT_BRICKS:
-      case gridType_c::GT_TRIANGULAR_PRISM:
       case gridType_c::GT_TETRA_OCTA:
-      // the described grids
+      // the described grids, and the legacy prism grid, which no loaded puzzle has
       case gridType_c::GT_CAIRO_PRISM:
       case gridType_c::GT_RHOMBIC_TETRAHEDRA:
       case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
       case gridType_c::GT_DESCRIBED_BRICKS:
-      case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM:
+      case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
       case gridType_c::GT_NUM_GRIDS:
         return 6;
     }

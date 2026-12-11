@@ -560,7 +560,6 @@ namespace btui {
         case gridType_c::GT_TRIANGULAR_PRISM:
         case gridType_c::GT_RHOMBIC:
         case gridType_c::GT_TETRA_OCTA:
-        case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM:
         case gridType_c::GT_HEXAGONAL_PRISM:
         case gridType_c::GT_CAIRO_PRISM:
         case gridType_c::GT_RHOMBIC_TETRAHEDRA:
@@ -569,6 +568,7 @@ namespace btui {
           splitAtCellWalls(m.opaque, part);
           break;
         case gridType_c::GT_SPHERES:                    // a ball's faces are its own already
+        case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
         case gridType_c::GT_NUM_GRIDS:
           break;
       }

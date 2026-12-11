@@ -69,7 +69,6 @@ struct grid_test_def_s {
 
 TEST_CASE("Minkowski mesher: prism, rhombic and tetra-octa shapes, both variants", "[minkmesh]") {
   const grid_test_def_s grids[] = {
-    { gridType_c::GT_TRIANGULAR_PRISM, 4, 3, 2, "prism" },
     { gridType_c::GT_RHOMBIC, 5, 5, 5, "rhombic" },
     { gridType_c::GT_TETRA_OCTA, 5, 5, 5, "tetra-octa" },
   };
@@ -193,7 +192,6 @@ TEST_CASE("Minkowski mesher: dump the test shapes as STL", "[minkmesh][dump]") {
     return;
   }
   const grid_test_def_s grids[] = {
-    { gridType_c::GT_TRIANGULAR_PRISM, 4, 3, 2, "prism" },
     { gridType_c::GT_RHOMBIC, 5, 5, 5, "rhombic" },
     { gridType_c::GT_TETRA_OCTA, 5, 5, 5, "tetra-octa" },
   };
@@ -218,7 +216,6 @@ TEST_CASE("Minkowski mesher: random shapes", "[minkmesh][stress]") {
   int count = getenv("MINK_STRESS") ? atoi(getenv("MINK_STRESS")) : 3;
   std::mt19937 rng(12345);
   const grid_test_def_s grids[] = {
-    { gridType_c::GT_TRIANGULAR_PRISM, 6, 4, 3, "prism" },
     { gridType_c::GT_RHOMBIC, 7, 7, 7, "rhombic" },
     { gridType_c::GT_TETRA_OCTA, 7, 7, 7, "tetra-octa" },
   };
@@ -265,7 +262,7 @@ TEST_CASE("Minkowski mesher: random shapes", "[minkmesh][stress]") {
 TEST_CASE("Minkowski mesher: shapes with pockets", "[minkmesh]") {
   struct case_s { gridType_c::gridType g; unsigned sx, sy, sz; const char * name; };
   const case_s cases[] = {
-    { gridType_c::GT_TRIANGULAR_PRISM, 8, 4, 3, "prism, every seventh cell missing" },
+    { gridType_c::GT_TRIANGULAR_PRISM, 9, 9, 9, "prism, every seventh cell missing" },
     { gridType_c::GT_RHOMBIC, 6, 6, 6, "rhombic, the middle cell missing" },
   };
   for (const case_s & cs : cases) {
@@ -359,7 +356,7 @@ TEST_CASE("Minkowski mesher: prism side faces keep their cell face at a large ga
  * falls in its polygon) must be tagged with exactly that cell and face. */
 TEST_CASE("Minkowski mesher: the view's facet faces belong to the cell face they lie over", "[minkmesh][view]") {
   const grid_test_def_s grids[] = {
-    { gridType_c::GT_TRIANGULAR_PRISM, 4, 3, 2, "prism" },
+    { gridType_c::GT_TRIANGULAR_PRISM, 5, 5, 5, "prism" },
     { gridType_c::GT_RHOMBIC, 5, 5, 5, "rhombic" },
     { gridType_c::GT_TETRA_OCTA, 5, 5, 5, "tetra-octa" },
   };
@@ -438,7 +435,6 @@ TEST_CASE("Minkowski mesher: the view's facet faces belong to the cell face they
 TEST_CASE("the view's STL mesh tags every face with its voxel on every grid", "[minkmesh][view]") {
   const grid_test_def_s grids[] = {
     { gridType_c::GT_BRICKS, 3, 3, 2, "bricks" },
-    { gridType_c::GT_TRIANGULAR_PRISM, 4, 3, 2, "prism" },
     { gridType_c::GT_RHOMBIC, 5, 5, 5, "rhombic" },
     { gridType_c::GT_TETRA_OCTA, 5, 5, 5, "tetra-octa" },
   };
@@ -556,7 +552,7 @@ cell_s cellGeometry(const voxel_c & v, int x, int y, int z) {
  * them), and again the mesh has the volume it has with the cavity full. */
 TEST_CASE("Minkowski mesher: a hollow shape, with a loose cell in its cavity or one touching it from outside", "[minkmesh][stress]") {
   const grid_test_def_s grids[] = {
-    { gridType_c::GT_TRIANGULAR_PRISM, 16, 9, 8, "prism" },
+    { gridType_c::GT_TRIANGULAR_PRISM, 27, 27, 27, "prism" },
     { gridType_c::GT_RHOMBIC, 27, 27, 27, "rhombic" },
     { gridType_c::GT_TETRA_OCTA, 27, 27, 27, "tetra-octa" },
   };
@@ -633,7 +629,7 @@ TEST_CASE("Minkowski mesher: a hollow shape, with a loose cell in its cavity or 
  * mesh is the full block's. */
 TEST_CASE("Minkowski mesher: an enclosed void is filled", "[minkmesh]") {
   const grid_test_def_s grids[] = {
-    { gridType_c::GT_TRIANGULAR_PRISM, 6, 4, 3, "prism" },
+    { gridType_c::GT_TRIANGULAR_PRISM, 9, 9, 9, "prism" },
     { gridType_c::GT_RHOMBIC, 9, 9, 9, "rhombic" },
     { gridType_c::GT_TETRA_OCTA, 6, 6, 6, "tetra-octa" },
   };
@@ -679,7 +675,7 @@ TEST_CASE("Minkowski mesher: an enclosed void is filled", "[minkmesh]") {
  * voxel and no cell face */
 TEST_CASE("Minkowski mesher: the export's faces carry no tags", "[minkmesh]") {
   const grid_test_def_s grids[] = {
-    { gridType_c::GT_TRIANGULAR_PRISM, 4, 3, 2, "prism" },
+    { gridType_c::GT_TRIANGULAR_PRISM, 5, 5, 5, "prism" },
     { gridType_c::GT_RHOMBIC, 5, 5, 5, "rhombic" },
     { gridType_c::GT_TETRA_OCTA, 5, 5, 5, "tetra-octa" },
   };
@@ -740,7 +736,7 @@ const gridType_c::gridType DESCRIBED_GRIDS[] = {
   gridType_c::GT_RHOMBIC_TETRAHEDRA,
   gridType_c::GT_OCTAHEDRAL_TETRAHEDRA,
   gridType_c::GT_DESCRIBED_BRICKS,
-  gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM,
+  gridType_c::GT_TRIANGULAR_PRISM,
 };
 
 /* a closed, consistently oriented manifold: every directed edge (by vertex

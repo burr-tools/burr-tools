@@ -84,7 +84,7 @@ namespace btui {
   }
 
   bool planeAvailable(gridType_c::gridType type, Plane p) {
-    if (gridType_c::isDescribed(type) || type == gridType_c::GT_TRIANGULAR_PRISM)
+    if (gridType_c::isDescribed(type) || type == gridType_c::GT_LEGACY_TRIANGULAR_PRISM)
       return p == Plane::XY;
     return true;
   }
@@ -485,13 +485,13 @@ namespace btui {
       case gridType_c::GT_BRICKS:
       case gridType_c::GT_TRIANGULAR_PRISM:
       case gridType_c::GT_SPHERES:
-      // the described grids
+      // the described grids, and the legacy prism grid, which no loaded puzzle has
       case gridType_c::GT_HEXAGONAL_PRISM:
       case gridType_c::GT_CAIRO_PRISM:
       case gridType_c::GT_RHOMBIC_TETRAHEDRA:
       case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
       case gridType_c::GT_DESCRIBED_BRICKS:
-      case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM:
+      case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:
       case gridType_c::GT_NUM_GRIDS:
         return 1;
     }

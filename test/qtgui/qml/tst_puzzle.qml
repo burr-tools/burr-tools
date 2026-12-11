@@ -420,7 +420,7 @@ TestCase {
 
     function test_movementIsNotOfferedOffTheCubeGrid() {
         verify(item("puzzle.section.movement").visible)
-        App.document.newDocument(1)            // triangular prisms
+        App.document.newDocument(10)           // GT_TRIANGULAR_PRISM
         App.layout.workspace = LayoutController.Puzzle
         App.puzzle.newProblem()
         waitForRendering(win.contentItem)

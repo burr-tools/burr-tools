@@ -34,7 +34,7 @@ const double PRISM_ROW = std::sqrt(3.0) / 2;
 /* Where a grid's cell corners lie, which decides the frame the shape is
  * computed in: on whole and half numbers (cubic), or on the triangular
  * lattice in layers (x a multiple of 1/2, y of sqrt3/2, z whole). The
- * described prism grids have their layers at the halves, and the hexagons'
+ * prism grids have their layers at the halves, and the hexagons'
  * corners are the triangular lattice turned by a quarter, rows along y.
  * The native grids' faces give the same float for a corner on every cell,
  * the described grids add each cell's lattice offset to its polyhedron's
@@ -64,8 +64,7 @@ bool frameOf(gridType_c::gridType t, frame_s & f) {
   f = frame_s();
   f.described = gridType_c::isDescribed(t);
   switch (t) {
-    case gridType_c::GT_TRIANGULAR_PRISM: f.triangular = true; return true;
-    case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM: f.triangular = true; f.layer = 0.5; return true;
+    case gridType_c::GT_TRIANGULAR_PRISM: f.triangular = true; f.layer = 0.5; return true;
     case gridType_c::GT_HEXAGONAL_PRISM: f.triangular = true; f.turned = true; f.layer = 0.5; return true;
     case gridType_c::GT_RHOMBIC:
     case gridType_c::GT_TETRA_OCTA:
@@ -1409,8 +1408,7 @@ bool constructExact(const Manifold & body, const bits_s & b, int64_t g, int64_t 
 
 bool handles(const voxel_c & v) {
   gridType_c::gridType t = v.getGridType()->getType();
-  return t == gridType_c::GT_TRIANGULAR_PRISM || t == gridType_c::GT_RHOMBIC || t == gridType_c::GT_TETRA_OCTA ||
-         gridType_c::isDescribed(t);
+  return t == gridType_c::GT_RHOMBIC || t == gridType_c::GT_TETRA_OCTA || gridType_c::isDescribed(t);
 }
 
 Polyhedron * polyhedron(const voxel_c & v, double g, double r, bool fills, bool split, std::string & err)
