@@ -86,12 +86,8 @@ TEST_CASE("an area is every cell between the drag's two corners, in the type's o
   CHECK(sa.size() == 8);
   for (const Cell3 & c : sa)
     CHECK(s->validCoordinate(c.x, c.y, c.z));
-  // prisms: every triangle of the rows and columns, both ways up
-  gridType_c prism(gridType_c::GT_TRIANGULAR_PRISM);
-  auto pr = bttest::makeVoxel(prism, 4, 3, 2);
-  CHECK(areaCells(*pr, Plane::XY, 0, 0, 0, 3, 1, {}).size() == 8);
   // described grids: areaCells spans between cell indices in a LayerModel layer
-  for (gridType_c::gridType t : { gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM, gridType_c::GT_HEXAGONAL_PRISM,
+  for (gridType_c::gridType t : { gridType_c::GT_TRIANGULAR_PRISM, gridType_c::GT_HEXAGONAL_PRISM,
                                   gridType_c::GT_CAIRO_PRISM }) {
     INFO(bttest::gridName(t));
     gridType_c gt(t);
@@ -473,7 +469,7 @@ TEST_CASE("a 2D cell is found again at its place in another layer", "[ui][voxele
   CHECK((same.col == 2 && same.row == 1));
   CHECK(cellNear(*b, Plane::XY, 0, cellPlace(*b, Plane::XY, 0, -1, -1)).col == -1);
 
-  for (gridType_c::gridType t : { gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM, gridType_c::GT_HEXAGONAL_PRISM,
+  for (gridType_c::gridType t : { gridType_c::GT_TRIANGULAR_PRISM, gridType_c::GT_HEXAGONAL_PRISM,
                                   gridType_c::GT_CAIRO_PRISM, gridType_c::GT_RHOMBIC_TETRAHEDRA,
                                   gridType_c::GT_OCTAHEDRAL_TETRAHEDRA }) {
     INFO(bttest::gridName(t));
@@ -500,7 +496,7 @@ TEST_CASE("a 2D cell is found again at its place in another layer", "[ui][voxele
 }
 
 TEST_CASE("Mirror tells which images are missing", "[ui][voxeledit]") {
-  gridType_c bricks(gridType_c::GT_BRICKS), tri(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM);
+  gridType_c bricks(gridType_c::GT_BRICKS), tri(gridType_c::GT_TRIANGULAR_PRISM);
   Modifiers x;
   x.mirror[0] = true;
   auto b = bttest::makeVoxel(bricks, 4, 4, 4), v = bttest::makeVoxel(tri, 6, 6, 6);

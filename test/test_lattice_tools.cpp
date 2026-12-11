@@ -24,7 +24,7 @@ namespace {
 
 const gridType_c::gridType DESCRIBED[] = {
   gridType_c::GT_HEXAGONAL_PRISM, gridType_c::GT_CAIRO_PRISM, gridType_c::GT_RHOMBIC_TETRAHEDRA,
-  gridType_c::GT_OCTAHEDRAL_TETRAHEDRA, gridType_c::GT_DESCRIBED_BRICKS, gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM,
+  gridType_c::GT_OCTAHEDRAL_TETRAHEDRA, gridType_c::GT_DESCRIBED_BRICKS, gridType_c::GT_TRIANGULAR_PRISM,
 };
 
 std::unique_ptr<voxel_c> randomShape(const gridType_c & gt, std::mt19937 & rng, int size, int count) {
@@ -88,8 +88,8 @@ TEST_CASE("lattice tools: every described grid has the flips; the turns are the 
       CHECK(physicalIs(inf, inf.flip(a), flip));
     }
     const bool prism = t == gridType_c::GT_HEXAGONAL_PRISM || t == gridType_c::GT_CAIRO_PRISM ||
-                       t == gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM;
-    const double zTurn = (t == gridType_c::GT_HEXAGONAL_PRISM || t == gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM) ? 60 : 90;
+                       t == gridType_c::GT_TRIANGULAR_PRISM;
+    const double zTurn = (t == gridType_c::GT_HEXAGONAL_PRISM || t == gridType_c::GT_TRIANGULAR_PRISM) ? 60 : 90;
     for (int a = 0; a < 3; a++)
       for (bool acw : {true, false}) {
         double deg = 0;
@@ -178,7 +178,7 @@ TEST_CASE("lattice tools: scaling is exact on cubes, triangles, rhombic and tetr
       if (exact) {
         // the volume grows by k^3; on cubes and triangles every cell is k^3 cells
         CHECK(std::fabs(shapeVolume(*v) - k * k * k * before) < 1e-3 * before);
-        if (t == gridType_c::GT_DESCRIBED_BRICKS || t == gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM)
+        if (t == gridType_c::GT_DESCRIBED_BRICKS || t == gridType_c::GT_TRIANGULAR_PRISM)
           CHECK(v->countState(voxel_c::VX_FILLED) == k * k * k * cells);
       } else {
         CHECK(v->countState(voxel_c::VX_FILLED) == cells);  // unchanged

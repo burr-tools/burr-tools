@@ -172,8 +172,9 @@ namespace btui {
    * cells, and for an empty shape the layer with the most cells (current if
    * it has as many); the lowest of equals. The layers of a box can differ:
    * NG's hexagonal and triangular prisms lie along the labels' (1,1,1), so a
-   * box's first and last layers are corners of a few cells. On the other
-   * grids current, unchanged. */
+   * box's first and last layers are corners of a few cells, and a shape
+   * converted from 0.8's triangles has a layer of empty cells below its own.
+   * On the other grids current, unchanged. */
   unsigned int startLayer(const voxel_c & shape, unsigned int current);
 
 }

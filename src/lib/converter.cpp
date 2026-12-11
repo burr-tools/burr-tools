@@ -193,7 +193,7 @@ puzzle_c * doConvert(puzzle_c * p, gridType_c::gridType type, cutCubeGrids_e cut
 gridType_c::gridType describedCounterpart(gridType_c::gridType native) {
   switch (native) {
     case gridType_c::GT_BRICKS:           return gridType_c::GT_DESCRIBED_BRICKS;
-    case gridType_c::GT_TRIANGULAR_PRISM: return gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM;
+    case gridType_c::GT_LEGACY_TRIANGULAR_PRISM: return gridType_c::GT_TRIANGULAR_PRISM;
     case gridType_c::GT_RHOMBIC:          return gridType_c::GT_RHOMBIC_TETRAHEDRA;
     case gridType_c::GT_TETRA_OCTA:       return gridType_c::GT_OCTAHEDRAL_TETRAHEDRA;
     case gridType_c::GT_SPHERES:
@@ -202,7 +202,7 @@ gridType_c::gridType describedCounterpart(gridType_c::gridType native) {
     case gridType_c::GT_RHOMBIC_TETRAHEDRA:
     case gridType_c::GT_OCTAHEDRAL_TETRAHEDRA:
     case gridType_c::GT_DESCRIBED_BRICKS:
-    case gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM:
+    case gridType_c::GT_TRIANGULAR_PRISM:
     case gridType_c::GT_NUM_GRIDS:
       break;
   }
@@ -220,7 +220,7 @@ void describedCells(gridType_c::gridType src, int x, int y, int z, std::vector<s
     case gridType_c::GT_TETRA_OCTA:
       out.push_back({x, y, z});
       break;
-    case gridType_c::GT_TRIANGULAR_PRISM: {
+    case gridType_c::GT_LEGACY_TRIANGULAR_PRISM: {
       /* floored, so that cells below 0 (a saved assembly or disassembly
        * may place pieces there) map like the others */
       auto fdiv2 = [](int a) { return a >= 0 ? a / 2 : -((-a + 1) / 2); };
@@ -341,7 +341,7 @@ std::vector<placedCell_t> prismPlacedCells(const voxel_c & shape, unsigned char 
 
 /* the filled cells of a shape placed as (trans, x, y, z) in an assembly */
 std::vector<placedCell_t> placedCells(const voxel_c & shape, unsigned char trans, int x, int y, int z) {
-  if (shape.getGridType()->getType() == gridType_c::GT_TRIANGULAR_PRISM)
+  if (shape.getGridType()->getType() == gridType_c::GT_LEGACY_TRIANGULAR_PRISM)
     return prismPlacedCells(shape, trans, x, y, z);
   std::unique_ptr<voxel_c> pc(shape.getGridType()->getVoxel(&shape));
   if (!pc->transform(trans))
@@ -487,7 +487,7 @@ period_s mapPeriod(gridType_c::gridType src) {
       return {{5, 5, 5}, {{{6, 0, 0}, {0, 6, 0}, {0, 0, 6}}}};
     case gridType_c::GT_TETRA_OCTA:          // two of its cubes: they alternate
       return {{6, 6, 6}, {{{6, 0, 0}, {0, 6, 0}, {0, 0, 6}}}};
-    case gridType_c::GT_TRIANGULAR_PRISM:    // two triangles along a row, two rows, one layer
+    case gridType_c::GT_LEGACY_TRIANGULAR_PRISM:    // two triangles along a row, two rows, one layer
       return {{2, 2, 1}, {{{2, -1, -1}, {0, 3, -3}, {1, 1, 1}}}};
     default:
       bt_assert(src == gridType_c::GT_BRICKS);

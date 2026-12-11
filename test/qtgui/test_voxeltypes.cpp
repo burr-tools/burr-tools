@@ -64,7 +64,7 @@ namespace {
   void addTypes(void) {
     QTest::addColumn<int>("type");
     QTest::newRow("bricks") << int(gridType_c::GT_BRICKS);
-    QTest::newRow("prism") << int(gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM);
+    QTest::newRow("prism") << int(gridType_c::GT_TRIANGULAR_PRISM);
     QTest::newRow("spheres") << int(gridType_c::GT_SPHERES);
     QTest::newRow("hexagonal prism") << int(gridType_c::GT_HEXAGONAL_PRISM);
     QTest::newRow("cairo prism") << int(gridType_c::GT_CAIRO_PRISM);
@@ -301,10 +301,10 @@ void TestVoxelTypes::editsIn3dOnTheSlabAndOnAFace() {
   v->setProjection(QStringLiteral("orthographic"));
   v->frame(1);
   v->camera().setOrientation(btui::Camera::lookFrom({ 0, 0, 1 }, 0));
-  // the first layer, but the fullest on the hexagonal prisms, whose first is
-  // a corner of the box (btui::startLayer)
+  // the first layer, but the fullest on the hexagonal and triangular prisms,
+  // whose first is a corner of the box (btui::startLayer)
   const int layer = f.editor()->layer();
-  QCOMPARE(layer, type == gridType_c::GT_HEXAGONAL_PRISM ? 3 : 0);
+  QCOMPARE(layer, type == gridType_c::GT_HEXAGONAL_PRISM ? 3 : type == gridType_c::GT_TRIANGULAR_PRISM ? 2 : 0);
 
   // the point over a cell of the slab nearest the view's middle: a voxel at
   // the grid's edge has sloping faces (spheres) whose far side is outside,

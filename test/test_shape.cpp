@@ -23,7 +23,6 @@ namespace {
 std::vector<gridType_c::gridType> allGridTypes() {
   return {
     gridType_c::GT_BRICKS,
-    gridType_c::GT_TRIANGULAR_PRISM,
     gridType_c::GT_SPHERES,
     gridType_c::GT_RHOMBIC,
     gridType_c::GT_TETRA_OCTA,
@@ -32,7 +31,7 @@ std::vector<gridType_c::gridType> allGridTypes() {
     gridType_c::GT_RHOMBIC_TETRAHEDRA,
     gridType_c::GT_OCTAHEDRAL_TETRAHEDRA,
     gridType_c::GT_DESCRIBED_BRICKS,
-    gridType_c::GT_DESCRIBED_TRIANGULAR_PRISM,
+    gridType_c::GT_TRIANGULAR_PRISM,
   };
 }
 
