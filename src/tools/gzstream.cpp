@@ -27,11 +27,13 @@
 // ============================================================================
 
 #include "gzstream.h"
+#include <errno.h>
+#include <fcntl.h>   // for open, _wopen and their flags
 #include <string.h>  // for memcpy
 
 #ifdef _WIN32
-#include <io.h>      // for _dup, _close, _setmode
-#include <fcntl.h>   // for _O_BINARY
+#include <io.h>      // for _dup, _close, _setmode, _wopen
+#include <sys/stat.h> // for _S_IREAD, _S_IWRITE
 #else
 #include <unistd.h>  // for dup, close
 #endif
@@ -45,6 +47,20 @@
 // --------------------------------------
 
 gzstreambuf* gzstreambuf::open( const char* name, int open_mode) {
+    return openWith( open_mode, [name]( const char* fmode) { return gzopen( name, fmode); });
+}
+
+gzstreambuf* gzstreambuf::open( const std::filesystem::path& name, int open_mode) {
+#ifdef _WIN32
+    // gzopen() reads a narrow name in the ANSI code page, but string() is UTF-8
+    return openWith( open_mode, [&name]( const char* fmode) { return gzopen_w( name.c_str(), fmode); });
+#else
+    return open( name.c_str(), open_mode);
+#endif
+}
+
+template<typename F>
+gzstreambuf* gzstreambuf::openWith( int open_mode, F && openFile) {
     if ( is_open())
         return (gzstreambuf*)0;
     mode = open_mode;
@@ -61,13 +77,43 @@ gzstreambuf* gzstreambuf::open( const char* name, int open_mode) {
     *fmodeptr++ = 'b';
     *fmodeptr++ = '9';
     *fmodeptr = '\0';
-    file = gzopen( name, fmode);
+    file = openFile( fmode);
     if (file == 0)
         return (gzstreambuf*)0;
     gzbuffer(file, 65536);
     opened = 1;
     failed = false;
     return this;
+}
+
+gzstreambuf* gzstreambuf::create( const std::filesystem::path& name, std::error_code& error) {
+    error.clear();
+    if ( is_open()) {
+        error = std::make_error_code( std::errc::device_or_resource_busy);
+        return (gzstreambuf*)0;
+    }
+#ifdef _WIN32
+    const int fd = _wopen( name.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY | _O_NOINHERIT,
+                           _S_IREAD | _S_IWRITE);
+#else
+    const int fd = ::open( name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+#endif
+    if ( fd < 0) {
+        error = std::error_code( errno, std::generic_category());
+        return (gzstreambuf*)0;
+    }
+    if ( openWith( std::ios::out, [fd]( const char* fmode) { return gzdopen( fd, fmode); }))
+        return this;
+    // zlib is out of memory: leave neither the descriptor nor the empty file
+#ifdef _WIN32
+    _close( fd);
+#else
+    ::close( fd);
+#endif
+    std::error_code ignored;
+    std::filesystem::remove( name, ignored);
+    error = std::make_error_code( std::errc::not_enough_memory);
+    return (gzstreambuf*)0;
 }
 
 gzstreambuf* gzstreambuf::open( int fd) {
@@ -165,11 +211,21 @@ gzstreambase::gzstreambase( const char* name, int mode) {
     open( name, mode);
 }
 
+gzstreambase::gzstreambase( const std::filesystem::path& name, int mode) {
+    init( &buf);
+    open( name, mode);
+}
+
 gzstreambase::~gzstreambase() {
     buf.close();
 }
 
 void gzstreambase::open( const char* name, int open_mode) {
+    if ( ! buf.open( name, open_mode))
+        clear( rdstate() | std::ios::badbit);
+}
+
+void gzstreambase::open( const std::filesystem::path& name, int open_mode) {
     if ( ! buf.open( name, open_mode))
         clear( rdstate() | std::ios::badbit);
 }
@@ -181,7 +237,9 @@ void gzstreambase::close() {
 }
 
 
-std::unique_ptr<std::istream> openGzFile(const char * name)
+/* T is const char * or std::filesystem::path */
+template<typename T>
+static std::unique_ptr<std::istream> openGzFileAs(const T & name)
 {
   auto gz = std::make_unique<igzstream>(name);
 
@@ -209,9 +267,14 @@ std::unique_ptr<std::istream> openGzFile(const char * name)
   return gz;
 }
 
+std::unique_ptr<std::istream> openGzFile(const char * name)
+{
+  return openGzFileAs(name);
+}
+
 std::unique_ptr<std::istream> openGzFile(const std::filesystem::path & path)
 {
-  return openGzFile(path.string().c_str());
+  return openGzFileAs(path);
 }
 
 std::unique_ptr<igzstream> openGzDescriptor(int fd)

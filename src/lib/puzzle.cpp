@@ -32,6 +32,9 @@
 #include <pugixml.hpp>
 #include <cctype>
 #include <cstring>
+#include <fstream>
+#include <memory>
+#include <random>
 #include <string_view>
 #include <vector>
 #include <stdio.h>
@@ -715,14 +718,90 @@ std::unique_ptr<puzzle_c> puzzle_c::load(const std::filesystem::path & filename)
   return load(*str);
 }
 
-void puzzle_c::save(const std::filesystem::path & filename) const
+/* Copied over the file, not renamed over it, so the file stays the same
+ * file: a symbolic link to it still points to it, and its permissions,
+ * owner, ACLs and other hard links are kept. The copy is removed, unless
+ * copying it over failed part way: then it is the only complete one. Only
+ * the user can read it, as the file itself may be private.
+ */
+void puzzle_c::save(const std::filesystem::path & filename, std::filesystem::path * keptCopy) const
 {
-  ogzstream out(filename.string().c_str());
-  if (!out.good()) {
-    throw std::runtime_error("Could not open puzzle file for writing: " + filename.string());
+  if (keptCopy)
+    keptCopy->clear();
+  // the copy goes on every way out but a copy over the file that failed
+  class Discard {
+  public:
+    explicit Discard(const std::filesystem::path & f) : file(f) {}
+    Discard(const Discard &) = delete;
+    Discard & operator=(const Discard &) = delete;
+    ~Discard() {
+      std::error_code ec;
+      if (!keep)
+        std::filesystem::remove(file, ec);
+    }
+    bool keep = false;
+  private:
+    const std::filesystem::path & file;
+  };
+  auto fail = [&](const std::string & why) {
+    throw std::runtime_error(why + ": " + filename.string());
+  };
+  // named once it is open, so that a file in the way is not removed; and
+  // the stream, declared after, is closed before the copy is removed
+  std::filesystem::path tmp;
+  Discard discard(tmp);
+  auto ostr = std::make_unique<ogzstream>();
+  std::error_code ec;
+  auto create = [&](const std::filesystem::path & name) {
+    if (!ostr->rdbuf()->create(name, ec))
+      return false;
+    tmp = name;
+    return true;
+  };
+  std::filesystem::path beside = filename;
+  beside += ".tmp";
+  /* a name that is taken is left alone: it may be the complete copy that an
+   * earlier save kept when it failed part way */
+  for (unsigned int i = 1; !create(beside) && ec == std::errc::file_exists; i++) {
+    beside = filename;
+    beside += "." + std::to_string(i) + ".tmp";
   }
-  xmlWriter_c xml(out);
-  save(xml);
+  if (tmp.empty()) {
+    // without the file's name, which may leave no room for a longer one
+    const std::string other = "burrtools-" + std::to_string(std::random_device()()) + ".tmp";
+    if (!create(filename.parent_path() / other)) {
+      /* a folder that takes no new file: only a file that is there already
+       * can be written */
+      std::error_code noFile, noFolder;
+      const std::filesystem::path folder = std::filesystem::temp_directory_path(noFolder);
+      if (!std::filesystem::exists(filename, noFile) || noFolder || !create(folder / other))
+        fail("Could not open puzzle file for writing");
+    }
+  }
+  {
+    xmlWriter_c xml(*ostr);
+    save(xml);
+  }
+  ostr->close();
+  if (!*ostr)
+    fail("Could not write puzzle file");
+  ostr.reset();
+
+  std::ifstream in(tmp, std::ios::binary);
+  if (!in)
+    fail("Could not write puzzle file");
+  std::ofstream out(filename, std::ios::binary | std::ios::trunc);
+  if (!out)
+    fail("Could not open puzzle file for writing");     // the file is untouched
+  out << in.rdbuf();
+  out.close();
+  if (!out || in.bad()) {
+    discard.keep = true;
+    if (keptCopy)
+      *keptCopy = tmp;
+    throw std::runtime_error("Could not write puzzle file: " + filename.string() +
+                             "\nA complete copy was kept at: " + tmp.string());
+  }
 }
 
 puzzle_c::puzzle_c(const pugi::xml_node & node)

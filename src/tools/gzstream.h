@@ -34,6 +34,7 @@
 #include <fstream>
 #include <memory>
 #include <filesystem>
+#include <system_error>
 #include <vector>
 #include <zlib.h>
 
@@ -52,6 +53,8 @@ private:
     bool              failed;             // a gzread() returned an error
 
     int flush_buffer();
+    template<typename F>
+    gzstreambuf* openWith( int open_mode, F && openFile);
 public:
     gzstreambuf() : file(nullptr), buffer(bufferSize), opened(0), mode(0), failed(false) {
         char * buf = buffer.data();
@@ -65,6 +68,12 @@ public:
     // both end the input with EOF; this tells damaged data from its end
     bool readFailed() const { return failed; }
     gzstreambuf* open( const char* name, int open_mode);
+    // on Windows this opens any name, the one above only names in the ANSI
+    // code page
+    gzstreambuf* open( const std::filesystem::path& name, int open_mode);
+    // for writing a file that does not exist yet, which only its owner may
+    // read; error says why it failed (std::errc::file_exists: the name is taken)
+    gzstreambuf* create( const std::filesystem::path& name, std::error_code& error);
     // for reading; on success the stream owns fd: close() closes it
     gzstreambuf* open( int fd);
     gzstreambuf* close();
@@ -81,8 +90,10 @@ protected:
 public:
     gzstreambase() { init(&buf); }
     gzstreambase( const char* name, int open_mode);
+    gzstreambase( const std::filesystem::path& name, int open_mode);
     ~gzstreambase();
     void open( const char* name, int open_mode);
+    void open( const std::filesystem::path& name, int open_mode);
     void close();
     gzstreambuf* rdbuf() { return &buf; }
 };
@@ -98,10 +109,16 @@ public:
     igzstream() : std::istream( &buf) {}
     igzstream( const char* name, int open_mode = std::ios::in)
         : gzstreambase( name, open_mode), std::istream( &buf) {}
+    igzstream( const std::filesystem::path& name, int open_mode = std::ios::in)
+        : gzstreambase( name, open_mode), std::istream( &buf) {}
     // cppcheck-suppress duplInheritedMember
     gzstreambuf* rdbuf() { return gzstreambase::rdbuf(); }
     // cppcheck-suppress duplInheritedMember
     void open( const char* name, int open_mode = std::ios::in) {
+        gzstreambase::open( name, open_mode);
+    }
+    // cppcheck-suppress duplInheritedMember
+    void open( const std::filesystem::path& name, int open_mode = std::ios::in) {
         gzstreambase::open( name, open_mode);
     }
 };
@@ -111,10 +128,16 @@ public:
     ogzstream() : std::ostream( &buf) {}
     ogzstream( const char* name, int mode = std::ios::out)
         : gzstreambase( name, mode), std::ostream( &buf) {}
+    ogzstream( const std::filesystem::path& name, int mode = std::ios::out)
+        : gzstreambase( name, mode), std::ostream( &buf) {}
     // cppcheck-suppress duplInheritedMember
     gzstreambuf* rdbuf() { return gzstreambase::rdbuf(); }
     // cppcheck-suppress duplInheritedMember
     void open( const char* name, int open_mode = std::ios::out) {
+        gzstreambase::open( name, open_mode);
+    }
+    // cppcheck-suppress duplInheritedMember
+    void open( const std::filesystem::path& name, int open_mode = std::ios::out) {
         gzstreambase::open( name, open_mode);
     }
 };
@@ -125,6 +148,8 @@ public:
 // tried as a fallback if that fails.
 // Returns nullptr if the file could not be opened at all (e.g. it does not
 // exist) -- callers MUST check for that before using the returned stream.
+// On Windows the narrow name is read in the ANSI code page, as main() gets
+// it; use the path for any other name.
 std::unique_ptr<std::istream> openGzFile(const char * name);
 std::unique_ptr<std::istream> openGzFile(const std::filesystem::path & path);
 
