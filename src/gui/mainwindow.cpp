@@ -81,6 +81,7 @@
 #include "../lib/solution.h"
 
 #include "../tools/cliargs.h"
+#include "../tools/fileexists.h"
 #include "../tools/gzstream.h"
 #include "../tools/xml.h"
 
@@ -112,24 +113,9 @@
 #include <algorithm>
 
 #include <climits>
+#include <filesystem>
 #include <fstream>
 #include <string>
-
-/* returns true, if file exists, this is not the
- optimal way to do this. It would be better to open
- the directory the file is supposed to be in and look there
- but this is not really portable so this
- */
-bool fileExists(const char *n) {
-
-  FILE *f = fopen(n, "r");
-
-  if (f) {
-    fclose(f);
-    return true;
-  } else
-    return false;
-}
 
 static void cb_AddColor_stub(Fl_Widget* /*o*/, void* v) { ((mainWindow_c*)v)->cb_AddColor(); }
 void mainWindow_c::cb_AddColor(void) {
@@ -1975,19 +1961,8 @@ void mainWindow_c::cb_Save(void) {
     if (fname.empty())
       cb_SaveAs();
 
-    else {
-      ogzstream ostr(fname.c_str());
-
-      if (ostr) {
-        xmlWriter_c xml(ostr);
-        puzzle->save(xml);
-      }
-
-      if (!ostr)
-        fl_alert("puzzle NOT saved!!");
-      else
-        puzzleHistory->markSaved();
-    }
+    else if (savePuzzle(fname))
+      puzzleHistory->markSaved();
   }
 }
 
@@ -2118,6 +2093,18 @@ void mainWindow_c::cb_AssembliesToShapes(void) {
   }
 }
 
+/* the puzzle written to a copy first (puzzle_c::save), so a failed save
+ * leaves the old file as it was; says why it failed */
+bool mainWindow_c::savePuzzle(const std::string & file) {
+  try {
+    puzzle->save(std::filesystem::path(file));
+    return true;
+  } catch (const std::exception & e) {
+    fl_alert("The puzzle was NOT saved: %s", e.what());
+  }
+  return false;
+}
+
 void cb_SaveAs_stub(Fl_Widget* /*o*/, void* v) { ((mainWindow_c*)v)->cb_SaveAs(); }
 void mainWindow_c::cb_SaveAs(void) {
 
@@ -2142,18 +2129,9 @@ void mainWindow_c::cb_SaveAs(void) {
           f2 = f;
         }
 
-        ogzstream ostr(f2.c_str());
-
-        if (ostr)
-        {
-          xmlWriter_c xml(ostr);
-          puzzle->save(xml);
-        }
-
-        if (!ostr)
-          fl_alert("puzzle NOT saved!!!");
-        else
-          puzzleHistory->markSaved();
+        if (!savePuzzle(f2))
+          return;
+        puzzleHistory->markSaved();
 
         fname = f2;
 
@@ -2421,7 +2399,7 @@ bool mainWindow_c::tryToLoad(const char * f, bool * reportedError) {
   if (!f) return false;
   if (!fileExists(f)) return false;
 
-  auto str = openGzFile(f);
+  auto str = openGzFile(std::filesystem::path(f));   // UTF-8, as FLTK's names are
   // openGzFile() can still return nullptr here even though fileExists()
   // just passed: TOCTOU (the file was removed/renamed between the two
   // calls) or a gzopen() allocation failure. Match the fileExists() early
