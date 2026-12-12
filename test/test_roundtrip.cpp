@@ -811,3 +811,117 @@ TEST_CASE("puzzle: streaming-chunked load refuses piece counts the solutions do 
   std::istringstream in(xml);
   CHECK_THROWS_AS(puzzle_c::load(in, 1), xmlParserException_c);
 }
+
+TEST_CASE("puzzle_c::save(path): a file that cannot be written throws", "[roundtrip]") {
+  TempDir dir;
+  std::unique_ptr<puzzle_c> p = puzzle_c::load("examples/PelikanBurr.xmpuzzle");
+  /* a folder that does not exist: gzstream's stream would still say good */
+  const std::filesystem::path missing = std::filesystem::path(dir.file("missing")) / "x.xmpuzzle";
+  CHECK_THROWS_AS(p->save(missing), std::runtime_error);
+  CHECK_FALSE(std::filesystem::exists(missing));
+
+  const std::filesystem::path ok = dir.file("ok.xmpuzzle");
+  p->save(ok);
+  CHECK(puzzle_c::load(ok)->getNumberOfShapes() == p->getNumberOfShapes());
+}
+
+TEST_CASE("puzzle_c::save(path): a name outside ASCII is the file's name", "[roundtrip]") {
+  /* on Windows zlib reads a narrow name in the ANSI code page: the first
+   * name is in the Western one, the second in no single one with it */
+  for (const char8_t * name : {u8"W\u00fcrfel.xmpuzzle", u8"\u7acb\u65b9\u4f53.xmpuzzle"}) {
+    TempDir dir;
+    const std::filesystem::path file = std::filesystem::path(dir.file("")) / std::filesystem::path(name);
+    puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+    p.setComment("named");
+    p.save(file);
+    CHECK(puzzle_c::load(file)->getComment() == "named");
+
+    std::vector<std::filesystem::path> files;
+    for (const auto & entry : std::filesystem::directory_iterator(file.parent_path()))
+      files.push_back(entry.path().filename());
+    CHECK(files == std::vector<std::filesystem::path>{file.filename()});
+  }
+}
+
+TEST_CASE("puzzle_c::save(path): files named like its copy are left alone", "[roundtrip]") {
+  /* one may be the complete copy that a save kept when it failed part way */
+  TempDir dir;
+  const std::vector<std::string> kept = {dir.file("x.xmpuzzle.tmp"), dir.file("x.xmpuzzle.1.tmp")};
+  for (const auto & k : kept)
+    std::ofstream(k) << "kept";
+  auto check = [&] {
+    for (const auto & k : kept) {
+      std::ifstream in(k);
+      CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == "kept");
+    }
+    CHECK_FALSE(std::filesystem::exists(dir.file("x.xmpuzzle.2.tmp")));
+  };
+
+  puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  const std::filesystem::path file = dir.file("x.xmpuzzle");
+  p.save(file);
+  check();
+  CHECK(puzzle_c::load(file)->getComment() == p.getComment());
+
+  /* a folder in the file's place: the copy is written, then the save fails */
+  std::filesystem::remove(file);
+  std::filesystem::create_directory(file);
+  CHECK_THROWS_AS(p.save(file), std::runtime_error);
+  check();
+}
+
+TEST_CASE("puzzle_c::save(path): a save that fails while copying over the file keeps the complete copy", "[roundtrip]") {
+  const std::filesystem::path devFull("/dev/full");
+  if (!std::filesystem::exists(devFull))
+    return;
+
+  puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  p.setComment("kept-copy-test");
+  std::filesystem::path kept;
+  CHECK_THROWS_AS(p.save(devFull, &kept), std::runtime_error);
+  REQUIRE_FALSE(kept.empty());
+  CHECK(std::filesystem::exists(kept));
+  CHECK(puzzle_c::load(kept)->getComment() == "kept-copy-test");
+  // the file may be private, and the temporary folder is not
+  CHECK((std::filesystem::status(kept).permissions() & std::filesystem::perms::all) ==
+        (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+
+  std::error_code ec;
+  std::filesystem::remove(kept, ec);
+}
+
+#ifndef _WIN32
+TEST_CASE("puzzle_c::save(path): a name as long as the file system allows", "[roundtrip]") {
+  /* no room for a longer name beside it */
+  TempDir dir;
+  const std::string name = std::string(255 - 9, 'a') + ".xmpuzzle";
+  const std::filesystem::path file = dir.file(name.c_str());
+  puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  p.setComment("long");
+  p.save(file);
+  CHECK(puzzle_c::load(file)->getComment() == "long");
+  const std::filesystem::directory_iterator files(file.parent_path());
+  CHECK(std::distance(begin(files), end(files)) == 1);
+}
+
+TEST_CASE("puzzle_c::save(path): a folder that takes no new file", "[roundtrip]") {
+  TempDir dir;
+  const std::filesystem::path folder = dir.file("");
+  const std::filesystem::path file = dir.file("x.xmpuzzle"), added = dir.file("new.xmpuzzle");
+  puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  p.save(file);
+
+  using std::filesystem::perms;
+  std::filesystem::permissions(folder, perms::owner_read | perms::owner_exec);
+  if (std::ofstream(dir.file("probe")).is_open()) {
+    std::filesystem::permissions(folder, perms::owner_all);
+    SKIP("a read-only folder is still writable here (running as root)");
+  }
+  p.setComment("changed");
+  CHECK_NOTHROW(p.save(file));             // the file itself can be written
+  CHECK_THROWS_AS(p.save(added), std::runtime_error);
+  std::filesystem::permissions(folder, perms::owner_all);     // to be removed
+  CHECK(puzzle_c::load(file)->getComment() == "changed");
+  CHECK_FALSE(std::filesystem::exists(added));
+}
+#endif

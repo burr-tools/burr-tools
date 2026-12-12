@@ -294,7 +294,7 @@ QString App::rescueSave(void) {
   for (const QString & folder : folders) {
     const QString name = QDir(folder).absoluteFilePath(QStringLiteral("__rescue.xmpuzzle"));
     try {
-      ogzstream ostr(std::filesystem::path(name.toStdU16String()).string().c_str());
+      ogzstream ostr(std::filesystem::path(name.toStdU16String()));
       if (!ostr.rdbuf()->is_open())
         continue;
       xmlWriter_c xml(ostr);
