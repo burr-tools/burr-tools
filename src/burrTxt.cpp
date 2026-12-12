@@ -453,7 +453,12 @@ int main(int argv, char* args[]) {
   }
 
   puzzle_c & p = *loaded;
-  /* -m: the pieces as they are, the puzzle's model, replacing the file's */
+  /* -m: the pieces as they are, the puzzle's model, replacing the file's.
+   * Only cubes turn, and no file keeps a model on another grid */
+  if (cliModel && p.getGridType()->getType() != gridType_c::GT_BRICKS) {
+    cerr << "-m: the pieces' play and bevel exist only on the cube grid\n";
+    return 1;
+  }
   if (cliModel)
     p.setRotationModel(*cliModel);
 
