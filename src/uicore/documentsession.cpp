@@ -103,6 +103,10 @@ namespace btui {
     try {
       np = puzzle_c::load(in);
     }
+    catch (newerFormatException_c & e) {
+      r.error = e.what();   // a message for users already
+      return r;
+    }
     catch (xmlParserException_c & e) {
       r.error = std::string("load error: ") + e.what();
       return r;
@@ -113,6 +117,7 @@ namespace btui {
         r.containsStartedSearch = true;
 
     r.showComment = np->getCommentPopup();
+    r.newerVersionNotice = newerVersionNotice(*np);
 
     adopt(std::move(np));
     fname = name;
@@ -167,7 +172,7 @@ namespace btui {
   static bool writePuzzle(const puzzle_c & p, const std::filesystem::path & file,
                           std::filesystem::path * keptCopy) {
     try {
-      p.save(file, keptCopy);
+      p.save(file, puzzleSaveFormat_e::Auto, keptCopy);
       return true;
     } catch (const std::exception &) {
       return false;

@@ -122,10 +122,12 @@ def main():
         if os.path.exists(written):
             with gzip.open(written, "rt") as f:
                 xml = f.read()
-            check(label, '<puzzle version="3"' in xml, "puzzle version was not bumped to 3")
-            check(label, 'rotationPlay="0.07" rotationBevel="0.04"' in xml, "the model is not in the file")
-            check(label, 'playBevel="0.04"' in xml and "playUpper=" in xml, "the measured play is not in the file")
-            check(label, 'state="2"' in xml and 'solutions="1"' in xml, "the problem is not solved in the file")
+            # turns and measured play need the v3 format, in the v2 envelope
+            check(label, '<puzzle version="2">' in xml and '<burrtools version="3">' in xml,
+                  "the file is not v3 in the v2 envelope")
+            check(label, '<physicalModel play="0.07" bevel="0.04" />' in xml, "the model is not in the file")
+            check(label, 'atBevel="0.04"' in xml and "<play lower=" in xml, "the measured play is not in the file")
+            check(label, 'state="solved"' in xml and 'solutions="1"' in xml, "the problem is not solved in the file")
 
             again = os.path.join(tmp, "again.xmpuzzle")
             label = "burrTxt -x -R -P -w on the written file"
@@ -142,7 +144,7 @@ def main():
                 check(label, os.path.exists(remodeled), "nothing written")
             if os.path.exists(remodeled):
                 with gzip.open(remodeled, "rt") as f:
-                    check(label, 'rotationPlay="0.05"' in f.read(), "-m was not applied")
+                    check(label, '<physicalModel play="0.05"' in f.read(), "-m was not applied")
 
             # -m only on cubes: no file keeps a model on another grid
             label = "burrTxt -x -m -w off the cube grid"
@@ -163,7 +165,7 @@ def main():
             if os.path.exists(plain):
                 with gzip.open(plain, "rt") as f:
                     xml = f.read()
-                check(label, "<separation" not in xml and "playUpper=" not in xml,
+                check(label, "<separation" not in xml and "<stage" not in xml and "<clearance" not in xml,
                       "the old disassembly was kept")
 
         # -R off or -R without -d does not run rotation moves and must not
@@ -179,8 +181,24 @@ def main():
             if os.path.exists(out_path):
                 with gzip.open(out_path, "rt") as f:
                     xml = f.read()
-                check(label, "rotationPlay=" not in xml and '<puzzle version="2"' in xml,
+                check(label, "rotationPlay=" not in xml and '<puzzle version="2"' in xml and "<burrtools" not in xml,
                       "unexpectedly stored a rotation model")
+
+        # --v3 writes v3 whatever the puzzle holds, and needs -w
+        label = "burrTxt -R --v3 -w"
+        out_path = os.path.join(tmp, "forced.xmpuzzle")
+        rc, out = run(binary, ["-R", "-q", "--v3", "-w", out_path], aaa, label)
+        if rc is not None:
+            check(label, rc == 0 and os.path.exists(out_path), f"exited {rc}\n{out}")
+        if os.path.exists(out_path):
+            with gzip.open(out_path, "rt") as f:
+                xml = f.read()
+            check(label, '<burrtools version="3">' in xml and "<physicalModel" not in xml,
+                  "the file is not v3, or has a model")
+        label = "burrTxt --v3 without -w"
+        rc, out = run(binary, ["-q", "--v3"], aaa, label)
+        if rc is not None:
+            check(label, rc == 1 and "--v3 needs -w" in out, f"was not refused (rc={rc})\n{out}")
 
     for f in failures:
         print(f"FAILED  {f}")

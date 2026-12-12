@@ -219,6 +219,9 @@ static int solve(int argv, char* args[]) {
 
   try {
     loaded = puzzle_c::load(*str);
+    const std::string newer = newerVersionNotice(*loaded);
+    if (!newer.empty())
+      std::cerr << "note: " << newer << "\n";
   }
   catch (const xmlParserException_c & e) {
     log << "could not load the puzzle: " << e.what() << "\n";
@@ -410,9 +413,11 @@ static int solve(int argv, char* args[]) {
 
   std::ostream & result = fromStdin ? cout : ostr;
 
-  {
-    xmlWriter_c xml(result);
-    p.save(xml);
+  try {
+    p.save(result);
+  } catch (const std::exception & e) {
+    log << "could not write the result: " << e.what() << "\n";
+    return 2;
   }
 
   // a full disk or a closed pipe shows only here

@@ -98,28 +98,6 @@ solution_c::solution_c(const pugi::xml_node & node, unsigned int pieces, const g
   if (str[0])
     solutionNum = atoi(str);
 
-  {
-    const std::string upper = node.attribute("playUpper").value();
-    const std::string lower = node.attribute("playLower").value();
-    const std::string bevel = node.attribute("playBevel").value();
-    if (upper.length() || lower.length() || bevel.length()) {
-      solutionPlay_t p;
-      const std::string bUpper = node.attribute("bevelUpper").value();
-      const std::string bLower = node.attribute("bevelLower").value();
-      const std::string bPlay = node.attribute("bevelPlay").value();
-      p.hasBevel = bUpper.length() || bLower.length() || bPlay.length();
-      if (!xmlParseDouble(upper, &p.upper) || !xmlParseDouble(lower, &p.lower) ||
-          !xmlParseDouble(bevel, &p.bevel) ||
-          (p.hasBevel && (!xmlParseDouble(bUpper, &p.bevelUpper) || !xmlParseDouble(bLower, &p.bevelLower) ||
-                          !xmlParseDouble(bPlay, &p.bevelPlay))) ||
-          !validPlay(p))
-        xmlError(node, "playUpper, playLower and playBevel must all be given, "
-                       "with 0 <= playLower <= playUpper < 1 and playBevel >= 0; bevelUpper, bevelLower and "
-                       "bevelPlay all or none, with 0 <= bevelLower <= bevelUpper < 0.5 and 0 < bevelPlay < 1");
-      play = p;
-    }
-  }
-
   for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling())
   {
     if (child.type() != pugi::node_element) continue;
@@ -168,17 +146,6 @@ void solution_c::save(xmlWriter_c & xml) const
 
   if ((tree || treeInfo) && solutionNum)
     xml.newAttrib("solNum", solutionNum);
-
-  if (play) {
-    xml.newAttrib("playUpper", xmlDouble(play->upper));
-    xml.newAttrib("playLower", xmlDouble(play->lower));
-    xml.newAttrib("playBevel", xmlDouble(play->bevel));
-    if (play->hasBevel) {
-      xml.newAttrib("bevelUpper", xmlDouble(play->bevelUpper));
-      xml.newAttrib("bevelLower", xmlDouble(play->bevelLower));
-      xml.newAttrib("bevelPlay", xmlDouble(play->bevelPlay));
-    }
-  }
 
   assembly->save(xml);
 

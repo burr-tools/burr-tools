@@ -72,6 +72,7 @@ lua_src = [
 tools_src = [
   'src/tools/fileexists.cpp',
   'src/tools/gzstream.cpp',
+  'src/tools/releaseversion.cpp',
   'src/tools/xml.cpp',
 ]
 
@@ -87,6 +88,7 @@ halfedge_src = [
 
 libburr_src = [
   'src/lib/io/xmpuzzle_v3.cpp',
+  'src/lib/io/xmpuzzle_v3_bridge.cpp',
   'src/lib/io/v3_grids.cpp',
   'src/lib/assembler.cpp',
   'src/lib/assembler_0.cpp',
@@ -229,10 +231,10 @@ endif
 # -Werror in the release jobs.
 json_dep = dependency('nlohmann_json', include_type: 'system')
 
-# XML parser (src/tools/xml.cpp and src/lib/ loaders). Static, so the
-# executables and the Python module need nothing at run time. Its own
-# sources trip GCC's -Wuninitialized on MSYS2, so the subproject build
-# is exempt from --werror.
+# XML parser (src/tools/xml.cpp, src/lib/ loaders, and src/lib/io/ v3 codec).
+# Static, so the executables and the Python module need nothing at run time.
+# Its own sources trip GCC's -Wuninitialized on MSYS2, so the subproject
+# build is exempt from --werror.
 pugixml_dep = dependency('pugixml', include_type: 'system',
   default_options: ['default_library=static', 'werror=false'])
 
@@ -386,14 +388,14 @@ manifold_dep = manifold_proj.dependency('manifold')
 inc = include_directories('src')
 
 # The version git describe produced at configure time, for the About box and
-# the update check. Like the project version itself, it refreshes on
+# the update check, and for the files it saves. Like the project version itself, it refreshes on
 # reconfigure, not on every commit.
 version_conf = configuration_data()
 version_conf.set_quoted('BURRTOOLS_VERSION', meson.project_version())
 version_h = configure_file(output: 'version.h', configuration: version_conf)
 
 libburr_core = static_library('burr_core',
-  tools_src + halfedge_src + libburr_src,
+  tools_src + halfedge_src + libburr_src + [version_h],
   include_directories: inc,
   dependencies: [thread_dep, zlib_dep, manifold_dep, pugixml_dep],
 )
@@ -525,7 +527,7 @@ else
 endif
 
 test_burrtools = executable('test_burrtools',
-  ['test/test_solver.cpp', 'test/test_cubemesh.cpp', 'test/test_manifold_smoke.cpp', 'test/test_minkmesh.cpp', 'test/test_bitfield.cpp', 'test/test_voxel.cpp', 'test/test_voxel_connect.cpp', 'test/test_symmetries.cpp', 'test/test_rotation_geometry.cpp', 'test/test_rotation_setup.cpp', 'test/test_solver_config.cpp', 'test/test_rotation_disassembly.cpp', 'test/test_rotation_planner.cpp','test/test_grouping.cpp', 'test/test_xml.cpp', 'test/test_xmpuzzle_v3.cpp', 'test/test_roundtrip.cpp', 'test/test_disassembly.cpp', 'test/test_puzzle_model.cpp', 'test/test_voxeltable.cpp', 'test/test_problem_config.cpp', 'test/test_disassembly_save.cpp', 'test/test_grid_invariants.cpp', 'test/test_vector3.cpp', 'test/test_halfedge.cpp', 'test/test_modifiers.cpp', 'test/test_stl.cpp', 'test/test_spheremesh.cpp', 'test/test_assembler_config.cpp', 'test/test_simd_exact_cover.cpp', 'test/test_disassembler_pool.cpp', 'test/test_progressmodel.cpp', 'test/test_solveprogresscache.cpp', 'test/test_thread_protocol.cpp', 'src/gui/solveprogresscache.cpp',
+  ['test/test_solver.cpp', 'test/test_cubemesh.cpp', 'test/test_manifold_smoke.cpp', 'test/test_minkmesh.cpp', 'test/test_bitfield.cpp', 'test/test_voxel.cpp', 'test/test_voxel_connect.cpp', 'test/test_symmetries.cpp', 'test/test_rotation_geometry.cpp', 'test/test_rotation_setup.cpp', 'test/test_solver_config.cpp', 'test/test_rotation_disassembly.cpp', 'test/test_rotation_planner.cpp','test/test_grouping.cpp', 'test/test_xml.cpp', 'test/test_xmpuzzle_v3.cpp', 'test/test_roundtrip.cpp', 'test/test_file_version.cpp', 'test/test_disassembly.cpp', 'test/test_puzzle_model.cpp', 'test/test_voxeltable.cpp', 'test/test_problem_config.cpp', 'test/test_disassembly_save.cpp', 'test/test_grid_invariants.cpp', 'test/test_vector3.cpp', 'test/test_halfedge.cpp', 'test/test_modifiers.cpp', 'test/test_stl.cpp', 'test/test_spheremesh.cpp', 'test/test_assembler_config.cpp', 'test/test_simd_exact_cover.cpp', 'test/test_disassembler_pool.cpp', 'test/test_progressmodel.cpp', 'test/test_solveprogresscache.cpp', 'test/test_thread_protocol.cpp', 'src/gui/solveprogresscache.cpp',
     'test/test_puzzle_history.cpp',
     'test/test_ps3dloader.cpp',
     'test/test_updatecheck.cpp', 'src/tools/updatecheck.cpp',

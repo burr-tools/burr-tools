@@ -6,6 +6,8 @@
 #include "lib/gridtype.h"
 #include "lib/voxel.h"
 
+#include <pybind11/pybind11.h>
+
 #include <stdexcept>
 
 PyPuzzle::PyPuzzle()
@@ -18,7 +20,12 @@ PyPuzzle::PyPuzzle(std::shared_ptr<puzzle_c> puz) : puzzle(std::move(puz)) {
 }
 
 std::shared_ptr<PyPuzzle> PyPuzzle::load(const std::string & filename) {
-  return std::make_shared<PyPuzzle>(puzzle_c::load(filename));
+  std::shared_ptr<puzzle_c> p = puzzle_c::load(filename);
+  /* information only: the file was read completely */
+  const std::string newer = newerVersionNotice(*p);
+  if (!newer.empty())
+    pybind11::module_::import("warnings").attr("warn")(newer);
+  return std::make_shared<PyPuzzle>(std::move(p));
 }
 
 void PyPuzzle::save(const std::string & filename) const {

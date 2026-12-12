@@ -961,10 +961,7 @@ void TestSolver::aContinueThatResetsTheSearchMarksTheFileUnsaved() {
     QVERIFY(QTest::qWaitFor([&] { return !f.solver()->solving(); }, kSolveTimeout));
     QVERIFY(f.solver()->canContinue());
     std::ostringstream out;
-    {
-      xmlWriter_c xml(out);
-      f.app->document()->session().puzzle().save(xml);
-    }
+    f.app->document()->session().puzzle().save(out);
     std::string text = out.str();
     const std::string tag = "<assembler version=\"";
     const size_t at = text.find(tag);
@@ -1078,10 +1075,7 @@ void TestSolver::solutionsSharingANumberAreSelectedAndAnalysedApart() {
     SolverFixture f;
     QVERIFY(f.solve(false));
     std::ostringstream out;
-    {
-      xmlWriter_c xml(out);
-      f.app->document()->session().puzzle().save(xml);
-    }
+    f.app->document()->session().puzzle().save(out);
     std::string text = out.str();
     const std::string attr = " asmNum=\"";
     for (size_t at = text.find(attr); at != std::string::npos; at = text.find(attr, at))
