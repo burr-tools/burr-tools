@@ -80,6 +80,29 @@ TEST_CASE("a stream without a puzzle leaves the document untouched", "[ui][docum
   CHECK_FALSE(d.isModified());
 }
 
+namespace {
+/* a version 3 file in the v2 envelope, named as saved by BurrTools `writer` */
+std::string v3File(const std::string & version, const std::string & writer)
+{
+  return "<?xml version=\"1.0\"?><puzzle version=\"2\"><gridType type=\"0\"/>"
+         "<comment popup=\"\">upgrade</comment><burrtools version=\"" + version + "\">"
+         "<meta><generator name=\"BurrTools\" version=\"" + writer +
+         "\" url=\"https://example.org/bt\"/></meta>"
+         "<grid id=\"bricks\"/><shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+         "</burrtools></puzzle>";
+}
+}
+
+TEST_CASE("a file of another format version is refused with a plain message", "[ui][document]") {
+  DocumentSession d;
+  std::istringstream in(v3File("4", "1.2.0"));
+  auto r = d.loadUnnamed(in);
+  CHECK_FALSE(r.ok);
+  /* for users, as it is: no technical prefix */
+  CHECK(r.error.find("This puzzle file was created by BurrTools 1.2.0 in file format version 4") == 0);
+  CHECK(r.error.find("https://example.org/bt") != std::string::npos);
+}
+
 TEST_CASE("loading an example adopts it and its name", "[ui][document]") {
   DocumentSession d;
   auto r = d.load("examples/PelikanBurr.xmpuzzle");
@@ -925,3 +948,4 @@ TEST_CASE("a problem change over the budget loses its solutions for good", "[ui]
   CHECK(unsolved(d, 0));
   CHECK(d.isModified());
 }
+

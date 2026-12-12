@@ -191,10 +191,7 @@ TEST_CASE("puzzle: an in-memory puzzle survives a save and reload", "[roundtrip]
 
   /* save to a string, reload from that same string */
   std::ostringstream saved;
-  {
-    xmlWriter_c xml(saved);
-    original.save(xml);
-  }
+  original.save(saved);
 
   REQUIRE(saved.str().size() > 0);
 
@@ -221,10 +218,7 @@ TEST_CASE("puzzle: a comment made up only of XML-special characters survives a s
   original.setCommentPopup(true);
 
   std::ostringstream saved;
-  {
-    xmlWriter_c xml(saved);
-    original.save(xml);
-  }
+  original.save(saved);
 
   REQUIRE(saved.str().size() > 0);
 
@@ -274,20 +268,14 @@ TEST_CASE("puzzle: saving a reloaded puzzle reproduces the same document", "[rou
   original.getProblem(prob)->allowPlacement(1, 2);
 
   std::ostringstream first;
-  {
-    xmlWriter_c xml(first);
-    original.save(xml);
-  }
+  original.save(first);
 
   std::istringstream in(first.str());
   auto restored_ptr = puzzle_c::load(in);
   puzzle_c & restored = *restored_ptr;
 
   std::ostringstream second;
-  {
-    xmlWriter_c xml(second);
-    restored.save(xml);
-  }
+  restored.save(second);
 
   /* save->load->save is a fixpoint: the second document must be byte-identical
      to the first, which catches fields that survive loading but are written
@@ -335,8 +323,7 @@ TEST_CASE("puzzle: a roundtrip through a gzipped file preserves the puzzle", "[r
   {
     ogzstream out(name.c_str());
     REQUIRE(out.good());
-    xmlWriter_c xml(out);
-    original.save(xml);
+    original.save(out);
   }
 
   std::unique_ptr<std::istream> in(openGzFile(name.c_str()));
@@ -370,10 +357,7 @@ TEST_CASE("puzzle: the roundtrip holds on every grid", "[roundtrip]") {
     original.addShape(original.getGridType()->getVoxel(*shape));
 
     std::ostringstream saved;
-    {
-      xmlWriter_c xml(saved);
-      original.save(xml);
-    }
+    original.save(saved);
 
     std::istringstream in(saved.str());
     auto restored_ptr = puzzle_c::load(in);
@@ -581,8 +565,8 @@ TEST_CASE("puzzle: streaming-chunked load matches full-DOM load across multiple 
   auto chunked = puzzle_c::load(inChunked, 64);
 
   std::ostringstream outFull, outChunked;
-  { xmlWriter_c w(outFull); full->save(w); }
-  { xmlWriter_c w(outChunked); chunked->save(w); }
+  full->save(outFull);
+  chunked->save(outChunked);
 
   REQUIRE(outChunked.str() == outFull.str());
   REQUIRE(chunked->getNumberOfProblems() == 2);
@@ -659,8 +643,8 @@ TEST_CASE("puzzle: streaming-chunked load handles commented gridType, whitespace
   REQUIRE(chunked->getProblem(1)->getNumberOfSavedSolutions() == 2);
 
   std::ostringstream outFull, outChunked;
-  { xmlWriter_c w(outFull); full->save(w); }
-  { xmlWriter_c w(outChunked); chunked->save(w); }
+  full->save(outFull);
+  chunked->save(outChunked);
   REQUIRE(outChunked.str() == outFull.str());
 }
 
@@ -701,8 +685,8 @@ TEST_CASE("puzzle: streaming-chunked load matches full-DOM load across all examp
     auto chunked = puzzle_c::load(*in2, 64);
 
     std::ostringstream outFull, outChunked;
-    { xmlWriter_c w(outFull); full->save(w); }
-    { xmlWriter_c w(outChunked); chunked->save(w); }
+    full->save(outFull);
+    chunked->save(outChunked);
     REQUIRE(outChunked.str() == outFull.str());
     tested++;
   }
@@ -755,8 +739,8 @@ TEST_CASE("puzzle: streaming-chunked load handles multiple <problems> blocks and
   REQUIRE(chunked->getProblem(2)->getSavedSolution(0)->getAssemblyNumber() == 30);
 
   std::ostringstream outFull, outChunked;
-  { xmlWriter_c w(outFull); full->save(w); }
-  { xmlWriter_c w(outChunked); chunked->save(w); }
+  full->save(outFull);
+  chunked->save(outChunked);
   REQUIRE(outChunked.str() == outFull.str());
 }
 
@@ -781,7 +765,7 @@ TEST_CASE("puzzle_c::save(path): a save that fails while copying over the file k
   puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
   p.setComment("kept-copy-test");
   std::filesystem::path kept;
-  CHECK_THROWS_AS(p.save(devFull, &kept), std::runtime_error);
+  CHECK_THROWS_AS(p.save(devFull, puzzleSaveFormat_e::Auto, &kept), std::runtime_error);
   REQUIRE_FALSE(kept.empty());
   CHECK(std::filesystem::exists(kept));
   CHECK(puzzle_c::load(kept)->getComment() == "kept-copy-test");
