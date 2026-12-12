@@ -41,12 +41,18 @@ namespace {
   }
 
   // a writer that throws is a failed save, never an exception out of a slot
-  bool saveCatching(btui::DocumentSession & session) {
+  bool saveCatching(btui::DocumentSession & session, std::filesystem::path * keptCopy) {
     try {
-      return session.save();
+      return session.save(keptCopy);
     } catch (const std::exception &) {
       return false;
     }
+  }
+
+  QString saveFailureText(const QString & base, const std::filesystem::path & keptCopy) {
+    if (!keptCopy.empty())
+      return base + DocumentController::tr("\nA complete copy was kept at:\n%1").arg(fromPath(keptCopy));
+    return base;
   }
 }
 
@@ -227,13 +233,16 @@ void DocumentController::resolveDiscard(int choice) {
         if (m_session.fileName().empty()) {
           m_continueAfterSaveAs = true;
           emit saveAsRequested();
-        } else if (saveCatching(m_session)) {
-          emit stateChanged();
-          proceed();
         } else {
-          // the work must not be thrown away after a failed save
-          setPending(Pending::None);
-          emit messageRequested(tr("Save"), tr("The puzzle could not be saved."));
+          std::filesystem::path kept;
+          if (saveCatching(m_session, &kept)) {
+            emit stateChanged();
+            proceed();
+          } else {
+            // the work must not be thrown away after a failed save
+            setPending(Pending::None);
+            emit messageRequested(tr("Save"), saveFailureText(tr("The puzzle could not be saved."), kept));
+          }
         }
         break;
 
@@ -368,8 +377,9 @@ void DocumentController::save(void) {
       emit saveAsRequested();
       return;
     }
-    if (!saveCatching(m_session))
-      emit messageRequested(tr("Save"), tr("The puzzle was NOT saved."));
+    std::filesystem::path kept;
+    if (!saveCatching(m_session, &kept))
+      emit messageRequested(tr("Save"), saveFailureText(tr("The puzzle was NOT saved."), kept));
     emit stateChanged();
   });
 }
@@ -389,8 +399,9 @@ void DocumentController::saveAsFile(const QUrl & file) {
     }
     const QString path = localPath(file);
     bool ok = false;
+    std::filesystem::path kept;
     try {
-      ok = !path.isEmpty() && m_session.saveAs(toPath(path));
+      ok = !path.isEmpty() && m_session.saveAs(toPath(path), &kept);
     } catch (const std::exception &) {
       ok = false;
     }
@@ -398,7 +409,7 @@ void DocumentController::saveAsFile(const QUrl & file) {
     if (!ok) {
       if (m_continueAfterSaveAs)
         setPending(Pending::None);
-      emit messageRequested(tr("Save"), tr("The puzzle was NOT saved."));
+      emit messageRequested(tr("Save"), saveFailureText(tr("The puzzle was NOT saved."), kept));
       emit stateChanged();
       return;
     }
