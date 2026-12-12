@@ -22,6 +22,7 @@
 #include <memory>
 #include <numeric>
 #include <set>
+#include <sstream>
 #include <thread>
 
 using namespace btui;
@@ -338,6 +339,25 @@ TEST_CASE("the tree knows the disassembly it marks, move for move", "[ui][moveme
   CHECK_FALSE(t->holdsSolution(other->getProblem(0)->getSavedSolution(0)->getDisassembly()));
   CHECK(treeOf(prob, false)->holdsSolution(nullptr));
   CHECK_FALSE(treeOf(prob, false)->holdsSolution(d));
+}
+
+TEST_CASE("the tree tells disassemblies apart that differ only in a turn", "[ui][movements][rotations]") {
+  auto p = puzzle_c::load("test/data/turning-disassembly.xmpuzzle");
+  REQUIRE(p);
+  auto t = treeOf(*p->getProblem(0));
+  CHECK(t->holdsSolution(p->getProblem(0)->getSavedSolution(0)->getDisassembly()));
+
+  // the same moves, one turn a little later on its path
+  std::ostringstream out;
+  p->save(out);
+  std::string text = out.str();
+  const std::string waypoint = "9.140625 ";
+  const size_t at = text.find(waypoint);
+  REQUIRE(at != std::string::npos);
+  text.replace(at, waypoint.size(), "9.150625 ");
+  std::istringstream in(text);
+  auto other = puzzle_c::load(in);
+  CHECK_FALSE(t->holdsSolution(other->getProblem(0)->getSavedSolution(0)->getDisassembly()));
 }
 
 TEST_CASE("without a stored disassembly nothing is on a path, and no step has a node", "[ui][movements]") {

@@ -2430,6 +2430,13 @@ bool mainWindow_c::loadPuzzle(std::istream & str, const char * name, bool * repo
     newPuzzle = puzzle_c::load(str);
   }
 
+  catch (newerFormatException_c & e)
+  {
+    fl_message("%s", e.what());   // a message for users already
+    if (reportedError) *reportedError = true;
+    return false;
+  }
+
   catch (xmlParserException_c &e)
   {
     fl_message("%s",(std::string("load error: ") + e.what()).c_str());

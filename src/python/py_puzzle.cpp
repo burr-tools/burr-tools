@@ -6,6 +6,8 @@
 #include "lib/gridtype.h"
 #include "lib/voxel.h"
 
+#include <pybind11/pybind11.h>
+
 #include <stdexcept>
 
 PyPuzzle::PyPuzzle()

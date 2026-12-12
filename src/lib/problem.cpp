@@ -238,6 +238,20 @@ void problem_c::save(xmlWriter_c & xml) const
   xml.endTag("problem");
 }
 
+std::optional<rotationGeometry::model_t> readRotationModel(const pugi::xml_node & node)
+{
+  const std::string play = node.attribute("rotationPlay").value();
+  const std::string bevel = node.attribute("rotationBevel").value();
+  if (!play.length() && !bevel.length())
+    return std::nullopt;
+  rotationGeometry::model_t model;
+  if (!xmlParseDouble(play, &model.play) || !xmlParseDouble(bevel, &model.chamfer) ||
+      !problem_c::validRotationModel(model))
+    xmlError(node, "rotationPlay and rotationBevel must both be given, with 0.001 <= play < 1 "
+                   "and 0 <= bevel < half a cube");
+  return model;
+}
+
 problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node)
   : problem_c(puz, node, 0, nullptr)
 {
@@ -256,19 +270,7 @@ problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node,
   usedTime = 0;
   maxHoles = 0xFFFFFFFF;
 
-  /* how the pieces are made, see save */
-  {
-    const std::string play = node.attribute("rotationPlay").value();
-    const std::string bevel = node.attribute("rotationBevel").value();
-    if (play.length() || bevel.length()) {
-      rotationGeometry::model_t model;
-      if (!xmlParseDouble(play, &model.play) || !xmlParseDouble(bevel, &model.chamfer) ||
-          !validRotationModel(model))
-        xmlError(node, "rotationPlay and rotationBevel must both be given, with 0.001 <= play < 1 "
-                       "and 0 <= bevel < half a cube");
-      rotationModel = model;
-    }
-  }
+  rotationModel = readRotationModel(node);  // how the pieces are made, see save
 
   const char * str = node.attribute("maxHoles").value();
   /* Legacy's holes field is free text read with atoi, so a typed -5 is
