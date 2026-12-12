@@ -1,0 +1,794 @@
+# =============================================================================
+# BurrTools XML File Format, version 3 — RELAX NG Compact Schema (.rnc)
+# =============================================================================
+#
+# Normative companion schema for:
+#   design/2026-11-22-xml-format-v3.md
+#
+# The reader and writer do not follow the revision of 2026-12-24 yet (the note
+# at the start of the spec): files they write do not validate against this.
+#
+# Design stance:
+#   - Strict: one canonical representation per concept, explicit required
+#     counts/orientations, non-empty optional containers, definition-before-use
+#     streaming order. Unknown elements or attributes fail closed everywhere.
+#   - One format version per file, declared on <puzzle version="3">.
+#     No compatible minor versions: a reader refuses a file of any other
+#     version as a whole, naming the writer from <meta><generator> and
+#     always linking to the official release page. A writer writes the oldest version that holds the
+#     puzzle.
+#   - Free of internal algorithm details: no piece-0 pinning or `inverse` turn
+#     flags, no legacy 32-bit `overflow` sentinels, nothing no program writes
+#     yet (simultaneous turns, continuous paths, physical exits, several
+#     exits at once and more grids come with later versions). The
+#     sole engine-opaque section is <resume> (search progress).
+#
+# Validation command (requires `jing`):
+#   jing -c design/2026-11-22-xml-format-v3.rnc path/to/puzzle.xml
+#
+# Converting to XML syntax (.rng) (requires `trang`):
+#   trang design/2026-11-22-xml-format-v3.rnc burrtools-v3.rng
+#
+# Grammar vs. Semantic Invariants:
+#   RELAX NG validates element/attribute structure, streaming order,
+#   co-occurrence rules (count vs. min/max, <resume> gated on state="solving"),
+#   and strict lexical datatypes (matching std::from_chars).
+#   Cross-element value invariants (scoped ID uniqueness/resolution,
+#   grid-specific turn group and kindCount bounds, turns only on bricks about
+#   cube centres or corners, pairwise-disjoint piece sets, non-zero slides,
+#   primitive exits, min <= max, lower <= upper, bevel < (1 - play) / 2,
+#   <resume rotationMode> agreeing with <solveStatus rotations>, etc.) are
+#   documented inline and MUST be enforced by every v3 reader (Spec §5.1).
+# =============================================================================
+
+# Version 3 deliberately uses no XML namespace (Spec §2.3).
+default namespace = ""
+datatypes xsd = "http://www.w3.org/2001/XMLSchema-datatypes"
+
+
+# =============================================================================
+# 1. Document Entry Point & v2 Compatibility Envelope (Spec §2)
+# =============================================================================
+
+# A valid v3 document is either wrapped in the legacy v2 compatibility shell
+# (the default write format) or a standalone <puzzle version="3"> element.
+start = LegacyV2Envelope | PuzzleV3
+
+# Minimal <puzzle version="2"> shell so released BurrTools <= 0.8 opens the
+# file cleanly without crashing and pops up an actionable upgrade notice.
+# v3+ readers discard the outer v2 stub (<gridType> and <comment>) on load
+# and parse the embedded <puzzle version="3"> element directly.
+LegacyV2Envelope =
+  element puzzle {
+    attribute version { "2" },
+    # Required by BurrTools <= 0.8 to initialize the grid and avoid a crash
+    # when <shapes> is absent.
+    element gridType {
+      attribute type { "0" }
+    },
+    # Required upgrade notice; popup="" triggers fl_message() in FLTK <= 0.8.
+    # Must stay free of '%' and '@' (when <meta><comment> is non-empty, append
+    # a divider and sanitized copy with '@' and '%' stripped).
+    element comment {
+      attribute popup { "" },
+      text
+    },
+    PuzzleV3
+  }
+
+
+# =============================================================================
+# 2. The v3 <puzzle> Element (Spec §2.3, §3.1)
+# =============================================================================
+
+# Top-level container for a v3 puzzle document.
+# Children MUST appear in definition-before-use streaming order so single-pass
+# parsers know the grid, colours, and shapes before reading problems/solutions.
+PuzzleV3 =
+  element puzzle {
+    # The format version of the definition; a reader refuses every other.
+    attribute version { "3" },
+    Meta?,
+    Grid,
+    Colors?,
+    Shapes?,
+    Problems?
+  }
+
+
+# =============================================================================
+# 3. Metadata (<meta>) (Spec §3.2)
+# =============================================================================
+
+# Optional human- and tool-oriented metadata; each child at most once, in any
+# order.
+Meta =
+  element meta {
+    ( element generator {
+        attribute name { NonEmptyToken },
+        # The program's version (git describe form for development builds).
+        # There is no download link here: readers show only the official
+        # release page, never a link from a file.
+        attribute version { NonEmptyToken }?
+      }?
+    & element comment {
+        # Optional popup hint; default is "false".
+        attribute popup { Bool }?,
+        text
+      }?
+    )
+  }
+
+
+# =============================================================================
+# 4. Grid (<grid>) (Spec §3.3)
+# =============================================================================
+
+# Exactly one <grid> element is required per puzzle.
+# All grids of version 3 are 3D lattices (T ~= Z^3, 3-integer coordinates).
+# More grids (hexagonal and Cairo prisms, cylinders, helices) come with later
+# format versions.
+#
+# Built-in Grid Registry:
+#   type                   | K (kindCount) | Orientation
+#   -----------------------+---------------+-----------------------------------
+#   bricks                 | 1             | rot in TurnO  (24 cube turns)
+#   triangular-prism       | 2             | rot in TurnD6 (12 D_6 turns)
+#   rhombic-tetrahedra     | 24            | rot in TurnO  (24 cube turns)
+#   octahedral-tetrahedra  | 10            | rot in TurnO  (24 cube turns)
+#   spheres                | 1             | rot in TurnO | IntQuat (cubic or primitive int quat)
+Grid =
+  element grid {
+    attribute type {
+      "bricks"
+      | "triangular-prism"
+      | "spheres"
+      | "rhombic-tetrahedra"
+      | "octahedral-tetrahedra"
+    }
+  }
+
+
+# =============================================================================
+# 5. Physical Pieces Model (<physicalModel>) (Spec §3.4)
+# =============================================================================
+
+# The physical geometry of a problem's pieces, the first child of <problem>, in
+# physical grid units (the cube edge length). There is no default: every <problem> on
+# `bricks` has one (a semantic invariant, as the grid is not in its content
+# model), and none on the other grids.
+# Strict: unknown attributes/children fail closed.
+#
+# Semantic invariant:
+#   bevel < (1 - play) / 2
+PhysicalModel =
+  element physicalModel {
+    # Gap between adjacent cells: 0 <= play < 1.
+    attribute play { UnitHalfOpenDouble },
+    # 45-degree edge chamfer: 0 <= bevel < (1 - play) / 2 < 0.5.
+    attribute bevel { HalfUnitHalfOpenDouble }
+  }
+
+
+# =============================================================================
+# 6. Colour Palette (<colors>) (Spec §3.5)
+# =============================================================================
+
+# Optional colour palette (non-empty when present; omit if no colours).
+# Neutral colour is represented by omitting `color` on cells.
+#
+# Semantic invariants:
+#   - `id` attributes are unique within <colors>.
+Colors =
+  element colors {
+    Color+
+  }
+
+Color =
+  element color {
+    attribute id { Identifier },
+    # 6-digit hex sRGB (#RRGGBB), case-insensitive on read, lowercase on write.
+    attribute rgb { HexRGB }
+  }
+
+
+# =============================================================================
+# 7. Shapes (<shapes>, <shape>) (Spec §3.6)
+# =============================================================================
+
+# Optional shape library (non-empty when present; omit if no shapes).
+# A cell is a pair (n, k): `position` gives n, which copy of the grid's
+# repeating unit it is in, and `kind` gives k, which of the cells of that unit.
+# Each <shape> is a finite set of non-empty cells over (n, k) with no bounding
+# box and no hotspot. An empty shape simply has no child elements.
+#
+# Semantic invariants:
+#   - Shape `id` attributes are unique within <shapes>.
+#   - Every kind in a cell's `kind` lies in [0, K).
+#   - Every `color` attribute references a defined <color id="...">.
+#   - No cell (n, k) may be given more than once within the same <shape>,
+#     by a kind listed twice, <cell>s or overlapping <cellArea>s.
+#   - All shapes together have at most 2^24 cells, every kind counted.
+Shapes =
+  element shapes {
+    Shape+
+  }
+
+Shape =
+  element shape {
+    attribute id { Identifier },
+    attribute name { xsd:string }?,
+    # Signed 32-bit integer weight; defaults to "1". Of two groups that come
+    # apart the lighter moves; heavier subassemblies remain stationary in
+    # disassembly animations. 0 and below are valid (released BurrTools let
+    # a weight go there).
+    attribute weight { xsd:int { pattern = "0|-?[1-9][0-9]*" } }?,
+    Workspace?,
+    (Cell | CellArea)*
+  }
+
+# The region an editor shows for the shape.
+# For box-shaped workspaces: every cell with
+#   n_j <= m_j < n_j + size_j, n the `position`, all kinds (semantic invariant: every cell of
+#   the shape lies in it).
+# For non-box workspaces (on grids other than `bricks`), BurrTools stores
+# its voxel-space box via `<param name="box" value="X Y Z"/>` instead of (or
+# alongside) `position` and `size`. In v3 only `name="box"` is valid; any unknown
+# `<param>` name is a format error.
+#
+# Semantic invariants:
+#   - At least one of (`position`, `size`) or `<param>` must be present.
+#   - `name` attributes on `<param>` children are unique within <workspace>.
+Workspace =
+  element workspace {
+    ( attribute position { IntVec3 },
+      attribute size { PositiveIntVec3 }
+    )?,
+    element param {
+      attribute name { "box" },
+      attribute value { PositiveIntVec3 }
+    }?
+  }
+
+# The cell (n, k) for each kind k listed.
+#
+# Coordinates in `position` may be negative. BurrTools' own shapes start at 0, so it
+# moves such a shape when it reads the file: each shape by itself, and only
+# along the axes on which it (or, on `bricks`, its <workspace>) is negative, by
+# the fewest whole grid periods that leave nothing negative. The other shapes
+# keep their coordinates, and the placements of the moved shape (`shift` in <piece>)
+# are changed to match, so the pieces stay where they are in the assembly.
+# BurrTools shows and saves the moved coordinates; it never writes negative ones.
+Cell =
+  element cell {
+    attribute position { IntVec3 },
+    CellLook
+  }
+
+# Every cell (m, k) with n_j <= m_j < n_j + size_j and k listed: the same as a
+# <cell> for each m. A slanted box where the lattice axes are not at right angles.
+CellArea =
+  element cellArea {
+    attribute position { IntVec3 },
+    attribute size { PositiveIntVec3 },
+    CellLook
+  }
+
+CellLook =
+  # One or more different cell kinds in [0, K); defaults to "0".
+  attribute kind { list { NonNegativeInt+ } }?,
+  # Cell state; defaults to "filled". Strict: unknown states fail closed.
+  attribute state { "filled" | "variable" }?,
+  # Colour reference into <colors>; omitted means neutral (matches any colour).
+  attribute color { Identifier }?
+
+
+# =============================================================================
+# 8. Problems (<problems>, <problem>) (Spec §3.7)
+# =============================================================================
+
+# Optional list of puzzle problems (non-empty when present; omit if none).
+#
+# Semantic invariants:
+#   - Problem `id` attributes are unique within <problems>.
+Problems =
+  element problems {
+    Problem+
+  }
+
+# A single puzzle problem: its definition, then its results. Children MUST
+# appear in streaming order so <parts> are defined before <goal>, <resume> and
+# <solutions> reference them.
+# `type` says what kind of problem it is, and so which children it may have.
+# Version 3 has one type; another comes as another alternative here.
+Problem =
+  element problem {
+    attribute id { Identifier },
+    attribute name { xsd:string }?,
+    TakeApart
+  }
+
+# The pieces make a shape and are then taken apart. A problem that is only
+# about finding assemblies (packing) has this type too.
+TakeApart =
+  (
+    attribute type { "take-apart" },
+    # Semantic invariant: required on `bricks`, not allowed on other grids.
+    PhysicalModel?,
+    Movement?,
+    Assembled?,
+    ( ( Parts, ColorRules?, Goal? ) | ColorRules? ),
+    Results?
+  )
+
+# The problem's results (Spec §2.3, §3.7); omitted when unsolved, non-empty
+# when present. Carries no `version` attribute and is read strictly.
+# Structural invariants enforced below:
+#   - <solveStatus> is omitted when unsolved (state is solving|solved|unknown).
+#   - <resume> is valid ONLY when <solveStatus state="solving"> is present.
+Results =
+  element results {
+    ( ( ( ( SolveStatusSolving, Resume? ) | SolveStatusNonSolving ), Solutions? )
+    | Solutions
+    )
+  }
+
+# How the pieces may move.
+Movement =
+  element movement {
+    # Whether they may turn as well as slide; without <movement> they only slide.
+    # Semantic invariant: "true" only on `bricks`.
+    attribute rotations { Bool }
+  }
+
+# What the pieces are to make; at least one of the two.
+# Semantic invariant: `shape` must reference a <shape id="...">.
+Assembled =
+  element assembled {
+    # Omitted when no shape is assigned.
+    ( ( attribute shape { Identifier }, AssembledMaxHoles? )
+    | AssembledMaxHoles
+    )
+  }
+
+# Maximum empty variable cells allowed; omitted means unlimited.
+AssembledMaxHoles = attribute maxHoles { NonNegativeInt }
+
+# Optional parts list (non-empty when present; omit if no parts).
+# Semantic invariants:
+#   - Part `id` attributes are unique within the enclosing <problem>.
+#   - Each `shape` references a <shape id="...">.
+Parts =
+  element parts {
+    Part+
+  }
+
+Part =
+  element part {
+    attribute id { Identifier },
+    attribute shape { Identifier },
+    # Piece count specification — strictly explicit (no hidden default):
+    #   - count="N" (N >= 1)  -> fixed count N
+    #   - min="M" max="N"     -> range [M, N] (semantic invariant: 0 <= M <= N)
+    # Omitting both, mixing count with min/max, or min > max is rejected.
+    ( attribute count { PositiveInt }
+    | ( attribute min { NonNegativeInt },
+        attribute max { PositiveInt }
+      )
+    )
+  }
+
+# Optional colour-matching rules (non-empty when present; omit if none).
+# A coloured piece cell fits a coloured cell of the assembled shape only when
+# the pair is listed, even for the same colour; without <colorRules> no coloured
+# piece cell fits a coloured cell of it. Neutral cells always fit.
+# Semantic invariant: `pieceColor` and `assembledColor` reference defined
+# <color id="...">.
+ColorRules =
+  element colorRules {
+    element allow {
+      attribute pieceColor { Identifier },
+      attribute assembledColor { Identifier }
+    }+
+  }
+
+# When a take-apart problem is solved: every piece is apart from the others,
+# except that the pieces of one group may stay together (non-empty when present;
+# without it every piece comes out on its own). When the pieces that are left all
+# share a group, the disassembler need not take them apart.
+# Semantic invariants:
+#   - Group `id` attributes are unique within the enclosing <problem>.
+#   - Each `part` references a <part id="...">, at most once in a group.
+#   - `count` limits each group on its own: the counts of a part may add up to
+#     more than its max (a copy may go into either of two groups).
+Goal =
+  element goal {
+    element group {
+      attribute id { Identifier },
+      element member {
+        attribute part { Identifier },
+        # How many copies of this part may be in the group (>= 1).
+        attribute count { PositiveInt }
+      }+
+    }+
+  }
+
+# Optional solver status — omit completely when unsolved.
+# Split into Solving vs. NonSolving so the grammar enforces that <resume>
+# can only appear alongside state="solving". Strict: no unknown attributes
+# or children.
+SolveStatusCommon =
+  # Optional counters; each defaults to "0" when omitted.
+  attribute assemblies { Uint64 }?,
+  attribute solutions { Uint64 }?,
+  attribute elapsedSeconds { NonNegativeFiniteDouble }?,
+  # Whether the search took turns into account, so that its results depend
+  # on <physicalModel>; omitted when unknown (treated as "true").
+  attribute rotations { Bool }?
+
+SolveStatusSolving =
+  element solveStatus {
+    attribute state { "solving" },
+    SolveStatusCommon
+  }
+
+SolveStatusNonSolving =
+  element solveStatus {
+    attribute state { "solved" | "unknown" },
+    SolveStatusCommon
+  }
+
+# SOLE engine-opaque section: paused search progress storage.
+# Valid only when <solveStatus state="solving"> is present. External tools may
+# ignore or discard <resume> without affecting the puzzle or <solutions>.
+# At least one of <state> or <pending> must be present.
+Resume =
+  element resume {
+    # Non-empty opaque solver/engine/version/fingerprint identifier.
+    attribute engine { NonEmptyToken },
+    # The rotation mode the paused search ran with ("mixed": several runs with
+    # different modes); omitted when unknown. Semantic invariant: needs
+    # <solveStatus rotations>, "false" exactly for "off".
+    attribute rotationMode { "off" | "fast" | "balanced" | "slow" | "mixed" }?,
+    ( ( ResumeState, ResumePending? )
+    | ResumePending
+    )
+  }
+
+ResumeState =
+  element state { text }
+
+ResumePending =
+  element pending {
+    element item { Assembly }+
+  }
+
+
+# =============================================================================
+# 9. Solutions, Assemblies & Placements (Spec §3.8, §3.9)
+# =============================================================================
+
+Solutions =
+  element solutions {
+    Solution+
+  }
+
+# A discovered assembly together with optional clearance bounds and at most
+# one of a full <disassembly> or a compact <disassemblySummary>.
+# Fixed order ensures <assembly> placed-piece IDs are defined before
+# <disassembly> references them.
+# Omitting both <disassembly> and <disassemblySummary> means disassembly was
+# not computed or not stored; empty <disassembly/> or <disassemblySummary/>
+# represents a verified 0-move single-piece / single-group disassembly.
+Solution =
+  element solution {
+    # Optional 1-based 64-bit discovery sequence numbers (>= 1; omit if unset).
+    attribute assemblySeq { PositiveUint64 }?,
+    attribute solutionSeq { PositiveUint64 }?,
+    Clearance?,
+    Assembly,
+    ( Disassembly | DisassemblySummary )?
+  }
+
+# Optional physical play/bevel feasibility interval bounds for this solution.
+# When present, at least one of <play> or <bevel> is required. Strict: unknown
+# attributes/children fail closed.
+Clearance =
+  element clearance {
+    ( ClearancePlay, ClearanceBevel? )
+    | ClearanceBevel
+  }
+
+ClearancePlay =
+  element play {
+    # Semantic invariant: 0 <= lower <= upper < 1.
+    attribute lower { UnitHalfOpenDouble },
+    attribute upper { UnitHalfOpenDouble },
+    # Bevel at which play bounds were evaluated: atBevel >= 0.
+    attribute atBevel { NonNegativeFiniteDouble }
+  }
+
+ClearanceBevel =
+  element bevel {
+    # Semantic invariant: 0 <= lower <= upper < 0.5.
+    attribute lower { HalfUnitHalfOpenDouble },
+    attribute upper { HalfUnitHalfOpenDouble },
+    # Play at which bevel bounds were evaluated: 0 < atPlay < 1.
+    attribute atPlay { UnitOpenDouble }
+  }
+
+# All placed pieces and exactly where they are, in a solution (or pending resume item).
+# Must contain at least one <piece>. Unplaced copies of range parts are omitted.
+#
+# Semantic invariants:
+#   - Placed-piece `id` attributes are unique within this <assembly>.
+#   - Each `part` references a <part id="..."> in the enclosing <problem>.
+#   - Placed copy counts per part satisfy count <= max (they may be below
+#     min: released files hold such solutions).
+#   - Orientation `rot` must match the enclosing <grid> (TurnO, TurnD6,
+#     or on `spheres` either a TurnO name for cubic turns or IntQuat).
+#   - When `rot` is a primitive integer quaternion (`w x y z`), it must be
+#     non-zero, primitive (gcd(|w|,|x|,|y|,|z|) = 1), and canonical-sign
+#     (first non-zero component positive).
+#   - On `spheres` the turn must keep the piece on the packing: it takes every
+#     ball's offset from the part shape's first ball to a lattice vector (a
+#     turn of the shape, Spec §3.8). A one-ball piece takes any turn.
+#   - Limits of BurrTools, not of the format (Spec Appendix B): a piece at
+#     most 30000 cells from the origin, at most 10000 pieces and 65535
+#     copies of a part in a problem; another program may read more.
+Assembly =
+  element assembly {
+    Piece+
+  }
+
+# One copy of a part, where it is in the assembly. The `pieces` of the moves and
+# exits name it by its `id`; the <part> is what it is a copy of.
+Piece =
+  element piece {
+    attribute id { Identifier },
+    attribute part { Identifier },
+    # Explicit required orientation:
+    #   - Named turn from TurnO / TurnD6 for the grid's turn group
+    #     (cubic sphere turns may use TurnO names).
+    #   - Only on `spheres` (a semantic invariant): the primitive integer
+    #     quaternion `w x y z` (IntQuat) of the proper rational 3D rotation
+    #     v -> q v q* / |q|^2, for turns without a name.
+    attribute rot { TurnToken | IntQuat },
+    # How far the piece goes: the lattice translation t = `tx ty tz` in Z^3 that
+    # is added after the turn. On `bricks` the shape's cell 0 0 0 lands there,
+    # on `spheres` its first ball.
+    attribute shift { IntVec3 }
+  }
+
+
+# =============================================================================
+# 10. Disassembly: Moves & Exits (Spec §3.9)
+# =============================================================================
+
+# What happens, one after the other. Empty <disassembly/> denotes a verified
+# 0-move disassembly, valid ONLY when the assembly has 1 placed piece or all
+# placed pieces belong to a single indivisible <group>.
+Disassembly =
+  element disassembly {
+    MoveList?
+  }
+
+# Moves and exits; the last element is an <exit>. The pieces that are there are
+# at first all of the <assembly> (in an <exit>: that exit's `pieces`), and every
+# <exit> takes its own away. Several pieces left at the end are not taken apart
+# further (one indivisible group when it was solved).
+#
+# Semantic invariants:
+#   - The `pieces` of every move and exit are distinct pieces that are there,
+#     not all of them.
+#   - Within each <step>, the sub-moves' `pieces` sets are pairwise disjoint and
+#     their union does not hold all pieces that are there.
+MoveList =
+  ( ( Slide | Rotation | Step )*, Exit )+
+
+# Two or more simultaneous slides that count as one move, on one clock: at the
+# time u in [0, 1] every sub-move has gone the fraction u of its way.
+# Turns and exits in <step> are tabled (Spec §3.10).
+Step =
+  element step {
+    Slide,
+    Slide+
+  }
+
+# Moves `pieces` by the non-zero lattice vector `by` in whole steps of the grid,
+# on the path the grid gives: the straight line on every grid of version 3.
+Slide =
+  element slide {
+    attribute pieces { PieceIdList },
+    attribute by { IntVec3 }
+  }
+
+# Quarter turn of `pieces` about a coordinate axis, a symmetry of the grid.
+# Semantic invariants:
+#   - Only on `bricks`; the pivot is a cube centre (two integers) or a cube
+#     corner (two halves).
+#   - When <waypoints> is present, the first triple is exactly 0 0 0, the last
+#     exactly `angle` 0 0, and all shifts/angles are finite & bounded.
+#   - Every segment takes an equal part of the move's time.
+#   - When <waypoints> is omitted, denotes the pure 2-point turn
+#     (0, 0, 0) -> (angle, 0, 0).
+Rotation =
+  element rotation {
+    attribute pieces { PieceIdList },
+    attribute axis { "x" | "y" | "z" },
+    # Two numbers `u v` in physical grid units in the right-handed in-plane
+    # frame: x -> (y, z), y -> (z, x), z -> (x, y). On `bricks`, cell n's
+    # centre is at n and cube corners are half-integers.
+    attribute pivot { Pivot2D },
+    # Right-handed rotation angle of `pieces` in degrees about `axis`.
+    attribute angle { "90" | "-90" },
+    Waypoints?
+  }
+
+# Explicit polyline: >= 2 triples `theta du dv` (degrees, physical grid units)
+# separated by arbitrary ASCII whitespace, uniformly spaced over the move's
+# time u in [0, 1].
+Waypoints =
+  element waypoints {
+    list {
+      FiniteDouble, FiniteDouble, FiniteDouble,
+      ( FiniteDouble, FiniteDouble, FiniteDouble )+
+    }
+  }
+
+# `pieces` leave the others along the lattice vector `direction`. When they come apart
+# further, their own moves and exits are inside; they start where the pieces
+# were just before this <exit>.
+# Semantic invariants:
+#   - `direction` is primitive (the gcd of its components is 1): how far does
+#     not count.
+#   - An <exit> with a list inside has at least 2 `pieces`.
+#   - <exit>s nest at most 1000 deep.
+Exit =
+  element exit {
+    attribute pieces { PieceIdList },
+    attribute direction { IntVec3 },
+    MoveList?
+  }
+
+
+# =============================================================================
+# 11. Compact Disassembly Summary (<disassemblySummary>) (Spec §3.9)
+# =============================================================================
+
+# The <exit>s of the disassembly in the same form, with move counts in place of
+# the moves, which were dropped. Empty <disassemblySummary/> denotes a verified
+# 0-move solution (1 piece or single indivisible group).
+# Semantic invariants: rotations <= moves - 1; <exit>s nest at most 1000 deep.
+DisassemblySummary =
+  element disassemblySummary {
+    SummaryExit*
+  }
+
+SummaryExit =
+  element exit {
+    # The moves since the previous <exit> of the same list (or its start), and
+    # this <exit> itself (>= 1).
+    attribute moves { PositiveInt },
+    # Those of them that are turns (always counted); defaults to "0".
+    attribute rotations { NonNegativeInt }?,
+    SummaryExit*
+  }
+
+
+# =============================================================================
+# 12. Normative Symbolic Turn Tables (Spec §3.8)
+# =============================================================================
+
+# Union of all finite-grid turn vocabularies.
+# Semantic invariant: `rot` MUST belong to the enclosing <grid>'s
+# turn group:
+#   - bricks, rhombic-tetrahedra, octahedral-tetrahedra -> TurnO  (24 turns)
+#   - triangular-prism                                  -> TurnD6 (12 turns)
+# Every turn of O also has an integer quaternion; of D_6 only id, z180, f0 and
+# f90 do, as the others need sqrt(3).
+TurnToken = TurnO | TurnD6
+
+# Octahedral group O (24 right-handed 3D cube rotations).
+TurnO =
+  "id"
+  | "x90"    | "x180"    | "x270"
+  | "y90"    | "y180"    | "y270"
+  | "z90"    | "z180"    | "z270"
+  | "xy180"  | "x-y180"  | "xz180"   | "x-z180"  | "yz180"  | "y-z180"
+  | "xyz120" | "xyz240"  | "xy-z120" | "xy-z240"
+  | "x-yz120"| "x-yz240" | "-xyz120" | "-xyz240"
+
+# Dihedral group D_6 (12 rotations: 60-degree Z turns + 6 horizontal XY flips).
+TurnD6 =
+  "id" | "z60" | "z120" | "z180" | "z240" | "z300"
+  | "f0" | "f30" | "f60" | "f90" | "f120" | "f150"
+
+# =============================================================================
+# 13. Strict Lexical Datatypes (Spec §3.1)
+# =============================================================================
+
+
+# Locally-scoped identifier (valid XML NCName, ASCII-only, never starts with
+# a digit, no whitespace). Deliberately NOT xsd:ID because IDs are scoped per
+# section (e.g. a <part> and a <piece> may both carry id="p1").
+# Ids hold inside one file only: BurrTools numbers colours, shapes, parts and
+# problems by their place in the list on every save, so reordering them changes
+# their ids, and the references with them (Spec §3.1).
+Identifier =
+  xsd:token { pattern = "[A-Za-z_][A-Za-z0-9_.\-]*" }
+
+# Non-empty normalized string token (rejects empty / whitespace-only values).
+NonEmptyToken =
+  xsd:token { minLength = "1" }
+
+# Strict boolean ("true" or "false" only; rejects xsd:boolean's "0"/"1").
+Bool = "true" | "false"
+
+# 6-digit hex sRGB colour (#RRGGBB, case-insensitive on read, lowercase on write).
+HexRGB =
+  xsd:token { pattern = "#[0-9A-Fa-f]{6}" }
+
+# Strict canonical base-10 integer datatypes (no leading '+', no '-0', no
+# redundant leading zeros; directly compatible with std::from_chars).
+Int = xsd:integer { pattern = "0|-?[1-9][0-9]*" }
+NonNegativeInt = xsd:nonNegativeInteger { pattern = "0|[1-9][0-9]*" }
+PositiveInt = xsd:positiveInteger { pattern = "[1-9][0-9]*" }
+Uint64 = xsd:unsignedLong { pattern = "0|[1-9][0-9]*" }
+PositiveUint64 = xsd:unsignedLong { minInclusive = "1" pattern = "[1-9][0-9]*" }
+
+# Finite decimal/scientific floating-point number matching std::from_chars:
+# classic '.' decimal point, no leading '+' on mantissa, rejects NaN/INF/-INF.
+FiniteDouble =
+  xsd:double {
+    pattern = "-?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+\-]?[0-9]+)?"
+  }
+
+NonNegativeFiniteDouble =
+  xsd:double {
+    minInclusive = "0"
+    pattern = "([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+\-]?[0-9]+)?"
+  }
+
+# Open unit interval (0, 1) — used for <bevel atPlay>.
+UnitOpenDouble =
+  xsd:double {
+    minExclusive = "0"
+    maxExclusive = "1"
+    pattern = "([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+\-]?[0-9]+)?"
+  }
+
+# Half-open unit interval [0, 1) — used for <physicalModel play> and
+# <play lower upper>.
+UnitHalfOpenDouble =
+  xsd:double {
+    minInclusive = "0"
+    maxExclusive = "1"
+    pattern = "([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+\-]?[0-9]+)?"
+  }
+
+# Half-open [0, 0.5) — used for <physicalModel bevel> and <bevel lower upper>.
+HalfUnitHalfOpenDouble =
+  xsd:double {
+    minInclusive = "0"
+    maxExclusive = "0.5"
+    pattern = "([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+\-]?[0-9]+)?"
+  }
+
+# Whitespace-separated list of >= 1 placed-piece IDs.
+PieceIdList = list { Identifier+ }
+
+# Strict 3-integer lattice coordinate / displacement vector (all grids
+# are 3D lattices).
+IntVec3 = list { Int, Int, Int }
+
+# Strict 3-positive-integer extent `sx sy sz` (the workspace size).
+PositiveIntVec3 = list { PositiveInt, PositiveInt, PositiveInt }
+
+# Primitive integer quaternion `w x y z` for sphere rotations (Spec §3.8).
+IntQuat = list { Int, Int, Int, Int }
+
+# 2D in-plane rotation pivot `u v` in physical grid units.
+Pivot2D = list { FiniteDouble, FiniteDouble }
+
+
