@@ -759,3 +759,33 @@ TEST_CASE("puzzle: streaming-chunked load handles multiple <problems> blocks and
   { xmlWriter_c w(outChunked); chunked->save(w); }
   REQUIRE(outChunked.str() == outFull.str());
 }
+
+TEST_CASE("puzzle_c::save(path): a file that cannot be written throws", "[roundtrip]") {
+  TempDir dir;
+  std::unique_ptr<puzzle_c> p = puzzle_c::load("examples/PelikanBurr.xmpuzzle");
+  /* a folder that does not exist: gzstream's stream would still say good */
+  const std::filesystem::path missing = std::filesystem::path(dir.file("missing")) / "x.xmpuzzle";
+  CHECK_THROWS_AS(p->save(missing), std::runtime_error);
+  CHECK_FALSE(std::filesystem::exists(missing));
+
+  const std::filesystem::path ok = dir.file("ok.xmpuzzle");
+  p->save(ok);
+  CHECK(puzzle_c::load(ok)->getNumberOfShapes() == p->getNumberOfShapes());
+}
+
+TEST_CASE("puzzle_c::save(path): a save that fails while copying over the file keeps the complete copy", "[roundtrip]") {
+  const std::filesystem::path devFull("/dev/full");
+  if (!std::filesystem::exists(devFull))
+    return;
+
+  puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  p.setComment("kept-copy-test");
+  std::filesystem::path kept;
+  CHECK_THROWS_AS(p.save(devFull, &kept), std::runtime_error);
+  REQUIRE_FALSE(kept.empty());
+  CHECK(std::filesystem::exists(kept));
+  CHECK(puzzle_c::load(kept)->getComment() == "kept-copy-test");
+
+  std::error_code ec;
+  std::filesystem::remove(kept, ec);
+}

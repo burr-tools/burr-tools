@@ -139,8 +139,15 @@ public:
    */
   void save(xmlWriter_c & xml) const;
 
-  /** save the puzzle to a gzip-compressed XML file */
-  void save(const std::filesystem::path & filename) const;
+  /** Save the puzzle to a gzip-compressed XML file. It is written to a copy
+   *  first, beside the file or, in a folder that cannot be written to, in
+   *  the system's temporary folder, and then copied over the file, so that
+   *  a save that fails leaves the previous file as it was. Throws
+   *  std::runtime_error when the file could not be written (and passes on
+   *  what the writer throws). Only when copying over the file fails part
+   *  way is the file damaged: then the complete copy is kept, the message
+   *  names it, and so does *keptCopy (if given; else it is cleared). */
+  void save(const std::filesystem::path & filename, std::filesystem::path * keptCopy = nullptr) const;
 
   /**
    * Destructor.
