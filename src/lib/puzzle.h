@@ -37,6 +37,7 @@
 #include <utility>
 
 #include "rotationgeometry.h"
+#include "../tools/xml.h"
 
 class voxel_c;
 class gridType_c;
@@ -45,6 +46,14 @@ class solution_c;
 class xmlWriter_c;
 #include <iosfwd>
 namespace pugi { class xml_node; }
+
+/** The file format puzzle_c::save writes (design/2026-11-22-xml-format-v3.md,
+ *  section 2.4). */
+enum class puzzleSaveFormat_e {
+  Auto,   ///< v3 (in the v2 envelope) when only v3 keeps the puzzle, else v2
+  V2,     ///< the released format; refused for what only v3 keeps
+  V3,     ///< v3 in the v2 envelope
+};
 
 /**
  * This class defines the puzzle.
@@ -103,6 +112,11 @@ private:
    */
   bool commentPopup;
 
+  /* the program and version a loaded v3 file names as its writer, and
+   * where that program can be downloaded; in memory only (a save writes
+   * this program's) */
+  std::string writerName, writerVersion, writerUrl;
+
 public:
 
   /**
@@ -120,24 +134,28 @@ public:
   puzzle_c(std::unique_ptr<gridType_c> g);
 
   /**
-   * load the puzzle from the XML file
+   * load the puzzle from a released v1 or v2 XML file; load() reads v3 as
+   * well.
    */
   puzzle_c(const pugi::xml_node & node);
 
   /** load the puzzle from an XML stream (already decompressed) */
   static std::unique_ptr<puzzle_c> load(std::istream & in);
 
+  /** default stream size (bytes) above which load() streams `<solutions>` in chunks */
+  static constexpr size_t kDefaultChunkThreshold = 2 * 1024 * 1024;
+
   /** load the puzzle from an XML stream, streaming `<solutions>` in chunks when
    *  the uncompressed stream exceeds chunkThreshold bytes (0 disables chunking) */
   static std::unique_ptr<puzzle_c> load(std::istream & in, size_t chunkThreshold);
 
-  /** load the puzzle from a file (handles gzip and uncompressed) */
+  /** load the puzzle from a file (handles gzip and uncompressed), any
+   *  format: v3 (standalone or in the v2 envelope) or a released v1 or v2.
+   *  Throws xmlParserException_c for a file it cannot read. */
   static std::unique_ptr<puzzle_c> load(const std::filesystem::path & filename);
 
-  /**
-   * save the puzzle using the given XML-writer
-   */
-  void save(xmlWriter_c & xml) const;
+  /** save the puzzle, uncompressed, in the given format */
+  void save(std::ostream & out, puzzleSaveFormat_e format = puzzleSaveFormat_e::Auto) const;
 
   /** Save the puzzle to a gzip-compressed XML file. It is written to a copy
    *  first, beside the file or, in a folder that cannot be written to, in
@@ -147,7 +165,13 @@ public:
    *  what the writer throws). Only when copying over the file fails part
    *  way is the file damaged: then the complete copy is kept, the message
    *  names it, and so does *keptCopy (if given; else it is cleared). */
-  void save(const std::filesystem::path & filename, std::filesystem::path * keptCopy = nullptr) const;
+  void save(const std::filesystem::path & filename, puzzleSaveFormat_e format = puzzleSaveFormat_e::Auto,
+            std::filesystem::path * keptCopy = nullptr) const;
+  void saveV3(const std::filesystem::path & filename) const { save(filename, puzzleSaveFormat_e::V3); }
+
+  /** whether the puzzle holds what only a v3 file keeps (v3::needsV3 says
+   *  what that is) */
+  bool needsV3(void) const;
 
   /**
    * Destructor.
@@ -272,6 +296,18 @@ public:
   void setCommentPopup(bool val) { commentPopup = val; }
   //@}
 
+  /** \name the program that wrote the loaded file (v3 files name it) */
+  //@{
+  void setWriter(const std::string & name, const std::string & version, const std::string & url) {
+    writerName = name;
+    writerVersion = version;
+    writerUrl = url;
+  }
+  const std::string & getWriterName(void) const { return writerName; }
+  const std::string & getWriterVersion(void) const { return writerVersion; }
+  const std::string & getWriterUrl(void) const { return writerUrl; }
+  //@}
+
   /** \name the pieces' actual play and bevel */
   //@{
   /** the stored model, unset when the default applies */
@@ -305,10 +341,44 @@ private:
            std::unique_ptr<gridType_c> preloadedGt,
            preloadedSolutions_t * preloadedSolutions);
 
+  /* save the puzzle as v2 using the given XML-writer */
+  void saveV2(xmlWriter_c & xml) const;
+
+  /* the children of <puzzle> (v1, v2) */
+  void loadBody(const pugi::xml_node & body,
+                std::unique_ptr<gridType_c> & preloadedGt,
+                preloadedSolutions_t * preloadedSolutions);
+
   // no copying and assigning
   puzzle_c(const puzzle_c&) = delete;
   puzzle_c& operator=(const puzzle_c&) = delete;
 
 };
+
+/** Thrown by loading a file whose format version this BurrTools does not
+ *  read: what() is a plain message for the user, naming the program that
+ *  wrote the file and where to get a newer BurrTools; show it as it is. */
+class newerFormatException_c : public xmlParserException_c
+{
+  public:
+    explicit newerFormatException_c(const std::string & message)
+      : xmlParserException_c(message, plain_t{}) {}
+};
+
+/** Compare the releases of two BurrTools versions ("0.9.0", and
+ *  "v0.8.0-87-g5f2e8a9a-dirty" counts as 0.8.0: development builds are not
+ *  ordered across branches): negative, 0 or positive as a is older, the
+ *  same or newer; none when one does not parse. */
+std::optional<int> compareBurrToolsVersions(const std::string & a, const std::string & b);
+
+/** This program's version, as written into `<generator version>`: git
+ *  describe's form without the leading "v" ("0.9.0", "0.8.0-87-g5f2e8a9a"). */
+std::string burrToolsVersion(void);
+
+/** When the loaded file was written by a newer BurrTools release than this
+ *  one (development builds count as the release they are based on): a
+ *  notice for the user naming that version and where to get it; else
+ *  empty. Information only, the file was read completely. */
+std::string newerVersionNotice(const puzzle_c & puzzle);
 
 #endif

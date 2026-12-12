@@ -270,10 +270,7 @@ TEST_CASE("problem: stashed assemblies survive save and reload", "[stash][roundt
   problem->stashAssemblies(std::move(v));
 
   std::ostringstream saved;
-  {
-    xmlWriter_c xml(saved);
-    p->save(xml);
-  }
+  p->save(saved);
   REQUIRE(saved.str().size() > 0);
 
   std::istringstream reloaded(saved.str());

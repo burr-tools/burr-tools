@@ -80,6 +80,43 @@ TEST_CASE("a stream without a puzzle leaves the document untouched", "[ui][docum
   CHECK_FALSE(d.isModified());
 }
 
+namespace {
+/* a version 3 file in the v2 envelope, named as saved by BurrTools `writer` */
+std::string v3File(const std::string & version, const std::string & writer)
+{
+  return "<?xml version=\"1.0\"?><puzzle version=\"2\"><gridType type=\"0\"/>"
+         "<comment popup=\"\">upgrade</comment><burrtools version=\"" + version + "\">"
+         "<meta><generator name=\"BurrTools\" version=\"" + writer +
+         "\" url=\"https://example.org/bt\"/></meta>"
+         "<grid id=\"bricks\"/><shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+         "</burrtools></puzzle>";
+}
+}
+
+TEST_CASE("a file of another format version is refused with a plain message", "[ui][document]") {
+  DocumentSession d;
+  std::istringstream in(v3File("4", "1.2.0"));
+  auto r = d.loadUnnamed(in);
+  CHECK_FALSE(r.ok);
+  /* for users, as it is: no technical prefix */
+  CHECK(r.error.find("This puzzle file was created by BurrTools 1.2.0 in file format version 4") == 0);
+  CHECK(r.error.find("https://example.org/bt") != std::string::npos);
+}
+
+TEST_CASE("a file from a newer release opens with a notice", "[ui][document]") {
+  DocumentSession d;
+  std::istringstream newer(v3File("3", "999.0.0"));
+  auto r = d.loadUnnamed(newer);
+  REQUIRE(r.ok);
+  CHECK(r.newerVersionNotice.find("saved by BurrTools 999.0.0, which is newer") != std::string::npos);
+  CHECK(d.puzzle().getNumberOfShapes() == 1);
+
+  std::istringstream older(v3File("3", "0.1.0"));
+  r = d.loadUnnamed(older);
+  REQUIRE(r.ok);
+  CHECK(r.newerVersionNotice.empty());
+}
+
 TEST_CASE("loading an example adopts it and its name", "[ui][document]") {
   DocumentSession d;
   auto r = d.load("examples/PelikanBurr.xmpuzzle");
@@ -924,4 +961,36 @@ TEST_CASE("a problem change over the budget loses its solutions for good", "[ui]
   d.undo();
   CHECK(unsolved(d, 0));
   CHECK(d.isModified());
+}
+
+TEST_CASE("a file from a newer BurrTools says so when it is opened", "[ui][document]") {
+  /* the example as v3, then with the writer's version edited */
+  std::unique_ptr<puzzle_c> p = puzzle_c::load("examples/PelikanBurr.xmpuzzle");
+  std::ostringstream out;
+  p->save(out, puzzleSaveFormat_e::V3);
+  const std::string file = out.str();
+  const std::string ours = "version=\"" + burrToolsVersion() + "\"";
+  REQUIRE(file.find(ours) != std::string::npos);
+
+  auto open = [&](const std::string & version) {
+    std::string text = file;
+    text.replace(text.find(ours), ours.size(), "version=\"" + version + "\"");
+    std::istringstream in(text);
+    DocumentSession d;
+    auto r = d.loadUnnamed(in);
+    REQUIRE(r.ok);
+    return r.newerVersionNotice;
+  };
+  {
+    std::istringstream in(file);
+    DocumentSession d;
+    CHECK(d.loadUnnamed(in).newerVersionNotice.empty());   // this version's own file
+  }
+  CHECK(open("0.1.0").empty());
+  const std::string notice = open("999.0.0");
+  CHECK(notice.find("999.0.0") != std::string::npos);
+  CHECK(notice.find("https://github.com/burr-tools/burr-tools/releases") != std::string::npos);
+  /* a released v2 file names no writer */
+  DocumentSession d;
+  CHECK(d.load("examples/PelikanBurr.xmpuzzle").newerVersionNotice.empty());
 }

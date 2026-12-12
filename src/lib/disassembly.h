@@ -377,7 +377,12 @@ public:
  * is used as a memory efficient replacement for the basic information
  * in separation_c without the detailed disassembly instructions
  */
+namespace v3 { struct BridgeAccess; }
+
 class separationInfo_c : public disassembly_c {
+
+  friend struct v3::BridgeAccess;   // the v3 file bridge (io/xmpuzzle_v3_bridge.cpp)
+
 
   private:
 
@@ -398,6 +403,13 @@ class separationInfo_c : public disassembly_c {
      */
     std::vector<unsigned int> values;
 
+    /**
+     * the turns among the moves of each node, aligned with values (0 for
+     * the zeros of empty subtrees); all 0 in files of version 1 and 2,
+     * which have no turns
+     */
+    std::vector<unsigned int> rotations;
+
     /** used in movesText to find out if a branch has a move sequence longer than 1 */
     bool containsMultiMoves(unsigned int root) const;
 
@@ -413,6 +425,15 @@ class separationInfo_c : public disassembly_c {
 
     /** create a separation info from a normal separation */
     separationInfo_c(const separation_c * sep);
+
+    /** create a separation info from its values (see values) */
+    explicit separationInfo_c(std::vector<unsigned int> vals) : values(std::move(vals)), rotations(values.size(), 0) {}
+
+    /** create a separation info from its values and turns (see rotations) */
+    separationInfo_c(std::vector<unsigned int> vals, std::vector<unsigned int> rots);
+
+    /** whether any move of the tree is a turn */
+    bool hasTurns(void) const;
 
     /** save into an xml node */
     void save(xmlWriter_c & xml) const;

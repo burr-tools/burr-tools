@@ -150,12 +150,13 @@ int main(int argc, char ** argv) {
 
     delete aw;
 
-    ogzstream ostr("__rescue.xmpuzzle");
-
-    if (ostr)
-    {
-      xmlWriter_c xml(ostr);
-      ui->getPuzzle()->save(xml);
+    try {
+      ogzstream ostr("__rescue.xmpuzzle");
+      if (ostr.rdbuf()->is_open()) {
+        ui->getPuzzle()->save(ostr);
+        ostr.close();
+      }
+    } catch (...) {
     }
 
     return leave(-1);

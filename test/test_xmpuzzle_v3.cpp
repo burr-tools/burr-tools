@@ -1,12 +1,28 @@
-/* Tests of the v3 puzzle file format: the codec (src/lib/io/xmpuzzle_v3.h)
- * and the grid geometry (v3_grids.h). See design/2026-11-22-xml-format-v3.md. */
+/* Tests of the v3 puzzle file format: the codec (src/lib/io/xmpuzzle_v3.h),
+ * the grid geometry (v3_grids.h) and the bridge to puzzle_c
+ * (xmpuzzle_v3_bridge.h). See design/2026-11-22-xml-format-v3.md. */
 #include <catch2/catch_test_macros.hpp>
+
+#include "test_helpers.h"
 
 #include "lib/io/v3_grids.h"
 #include "lib/io/xmpuzzle_v3.h"
+#include "lib/io/xmpuzzle_v3_bridge.h"
+
+#include "lib/assembly.h"
+#include "lib/disassembly.h"
+#include "lib/gridtype.h"
+#include "lib/problem.h"
+#include "lib/puzzle.h"
+#include "lib/solution.h"
+#include "lib/voxel.h"
+#include "tools/gzstream.h"
+#include "tools/xml.h"
 
 #include <algorithm>
 #include <climits>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <set>
 #include <sstream>
@@ -17,6 +33,25 @@
 using namespace v3;
 
 namespace {
+
+std::vector<std::filesystem::path> examplePuzzles(void)
+{
+  std::vector<std::filesystem::path> r;
+  for (const char * dir : {"examples", "doc_src"})
+    if (std::filesystem::is_directory(dir))
+      for (const auto & e : std::filesystem::directory_iterator(dir))
+        if (e.path().extension() == ".xmpuzzle")
+          r.push_back(e.path());
+  std::sort(r.begin(), r.end());
+  return r;
+}
+
+std::string movesOf(const solution_c & s)
+{
+  if (const disassembly_c * d = s.getDisassemblyInfo())
+    return d->movesText();
+  return "-";
+}
 
 /* the first line where two texts differ, with its number, for messages */
 std::string firstDifference(const std::string & a, const std::string & b)
@@ -666,6 +701,14 @@ TEST_CASE("v3: a file of another format version is refused, naming its writer", 
   /* and a writer that does not make one short line is left out */
   const std::string w = message(edit(edit(base, "version=\"3\"", "version=\"4\""), "BurrTools", "@C#ff0000;Burr\nTools"));
   CHECK(w.find('@') == std::string::npos);
+  /* and through puzzle_c::load as well */
+  std::istringstream in(edit(base, "version=\"3\"", "version=\"4\""));
+  try {
+    puzzle_c::load(in);
+    FAIL("no exception");
+  } catch (const xmlParserException_c & e) {
+    CHECK(std::string(e.what()).find("https://example.org/") != std::string::npos);
+  }
 }
 
 TEST_CASE("v3: every turn of the master grids takes cells to cells and composes", "[v3][grids]")
@@ -937,5 +980,750 @@ TEST_CASE("v3: validator rejects out-of-range and non-finite fields", "[v3][code
     pr.solutions.push_back(sol);
     sp.problems.push_back(pr);
     CHECK_THROWS_AS(validate(sp), FormatError);
+  }
+}
+
+/* ===================================================================== */
+/* the bridge                                                             */
+/* ===================================================================== */
+
+TEST_CASE("v3: every example puzzle survives toV3, the codec and fromV3", "[v3][roundtrip]")
+{
+  const auto files = examplePuzzles();
+  REQUIRE(files.size() > 10);
+  std::set<gridType_c::gridType> grids;
+  for (const auto & f : files) {
+    INFO(f.string());
+    std::unique_ptr<puzzle_c> p = puzzle_c::load(f);
+    grids.insert(p->getGridType()->getType());
+
+    const v3::Document doc = v3::toV3(*p);
+    const std::string xml = v3::write(doc);
+    REQUIRE(v3::detect(xml) == v3::FileKind::V3Wrapped);
+
+    std::unique_ptr<puzzle_c> back = v3::fromV3(v3::read(xml));
+    const std::string xml2 = v3::write(v3::toV3(*back));
+    CHECK(firstDifference(xml, xml2) == "");
+
+    REQUIRE(back->getNumberOfProblems() == p->getNumberOfProblems());
+    REQUIRE(back->getNumberOfShapes() == p->getNumberOfShapes());
+    for (unsigned int i = 0; i < p->getNumberOfProblems(); i++) {
+      const problem_c & a = *p->getProblem(i);
+      const problem_c & b = *back->getProblem(i);
+      CHECK(a.getSolveState() == b.getSolveState());
+      REQUIRE(a.getNumberOfSavedSolutions() == b.getNumberOfSavedSolutions());
+      for (unsigned int s = 0; s < a.getNumberOfSavedSolutions(); s++)
+        CHECK(movesOf(*a.getSavedSolution(s)) == movesOf(*b.getSavedSolution(s)));
+    }
+  }
+  /* the examples cover all five original grids (prisms, rhombic and tetra-octa
+   * converted to NG's grids on load) */
+  CHECK(grids.size() == 5);
+}
+
+TEST_CASE("v3: an inverted turn is saved as the others following the path", "[v3][bridge][rotations]")
+{
+  stateRotation_t r = {};
+  r.axis = 2;
+  r.pivotU = 1;
+  r.pivotV = 1;
+  r.path.kind = rotationGeometry::PATH_PURE;
+  r.path.sense = 1;
+  r.pieces = {1};
+  r.inverse = true;
+  auto p = bttest::puzzleWithTurn(r);
+
+  std::string file;
+  auto back = bttest::savedAndLoaded(*p, &file);
+  /* piece 1 turned in memory; piece 0 followed the path relative to it,
+   * and the file names piece 0 (part p1) with the path's sense */
+  CHECK(file.find("<turn pieces=\"p1\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"-90\" />") != std::string::npos);
+
+  const stateRotation_t * t = bttest::firstTurn(*back);
+  REQUIRE(t != nullptr);
+  CHECK(t->inverse);
+  CHECK(t->pieces == std::vector<unsigned int>{1});
+  CHECK(t->turnSense() == 0);
+  CHECK(t->pivotU == 1);
+  CHECK(t->pivotV == 1);
+  const separation_c * a = p->getProblem(0)->getSavedSolution(0)->getDisassembly();
+  const separation_c * b = back->getProblem(0)->getSavedSolution(0)->getDisassembly();
+  for (unsigned int i = 0; i <= a->getMoves(); i++)
+    for (unsigned int j = 0; j < 2; j++) {
+      INFO("state " << i << " piece " << j);
+      CHECK(a->getState(i)->getX(j) == b->getState(i)->getX(j));
+      CHECK(a->getState(i)->getY(j) == b->getState(i)->getY(j));
+      CHECK(a->getState(i)->getZ(j) == b->getState(i)->getZ(j));
+      CHECK(a->getState(i)->getTrans(j) == b->getState(i)->getTrans(j));
+    }
+
+  /* the same turn not inverted: piece 1 follows the path itself */
+  r.inverse = false;
+  auto plain = bttest::savedAndLoaded(*bttest::puzzleWithTurn(r), &file);
+  CHECK(file.find("<turn pieces=\"p2\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"-90\" />") != std::string::npos);
+  REQUIRE(bttest::firstTurn(*plain));
+  CHECK_FALSE(bttest::firstTurn(*plain)->inverse);
+}
+
+TEST_CASE("v3: the format a save picks", "[v3][bridge]")
+{
+  stateRotation_t r = {};
+  r.axis = 0;
+  r.pivotU = 3;
+  r.pivotV = 1;
+  r.path.kind = rotationGeometry::PATH_PURE;
+  r.pieces = {1};
+  auto turned = bttest::puzzleWithTurn(r);
+
+  auto text = [](const puzzle_c & p, puzzleSaveFormat_e f) {
+    std::ostringstream out;
+    p.save(out, f);
+    return out.str();
+  };
+  auto isV3 = [](const std::string & t) { return t.find("<burrtools version=\"3\">") != std::string::npos; };
+
+  /* a puzzle with a turn needs v3, and Auto writes it */
+  CHECK(turned->needsV3());
+  CHECK(isV3(text(*turned, puzzleSaveFormat_e::Auto)));
+  CHECK_THROWS(text(*turned, puzzleSaveFormat_e::V2));
+
+  /* the summary left when the moves are dropped still counts the turn */
+  puzzle_c & plain = *turned;
+  plain.getProblem(0)->getSavedSolution(0)->removeDisassembly();
+  CHECK(plain.needsV3());
+  {
+    std::string file;
+    auto back = bttest::savedAndLoaded(plain, &file);
+    CHECK(file.find("rotations=\"1\"") != std::string::npos);
+    CHECK(back->needsV3());
+  }
+
+  /* without: v2, also with a model of the pieces, unless asked for v3 */
+  plain.getProblem(0)->removeAllSolutions();
+  CHECK_FALSE(plain.needsV3());
+  CHECK_FALSE(isV3(text(plain, puzzleSaveFormat_e::Auto)));
+  plain.setRotationModel({0.05, 0.03});
+  CHECK_FALSE(isV3(text(plain, puzzleSaveFormat_e::Auto)));
+  const std::string forced = text(plain, puzzleSaveFormat_e::V3);
+  CHECK(isV3(forced));
+  CHECK(forced.find("<physicalModel play=\"0.05\" bevel=\"0.03\" />") != std::string::npos);
+
+  /* the envelope's comment is only for old versions: not read back, so
+   * saving again does not repeat the notice */
+  plain.setComment("A @-sign and 100% puzzle");
+  plain.setCommentPopup(true);
+  std::istringstream in(text(plain, puzzleSaveFormat_e::V3));
+  auto back = puzzle_c::load(in);
+  CHECK(back->getComment() == "A @-sign and 100% puzzle");
+  CHECK(back->getCommentPopup());
+  CHECK(text(*back, puzzleSaveFormat_e::V3) == text(plain, puzzleSaveFormat_e::V3));
+}
+
+TEST_CASE("v3: text of older versions is saved, whatever its bytes", "[v3][bridge]")
+{
+  /* comments and names of older versions may be in an 8-bit encoding: what
+   * is no UTF-8 by the XML rules is Latin-1, what XML does not allow goes */
+  const std::pair<std::string, std::string> texts[] = {
+    {"caf\xe9", "caf\xc3\xa9"},                          // Latin-1
+    {"\xc3\xa9t\xc3\xa9", "\xc3\xa9t\xc3\xa9"},           // UTF-8 stays
+    {"a\xe0\x80\x80", "a\xc3\xa0\xc2\x80\xc2\x80"},       // overlong: Latin-1
+    {"\xed\xa0\x80", "\xc3\xad\xc2\xa0\xc2\x80"},         // a surrogate: Latin-1
+    {"\xf4\x90\x80\x80", "\xc3\xb4\xc2\x90\xc2\x80\xc2\x80"}, // above U+10FFFF: Latin-1
+    {"x\xef\xbf\xbfy\x01", "xy"},                       // U+FFFF and a control character go
+  };
+  for (const auto & [in, want] : texts) {
+    INFO(in);
+    puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+    p.addShape(1, 1, 1);
+    p.setComment(in);
+    std::ostringstream out;
+    REQUIRE_NOTHROW(p.save(out, puzzleSaveFormat_e::V3));
+    std::istringstream back(out.str());
+    CHECK(puzzle_c::load(back)->getComment() == want);
+  }
+}
+
+TEST_CASE("v3: a shape keeps its box on every grid", "[v3][bridge]")
+{
+  for (gridType_c::gridType gt : {gridType_c::GT_BRICKS, gridType_c::GT_TRIANGULAR_PRISM, gridType_c::GT_SPHERES}) {
+    INFO("grid " << gt);
+    puzzle_c p(std::make_unique<gridType_c>(gt));
+    voxel_c * v = p.getShape(p.addShape(8, 6, 4));
+    for (unsigned int z = 0; z < 4; z++)
+      for (unsigned int y = 0; y < 6; y++)
+        for (unsigned int x = 0; x < 8; x++)
+          if (v->countState(voxel_c::VX_FILLED) == 0 && v->validCoordinate(x, y, z))
+            v->setState(x, y, z, voxel_c::VX_FILLED);
+    REQUIRE(v->countState(voxel_c::VX_FILLED) == 1);
+    std::ostringstream out;
+    p.save(out, puzzleSaveFormat_e::V3);
+    std::istringstream in(out.str());
+    auto back = puzzle_c::load(in);
+    const voxel_c * b = back->getShape(0);
+    CHECK(b->getX() == 8);
+    CHECK(b->getY() == 6);
+    CHECK(b->getZ() == 4);
+  }
+}
+
+TEST_CASE("v3: a hostile file is refused, not believed", "[v3][codec][bridge]")
+{
+  /* vectors are limited, so that adding them cannot overflow */
+  CHECK_THROWS_AS(read(edit(base, "dn=\"1 0 0\"", "dn=\"1 0 2147483647\"")), FormatError);
+  CHECK_THROWS_AS(read(edit(base, "t=\"2 2 0\"/>\n          </assembly>\n          <disassembly>",
+                            "t=\"2 2 16777217\"/>\n          </assembly>\n          <disassembly>")), FormatError);
+  REQUIRE_NOTHROW(read(edit(base, "dn=\"0 0 1\"/>", "dn=\"0 0 16777216\"/>")));
+  /* many long slides: the bridge stops them before the sums overflow */
+  {
+    std::string slides;
+    for (int i = 0; i < 200; i++)
+      slides += "<slide pieces=\"p1.2\" dn=\"0 0 16777216\"/>";
+    CHECK_THROWS(fromV3(read(edit(base, "<slide pieces=\"p1.2\" dn=\"0 0 1\"/>", slides))));
+  }
+
+  /* nesting deeper than a stack holds */
+  {
+    std::string open, close;
+    for (int i = 0; i < 1001; i++) {
+      open += "<node part=\"rest\" moves=\"1\">";
+      close += "</node>";
+    }
+    const std::string deep = "<disassemblySummary><node moves=\"3\" rotations=\"1\">" + open + close + "</node></disassemblySummary>";
+    try {
+      read(edit(base, "<disassemblySummary><node moves=\"3\" rotations=\"1\"><node part=\"rest\" moves=\"1\"/></node></disassemblySummary>", deep));
+      FAIL("not refused");
+    } catch (const FormatError & e) {
+      CHECK(std::string(e.what()).find("1000 levels") != std::string::npos);
+    }
+  }
+
+  /* more pieces than any real puzzle: a short file would make gigabytes */
+  CHECK_THROWS(fromV3(read(edit(base, "count=\"2\"", "min=\"2\" max=\"10001\""))));
+  REQUIRE_NOTHROW(fromV3(read(edit(base, "count=\"2\"", "min=\"2\" max=\"10000\""))));
+}
+
+TEST_CASE("v3: toV3 refuses limits fromV3 refuses", "[v3][bridge]")
+{
+  /* > 10,000 pieces in a problem is refused on save(V3) */
+  {
+    puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+    const unsigned int sh = p.addShape(1, 1, 1);
+    p.getShape(sh)->setState(0, 0, 0, voxel_c::VX_FILLED);
+    problem_c & pr = *p.getProblem(p.addProblem());
+    pr.setShapeMaximum(sh, 10001);
+    std::ostringstream out;
+    CHECK_THROWS_AS(p.save(out, puzzleSaveFormat_e::V3), FormatError);
+  }
+  /* > 4096 cells along an axis is refused */
+  {
+    puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+    p.addShape(4097, 1, 1);
+    CHECK_THROWS_AS(toV3(p), FormatError);
+  }
+}
+
+TEST_CASE("v3: save to an unwritable path throws", "[v3][bridge]")
+{
+  puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  p.addShape(1, 1, 1);
+  CHECK_THROWS_AS(p.save(std::filesystem::path("/nonexistent_dir_burrtools_test/out.xmpuzzle")), std::runtime_error);
+}
+
+TEST_CASE("v3: a weight of 0 or below is kept", "[v3][bridge]")
+{
+  /* released BurrTools let a weight go there, and it decides which group moves */
+  for (int w : {0, -3, INT_MIN}) {
+    puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+    p.getShape(p.addShape(1, 1, 1))->setWeight(w);
+    std::ostringstream out;
+    p.save(out, puzzleSaveFormat_e::V3);
+    std::istringstream in(out.str());
+    CHECK(puzzle_c::load(in)->getShape(0)->getWeight() == w);
+  }
+}
+
+TEST_CASE("v3: the model of the pieces is kept per problem, and the problems must agree", "[v3][bridge]")
+{
+  auto text = [](const puzzle_c & p) {
+    std::ostringstream out;
+    p.save(out, puzzleSaveFormat_e::V3);
+    return out.str();
+  };
+  auto count = [](const std::string & t, const std::string & what) {
+    size_t n = 0;
+    for (size_t i = t.find(what); i != std::string::npos; i = t.find(what, i + 1))
+      n++;
+    return n;
+  };
+
+  puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  p.addShape(2, 1, 1);
+  p.addProblem();
+  p.addProblem();
+  p.setRotationModel({0.05, 0.03});
+
+  /* written into every problem, as its first child */
+  const std::string t = text(p);
+  CHECK(count(t, "<physicalModel play=\"0.05\" bevel=\"0.03\" />") == 2);
+  Document d = read(t);
+  REQUIRE(d.problems.size() == 2);
+  CHECK(d.problems[0].physicalModel);
+  CHECK(d.problems[1].physicalModel);
+
+  /* read back: a problem without a model does not count */
+  d.problems[0].physicalModel.reset();
+  d.problems[1].physicalModel = PhysicalModel{0.07, 0.04};
+  auto back = fromV3(d);
+  REQUIRE(back->getRotationModel());
+  CHECK(back->getRotationModel()->play == 0.07);
+  CHECK(back->getRotationModel()->chamfer == 0.04);
+
+  /* two problems with different models: BurrTools cannot hold both */
+  d.problems[0].physicalModel = PhysicalModel{0.05, 0.03};
+  try {
+    fromV3(d);
+    FAIL("two different models were merged");
+  } catch (const FormatError & e) {
+    CHECK(std::string(e.what()).find("problems with different physical models") != std::string::npos);
+  }
+
+  /* without problems nothing holds it, and the model is not chosen */
+  puzzle_c none(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  none.addShape(2, 1, 1);
+  none.setRotationModel({0.05, 0.03});
+  const std::string tn = text(none);
+  CHECK(tn.find("<physicalModel") == std::string::npos);
+  std::istringstream in(tn);
+  CHECK_FALSE(puzzle_c::load(in)->getRotationModel());
+}
+
+TEST_CASE("v3: what this version cannot hold yet is refused by name", "[v3][bridge]")
+{
+  auto load = [](const std::string & text) { return fromV3(read(text)); };
+  REQUIRE_NOTHROW(load(base));
+
+  const std::vector<std::pair<std::string, std::string>> unsupported = {
+    {"play=\"0.05\"", "play=\"0\""},
+    {"<clearance><play lower=\"0.01\" upper=\"0.02\" atBevel=\"0.03\"/></clearance>",
+     "<clearance><bevel lower=\"0.01\" upper=\"0.02\" atPlay=\"0.03\"/></clearance>"},
+    {"count=\"2\"/></parts>", "count=\"2\"/><part id=\"p2\" shape=\"s1\" min=\"0\" max=\"1\"/></parts>"},
+  };
+  for (const auto & [from, to] : unsupported) {
+    INFO(from << "  ->  " << to);
+    const std::string text = edit(base, from, to);
+    Document d;
+    REQUIRE_NOTHROW(d = read(text));   // valid v3
+    try {
+      fromV3(d);
+      FAIL("accepted");
+    } catch (const FormatError & e) {
+      CHECK(std::string(e.what()).find("cannot hold yet") != std::string::npos);
+    }
+  }
+
+  /* more than 63 colours */
+  Document many = read(base);
+  for (int i = 2; i <= 64; i++)
+    many.colors.push_back({"c" + std::to_string(i), 0x102030});
+  CHECK_THROWS_AS(fromV3(many), FormatError);
+}
+
+TEST_CASE("v3: BurrTools versions compare by their release", "[v3][version]")
+{
+  CHECK(compareBurrToolsVersions("0.9.0", "0.8.0") == 1);
+  CHECK(compareBurrToolsVersions("0.8.0", "v0.8.0") == 0);
+  CHECK(compareBurrToolsVersions("0.10.0", "0.9.9") == 1);
+  /* development builds count as their release */
+  CHECK(compareBurrToolsVersions("v0.8.0-87-g5f2e8a9a-dirty", "0.8.0") == 0);
+  CHECK(compareBurrToolsVersions("v0.8.0-87-g5f2e8a9a", "v0.8.0-90-gabcdef0") == 0);
+  CHECK(compareBurrToolsVersions("v0.9.0-3-g5f2e8a9a", "0.8.0-90-gabcdef0") == 1);
+  CHECK(compareBurrToolsVersions("0.8.1", "v0.8.0-90-gabcdef0") == 1);
+  /* what git describe does not make has no release to compare */
+  CHECK_FALSE(compareBurrToolsVersions("0.9.0-rc1", "0.9.0"));
+  CHECK_FALSE(compareBurrToolsVersions("0.8", "0.8.0"));
+  CHECK_FALSE(compareBurrToolsVersions("unknown", "0.8.0"));
+  CHECK_FALSE(compareBurrToolsVersions("", "0.8.0"));
+}
+
+TEST_CASE("v3: the writer and where to get it are saved, a newer one is announced", "[v3][version]")
+{
+  std::unique_ptr<puzzle_c> p = puzzle_c::load("examples/PelikanBurr.xmpuzzle");
+  const Document d = toV3(*p);
+  REQUIRE(d.meta->generator);
+  CHECK(d.meta->generator->name == "BurrTools");
+  CHECK(*d.meta->generator->version == burrToolsVersion());
+  CHECK(*d.meta->generator->url == releasesUrl);
+
+  auto loaded = [&](const std::string & version, const std::string & url) {
+    Document e = d;
+    e.meta->generator->version = version;
+    e.meta->generator->url = url;
+    return fromV3(read(write(e)));
+  };
+  CHECK(newerVersionNotice(*loaded(burrToolsVersion(), "https://example.org/")).empty());
+  CHECK(newerVersionNotice(*loaded("0.1", "https://example.org/")).empty());
+  CHECK(newerVersionNotice(*loaded("not a version", "https://example.org/")).empty());
+  const std::string n = newerVersionNotice(*loaded("999.1.0", "https://example.org/bt"));
+  CHECK(n.find("999.1.0") != std::string::npos);
+  CHECK(n.find(burrToolsVersion()) != std::string::npos);
+  CHECK(n.find("https://example.org/bt") != std::string::npos);
+  /* only a web link from the file: anything else gives the release page */
+  const std::string m = newerVersionNotice(*loaded("999.1.0", "file:///etc/passwd"));
+  CHECK(m.find("file:") == std::string::npos);
+  CHECK(m.find(releasesUrl) != std::string::npos);
+  /* and another program's version means nothing */
+  Document other = d;
+  other.meta->generator = Generator{"SomeTool", std::string("999.0.0"), std::nullopt};
+  CHECK(newerVersionNotice(*fromV3(read(write(other)))).empty());
+}
+
+TEST_CASE("v3: the unreleased <puzzle version=\"3\"> is refused with the release page", "[v3][bridge]")
+{
+  std::istringstream in("<?xml version=\"1.0\"?>\n<puzzle version=\"3\"><gridType type=\"0\"/></puzzle>");
+  try {
+    puzzle_c::load(in);
+    FAIL("no exception");
+  } catch (const xmlParserException_c & e) {
+    CHECK(std::string(e.what()).find(releasesUrl) != std::string::npos);
+  }
+}
+
+TEST_CASE("v3: only <puzzle version=\"2\"> holds the v3 envelope, small and large files alike", "[v3][bridge]")
+{
+  /* a <burrtools> in a v1 <puzzle> is refused by the v1/v2 reader, both when
+   * the file is read whole and when it is scanned in chunks */
+  const std::string v1Envelope =
+      "<puzzle version=\"1\"><gridType type=\"0\"/>"
+      "<burrtools version=\"3\"><grid id=\"bricks\"/>"
+      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes></burrtools></puzzle>";
+  auto loadError = [](const std::string & xml, size_t threshold) -> std::string {
+    std::istringstream in(xml);
+    try {
+      puzzle_c::load(in, threshold);
+    } catch (const xmlParserException_c & e) {
+      return e.what();
+    }
+    return {};
+  };
+  const std::string whole = loadError(v1Envelope, 0);
+  CHECK(whole.find("<burrtools>") != std::string::npos);
+  CHECK(loadError(v1Envelope, 16) == whole);
+}
+
+TEST_CASE("v3: coordinated <step> round-trips through the bridge", "[v3][bridge]")
+{
+  puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  unsigned int s1 = p.addShape(1, 1, 1);
+  p.getShape(s1)->setState(0, 0, 0, voxel_c::VX_FILLED);
+  unsigned int sRes = p.addShape(3, 1, 1);
+  for (unsigned int x = 0; x < 3; x++)
+    p.getShape(sRes)->setState(x, 0, 0, voxel_c::VX_FILLED);
+  unsigned int prIdx = p.addProblem();
+  problem_c * pr = p.getProblem(prIdx);
+  pr->setResultId(sRes);
+  pr->setShapeMinimum(s1, 3);
+  pr->setShapeMaximum(s1, 3);
+
+  auto * assm = new assembly_c(p.getGridType());
+  assm->addPlacement(0, 0, 0, 0);
+  assm->addPlacement(0, 1, 0, 0);
+  assm->addPlacement(0, 2, 0, 0);
+
+  // State 0: at rest; State 1: piece 1 slides +y, piece 2 slides +z simultaneously; State 2: piece 2 exits +z
+  std::vector<state_c> sts;
+  sts.emplace_back(3);
+  sts.emplace_back(3);
+  sts[1].set(1, 0, 1, 0);
+  sts[1].set(2, 0, 0, 1);
+  sts.emplace_back(3);
+  sts[2].set(1, 0, 1, 0);
+  sts[2].set(2, 0, 0, 20001);
+
+  auto subLeft = std::make_unique<separation_c>(nullptr, nullptr, std::vector<unsigned int>{0, 1});
+  std::vector<state_c> lsts;
+  lsts.emplace_back(2);
+  lsts[0].set(1, 0, 1, 0);
+  lsts.emplace_back(2);
+  lsts[1].set(1, 0, 20001, 0);
+  subLeft->addstates(std::move(lsts));
+
+  auto * sep = new separation_c(nullptr, subLeft.release(), std::vector<unsigned int>{0, 1, 2});
+  sep->addstates(std::move(sts));
+
+  pr->setAssembler(std::unique_ptr<assembler_c>());
+  pr->addSolution(assm, sep);
+  pr->finishedSolving();
+
+  const std::string xml = write(toV3(p), Envelope::Standalone);
+  CHECK(xml.find("<step>") != std::string::npos);
+
+  auto back = fromV3(read(xml));
+  REQUIRE(back->getProblem(0)->getNumberOfSavedSolutions() == 1);
+  const separation_c * dback = back->getProblem(0)->getSavedSolution(0)->getDisassembly();
+  REQUIRE(dback != nullptr);
+  REQUIRE(dback->getMoves() == 2);
+  CHECK(dback->getState(1)->getY(1) == 1);
+  CHECK(dback->getState(1)->getZ(2) == 1);
+  CHECK(firstDifference(xml, write(toV3(*back), Envelope::Standalone)) == "");
+}
+
+/* Not run by default: writes every example as a v3 file into
+ * <temp>/burrtools-v3-examples, to check them against the schema with
+ *   jing -c design/2026-11-22-xml-format-v3.rnc the .xml files there */
+TEST_CASE("v3: write the examples as v3 files", "[.v3dump]")
+{
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / "burrtools-v3-examples";
+  std::filesystem::create_directories(dir);
+  for (const auto & f : examplePuzzles()) {
+    std::unique_ptr<puzzle_c> p = puzzle_c::load(f);
+    std::ofstream out(dir / (f.stem().string() + ".xml"));
+    p->save(out, puzzleSaveFormat_e::V3);
+  }
+  for (Envelope e : {Envelope::V2, Envelope::Standalone}) {
+    std::ofstream out(dir / (e == Envelope::V2 ? "features-wrapped.xml" : "features-standalone.xml"));
+    write(featureDocument(), out, e);
+  }
+  WARN("written to " << dir.string());
+}
+
+TEST_CASE("v3: streaming write is byte-identical to in-memory write", "[v3][streaming]")
+{
+  for (const auto & path : examplePuzzles()) {
+    INFO("example " << path.filename().string());
+    std::unique_ptr<puzzle_c> p = puzzle_c::load(path);
+    REQUIRE(p != nullptr);
+
+    for (const Envelope env : {Envelope::V2, Envelope::Standalone}) {
+      const std::string inMem = write(toV3(*p), env);
+      std::ostringstream streamed;
+      writeV3(*p, streamed, env);
+      CHECK(streamed.str() == inMem);
+    }
+  }
+}
+
+TEST_CASE("v3: chunked streaming load matches full-DOM across examples and decoys", "[v3][chunked]")
+{
+  // Every example saved as v3 reloads identically via full-DOM (threshold=0) and chunked (threshold=64).
+  for (const auto & path : examplePuzzles()) {
+    INFO("example " << path.filename().string());
+    std::unique_ptr<puzzle_c> orig = puzzle_c::load(path);
+    REQUIRE(orig != nullptr);
+
+    std::ostringstream saved;
+    orig->save(saved, puzzleSaveFormat_e::V3);
+    const std::string xml = saved.str();
+
+    std::istringstream inFull(xml), inChunked(xml);
+    auto full = puzzle_c::load(inFull, 0);
+    auto chunked = puzzle_c::load(inChunked, 64);
+    REQUIRE(full != nullptr);
+    REQUIRE(chunked != nullptr);
+
+    std::ostringstream outFull, outChunked;
+    full->save(outFull, puzzleSaveFormat_e::V3);
+    chunked->save(outChunked, puzzleSaveFormat_e::V3);
+    CHECK(outChunked.str() == outFull.str());
+  }
+
+  // Standalone + wrapped multi-problem with comment decoys and physicalModel only on problem 2.
+  const std::string body = R"(
+<burrtools version="3">
+  <meta><generator name="BurrTools" version="0.9.0" url="https://example.org/bt"/></meta>
+  <grid id="bricks"/>
+  <shapes>
+    <shape id="s1" name="a&gt;b">
+      <workspace n="0 0 0" size="1 1 1"/>
+      <cell n="0 0 0"/>
+    </shape>
+  </shapes>
+  <problems>
+    <problem id="p1" name="first">
+      <result shape="s1"/>
+      <parts><part id="pt1" shape="s1" count="1"/></parts>
+      <results>
+        <solveStatus state="solved" assemblies="3" solutions="3" elapsedSeconds="0.5"/>
+        <solutions>
+          <!-- decoy </solution> </solutions> inside comment -->
+          <solution assemblySeq="1" solutionSeq="1">
+            <assembly><place id="pt1" part="pt1" rot="id" t="0 0 0"/></assembly>
+            <disassembly/>
+          </solution>
+          <solution assemblySeq="2" solutionSeq="2">
+            <assembly><place id="pt1" part="pt1" rot="id" t="0 0 0"/></assembly>
+            <disassembly/>
+          </solution>
+          <solution assemblySeq="3" solutionSeq="3">
+            <assembly><place id="pt1" part="pt1" rot="id" t="0 0 0"/></assembly>
+            <disassembly/>
+          </solution>
+        </solutions>
+      </results>
+    </problem>
+    <problem id="p2" name="second">
+      <physicalModel play="0.02" bevel="0.01"/>
+      <result shape="s1"/>
+      <parts><part id="pt1" shape="s1" count="1"/></parts>
+      <results>
+        <solutions>
+          <solution assemblySeq="1">
+            <assembly><place id="pt1" part="pt1" rot="id" t="0 0 0"/></assembly>
+          </solution>
+        </solutions>
+      </results>
+    </problem>
+  </problems>
+</burrtools>
+)";
+  const std::string wrapped = "<puzzle version=\"2\"><gridType type=\"0\"/><comment popup=\"\">upgrade</comment>" + body + "</puzzle>";
+
+  for (const std::string & docXml : {body, wrapped}) {
+    std::istringstream inFull(docXml), inChunked(docXml);
+    auto full = puzzle_c::load(inFull, 0);
+    auto chunked = puzzle_c::load(inChunked, 64);
+    REQUIRE(full->getNumberOfProblems() == 2);
+    REQUIRE(chunked->getNumberOfProblems() == 2);
+    CHECK(chunked->getProblem(0)->getNumberOfSavedSolutions() == 3);
+    CHECK(chunked->getProblem(1)->getNumberOfSavedSolutions() == 1);
+    REQUIRE(chunked->getRotationModel().has_value());
+    CHECK(chunked->getRotationModel()->play == full->getRotationModel()->play);
+    CHECK(chunked->getRotationModel()->chamfer == full->getRotationModel()->chamfer);
+  }
+}
+
+TEST_CASE("v3: chunked streaming fast-refuses newer versions and rejects malformed solutions", "[v3][chunked]")
+{
+  // Newer <burrtools version="4"> fast-refused after <meta> even if body is malformed/truncated later.
+  const std::string newerVer =
+      "<puzzle version=\"2\"><gridType type=\"0\"/><comment popup=\"\">upgrade</comment>"
+      "<burrtools version=\"4\">"
+      "<meta><generator name=\"BurrTools\" version=\"2.0.0\" url=\"https://example.org/bt\"/></meta>"
+      "<grid id=\"future-grid\"/>" + std::string(4096, ' ') + "<unclosed_future_tag";
+  {
+    std::istringstream in(newerVer);
+    CHECK_THROWS_AS(puzzle_c::load(in, 64), newerFormatException_c);
+  }
+
+  // Malformed or invalid content inside streamed <solutions> is rejected.
+  const std::string baseHead =
+      "<burrtools version=\"3\"><grid id=\"bricks\"/>"
+      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<problems><problem id=\"p1\"><result shape=\"s1\"/>"
+      "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
+      "<results>";
+  const std::string oneSol =
+      "<solution><assembly><place id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>";
+
+  // Unterminated <solutions>
+  {
+    std::istringstream in(baseHead + "<solutions>" + oneSol + oneSol);
+    CHECK_THROWS_AS(puzzle_c::load(in, 64), xmlParserException_c);
+  }
+  // Stray text inside <solutions>
+  {
+    std::istringstream in(baseHead + "<solutions>" + oneSol + "stray</solutions></results></problem></problems></burrtools>");
+    CHECK_THROWS_AS(puzzle_c::load(in, 64), xmlParserException_c);
+  }
+  // Unknown element inside <solutions>
+  {
+    std::istringstream in(baseHead + "<solutions>" + oneSol + "<bogus/></solutions></results></problem></problems></burrtools>");
+    CHECK_THROWS_AS(puzzle_c::load(in, 64), xmlParserException_c);
+  }
+  // Empty <solutions></solutions>
+  {
+    std::istringstream in(baseHead + "<solutions></solutions></results></problem></problems></burrtools>");
+    CHECK_THROWS_AS(puzzle_c::load(in, 64), xmlParserException_c);
+  }
+  // Misplaced element after </solutions> inside <results>
+  {
+    std::istringstream in(baseHead + "<solutions>" + oneSol + "</solutions>"
+                          "<solveStatus state=\"solved\" assemblies=\"1\" solutions=\"1\" elapsedSeconds=\"0\"/>"
+                          "</results></problem></problems></burrtools>");
+    CHECK_THROWS_AS(puzzle_c::load(in, 64), xmlParserException_c);
+  }
+}
+
+TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envelopes, and unknown <results> attributes", "[v3][chunked]")
+{
+  // Entity-encoded version="&#51;" loads identically via chunkThreshold=0 and chunkThreshold=64.
+  const std::string entityStandalone =
+      "<burrtools version=\"&#51;\">"
+      "<meta><generator name=\"BurrTools\" version=\"0.9.0\" url=\"https://example.org/bt\"/></meta>"
+      "<grid id=\"bricks\"/>"
+      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<problems><problem id=\"p1\"><result shape=\"s1\"/>"
+      "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
+      "<results><solutions>"
+      "<solution assemblySeq=\"1\"><assembly><place id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "</solutions></results></problem></problems></burrtools>";
+  const std::string entityWrapped =
+      "<puzzle version=\"&#50;\"><gridType type=\"0\"/><comment popup=\"\">upgrade</comment>"
+      "<burrtools version=\"&#x33;\">"
+      "<meta><generator name=\"BurrTools\" version=\"0.9.0\" url=\"https://example.org/bt\"/></meta>"
+      "<grid id=\"bricks\"/>"
+      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<problems><problem id=\"p1\"><result shape=\"s1\"/>"
+      "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
+      "<results><solutions>"
+      "<solution assemblySeq=\"1\"><assembly><place id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "</solutions></results></problem></problems></burrtools></puzzle>";
+
+  for (const std::string & docXml : {entityStandalone, entityWrapped}) {
+    std::istringstream inFull(docXml), inChunked(docXml);
+    auto full = puzzle_c::load(inFull, 0);
+    auto chunked = puzzle_c::load(inChunked, 64);
+    REQUIRE(full != nullptr);
+    REQUIRE(chunked != nullptr);
+    std::ostringstream outFull, outChunked;
+    full->save(outFull, puzzleSaveFormat_e::V3);
+    chunked->save(outChunked, puzzleSaveFormat_e::V3);
+    CHECK(outChunked.str() == outFull.str());
+  }
+
+  // <puzzle version="1"><burrtools version="3">... is NOT handed off to v3 streaming and fails
+  // with the exact same legacy error message on both chunkThreshold=0 and chunkThreshold=64.
+  const std::string v1Envelope =
+      "<puzzle version=\"1\"><gridType type=\"0\"/>"
+      "<burrtools version=\"3\"><grid id=\"bricks\"/>"
+      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<problems><problem id=\"p1\"><result shape=\"s1\"/>"
+      "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
+      "<results><solutions>"
+      "<solution><assembly><place id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "</solutions></results></problem></problems></burrtools></puzzle>";
+  auto loadError = [](const std::string & xml, size_t threshold) -> std::string {
+    std::istringstream in(xml);
+    try {
+      puzzle_c::load(in, threshold);
+    } catch (const xmlParserException_c & e) {
+      return e.what();
+    }
+    return {};
+  };
+  const std::string v1ErrFull = loadError(v1Envelope, 0);
+  const std::string v1ErrChunked = loadError(v1Envelope, 64);
+  REQUIRE(!v1ErrFull.empty());
+  CHECK(v1ErrChunked == v1ErrFull);
+
+  // <results version="4"> (unknown attribute on <results>) is rejected on both chunkThreshold=0 and chunkThreshold=64.
+  const std::string unknownResultsWithSols =
+      "<burrtools version=\"3\"><grid id=\"bricks\"/>"
+      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<problems><problem id=\"p1\"><result shape=\"s1\"/>"
+      "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
+      "<results version=\"4\"><solutions>"
+      "<solution><assembly><place id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "</solutions></results></problem></problems></burrtools>";
+  const std::string unknownResultsNoSols =
+      "<burrtools version=\"3\"><grid id=\"bricks\"/>"
+      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<problems><problem id=\"p1\"><result shape=\"s1\"/>"
+      "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
+      "<results version=\"4\"><solveStatus state=\"solved\" assemblies=\"1\" solutions=\"0\" elapsedSeconds=\"0\"/>"
+      "</results></problem></problems></burrtools>";
+  for (const std::string & badXml : {unknownResultsWithSols, unknownResultsNoSols}) {
+    std::istringstream inFull(badXml), inChunked(badXml);
+    CHECK_THROWS_AS(puzzle_c::load(inFull, 0), xmlParserException_c);
+    CHECK_THROWS_AS(puzzle_c::load(inChunked, 64), xmlParserException_c);
   }
 }
