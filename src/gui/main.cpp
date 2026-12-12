@@ -92,6 +92,9 @@ public:
 
 int main(int argc, char ** argv) {
 
+  // on Windows they come in the ANSI code page; file names are UTF-8 here
+  argc = Fl::args_to_utf8(argc, argv);
+
   // A headless invariant check, so CI can catch menu-table drift without
   // linking FLTK into test_burrtools. Must run before any window exists.
   if (argc == 2 && strcmp(argv[1], "--self-check") == 0) {
