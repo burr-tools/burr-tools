@@ -1,0 +1,941 @@
+/* Tests of the v3 puzzle file format: the codec (src/lib/io/xmpuzzle_v3.h)
+ * and the grid geometry (v3_grids.h). See design/2026-11-22-xml-format-v3.md. */
+#include <catch2/catch_test_macros.hpp>
+
+#include "lib/io/v3_grids.h"
+#include "lib/io/xmpuzzle_v3.h"
+
+#include <algorithm>
+#include <climits>
+#include <limits>
+#include <set>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace v3;
+
+namespace {
+
+/* the first line where two texts differ, with its number, for messages */
+std::string firstDifference(const std::string & a, const std::string & b)
+{
+  std::istringstream sa(a), sb(b);
+  std::string la, lb;
+  for (int n = 1;; n++) {
+    const bool ga = static_cast<bool>(std::getline(sa, la));
+    const bool gb = static_cast<bool>(std::getline(sb, lb));
+    if (!ga && !gb)
+      return "";
+    if (!ga || !gb || la != lb)
+      return "line " + std::to_string(n) + ":\n  " + (ga ? la : "<end>") + "\n  " + (gb ? lb : "<end>");
+  }
+}
+
+/* a document that uses every element and attribute of the format */
+Document featureDocument(void)
+{
+  Document d;
+  Meta m;
+  m.generator = Generator{"BurrTools", std::string("0.9.0"), std::string("https://example.org/")};
+  m.comment = Comment{"Line one\nwith @ and % in it", true};
+  d.meta = m;
+  d.grid = GridId::Bricks;
+  d.colors = {{"c1", 0xe63946}, {"c2", 0x457b9d}};
+
+  Shape s1;
+  s1.id = "s1";
+  s1.name = "Stick";
+  s1.weight = 2;
+  s1.workspace = Workspace{IVec3{-1, 0, 0}, IVec3{5, 3, 2}, {}};
+  for (int x = 0; x < 3; x++) {
+    ShapeCell b;
+    b.n = {x, 0, 0};
+    s1.cells.push_back(b);
+  }
+  ShapeCell c;
+  c.n = {-1, 1, 0};
+  c.color = "c1";
+  s1.cells.push_back(c);
+  Shape s2;
+  s2.id = "s2";
+  for (int z = 0; z < 2; z++)
+    for (int y = 0; y < 4; y++)
+      for (int x = 0; x < 4; x++) {
+        ShapeCell v;
+        v.n = {x, y, z};
+        v.state = CellState::Variable;
+        v.color = "c2";
+        s2.cells.push_back(v);
+      }
+  Shape s3;
+  s3.id = "s3";
+  s3.name = "Empty";
+  d.shapes = {s1, s2, s3};
+
+  Problem p;
+  p.id = "prob1";
+  p.name = "Main";
+  p.maxHoles = 2;
+  p.physicalModel = PhysicalModel{0.0126, 0.032};
+  p.result = "s2";
+  Part p1{"p1", "s1", 1, 1, {}};
+  Part p2{"p2", "s1", 0, 3, {{"g1", 2}}};
+  Part p3{"p3", "s3", 1, 1, {{"g1", 1}}};
+  p.parts = {p1, p2, p3};
+  p.colorRules = {{"c1", "c2"}, {"c1", "c1"}};
+  p.solveStatus = SolveStatus{SolveState::Solving, 1420, 18, 4.73, true};
+  Resume r;
+  r.engine = "1.6";
+  r.rotationMode = "fast";
+  r.state = "1 3 16 7";
+  r.pending.push_back({Assembly{{{"p1", "p1", "id", std::nullopt, {0, 0, 0}},
+                                       {"p3", "p3", "z90", std::nullopt, {1, 0, 0}}}}});
+  p.resume = r;
+
+  /* slides and turns, an exit, and child stages for both parts */
+  Solution a;
+  a.assemblySeq = 14;
+  a.solutionSeq = 3;
+  a.clearance = Clearance{PlayBound{0.0112, 0.0118, 0.032}, BevelBound{0.0285, 0.0291, 0.0126}};
+  a.assembly.places = {{"p1", "p1", "id", std::nullopt, {0, 0, 0}},
+                       {"p2.1", "p2", "z90", std::nullopt, {2, 1, 0}},
+                       {"p2.2", "p2", "x-yz240", std::nullopt, {0, 3, 1}},
+                       {"p3", "p3", "id", std::nullopt, {5, 5, 5}}};
+  Stage root;
+  root.pieces = {"p1", "p2.1", "p2.2", "p3"};
+  root.moves.emplace_back(Slide{{"p1", "p3"}, {1, 0, 0}});
+  Turn t;
+  t.pieces = {"p2.1"};
+  t.axis = 2;
+  t.pivotU = 1.5;
+  t.pivotV = 2.5;
+  t.angle = -90;
+  t.waypoints = {{0, 0, 0}, {-45, 0.02, -0.01}, {-90, 0, 0}};
+  root.moves.emplace_back(t);
+  Turn pure;
+  pure.pieces = {"p2.2"};
+  pure.axis = 0;
+  pure.pivotU = 0;
+  pure.pivotV = 1;
+  pure.angle = 90;
+  root.moves.emplace_back(pure);
+  root.exit = Exit{{"p1", "p2.2"}, {0, 0, 1}};
+  Stage leaving;
+  leaving.pieces = {"p2.2", "p1"};
+  leaving.exit = Exit{{"p2.2"}, {-1, 0, 0}};
+  Stage staying;
+  staying.pieces = {"p2.1", "p3"};
+  staying.moves.emplace_back(Slide{{"p3"}, {0, 1, 0}});
+  staying.exit = Exit{{"p3"}, {0, 0, -1}};
+  root.children = {leaving, staying};
+  a.disassembly = Disassembly{root};
+  p.solutions.push_back(a);
+
+  /* no disassembly known */
+  Solution b0;
+  b0.assembly.places = {{"p1", "p1", "id", std::nullopt, {0, 0, 0}}, {"p3", "p3", "id", std::nullopt, {9, 9, 9}}};
+  p.solutions.push_back(b0);
+
+  /* a summary, its children named by the part they describe */
+  Solution c0;
+  c0.assembly = a.assembly;
+  SummaryNode n;
+  n.moves = 5;
+  n.rotations = 2;
+  SummaryNode ne;
+  ne.part = SummaryPart::Exit;
+  ne.moves = 2;
+  SummaryNode nr;
+  nr.part = SummaryPart::Rest;
+  nr.moves = 1;
+  n.children = {nr, ne};
+  c0.summary = DisassemblySummary{n};
+  p.solutions.push_back(c0);
+
+  d.problems.push_back(p);
+
+  /* a second problem: the one-group 0-move disassembly */
+  Problem q;
+  q.id = "prob2";
+  q.parts = {{"p1", "s1", 2, 2, {{"g", 2}}}};
+  q.solveStatus = SolveStatus{SolveState::Unknown, 0, 0, 0, std::nullopt};
+  Solution z;
+  z.assembly.places = {{"p1.1", "p1", "id", std::nullopt, {0, 0, 0}}, {"p1.2", "p1", "y180", std::nullopt, {0, 2, 0}}};
+  z.disassembly = Disassembly{};
+  q.solutions.push_back(z);
+  Solution z2 = z;
+  z2.disassembly.reset();
+  z2.summary = DisassemblySummary{};
+  q.solutions.push_back(z2);
+  d.problems.push_back(q);
+  return d;
+}
+
+/* a small valid standalone document, the base of the negative tests */
+const std::string base = R"(<burrtools version="3">
+  <meta><generator name="BurrTools" version="0.9" url="https://example.org/"/><comment popup="false">x</comment></meta>
+  <grid id="bricks"/>
+  <colors><color id="c1" rgb="#a0B0c0"/></colors>
+  <shapes>
+    <shape id="s1" weight="3"><workspace n="0 0 0" size="3 3 3"/><cell n="0 0 0"/><cell n="1 0 0"/><cell n="0 1 0" color="c1"/></shape>
+    <shape id="s2"><cell n="0 0 0" state="variable"/><cell n="1 0 0" state="variable"/><cell n="2 0 0" state="variable"/><cell n="0 1 0" state="variable"/><cell n="1 1 0" state="variable"/><cell n="2 1 0" state="variable"/><cell n="0 2 0" state="variable"/><cell n="1 2 0" state="variable"/><cell n="2 2 0" state="variable"/></shape>
+  </shapes>
+  <problems>
+    <problem id="prob1" maxHoles="1">
+      <physicalModel play="0.05" bevel="0.03"/>
+      <result shape="s2"/>
+      <parts><part id="p1" shape="s1" count="2"/></parts>
+      <colorRules><allow piece="c1" result="c1"/></colorRules>
+      <results>
+      <solveStatus state="solved" assemblies="1" solutions="1" elapsedSeconds="0.5" turns="false"/>
+      <solutions>
+        <solution assemblySeq="1" solutionSeq="1">
+          <clearance><play lower="0.01" upper="0.02" atBevel="0.03"/></clearance>
+          <assembly>
+            <place id="p1.1" part="p1" rot="id" t="0 0 0"/>
+            <place id="p1.2" part="p1" rot="z180" t="2 2 0"/>
+          </assembly>
+          <disassembly>
+            <stage pieces="p1.1 p1.2">
+              <slide pieces="p1.2" dn="0 0 1"/>
+              <turn pieces="p1.1" axis="z" pivot="0.5 0.5" angle="90"><waypoints>0 0 0 45 0.01 0 90 0 0</waypoints></turn>
+              <exit pieces="p1.2" dn="1 0 0"/>
+            </stage>
+          </disassembly>
+        </solution>
+        <solution>
+          <assembly>
+            <place id="p1.1" part="p1" rot="id" t="0 0 0"/>
+            <place id="p1.2" part="p1" rot="z180" t="2 2 0"/>
+          </assembly>
+          <disassemblySummary><node moves="3" rotations="1"><node part="rest" moves="1"/></node></disassemblySummary>
+        </solution>
+      </solutions>
+      </results>
+    </problem>
+  </problems>
+</burrtools>
+)";
+
+std::string edit(std::string text, const std::string & from, const std::string & to)
+{
+  const size_t at = text.find(from);
+  REQUIRE(at != std::string::npos);
+  text.replace(at, from.size(), to);
+  return text;
+}
+
+} // namespace
+
+TEST_CASE("v3: a document with every feature is written and read back unchanged", "[v3][codec]")
+{
+  const Document d = featureDocument();
+  for (Envelope e : {Envelope::V2, Envelope::Standalone}) {
+    const std::string xml = write(d, e);
+    CHECK(detect(xml) == (e == Envelope::V2 ? FileKind::V3Wrapped : FileKind::V3Standalone));
+    const Document back = read(xml);
+    CHECK(firstDifference(write(back, e), xml) == "");
+    REQUIRE(back.meta);
+    REQUIRE(back.shapes[0].workspace);
+    CHECK(back.shapes[0].workspace->n == IVec3{-1, 0, 0});
+    CHECK(back.problems[0].solutions[2].summary->root->children[1].part == SummaryPart::Exit);
+    CHECK(back.meta->comment->text == "Line one\nwith @ and % in it");
+  }
+  /* the envelope's notice carries the comment, without @ and % */
+  const std::string notice = envelopeNotice(d);
+  CHECK(notice.find(releasesUrl) != std::string::npos);
+  CHECK(notice.find("--- Puzzle description ---\nLine one\nwith  and  in it") != std::string::npos);
+  CHECK(notice.find('@') == std::string::npos);
+  CHECK(notice.find('%') == std::string::npos);
+  /* the writer refuses what the reader would: an empty generator field */
+  for (int field = 0; field < 3; field++) {
+    Document e = d;
+    Generator & g = *e.meta->generator;
+    (field == 0 ? g.name : field == 1 ? *g.version : *g.url) = " ";
+    CHECK_THROWS_AS(write(e), FormatError);
+  }
+}
+
+TEST_CASE("v3: the codec streams solutions on write and read", "[v3][codec][streaming]")
+{
+  const Document d = featureDocument();
+  Document skeleton = d;
+  for (auto & p : skeleton.problems)
+    p.solutions.clear();
+  for (Envelope e : {Envelope::V2, Envelope::Standalone}) {
+    const std::string whole = write(d, e);
+
+    /* written one solution at a time: the same bytes */
+    std::ostringstream out;
+    writeStreaming(
+        skeleton, out, [&](size_t pi) { return d.problems[pi].solutions.size(); },
+        [&](size_t pi, const std::function<void(const Solution &)> & emit) {
+          for (const auto & s : d.problems[pi].solutions)
+            emit(s);
+        },
+        e);
+    CHECK(out.str() == whole);
+
+    /* read in small and large chunks: the same document */
+    for (size_t chunk : {size_t(256), size_t(1) << 20}) {
+      std::istringstream in(whole);
+      std::vector<std::vector<Solution>> streamed(d.problems.size());
+      Document back = readStreaming("", in, chunk, [&](const Document &, size_t pi, Solution && s) {
+        streamed[pi].push_back(std::move(s));
+      });
+      for (size_t pi = 0; pi < back.problems.size(); pi++)
+        if (back.problems[pi].solutions.empty())
+          back.problems[pi].solutions = std::move(streamed[pi]);
+      CHECK(firstDifference(write(back, e), whole) == "");
+    }
+  }
+
+  /* self-closing <problem id="p0"/> preceding a solved <problem id="p1"> */
+  {
+    const std::string xml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<burrtools version=\"3\">"
+        "<grid id=\"bricks\"/>"
+        "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+        "<problems>"
+        "<problem id=\"p0\"/>"
+        "<problem id=\"p1\">"
+        "<parts><part id=\"a\" shape=\"s1\" count=\"1\"/></parts>"
+        "<results>"
+        "<solveStatus state=\"solved\" assemblies=\"1\" solutions=\"1\" elapsedSeconds=\"0\"/>"
+        "<solutions><solution><assembly><place id=\"a1\" part=\"a\" rot=\"id\" t=\"0 0 0\"/></assembly></solution></solutions>"
+        "</results>"
+        "</problem>"
+        "</problems>"
+        "</burrtools>";
+    std::istringstream in(xml);
+    std::vector<std::pair<size_t, std::string>> streamed;
+    Document back = readStreaming("", in, 256, [&](const Document & hdr, size_t pi, Solution &&) {
+      REQUIRE(pi < hdr.problems.size());
+      streamed.emplace_back(pi, hdr.problems[pi].id);
+    });
+    REQUIRE(streamed.size() == 1);
+    CHECK(streamed[0].first == 1);
+    CHECK(streamed[0].second == "p1");
+    REQUIRE(back.problems.size() == 2);
+    CHECK(back.problems[0].id == "p0");
+    CHECK(back.problems[0].solutions.empty());
+    CHECK(back.problems[1].id == "p1");
+    CHECK(back.problems[1].solutions.empty());
+  }
+}
+
+TEST_CASE("v3: markup longer than a read is streamed whole", "[v3][codec][streaming]")
+{
+  /* a name, and comments outside and inside <solutions>, each far longer
+   * than the reader takes from the stream at once */
+  const std::string longText(300000, 'a');
+  const std::string xml =
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+      "<burrtools version=\"3\">"
+      "<grid id=\"bricks\"/>"
+      "<!--" + longText + "-->"
+      "<shapes><shape id=\"s1\" name=\"" + longText + "\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<problems>"
+      "<problem id=\"p1\">"
+      "<parts><part id=\"a\" shape=\"s1\" count=\"1\"/></parts>"
+      "<results>"
+      "<solveStatus state=\"solved\" assemblies=\"1\" solutions=\"1\" elapsedSeconds=\"0\"/>"
+      "<solutions><!--" + longText + "-->"
+      "<solution><assembly><place id=\"a1\" part=\"a\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "</solutions>"
+      "</results>"
+      "</problem>"
+      "</problems>"
+      "</burrtools>";
+  for (size_t chunk : {size_t(256), size_t(1) << 20}) {
+    std::istringstream in(xml);
+    size_t solutions = 0;
+    Document back = readStreaming("", in, chunk, [&](const Document &, size_t, Solution &&) { solutions++; });
+    CHECK(solutions == 1);
+    REQUIRE(back.shapes.size() == 1);
+    CHECK(back.shapes[0].name == longText);
+  }
+}
+
+TEST_CASE("v3: a streamed problem is checked before its solutions are handed on", "[v3][codec][streaming]")
+{
+  /* the part names a shape that does not exist */
+  const std::string xml =
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+      "<burrtools version=\"3\">"
+      "<grid id=\"bricks\"/>"
+      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<problems>"
+      "<problem id=\"p1\">"
+      "<parts><part id=\"a\" shape=\"s9\" count=\"1\"/></parts>"
+      "<results>"
+      "<solveStatus state=\"solved\" assemblies=\"1\" solutions=\"1\" elapsedSeconds=\"0\"/>"
+      "<solutions>"
+      "<solution><assembly><place id=\"a1\" part=\"a\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "</solutions>"
+      "</results>"
+      "</problem>"
+      "</problems>"
+      "</burrtools>";
+  std::istringstream in(xml);
+  size_t solutions = 0;
+  try {
+    readStreaming("", in, 256, [&](const Document &, size_t, Solution &&) { solutions++; });
+    FAIL("the unknown shape was accepted");
+  } catch (const FormatError & e) {
+    CHECK(std::string(e.what()).find("unknown shape 's9'") != std::string::npos);
+  }
+  CHECK(solutions == 0);
+}
+
+TEST_CASE("v3: every grid's turns and kinds", "[v3][codec]")
+{
+  for (GridId g : {GridId::Bricks, GridId::TriangularPrism,
+                   GridId::RhombicTetrahedra, GridId::OctahedralTetrahedra, GridId::Spheres}) {
+    INFO(gridName(g));
+    Document d;
+    d.grid = g;
+    Shape s;
+    s.id = "s1";
+    for (int x = -1; x <= 0; x++)
+      for (unsigned int k = 0; k < kindCount(g); k++) {
+        ShapeCell b;
+        b.n = {x, 0, 2};
+        b.k = k;
+        s.cells.push_back(b);
+      }
+    d.shapes.push_back(s);
+    Problem p;
+    p.id = "pr";
+    const unsigned int turns = std::max<size_t>(turnNames(turnGroup(g)).size(), 1);
+    p.parts = {{"p", "s1", turns, turns, {}}};
+    Solution sol;
+    for (unsigned int i = 0; i < turns; i++) {
+      Place pl;
+      pl.id = "p." + std::to_string(i + 1);
+      pl.part = "p";
+      if (g == GridId::Spheres)
+        pl.q = IntQuat{3, 1, 1, 1};
+      else
+        pl.rot = turnNames(turnGroup(g))[i];
+      pl.t = {static_cast<int>(i), 0, 0};
+      sol.assembly.places.push_back(pl);
+    }
+    p.solutions.push_back(sol);
+    d.problems.push_back(p);
+    const std::string xml = write(d, Envelope::Standalone);
+    CHECK(write(read(xml), Envelope::Standalone) == xml);
+
+    /* a kind too many, a turn of another grid */
+    Document bad = d;
+    bad.shapes[0].cells[0].k = kindCount(g);
+    CHECK_THROWS_AS(write(bad), FormatError);
+    bad = d;
+    if (g == GridId::Spheres) {
+      bad.problems[0].solutions[0].assembly.places[0].q = IntQuat{2, 2, 0, 0};   // not primitive
+      CHECK_THROWS_AS(write(bad), FormatError);
+      bad.problems[0].solutions[0].assembly.places[0].q = IntQuat{-1, 0, 0, 0};  // not canonical
+      CHECK_THROWS_AS(write(bad), FormatError);
+    } else {
+      bad.problems[0].solutions[0].assembly.places[0].rot = turnGroup(g) == TurnGroup::O ? "z60" : "xyz120";
+      CHECK_THROWS_AS(write(bad), FormatError);
+    }
+  }
+}
+
+TEST_CASE("v3: the reader is strict", "[v3][codec]")
+{
+  REQUIRE_NOTHROW(read(base));
+
+  const std::vector<std::pair<std::string, std::string>> bad = {
+    /* other versions: there are no compatible ones */
+    {"version=\"3\"", "version=\"4\""},
+    {"version=\"3\"", "version=\"3.0\""},
+    {"version=\"3\"", "version=\"03\""},
+    {"<results>", "<results version=\"3\">"},
+    /* unknown or misplaced elements and attributes, <meta> included */
+    {"<grid id=\"bricks\"/>", "<grid id=\"bricks\"/><foo/>"},
+    {"<grid id=\"bricks\"/>", "<grid id=\"bricks\" size=\"1\"/>"},
+    {"<grid id=\"bricks\"/>", "<grid id=\"cubes\"/>"},
+    {"<grid id=\"bricks\"/>", "<grid id=\"hexagonal-prism\"/>"},
+    {"<grid id=\"bricks\"/>", "<grid id=\"cairo-prism\"/>"},
+    {"<physicalModel play=\"0.05\" bevel=\"0.03\"/>\n      <result shape=\"s2\"/>",
+     "<result shape=\"s2\"/>\n      <physicalModel play=\"0.05\" bevel=\"0.03\"/>"},
+    /* the model belongs to a problem, not to the puzzle */
+    {"<grid id=\"bricks\"/>", "<grid id=\"bricks\"/><physicalModel play=\"0.05\" bevel=\"0.03\"/>"},
+    {"<physicalModel play=\"0.05\" bevel=\"0.03\"/>", "<physicalModel play=\"1\" bevel=\"0.03\"/>"},
+    {"<physicalModel play=\"0.05\" bevel=\"0.03\"/>", "<physicalModel play=\"0.05\" bevel=\"0.48\"/>"},
+    {"<generator ", "<camera zoom=\"2\"/><generator "},
+    {"<generator ", "<title>Base</title><generator "},
+    {"<generator ", "<author>Me</author><generator "},
+    {"<color id=\"c1\" rgb=\"#a0B0c0\"/>", "<color id=\"c1\" rgb=\"#a0B0c0\" name=\"One\"/>"},
+    {"<comment popup=\"false\">", "<comment popup=\"false\" extra=\"1\">"},
+    {"<meta>", "<meta future=\"yes\">"},
+    {"<comment popup=\"false\">x</comment>", "<comment popup=\"false\">x</comment><comment popup=\"false\">y</comment>"},
+    {"url=\"https://example.org/\"", "url=\"\""},
+    {"<shapes>", "<shapes>text"},
+    {"<comment popup=\"false\">", "<comment popup=\"yes\">"},
+    {"<slide pieces=\"p1.2\"", "<wiggle pieces=\"p1.1\"/><slide pieces=\"p1.2\""},
+    /* tabled for later versions: paths, physical exits, incomplete/turn steps, k-way splits */
+    {"<slide pieces=\"p1.2\" dn=\"0 0 1\"/>", "<step><slide pieces=\"p1.2\" dn=\"0 0 1\"/></step>"},
+    {"<slide pieces=\"p1.2\" dn=\"0 0 1\"/>",
+     "<step><slide pieces=\"p1.2\" dn=\"0 0 1\"/><turn pieces=\"p1.1\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"90\"/></step>"},
+    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<separate><exit pieces=\"p1.2\" dn=\"1 0 0\"/></separate>"},
+    {"<slide pieces=\"p1.2\"", "<path pieces=\"p1.2\"><poses format=\"translation\">0 0 0 0 1 0 0 1</poses></path><slide pieces=\"p1.2\""},
+    {"<node moves=\"3\" rotations=\"1\">", "<node moves=\"3\" rotations=\"1\" splits=\"3\">"},
+    /* physical model */
+    {"play=\"0.05\"", "play=\"1\""},
+    {"bevel=\"0.03\"", "bevel=\"0.48\""},
+    /* colours */
+    {"<colors><color id=\"c1\" rgb=\"#a0B0c0\"/></colors>", "<colors></colors>"},
+    {"rgb=\"#a0B0c0\"", "rgb=\"#a0B0c\""},
+    {"rgb=\"#a0B0c0\"", "rgb=\"#a0B0cG\""},
+    {"id=\"c1\"", "id=\"1c\""},
+    {"<color id=\"c1\" rgb=\"#a0B0c0\"/>", "<color id=\"c1\" rgb=\"#a0B0c0\"/><color id=\"c1\" rgb=\"#000000\"/>"},
+    /* shapes */
+    {"color=\"c1\"", "color=\"c2\""},
+    {"<cell n=\"0 1 0\"", "<cell k=\"1\" n=\"0 1 0\""},
+    {"<cell n=\"0 1 0\"", "<cell n=\"1 0 0\""},
+    {"<cell n=\"1 0 0\"/>", "<box n=\"1 0 0\" size=\"1 1 1\"/>"},
+    {"weight=\"3\"", "weight=\"2147483648\""},
+    {"weight=\"3\"", "weight=\"-0\""},
+    {"<cell n=\"0 1 0\"", "<cell n=\"0 +1 0\""},
+    {"<cell n=\"0 1 0\"", "<cell n=\"0 01 0\""},
+    {"<cell n=\"0 1 0\"", "<cell n=\"-0 1 0\""},
+    {"<cell n=\"0 1 0\"", "<cell n=\"0 1.0 0\""},
+    {"<cell n=\"0 1 0\"", "<cell n=\"0 1\""},
+    {"<cell n=\"0 1 0\"", "<cell n=\"0 99999999999 0\""},
+    {"state=\"variable\"", "state=\"empty\""},
+    {"<workspace n=\"0 0 0\" size=\"3 3 3\"/>", "<workspace n=\"0 0 0\" size=\"1 3 3\"/>"},
+    {"<workspace n=\"0 0 0\" size=\"3 3 3\"/>", "<workspace n=\"0 0 0\" size=\"3 0 3\"/>"},
+    {"<workspace n=\"0 0 0\" size=\"3 3 3\"/>", "<workspace><param name=\"radius\" value=\"4\"/></workspace>"},
+    {"<workspace n=\"0 0 0\" size=\"3 3 3\"/><cell n=\"0 0 0\"/>", "<cell n=\"5 5 5\"/><workspace n=\"0 0 0\" size=\"3 3 3\"/><cell n=\"0 0 0\"/>"},
+    /* problems and parts */
+    {"<result shape=\"s2\"/>", "<result shape=\"s3\"/>"},
+    {"count=\"2\"", "count=\"2\" min=\"1\""},
+    {"count=\"2\"", "min=\"2\" max=\"2\""},
+    {"count=\"2\"", "min=\"3\" max=\"2\""},
+    {"count=\"2\"", "count=\"0\""},
+    {"count=\"2\"/>", "count=\"2\"><group id=\"g1\" count=\"3\"/></part>"},
+    {"count=\"2\"/>", "count=\"2\"><group id=\"g1\" count=\"1\"/><group id=\"g1\" count=\"1\"/></part>"},
+    {"shape=\"s1\" count", "shape=\"s9\" count"},
+    {"<allow piece=\"c1\"", "<allow piece=\"c9\""},
+    {"maxHoles=\"1\"", "maxHoles=\"-1\""},
+    /* solve status and resume */
+    {"state=\"solved\"", "state=\"done\""},
+    {"turns=\"false\"", "turns=\"no\""},
+    {"elapsedSeconds=\"0.5\"", "elapsedSeconds=\"-1\""},
+    {"elapsedSeconds=\"0.5\"", "elapsedSeconds=\"NaN\""},
+    {"assemblies=\"1\"", "assemblies=\"18446744073709551616\""},
+    {"turns=\"false\"/>", "turns=\"false\"/><resume engine=\"x\"><state>1</state></resume>"},
+    {"turns=\"false\"/>", "turns=\"false\" rotationMode=\"off\"/>"},
+    /* clearance */
+    {"lower=\"0.01\"", "lower=\"0.03\""},
+    {"atBevel=\"0.03\"", "atBevel=\"-0.03\""},
+    {"<clearance><play lower=\"0.01\" upper=\"0.02\" atBevel=\"0.03\"/></clearance>", "<clearance></clearance>"},
+    {"<clearance><play", "<clearance><bevel lower=\"0.01\" upper=\"0.02\" atPlay=\"0\"/><play"},
+    {"assemblySeq=\"1\"", "assemblySeq=\"0\""},
+    /* assemblies */
+    {"rot=\"z180\"", "rot=\"z60\""},
+    {"rot=\"z180\"", "q=\"1 0 0 0\""},
+    {"rot=\"z180\"", "rot=\"z180\" q=\"1 0 0 0\""},
+    {"id=\"p1.2\"", "id=\"p1.1\""},
+    {"part=\"p1\" rot=\"z180\"", "part=\"p2\" rot=\"z180\""},
+    {"t=\"2 2 0\"/>", "t=\"2 2 0\"/><place id=\"p1.3\" part=\"p1\" rot=\"id\" t=\"9 9 9\"/>"},
+    {"<place id=\"p1.2\" part=\"p1\" rot=\"z180\" t=\"2 2 0\"/>", ""},   // fewer than the count
+    /* disassemblies */
+    {"<stage pieces=\"p1.1 p1.2\">", "<stage pieces=\"p1.1 p1.1\">"},
+    {"<stage pieces=\"p1.1 p1.2\">", "<stage pieces=\"p1.1\">"},
+    {"dn=\"0 0 1\"", "dn=\"0 0 0\""},
+    {"<slide pieces=\"p1.2\"", "<slide pieces=\"p2\""},
+    {"<slide pieces=\"p1.2\"", "<slide pieces=\"p1.2 p1.1\""},
+    {"<slide pieces=\"p1.2\"", "<slide pieces=\"p1.2 p1.2\""},
+    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<exit pieces=\"p1.1 p1.2\" dn=\"1 0 0\"/>"},
+    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<exit pieces=\"p1.2\" dn=\"0 0 0\"/>"},
+    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", ""},
+    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<exit pieces=\"p1.2\" dn=\"1 0 0\"/><slide pieces=\"p1.2\" dn=\"0 0 1\"/>"},
+    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<exit pieces=\"p1.2\" dn=\"1 0 0\"/><stage pieces=\"p1.1 p1.2\"><exit pieces=\"p1.1\" dn=\"1 0 0\"/></stage>"},
+    {"90 0 0</waypoints>", "1.5707963267948966 0 0</waypoints>"},
+    {"90 0 0</waypoints>", "89.99999999 0 0</waypoints>"},
+    {"<waypoints>0 0 0", "<waypoints>0.001 0 0"},
+    {"90 0 0</waypoints>", "90 0</waypoints>"},
+    {"45 0.01 0 90", "x 0.01 0 90"},
+    {"angle=\"90\"", "angle=\"0\""},
+    {"angle=\"90\"", "angle=\"inf\""},
+    {"angle=\"90\"", "angle=\"+90\""},
+    {"axis=\"z\"", "axis=\"w\""},
+    {"pivot=\"0.5 0.5\"", "pivot=\"0.5\""},
+    {"pivot=\"0.5 0.5\"", "pivot=\"0.5 1\""},
+    {"pivot=\"0.5 0.5\"", "pivot=\"0.25 0.25\""},
+    {"angle=\"90\"><waypoints>0 0 0 45 0.01 0 90 0 0</waypoints>", "angle=\"180\"><waypoints>0 0 0 90 0.01 0 180 0 0</waypoints>"},
+    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<exit pieces=\"p1.2\" dn=\"2 0 0\"/>"},
+    /* summaries */
+    {"<node part=\"rest\" moves=\"1\"/>", "<node moves=\"1\"/>"},
+    {"<node part=\"rest\" moves=\"1\"/>", "<node part=\"left\" moves=\"1\"/>"},
+    {"<node part=\"rest\" moves=\"1\"/>", "<node part=\"rest\" moves=\"1\"/><node part=\"rest\" moves=\"2\"/>"},
+    {"<node moves=\"3\" rotations=\"1\">", "<node part=\"exit\" moves=\"3\" rotations=\"1\">"},
+    {"<node moves=\"3\" rotations=\"1\">", "<node moves=\"3\" rotations=\"3\">"},
+    /* lexical */
+    {"play=\"0.05\"", "play=\"+0.05\""},
+    {"play=\"0.05\"", "play=\"1e\""},
+    {"play=\"0.05\"", "play=\".\""},
+    {"play=\"0.05\"", "play=\"0,05\""},
+  };
+  for (const auto & [from, to] : bad) {
+    INFO(from << "  ->  " << to);
+    const std::string text = edit(base, from, to);
+    CHECK_THROWS_AS(read(text), FormatError);
+  }
+
+  auto failsWith = [](const std::string & text, const std::string & what) {
+    try {
+      read(text);
+    } catch (const FormatError & e) {
+      return std::string(e.what()).find(what) != std::string::npos;
+    }
+    return false;
+  };
+  /* turns only on the cube grid */
+  CHECK(failsWith(edit(base, "<grid id=\"bricks\"/>", "<grid id=\"triangular-prism\"/>"), "needs the bricks grid"));
+  /* the paused search's rotation mode agrees with whether it takes turns */
+  {
+    const std::string solving = edit(base, "state=\"solved\"", "state=\"solving\"");
+    auto paused = [&](const std::string & turns, const std::string & mode) {
+      return edit(solving, "turns=\"false\"/>",
+                  "turns=\"" + turns + "\"/><resume engine=\"x\" rotationMode=\"" + mode + "\"><state>1</state></resume>");
+    };
+    CHECK_NOTHROW(read(paused("false", "off")));
+    CHECK_NOTHROW(read(paused("true", "slow")));
+    CHECK_NOTHROW(read(paused("true", "mixed")));
+    CHECK(failsWith(paused("false", "fast"), "disagree"));
+    CHECK(failsWith(paused("true", "off"), "disagree"));
+    CHECK(failsWith(paused("true", "turbo"), "unknown rotation mode"));
+
+    /* the paused search's discovery numbers are tabled (section 3.10) */
+    const size_t a = base.find("<assembly>"), b = base.find("</assembly>") + 11;
+    const std::string assembly = base.substr(a, b - a);
+    auto pending = [&](const std::string & item) {
+      return edit(solving, "turns=\"false\"/>", "turns=\"false\"/><resume engine=\"x\"><pending>" + item + assembly +
+                                                  "</item></pending></resume>");
+    };
+    CHECK_NOTHROW(read(pending("<item>")));
+    CHECK(failsWith(pending("<item assemblySeq=\"1\">"), "assemblySeq"));
+    CHECK(failsWith(edit(solving, "turns=\"false\"/>",
+                         "turns=\"false\"/><resume engine=\"x\" nextSeq=\"2\"><state>1</state></resume>"),
+                    "nextSeq"));
+  }
+
+  /* lists take any ASCII white space */
+  CHECK_NOTHROW(read(edit(base, "t=\"2 2 0\"", "t=\"\n 2\t2   0 \"")));
+  CHECK_NOTHROW(read(edit(base, "<workspace n=\"0 0 0\" size=\"3 3 3\"/>", "")));
+  /* the envelope */
+  CHECK(detect("<puzzle version=\"2\"><gridType type=\"0\"/><comment popup=\"\">x</comment>" + base.substr(0) +
+               "</puzzle>") == FileKind::V3Wrapped);
+  CHECK(detect("<puzzle version=\"2\"><gridType type=\"0\"/></puzzle>") == FileKind::Legacy);
+  CHECK(detect("not xml at all") == FileKind::Legacy);
+}
+
+TEST_CASE("v3: a file of another format version is refused, naming its writer", "[v3][codec]")
+{
+  auto message = [](const std::string & text) {
+    try {
+      read(text);
+    } catch (const FormatError & e) {
+      return std::string(e.what());
+    }
+    FAIL("no exception");
+    return std::string();
+  };
+  /* the writer and its download link, from the file's <meta> */
+  const std::string m = message(edit(base, "version=\"3\"", "version=\"4\""));
+  CHECK(m.find("BurrTools 0.9") != std::string::npos);
+  CHECK(m.find("format version 4") != std::string::npos);
+  CHECK(m.find("https://example.org/") != std::string::npos);
+  /* without a usable link, the release page; it is refused before anything
+   * else in it is looked at */
+  const std::string n = message(edit(edit(edit(base, "version=\"3\"", "version=\"5\""), "url=\"https://example.org/\"",
+                                          "url=\"javascript:x\""), "<grid id=\"bricks\"/>", "<grid id=\"cylinder\"/>"));
+  CHECK(n.find("javascript") == std::string::npos);
+  CHECK(n.find(releasesUrl) != std::string::npos);
+  /* a newer <burrtools> may have attributes this version does not know */
+  const std::string a = message(edit(base, "<burrtools version=\"3\">", "<burrtools version=\"4\" units=\"mm\">"));
+  CHECK(a.find("format version 4") != std::string::npos);
+  /* and a writer that does not make one short line is left out */
+  const std::string w = message(edit(edit(base, "version=\"3\"", "version=\"4\""), "BurrTools", "@C#ff0000;Burr\nTools"));
+  CHECK(w.find('@') == std::string::npos);
+}
+
+TEST_CASE("v3: every turn of the master grids takes cells to cells and composes", "[v3][grids]")
+{
+  for (GridId g : {GridId::Bricks, GridId::TriangularPrism, GridId::RhombicTetrahedra,
+                   GridId::OctahedralTetrahedra}) {
+    INFO(gridName(g));
+    const unsigned int nt = turnNames(turnGroup(g)).size();
+    for (unsigned int t = 0; t < nt; t++) {
+      std::set<grids::Cell> images;
+      for (unsigned int k = 0; k < kindCount(g); k++)
+        for (int x = -1; x <= 1; x++) {
+          const grids::Cell c{{x, 2 * x, -x}, k};
+          const grids::Cell i = grids::turnCell(g, t, c);
+          CHECK(i.k < kindCount(g));
+          images.insert(i);
+          /* the embedded position and back */
+          CHECK(grids::cellAt(g, grids::embedded(g, c)) == c);
+        }
+      /* a bijection */
+      CHECK(images.size() == 3 * kindCount(g));
+    }
+  }
+  /* bricks: the named turns are the right-handed ones */
+  const grids::Cell x{{1, 0, 0}, 0};
+  CHECK(grids::turnCell(GridId::Bricks, *grids::turnIndex(GridId::Bricks, "z90"), x).n == IVec3{0, 1, 0});
+  CHECK(grids::turnCell(GridId::Bricks, *grids::turnIndex(GridId::Bricks, "xyz120"), x).n == IVec3{0, 1, 0});
+  CHECK(grids::turnCell(GridId::Bricks, *grids::turnIndex(GridId::Bricks, "y90"), x).n == IVec3{0, 0, -1});
+  /* spheres: B_FCC and back */
+  CHECK(grids::sphereCentre({1, 2, 3}) == IVec3{6, 1, 3});
+  CHECK(grids::sphereCell({6, 1, 3}) == IVec3{1, 2, 3});
+  CHECK(grids::sphereCell({-2, 0, 0}) == IVec3{-1, -1, 0});
+  CHECK_FALSE(grids::sphereCell({1, 0, 0}));
+}
+
+TEST_CASE("v3: a solved problem keeps solutions of fewer pieces than a minimum", "[v3][codec]")
+{
+  /* released files hold such solutions: a problem edited after its search */
+  const Document back = read(edit(base, "count=\"2\"", "min=\"3\" max=\"4\""));
+  CHECK(back.problems[0].solutions.size() == 2);
+}
+
+TEST_CASE("v3: unified rot (named + quaternion), coordinated <step>, and <workspace><param name=\"box\">",
+          "[v3][codec]")
+{
+  /* 1. Unified rot: spheres use TurnO names for cubic turns and quaternions for others;
+   *    bricks accept integer quaternions and canonicalise them to TurnO names. */
+  {
+    Document sp;
+    sp.grid = GridId::Spheres;
+    Shape sh;
+    sh.id = "s1";
+    sh.cells.push_back({{0, 0, 0}, 0, CellState::Filled, std::nullopt});
+    sp.shapes.push_back(sh);
+    Problem pr;
+    pr.id = "pr1";
+    pr.parts.push_back({"p1", "s1", 2, 2, {}});
+    Solution sol;
+    sol.assembly.places = {
+      {"p1.1", "p1", std::nullopt, IntQuat{1, 1, 0, 0}, {0, 0, 0}},  // x90 (named!)
+      {"p1.2", "p1", std::nullopt, IntQuat{3, 1, 1, 1}, {1, 0, 0}},  // non-cubic quaternion
+    };
+    pr.solutions.push_back(sol);
+    sp.problems.push_back(pr);
+
+    const std::string xml = write(sp, Envelope::Standalone);
+    CHECK(xml.find("rot=\"x90\"") != std::string::npos);
+    CHECK(xml.find("rot=\"3 1 1 1\"") != std::string::npos);
+    CHECK(xml.find(" q=\"") == std::string::npos);
+
+    const Document back = read(xml);
+    REQUIRE(back.problems[0].solutions[0].assembly.places.size() == 2);
+    CHECK(back.problems[0].solutions[0].assembly.places[0].q == IntQuat{1, 1, 0, 0});
+    CHECK(back.problems[0].solutions[0].assembly.places[1].q == IntQuat{3, 1, 1, 1});
+    /* TurnD6 names like f0 and f90 must not be accepted on spheres */
+    CHECK_THROWS_AS(read(edit(xml, "rot=\"x90\"", "rot=\"f0\"")), FormatError);
+    CHECK_THROWS_AS(read(edit(xml, "rot=\"x90\"", "rot=\"f90\"")), FormatError);
+  }
+  {
+    /* Bricks accepting an integer quaternion in rot="..." and canonicalising to x90 */
+    const std::string brickQuat =
+        "<?xml version=\"1.0\"?>\n"
+        "<burrtools version=\"3\">"
+        "<grid id=\"bricks\"/>"
+        "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+        "<problems><problem id=\"pr1\"><parts><part id=\"p1\" shape=\"s1\" count=\"1\"/></parts>"
+        "<results><solutions><solution><assembly>"
+        "<place id=\"p1\" part=\"p1\" rot=\"1 1 0 0\" t=\"0 0 0\"/>"
+        "</assembly></solution></solutions></results></problem></problems>"
+        "</burrtools>";
+    const Document d = read(brickQuat);
+    REQUIRE(d.problems[0].solutions[0].assembly.places[0].rot == std::optional<std::string>("x90"));
+    CHECK(write(d, Envelope::Standalone).find("rot=\"x90\"") != std::string::npos);
+  }
+
+  /* 2. Coordinated <step>: two or more disjoint piece groups sliding in different directions */
+  {
+    Document d;
+    d.grid = GridId::Bricks;
+    Shape sh;
+    sh.id = "s1";
+    sh.cells.push_back({{0, 0, 0}, 0, CellState::Filled, std::nullopt});
+    d.shapes.push_back(sh);
+    Problem pr;
+    pr.id = "pr1";
+    pr.parts.push_back({"p1", "s1", 3, 3, {}});
+    Solution sol;
+    sol.assembly.places = {
+      {"p1.1", "p1", "id", std::nullopt, {0, 0, 0}},
+      {"p1.2", "p1", "id", std::nullopt, {1, 0, 0}},
+      {"p1.3", "p1", "id", std::nullopt, {2, 0, 0}},
+    };
+    Stage root;
+    root.pieces = {"p1.1", "p1.2", "p1.3"};
+    root.moves.emplace_back(CoordinatedStep{{Slide{{"p1.2"}, {0, 1, 0}}, Slide{{"p1.3"}, {0, 0, 1}}}});
+    root.exit = Exit{{"p1.3"}, {0, 0, 1}};
+    Stage rest;
+    rest.pieces = {"p1.1", "p1.2"};
+    rest.exit = Exit{{"p1.2"}, {0, 1, 0}};
+    root.children = {rest};
+    sol.disassembly = Disassembly{root};
+    pr.solutions.push_back(sol);
+    d.problems.push_back(pr);
+
+    const std::string xml = write(d, Envelope::Standalone);
+    CHECK(xml.find("<step>") != std::string::npos);
+
+    const Document back = read(xml);
+    REQUIRE(back.problems[0].solutions[0].disassembly.has_value());
+    REQUIRE(back.problems[0].solutions[0].disassembly->root.has_value());
+    const auto & moves = back.problems[0].solutions[0].disassembly->root->moves;
+    REQUIRE(moves.size() == 1);
+    const auto * step = std::get_if<CoordinatedStep>(&moves[0]);
+    REQUIRE(step != nullptr);
+    REQUIRE(step->moves.size() == 2);
+    CHECK(step->moves[0].pieces == PieceList{"p1.2"});
+    CHECK(step->moves[0].dn == IVec3{0, 1, 0});
+    CHECK(step->moves[1].pieces == PieceList{"p1.3"});
+    CHECK(step->moves[1].dn == IVec3{0, 0, 1});
+    CHECK(firstDifference(xml, write(back, Envelope::Standalone)) == "");
+
+    /* <step> with <turn> is rejected */
+    CHECK_THROWS_AS(read(edit(xml, "<slide pieces=\"p1.3\" dn=\"0 0 1\" />",
+                              "<turn pieces=\"p1.3\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"90\" />")),
+                    FormatError);
+
+    /* <step> moving all pieces of the stage is rejected */
+    Document allMoving = d;
+    std::get<CoordinatedStep>(allMoving.problems[0].solutions[0].disassembly->root->moves[0])
+        .moves.push_back(Slide{{"p1.1"}, {1, 0, 0}});
+    CHECK_THROWS_AS(write(allMoving, Envelope::Standalone), FormatError);
+    CHECK_THROWS_AS(read(edit(xml, "<slide pieces=\"p1.3\" dn=\"0 0 1\" />",
+                              "<slide pieces=\"p1.3\" dn=\"0 0 1\" /><slide pieces=\"p1.1\" dn=\"1 0 0\" />")),
+                    FormatError);
+  }
+
+  /* 3. <workspace><param name="box"> */
+  {
+    Document doc;
+    doc.grid = GridId::TriangularPrism;
+    Shape sh;
+    sh.id = "s1";
+    sh.workspace = Workspace{std::nullopt, std::nullopt, {{"box", "4 4 4"}}};
+    sh.cells.push_back({{0, 0, 0}, 0, CellState::Filled, std::nullopt});
+    doc.shapes.push_back(sh);
+
+    const std::string xml = write(doc, Envelope::Standalone);
+    CHECK(xml.find("<param name=\"box\" value=\"4 4 4\"") != std::string::npos);
+    const Document back = read(xml);
+    REQUIRE(back.shapes[0].workspace.has_value());
+    CHECK_FALSE(back.shapes[0].workspace->n.has_value());
+    REQUIRE(back.shapes[0].workspace->params.size() == 1);
+    CHECK(back.shapes[0].workspace->params[0].name == "box");
+    CHECK(back.shapes[0].workspace->params[0].value == "4 4 4");
+
+    /* Unknown param name, duplicate box, and empty <workspace/> are refused */
+    Document bad = doc;
+    bad.shapes[0].workspace = Workspace{std::nullopt, std::nullopt, {{"radius", "4"}}};
+    CHECK_THROWS_AS(write(bad), FormatError);
+    CHECK_THROWS_AS(read(edit(xml, "name=\"box\"", "name=\"radius\"")), FormatError);
+
+    bad.shapes[0].workspace = Workspace{std::nullopt, std::nullopt, {{"box", "4 4 4"}, {"box", "2 2 2"}}};
+    CHECK_THROWS_AS(write(bad), FormatError);
+    CHECK_THROWS_AS(read(edit(xml, "<param name=\"box\" value=\"4 4 4\" />",
+                              "<param name=\"box\" value=\"4 4 4\" /><param name=\"box\" value=\"2 2 2\" />")),
+                    FormatError);
+
+    bad.shapes[0].workspace = Workspace{};
+    CHECK_THROWS_AS(write(bad), FormatError);
+    CHECK_THROWS_AS(read(edit(xml, "<param name=\"box\" value=\"4 4 4\" />", "")), FormatError);
+    CHECK_THROWS_AS(read("<burrtools version=\"3\"><grid id=\"bricks\"/><shapes><shape id=\"s1\"><workspace/><cell n=\"0 0 0\"/></shape></shapes></burrtools>"), FormatError);
+
+    /* the value is the box: three positive integers */
+    for (const char * v : {"4 4", "4 4 4 4", "0 4 4", "-1 4 4", "a 4 4", "04 4 4", ""}) {
+      bad.shapes[0].workspace = Workspace{std::nullopt, std::nullopt, {{"box", v}}};
+      CHECK_THROWS_AS(write(bad), FormatError);
+      CHECK_THROWS_AS(read(edit(xml, "value=\"4 4 4\"", std::string("value=\"") + v + "\"")), FormatError);
+    }
+  }
+}
+
+TEST_CASE("v3: a quaternion too large to square is refused, not overflowed", "[v3][grids]")
+{
+  long long n2 = 0;
+  CHECK(grids::quaternionMatrixScaled({1LL << 30, 1, 0, 0}, &n2)[0] == (1LL << 60) + 1);
+  CHECK_THROWS_AS(grids::quaternionMatrixScaled({(1LL << 30) + 1, 1, 0, 0}, &n2), FormatError);
+  CHECK_THROWS_AS(grids::quaternionMatrixScaled({1, 0, 0, -(1LL << 40)}, &n2), FormatError);
+}
+
+TEST_CASE("v3: validator rejects out-of-range and non-finite fields", "[v3][codec]")
+{
+  const Document valid = read(base);
+  const int over = (1 << 24) + 1;
+
+  {
+    Document d = valid;
+    d.problems[0].solveStatus = SolveStatus{SolveState::Solving, 1, 0, 0.5, false};
+    d.problems[0].resume = Resume{" \t\n", std::nullopt, std::string("1"), {}};
+    CHECK_THROWS_AS(validate(d), FormatError);
+  }
+  {
+    Document d = valid;
+    d.problems[0].solutions[0].clearance =
+        Clearance{PlayBound{0.01, 0.02, std::numeric_limits<double>::infinity()}, std::nullopt};
+    CHECK_THROWS_AS(validate(d), FormatError);
+  }
+  {
+    Document d = valid;
+    d.shapes[1].cells[0].n = {over, 0, 0};
+    CHECK_THROWS_AS(validate(d), FormatError);
+  }
+  {
+    Document d = valid;
+    d.shapes[0].workspace->n = {-over, 0, 0};
+    CHECK_THROWS_AS(validate(d), FormatError);
+  }
+  {
+    Document d = valid;
+    d.shapes[0].workspace->size = {over, 3, 3};
+    CHECK_THROWS_AS(validate(d), FormatError);
+  }
+  {
+    Document d = valid;
+    d.problems[0].solutions[0].assembly.places[0].t = {0, over, 0};
+    CHECK_THROWS_AS(validate(d), FormatError);
+  }
+  {
+    Document d = valid;
+    std::get<Slide>(d.problems[0].solutions[0].disassembly->root->moves[0]).dn = {0, 0, over};
+    CHECK_THROWS_AS(validate(d), FormatError);
+  }
+  {
+    Document d = valid;
+    d.problems[0].solutions[0].disassembly->root->exit.dn = {over, 1, 0};
+    CHECK_THROWS_AS(validate(d), FormatError);
+  }
+  {
+    Document sp;
+    sp.grid = GridId::Spheres;
+    Shape sh;
+    sh.id = "s1";
+    sh.cells.push_back({{0, 0, 0}, 0, CellState::Filled, std::nullopt});
+    sp.shapes.push_back(sh);
+    Problem pr;
+    pr.id = "pr1";
+    pr.parts.push_back({"p1", "s1", 1, 1, {}});
+    Solution sol;
+    sol.assembly.places = {{"p1.1", "p1", std::nullopt, IntQuat{(1LL << 40) + 1, 1, 0, 0}, {0, 0, 0}}};
+    pr.solutions.push_back(sol);
+    sp.problems.push_back(pr);
+    CHECK_THROWS_AS(validate(sp), FormatError);
+  }
+}
