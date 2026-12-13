@@ -407,6 +407,7 @@ private:
   void stopPlaying(void);
   void setPosition(double pos);
   void tick(void);
+  void awayFromChange(void);
   void documentChanged(void);
   void adoptPuzzleProblem(void);
   void updateBusy(void);
