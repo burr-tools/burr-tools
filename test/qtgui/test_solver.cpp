@@ -13,11 +13,13 @@
 #include "solvercontroller.h"
 #include "statuscontroller.h"
 #include "stlexportcontroller.h"
+#include "theme.h"
 #include "viewportcontroller.h"
 
 #include "../../src/lib/disassembly.h"
 #include "../../src/lib/problem.h"
 #include "../../src/lib/puzzle.h"
+#include "../../src/lib/rotationtables.h"
 #include "../../src/lib/solution.h"
 #include "../../src/lib/voxel.h"
 #include "../../src/tools/xml.h"
@@ -1413,6 +1415,87 @@ void TestSolver::aProblemWhosePiecesMayRotateIsSolvedWithTurns() {
   QCOMPARE(pr.getNumAssemblies(), 1UL);
   QCOMPARE(pr.getNumSolutions(), 0UL);
   QVERIFY(pr.solvedWithRotationMode(ROTATION_OFF));
+}
+
+void TestSolver::theExplorerTurnsPiecesWhereTheyMayRotate() {
+  /* design/2026-12-13-qtgui-rotations.md, R7: where the problem's pieces may
+   * rotate, the Movements tree turns them; its tables are built on a worker
+   * first, never on the GUI thread */
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(QStringLiteral("test/data/turning-disassembly.xmpuzzle")));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  s->selectRow(0);
+  QVERIFY(s->rotates());
+  QVERIFY(s->canMovements());
+  MovementsController * m = s->movements();
+
+  // loading released the tables: the explorer waits for them, and says so
+  releaseRotationTables();
+  QSignalSpy ready(m, &MovementsController::tablesReady);
+  s->toggleExplorer(QStringLiteral("movements"));
+  QCOMPARE(s->explorer(), QStringLiteral("movements"));
+  QVERIFY(!m->active());
+  QVERIFY(m->preparing());
+  QCOMPARE(m->note(), QStringLiteral("Preparing the turns…"));
+  QCOMPARE(m->title(), QStringLiteral("Assembly #%1").arg(s->selectedNumber()));
+  QVERIFY(QTest::qWaitFor([&] { return m->active(); }, kSolveTimeout));
+  QCOMPARE(ready.count(), 1);
+  QVERIFY(!m->preparing());
+  QCOMPARE(m->rows()->count(), 1);
+
+  // the stored path, turns and all, as the player plays it
+  QVERIFY(m->pathTotal() > 0);
+  s->transport(QStringLiteral("end"));
+  QCOMPARE(m->pathFound(), m->pathTotal());
+
+  // a turn's row: its axis and sense, tagged, said in words
+  int turnRow = -1;
+  for (int r = 0; r < m->rows()->count() && turnRow < 0; r++)
+    if (m->rows()->value(r, QStringLiteral("tag")).toString() == QStringLiteral("turn"))
+      turnRow = r;
+  QVERIFY(turnRow > 0);
+  const QString text = m->rows()->value(turnRow, QStringLiteral("moveText")).toString();
+  QVERIFY2(text == QStringLiteral("↺ x") || text == QStringLiteral("↻ x"), qPrintable(text));
+  QVERIFY(m->rows()->value(turnRow, QStringLiteral("name")).toString().contains(QStringLiteral("a quarter turn about x")));
+
+  // picked after its state, the scene turns the pieces along the move's path
+  const int level = m->rows()->value(turnRow, QStringLiteral("level")).toInt();
+  int parentRow = turnRow - 1;
+  while (m->rows()->value(parentRow, QStringLiteral("level")).toInt() != level - 1)
+    parentRow--;
+  m->select(nodeAt(m, parentRow));
+  QVERIFY(QTest::qWaitFor([&] { return !s->playing(); }, 1000));
+  QTest::qWait(2 * Theme::instance()->durCollapse() + 50);
+  m->select(nodeAt(m, turnRow));
+  QVERIFY(m->selectedSentence().contains(QStringLiteral("make a quarter turn about x")));
+  auto turning = [&] {
+    for (unsigned p = 0; p < 8; p++) {
+      piecePositions_c::turn_t t;
+      if (m->scenePositions()->getTurn(p, &t))
+        return true;
+    }
+    return false;
+  };
+  QVERIFY(QTest::qWaitFor(turning, 2000));
+  QVERIFY(QTest::qWaitFor([&] { return !turning(); }, 2000));
+
+  // pieces that only slide: the tree follows the path up to its first turn
+  s->closeExplorer();
+  app.puzzle()->refresh();
+  app.puzzle()->setRotation(false);
+  QVERIFY(!s->rotates());
+  s->selectRow(0);
+  s->toggleExplorer(QStringLiteral("movements"));
+  QVERIFY(m->active());                            // nothing to build
+  s->transport(QStringLiteral("end"));
+  QVERIFY(m->pathFound() < m->pathTotal());
+  for (int r = 0; r < m->rows()->count(); r++)
+    QVERIFY(m->rows()->value(r, QStringLiteral("tag")).toString() != QStringLiteral("turn"));
+  s->closeExplorer();
 }
 
 void TestSolver::anAnalysisTurnsPiecesWhereTheyMayRotate() {

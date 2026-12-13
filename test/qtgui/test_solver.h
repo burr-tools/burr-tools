@@ -57,6 +57,7 @@ private slots:
   void anAnalysisThatFindsNothingKeepsATurningDisassembly();
   void aProblemWhosePiecesMayRotateIsSolvedWithTurns();
   void anAnalysisTurnsPiecesWhereTheyMayRotate();
+  void theExplorerTurnsPiecesWhereTheyMayRotate();
   void theMovesSayTheTurnsAndThePlay();
   void solutionsSharingANumberAreSelectedAndAnalysedApart();
   void shapesOfOneNameExportToFilesOfTheirOwn();

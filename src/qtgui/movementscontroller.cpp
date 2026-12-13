@@ -30,6 +30,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <thread>
 
 namespace {
 
@@ -66,7 +67,18 @@ namespace {
     }
     return parts.join(QLatin1Char(' '));
   }
+
+  const char * const kAxes[3] = { "x", "y", "z" };
 }
+
+/* A build of rotation tables on its worker: the result is handed over by a
+ * queued call, so only the GUI thread reads it */
+struct MovementsController::TablesBuild {
+  rotationTablesJob_c job;
+  std::vector<std::shared_ptr<const rotationGeometry::rotationTables_c>> tables;
+  bool failed = false;
+  std::jthread worker;
+};
 
 MovementsController::MovementsController(SettingsController * settings, QObject * parent) :
   QObject(parent), m_settings(settings),
@@ -78,7 +90,18 @@ MovementsController::MovementsController(SettingsController * settings, QObject 
   m_ease.setEndValue(1.0);
   m_ease.setEasingCurve(QEasingCurve::InOutQuad);
   connect(&m_ease, &QVariantAnimation::valueChanged, this, [this](const QVariant & v) {
-    btui::MovePositions::blend(m_from, m_to, v.toFloat(), m_shown);
+    const float t = v.toFloat();
+    // a turn along its path, anything else in a straight line
+    if (m_tree && m_tree->valid(m_easeTurn))
+      m_tree->moveAt(m_easeTurn, m_easeBack ? 1 - t : t, m_shown);
+    else
+      btui::MovePositions::blend(m_from, m_to, t, m_shown);
+    emit sceneChanged();
+  });
+  connect(&m_ease, &QVariantAnimation::finished, this, [this] {
+    // backwards, the turn ends in its own frame: the parent's state is m_to
+    m_shown = m_to;
+    m_easeTurn = -1;
     emit sceneChanged();
   });
   m_allTimer.setInterval(0);
@@ -88,11 +111,14 @@ MovementsController::MovementsController(SettingsController * settings, QObject 
 MovementsController::~MovementsController() = default;
 
 void MovementsController::open(const problem_c & problem, const assembly_c & assembly, const separation_c * solution,
-                               const solverSettings_t & settings, unsigned reach, int number,
-                               const std::vector<btui::PieceChip> & chips, const std::vector<QColor> & colours) {
+                               const solverSettings_t & settings, std::shared_ptr<rotationContext_c> rotation,
+                               unsigned reach, int number, const std::vector<btui::PieceChip> & chips,
+                               const std::vector<QColor> & colours) {
   m_allTimer.stop();
   m_ease.stop();
-  m_tree = std::make_unique<btui::MovementTree>(problem, assembly, solution, settings, reach);
+  m_easeTurn = -1;
+  m_tree = std::make_unique<btui::MovementTree>(problem, assembly, solution, settings, reach, std::move(rotation));
+  m_preparing = false;
   m_number = number;
   m_pieceCount = 0;
   for (unsigned i = 0; i < assembly.placementCount(); i++)
@@ -121,10 +147,13 @@ void MovementsController::open(const problem_c & problem, const assembly_c & ass
 }
 
 void MovementsController::close(void) {
-  if (!m_tree)
+  // a build under way goes on: its tables are held for the next open
+  const bool waited = std::exchange(m_preparing, false);
+  if (!m_tree && !waited)
     return;
   m_allTimer.stop();
   m_ease.stop();
+  m_easeTurn = -1;
   m_tree.reset();
   m_rowData.clear();
   m_rowOf.clear();
@@ -141,7 +170,59 @@ void MovementsController::close(void) {
 }
 
 QString MovementsController::title(void) const {
-  return m_tree ? tr("Assembly #%1").arg(m_number) : QString();
+  return m_tree || m_preparing ? tr("Assembly #%1").arg(m_number) : QString();
+}
+
+// --- the rotation tables ---------------------------------------------------------------------
+
+bool MovementsController::prepareTables(const rotationTablesJob_c & job, int number) {
+  if (!job.needed() || (!m_tables.empty() && m_tablesJob == job))
+    return true;
+  if (!m_preparing || m_number != number) {
+    m_preparing = true;
+    m_number = number;
+    //: the Movements explorer builds the rotation tables before its tree with turns
+    setNote(tr("Preparing the turns…"), true);
+    emit changed();
+  }
+  if (!m_build)
+    startTables(job);
+  else if (!(m_build->job == job))
+    m_nextJob = job;    // after the one under way: a worker cannot be cut short
+  return false;
+}
+
+void MovementsController::startTables(const rotationTablesJob_c & job) {
+  m_nextJob.reset();
+  m_build = std::make_unique<TablesBuild>();
+  m_build->job = job;
+  TablesBuild * b = m_build.get();
+  m_build->worker = std::jthread([this, b] {
+    try {
+      b->tables = b->job.run();
+    } catch (...) {
+      b->failed = true;
+    }
+    // the controller joins this thread before it goes: `this` is alive here
+    QMetaObject::invokeMethod(this, [this] { tablesBuilt(); }, Qt::QueuedConnection);
+  });
+}
+
+void MovementsController::tablesBuilt(void) {
+  if (!m_build)
+    return;
+  m_build->worker.join();
+  const std::unique_ptr<TablesBuild> b = std::move(m_build);
+  if (m_nextJob && !(*m_nextJob == b->job)) {
+    startTables(*m_nextJob);
+    return;
+  }
+  m_nextJob.reset();
+  // failed: the tree's own rotationContextFor builds them, and reports what goes wrong
+  m_tablesJob = b->job;
+  m_tables = b->failed ? decltype(m_tables){} : std::move(b->tables);
+  if (m_preparing)
+    emit tablesReady();
 }
 
 int MovementsController::selectedRow(void) const {
@@ -160,6 +241,9 @@ QString MovementsController::moveText(const btui::MoveNode & n) const {
       return n.shift.empty() ? QString() : vectorText(n.shift[0], false);
     case btui::MoveKind::Move:
     case btui::MoveKind::Loop:
+      if (n.turn)
+        //: a quarter turn about an axis: ↺ counterclockwise seen from +x, ↻ clockwise
+        return (n.turn->turnSense() == 0 ? tr("↺ %1") : tr("↻ %1")).arg(QLatin1String(kAxes[n.turn->axis]));
       if (n.shift.empty())
         return QString();
       for (const auto & s : n.shift)
@@ -169,6 +253,15 @@ QString MovementsController::moveText(const btui::MoveNode & n) const {
       return vectorText(n.shift[0], true);
   }
   return QString();
+}
+
+QString MovementsController::spokenMove(const btui::MoveNode & n) const {
+  if (!n.turn || (n.kind != btui::MoveKind::Move && n.kind != btui::MoveKind::Loop))
+    return moveText(n);
+  const QString axis = QLatin1String(kAxes[n.turn->axis]);
+  //: a quarter turn, as a screen reader says it: "a quarter turn about x, counterclockwise seen from +x"
+  return n.turn->turnSense() == 0 ? tr("a quarter turn about %1, counterclockwise seen from +%1").arg(axis)
+                                  : tr("a quarter turn about %1, clockwise seen from +%1").arg(axis);
 }
 
 QString MovementsController::piecesText(const std::vector<unsigned> & pieces) const {
@@ -188,7 +281,7 @@ QString MovementsController::nameOf(int id) const {
     case btui::MoveKind::Part:
       return tr("Part: %1").arg(pieces);
     case btui::MoveKind::Move:
-      s = tr("Step %1: %2, %3").arg(n.depth).arg(moveText(n), pieces);
+      s = tr("Step %1: %2, %3").arg(n.depth).arg(spokenMove(n), pieces);
       break;
     case btui::MoveKind::Removal:
       s = n.done ? tr("Step %1: %2, %3 removed, all apart").arg(n.depth).arg(moveText(n), pieces)
@@ -196,8 +289,8 @@ QString MovementsController::nameOf(int id) const {
       break;
     case btui::MoveKind::Loop:
       return m_tree->valid(n.loopTarget) && n.loopTarget != btui::MovementTree::root
-             ? tr("Step %1: %2, %3, back to step %4").arg(n.depth).arg(moveText(n), pieces).arg(m_tree->node(n.loopTarget).depth)
-             : tr("Step %1: %2, %3, back to the assembly").arg(n.depth).arg(moveText(n), pieces);
+             ? tr("Step %1: %2, %3, back to step %4").arg(n.depth).arg(spokenMove(n), pieces).arg(m_tree->node(n.loopTarget).depth)
+             : tr("Step %1: %2, %3, back to the assembly").arg(n.depth).arg(spokenMove(n), pieces);
   }
   return n.onPath ? tr("%1, on the solution path").arg(s) : s;
 }
@@ -227,7 +320,8 @@ QString MovementsController::selectedSentence(void) const {
     case btui::MoveKind::Part:
       return tr("%1 still hold together; this part comes apart on its own.").arg(pieces);
     case btui::MoveKind::Move:
-      return tr("%1 move %2.").arg(pieces, moveText(n));
+      //: S3, S5 turn a quarter turn about x, ... -- "%2" is spokenMove's
+      return n.turn ? tr("%1 make %2.").arg(pieces, spokenMove(n)) : tr("%1 move %2.").arg(pieces, moveText(n));
     case btui::MoveKind::Removal:
       if (n.done)
         return tr("%1 come out %2; every piece is apart.").arg(pieces, moveText(n));
@@ -235,6 +329,8 @@ QString MovementsController::selectedSentence(void) const {
         return tr("%1 come out %2; each part comes apart on its own.").arg(pieces, moveText(n));
       return tr("%1 come out %2.").arg(pieces, moveText(n));
     case btui::MoveKind::Loop:
+      if (n.turn)
+        return tr("%1 make %2, back to a state already in the tree, where its arrow points. Enter goes there.").arg(pieces, spokenMove(n));
       return tr("%1 move %2, back to a state already in the tree, where its arrow points. Enter goes there.").arg(pieces, moveText(n));
   }
   return QString();
@@ -291,7 +387,7 @@ void MovementsController::refreshRows(void) {
         tag = m_tree->valid(n.loopTarget) && n.loopTarget != btui::MovementTree::root
               ? tr("back to step %1").arg(m_tree->node(n.loopTarget).depth) : tr("back to the assembly");
         break;
-      case btui::MoveKind::Move:
+      case btui::MoveKind::Move:    if (n.turn) tag = tr("turn"); break;
       case btui::MoveKind::Part:    break;
     }
     QList<int> lines, loops;
@@ -322,6 +418,20 @@ void MovementsController::selectNow(int id, bool animate) {
   if (!m_tree || !m_tree->valid(id))
     return;
   const int lit = highlighted();
+  /* from a state at rest to the next one by a turn, or back: along the
+   * turn's path (mid-ease, or further, a straight line) */
+  const int prev = m_selected;
+  const bool atRest = m_ease.state() != QAbstractAnimation::Running;
+  m_easeTurn = -1;
+  if (animate && atRest && m_tree->valid(prev)) {
+    if (m_tree->node(id).parent == prev && m_tree->node(id).turn) {
+      m_easeTurn = id;
+      m_easeBack = false;
+    } else if (m_tree->node(prev).parent == id && m_tree->node(prev).turn) {
+      m_easeTurn = prev;
+      m_easeBack = true;
+    }
+  }
   m_selected = id;
   // its row shows
   bool hidden = false;
@@ -333,12 +443,15 @@ void MovementsController::selectNow(int id, bool animate) {
   }
   m_tree->positions(id, m_to);
   const int ms = animate && Theme::instance() ? 2 * Theme::instance()->durCollapse() : 0;
+  const int turn = std::exchange(m_easeTurn, -1);
   m_ease.stop();
+  m_easeTurn = turn;
   if (ms > 0) {
     m_from = m_shown;
     m_ease.setDuration(ms);
     m_ease.start();
   } else {
+    m_easeTurn = -1;
     m_shown = m_to;
     emit sceneChanged();
   }

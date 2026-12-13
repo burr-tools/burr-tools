@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "test_helpers.h"
+#include "turn_helpers.h"
 
 #include "../src/uicore/solutionscene.h"
 
@@ -293,4 +294,44 @@ TEST_CASE("a piece turns through a rotation move without a jump", "[ui][solution
     }
   }
   CHECK(turnSteps == da->sumRotations());
+}
+
+TEST_CASE("the scene turns a piece about every axis, either way, along every kind of path", "[ui][solutionscene][rotations]") {
+  /* the solved file turns about x only: hand-made turns cover the rest
+   * (test/turn_helpers.h), drawn as the player draws them */
+  auto p = puzzle_c::load("test/data/turning-disassembly.xmpuzzle");
+  REQUIRE(p);
+  const problem_c & prob = *p->getProblem(0);
+  auto lock = prob.lockSolutions();
+  const SolutionScene scene = SolutionScene::build(prob, prob.getSavedSolution(0)->getAssembly(), MeshOptions{});
+  REQUIRE_FALSE(scene.empty());
+  const int pieces = int(prob.getNumberOfPieces());
+
+  for (const bttest::turnCase_t & c : bttest::everyTurn()) {
+    INFO(c.name());
+    auto sep = bttest::handTurn(prob, c);
+    disasmToMoves_c moves(sep.get(), 20, unsigned(pieces));
+    const Drawn start = drawnPiece(scene, moves, pieces, 1, 0);
+    const Drawn end = drawnPiece(scene, moves, pieces, 1, 1);
+    REQUIRE(start.count > 0);
+    REQUIRE(end.count == start.count);
+    CHECK_FALSE(near(start.mean, end.mean, 1e-2f));
+
+    const Drawn justAfter = drawnPiece(scene, moves, pieces, 1, 1e-4f);
+    CHECK(near(justAfter.lo, start.lo, 1e-2f));
+    CHECK(near(justAfter.hi, start.hi, 1e-2f));
+    const Drawn justBefore = drawnPiece(scene, moves, pieces, 1, 1 - 1e-4f);
+    CHECK(near(justBefore.lo, end.lo, 1e-2f));
+    CHECK(near(justBefore.hi, end.hi, 1e-2f));
+    CHECK(near(justBefore.mean, end.mean, 1e-2f));
+
+    // no jump on the way; the piece keeps its size
+    Drawn prev = start;
+    for (int k = 1; k <= 20; k++) {
+      const Drawn now = drawnPiece(scene, moves, pieces, 1, k / 20.0f);
+      CHECK(now.count == start.count);
+      CHECK(length(now.mean - prev.mean) < 1.0f);
+      prev = now;
+    }
+  }
 }

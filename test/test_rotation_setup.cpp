@@ -12,6 +12,7 @@
 #include "lib/stl.h"
 #include "test_helpers.h"
 
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <memory>
@@ -238,6 +239,44 @@ TEST_CASE("each rotation mode gets the context it needs", "[rotations]") {
   CHECK(slow->planner());
   CHECK(slow->endPoseClosure());
   CHECK(&slow->closureTables() == &slow->tables());
+}
+
+TEST_CASE("a tables job run ahead on another thread leaves rotationContextFor nothing to build", "[rotations]") {
+
+  /* settings of its own, pure turns to keep the builds short; balanced, so
+   * that the job builds the gate's tables too */
+  const rotationSettings_t own = { { 0.067, 0 }, {}, {}, ROTATION_BALANCED };
+  releaseRotationTables();
+
+  /* where there is no context there is nothing to build */
+  rotationSettings_t off = own;
+  off.mode = ROTATION_OFF;
+  CHECK_FALSE(rotationTablesJob(pelikan(), off).needed());
+  CHECK(rotationTablesJob(pelikan(), off).run().empty());
+
+  const rotationTablesJob_c job = rotationTablesJob(pelikan(), own);
+  REQUIRE(job.needed());
+  CHECK(job == rotationTablesJob(pelikan(), own));
+  rotationSettings_t fast = own;
+  fast.mode = ROTATION_FAST;
+  CHECK_FALSE(job == rotationTablesJob(pelikan(), fast));
+
+  /* as a front end runs it, holding what it gives */
+  const auto held = std::async(std::launch::async, [job] { return job.run(); }).get();
+  REQUIRE(held.size() == 2);
+
+  static std::atomic<int> builds;
+  builds = 0;
+  auto before = setRotationTableBuildHook([] { builds++; });
+  auto context = rotationContextFor(pelikan(), own);
+  setRotationTableBuildHook(before);
+  REQUIRE(context != nullptr);
+  CHECK(builds == 0);
+  CHECK(&context->tables() == held[0].get());
+  CHECK(&context->closureTables() == held[1].get());
+
+  context.reset();
+  releaseRotationTables();
 }
 
 TEST_CASE("the shared pair cache keeps the first set stored for a key", "[rotations]") {

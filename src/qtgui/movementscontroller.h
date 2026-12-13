@@ -26,6 +26,8 @@
 #include "../uicore/movementtree.h"
 #include "../uicore/solver.h"
 
+#include "../lib/rotationtables.h"
+
 #include <QColor>
 #include <QElapsedTimer>
 #include <QObject>
@@ -35,11 +37,13 @@
 #include <QtQml/qqmlregistration.h>
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 class SettingsController;
 class assembly_c;
 class problem_c;
+class rotationContext_c;
 class separation_c;
 struct solverSettings_t;
 
@@ -52,6 +56,9 @@ struct solverSettings_t;
  * of a move hovered below the selection solid with the rest as wireframe.
  * While the player moves, the tree follows it instead (playerAt). Owned by
  * SolverController (App.solver.movements), which opens and closes it.
+ * Where the problem's pieces may rotate the tree turns them too: the
+ * rotation tables it needs are built first, on a worker thread
+ * (prepareTables), and a turn is eased along its path (MovementTree::moveAt).
  */
 class MovementsController : public QObject {
   Q_OBJECT
@@ -105,11 +112,18 @@ public:
   ~MovementsController() override;
 
   /* A tree for `assembly` (number `number` + 1 in the list's words) and its
-   * stored disassembly; `chips` name and colour the pieces. Throws what the
-   * library throws (the caller is guarded). */
+   * stored disassembly, with turns given `rotation`; `chips` name and colour
+   * the pieces. Throws what the library throws (the caller is guarded). */
   void open(const problem_c & problem, const assembly_c & assembly, const separation_c * solution,
-            const solverSettings_t & settings, unsigned reach, int number,
-            const std::vector<btui::PieceChip> & chips, const std::vector<QColor> & colours);
+            const solverSettings_t & settings, std::shared_ptr<rotationContext_c> rotation, unsigned reach,
+            int number, const std::vector<btui::PieceChip> & chips, const std::vector<QColor> & colours);
+  /* The rotation tables `job` builds, which the tree of assembly `number`
+   * needs for its turns: true when they are built and held here (or none
+   * are needed). Otherwise they are built on a worker thread -- a few
+   * seconds the first time, which the GUI thread must not wait for -- the
+   * panel says so, and tablesReady() comes when they are. */
+  bool prepareTables(const rotationTablesJob_c & job, int number);
+  bool preparing(void) const { return m_preparing; }
   void close(void);
 
   bool active(void) const { return bool(m_tree); }
@@ -169,6 +183,8 @@ signals:
   /* the user picked a state: the player stops */
   void userSelected(void);
   void announceRequested(const QString & text);
+  /* the tables prepareTables asked for are built: open the tree now */
+  void tablesReady(void);
 
 private:
 
@@ -178,6 +194,10 @@ private:
   void allTick(void);
   int highlighted(void) const;
   QString moveText(const btui::MoveNode & n) const;
+  /* a move as a screen reader says it: a turn in words */
+  QString spokenMove(const btui::MoveNode & n) const;
+  void startTables(const rotationTablesJob_c & job);
+  void tablesBuilt(void);
   QString piecesText(const std::vector<unsigned> & pieces) const;
   QString nameOf(int id) const;
   QString foundText(int moves, int loops) const;
@@ -203,12 +223,25 @@ private:
   // the scene: from the positions shown when the selection changed to the new one's
   btui::MovePositions m_from, m_to, m_shown;
   QVariantAnimation m_ease;
+  /* the turn the ease follows along its path (backwards: from its state to
+   * its parent's), -1 for a straight line */
+  int m_easeTurn = -1;
+  bool m_easeBack = false;
 
   // Analyze all
   QTimer m_allTimer;
   QElapsedTimer m_rowsClock;
   qint64 m_rowsCost = 0;      // what the last refresh of the rows took, in ms, while Analyze all runs
   int m_allAdded = 0;
+
+  // the rotation tables: held once built, a build under way, one asked for after it
+  rotationTablesJob_c m_tablesJob;
+  std::vector<std::shared_ptr<const rotationGeometry::rotationTables_c>> m_tables;
+  bool m_preparing = false;
+  std::optional<rotationTablesJob_c> m_nextJob;
+  struct TablesBuild;
+  // last: a build under way is joined before the rest goes
+  std::unique_ptr<TablesBuild> m_build;
 };
 
 #endif

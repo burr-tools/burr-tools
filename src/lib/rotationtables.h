@@ -509,4 +509,33 @@ std::string stlModelNote(const stlExporter_c & stl, const rotationGeometry::mode
 std::shared_ptr<rotationContext_c>
 rotationContextFor(const problem_c & problem, const rotationSettings_t & settings, bool background = false);
 
+/**
+ * The part of rotationContextFor(problem, settings) that takes long, the
+ * tables, as a job that keeps no reference to the problem: a front end runs
+ * it on a worker thread and holds what it returns; rotationContextFor with
+ * the same problem and settings then finds the tables built. Jobs are equal
+ * when they build the same tables. A job is not needed where
+ * rotationContextFor gives no context.
+ */
+class rotationTablesJob_c {
+
+  public:
+
+    bool needed(void) const { return radius > 0; }
+
+    /** the tables, built or taken from the cache; on any thread */
+    std::vector<std::shared_ptr<const rotationGeometry::rotationTables_c>> run(void) const;
+
+    bool operator==(const rotationTablesJob_c & other) const;
+
+  private:
+
+    friend rotationTablesJob_c rotationTablesJob(const problem_c & problem, const rotationSettings_t & settings);
+
+    rotationSettings_t settings = {};
+    int radius = 0;
+};
+
+rotationTablesJob_c rotationTablesJob(const problem_c & problem, const rotationSettings_t & settings);
+
 #endif

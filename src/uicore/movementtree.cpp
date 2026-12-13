@@ -25,6 +25,7 @@
 #include "../lib/disassembly.h"
 #include "../lib/movementanalysator.h"
 #include "../lib/problem.h"
+#include "../lib/rotationtables.h"
 #include "../lib/solver_config.h"
 
 #include <algorithm>
@@ -55,6 +56,12 @@ namespace btui {
     }
   }
 
+  rotationSettings_t movementRotation(rotationSettings_t settings) {
+    if (settings.mode != ROTATION_OFF)
+      settings.mode = ROTATION_FAST;
+    return settings;
+  }
+
   // --- MovePositions -------------------------------------------------------------------------
 
   void MovePositions::blend(const MovePositions & from, const MovePositions & to, float t, MovePositions & out) {
@@ -72,14 +79,18 @@ namespace btui {
       o.y = pa.y + (pb.y - pa.y) * t;
       o.z = pa.z + (pb.z - pa.z) * t;
       o.a = t < 0.5f ? a.a : b.a;
+      o.trans = t < 0.5f ? a.trans : b.trans;
     }
+    out.turning.clear();
+    out.turns.clear();
   }
 
   // --- building ------------------------------------------------------------------------------
 
   MovementTree::MovementTree(const problem_c & problem, const assembly_c & assembly, const separation_c * solution,
-                             const solverSettings_t & settings, unsigned reach) :
-      m_analysator(std::make_unique<movementAnalysator_c>(problem, settings)),
+                             const solverSettings_t & settings, unsigned reach,
+                             std::shared_ptr<rotationContext_c> rotation) :
+      m_analysator(std::make_unique<movementAnalysator_c>(problem, settings, std::move(rotation))),
       m_reach(reach),
       m_pieceCount(assembly.placementCount()) {
 
@@ -117,6 +128,22 @@ namespace btui {
     r.kind = MoveKind::Root;
     r.expanded = true;
     r.state = new disassemblerNode_c(&assembly);
+    /* with turns, as the disassembler searches: each piece in its canonical
+     * orientation, so that a symmetric piece does not double the states */
+    if (rotationContext_c * rc = m_analysator->getRotationContext()) {
+      rc->canonicalize(r.state, pieces);
+      /* a stored disassembly that turns nothing records no orientations and
+       * has the pieces where the assembly has them: moved as the root was */
+      if (m_solution && !m_solution->getState(0)->hasTrans())
+        for (unsigned j : pieces) {
+          const rotationContext_c::canonical_t k = rc->canonical(j, assembly.getTransformation(j));
+          if (k.dx || k.dy || k.dz)
+            m_solution->shiftPiece(j, k.dx, k.dy, k.dz);
+        }
+    }
+    m_startTrans.assign(m_pieceCount, -1);
+    for (size_t i = 0; i < pieces.size(); i++)
+      m_startTrans[pieces[i]] = int(r.state->getTrans(unsigned(i)));
     const int id = addNode(std::move(r));
 
     Part p;
@@ -207,7 +234,8 @@ namespace btui {
   }
 
   /* the part's pieces where the solution's state k has them, relative to the
-   * first piece -- disassemblerNode_c's own comparison */
+   * first piece, and in its orientations -- disassemblerNode_c's own
+   * comparison. A state that records none has the assembly's. */
   bool MovementTree::sameState(const Part & p, const disassemblerNode_c & n, unsigned k) const {
     const state_c * s = p.solution->getState(k);
     const unsigned j0 = p.solutionIndex[0];
@@ -216,6 +244,9 @@ namespace btui {
       const unsigned u = unsigned(i);
       if (n.getX(u) - n.getX(0) != s->getX(j) - s->getX(j0) || n.getY(u) - n.getY(0) != s->getY(j) - s->getY(j0)
           || n.getZ(u) - n.getZ(0) != s->getZ(j) - s->getZ(j0))
+        return false;
+      const int trans = s->hasTrans() ? int(s->getTrans(j)) : m_startTrans[p.pieces[i]];
+      if (int(n.getTrans(u)) != trans)
         return false;
     }
     return true;
@@ -286,7 +317,7 @@ namespace btui {
     std::stable_sort(kids.begin(), kids.end(), [&](int a, int b) { return rank(a) < rank(b); });
   }
 
-  int MovementTree::addChild(int parentId, disassemblerNode_c * f) {
+  int MovementTree::addChild(int parentId, disassemblerNode_c * f, const rotationGeometry::pathSpec_t * storedPath) {
     const int partIndex = m_nodes[size_t(parentId)].part;
     const std::vector<unsigned> & pieces = m_parts[size_t(partIndex)].pieces;
     const disassemblerNode_c & before = *m_nodes[size_t(parentId)].state;
@@ -395,34 +426,56 @@ namespace btui {
       return id;
     }
 
-    // a slide: the pieces that moved against the others. The library may
-    // move the larger group; the smaller one is said and shown moving the
-    // other way, which is the same state
-    std::vector<std::array<int, 3>> d(pieces.size());
-    for (unsigned i = 0; i < pieces.size(); i++)
-      d[i] = { f->getX(i) - before.getX(i), f->getY(i) - before.getY(i), f->getZ(i) - before.getZ(i) };
-    std::vector<std::array<int, 3>> kinds;
-    for (const auto & v : d)
-      if (std::find(kinds.begin(), kinds.end(), v) == kinds.end())
-        kinds.push_back(v);
-    if (kinds.size() == 2) {
-      const auto countOf = [&](const std::array<int, 3> & v) { return std::count(d.begin(), d.end(), v); };
-      const long a = countOf(kinds[0]), b = countOf(kinds[1]);
-      // the smaller group moves; a tie: the group without the first piece
-      const std::array<int, 3> moving = a < b ? kinds[0] : b < a ? kinds[1] : (d[0] == kinds[0] ? kinds[1] : kinds[0]);
-      const std::array<int, 3> still = moving == kinds[0] ? kinds[1] : kinds[0];
+    if (f->isRotation()) {
+      /* a turn: the group the library turned, which never holds the part's
+       * first piece (the rest turning the other way is recorded as this
+       * group, inverse), each where it ends up and in what orientation */
+      const uint32_t group = f->getRotationGroup();
       for (unsigned i = 0; i < pieces.size(); i++)
-        if (d[i] == moving) {
+        if (group & (1u << i)) {
           c.pieces.push_back(pieces[i]);
-          c.shift.push_back({ moving[0] - still[0], moving[1] - still[1], moving[2] - still[2] });
+          c.shift.push_back({ f->getX(i) - before.getX(i), f->getY(i) - before.getY(i), f->getZ(i) - before.getZ(i) });
+          c.trans.push_back(int(f->getTrans(i)));
         }
+      const unsigned sense = f->getRotationPathSense();
+      stateRotation_t r;
+      r.axis = f->getRotationAxis();
+      r.pivotU = f->getRotationPivotU();
+      r.pivotV = f->getRotationPivotV();
+      r.path = storedPath ? *storedPath : m_analysator->getRotationContext()->pathSpec(sense, f->getRotationPath());
+      r.pieces = c.pieces;
+      r.inverse = f->isRotationInverse();
+      c.turn = std::move(r);
     } else {
-      // pieces moving different ways (coordinated motion): each against the first
+      // a slide: the pieces that moved against the others. The library may
+      // move the larger group; the smaller one is said and shown moving the
+      // other way, which is the same state
+      std::vector<std::array<int, 3>> d(pieces.size());
       for (unsigned i = 0; i < pieces.size(); i++)
-        if (d[i] != d[0]) {
-          c.pieces.push_back(pieces[i]);
-          c.shift.push_back({ d[i][0] - d[0][0], d[i][1] - d[0][1], d[i][2] - d[0][2] });
-        }
+        d[i] = { f->getX(i) - before.getX(i), f->getY(i) - before.getY(i), f->getZ(i) - before.getZ(i) };
+      std::vector<std::array<int, 3>> kinds;
+      for (const auto & v : d)
+        if (std::find(kinds.begin(), kinds.end(), v) == kinds.end())
+          kinds.push_back(v);
+      if (kinds.size() == 2) {
+        const auto countOf = [&](const std::array<int, 3> & v) { return std::count(d.begin(), d.end(), v); };
+        const long a = countOf(kinds[0]), b = countOf(kinds[1]);
+        // the smaller group moves; a tie: the group without the first piece
+        const std::array<int, 3> moving = a < b ? kinds[0] : b < a ? kinds[1] : (d[0] == kinds[0] ? kinds[1] : kinds[0]);
+        const std::array<int, 3> still = moving == kinds[0] ? kinds[1] : kinds[0];
+        for (unsigned i = 0; i < pieces.size(); i++)
+          if (d[i] == moving) {
+            c.pieces.push_back(pieces[i]);
+            c.shift.push_back({ moving[0] - still[0], moving[1] - still[1], moving[2] - still[2] });
+          }
+      } else {
+        // pieces moving different ways (coordinated motion): each against the first
+        for (unsigned i = 0; i < pieces.size(); i++)
+          if (d[i] != d[0]) {
+            c.pieces.push_back(pieces[i]);
+            c.shift.push_back({ d[i][0] - d[0][0], d[i][1] - d[0][1], d[i][2] - d[0][2] });
+          }
+      }
     }
 
     const int existing = findState(partIndex, *f);
@@ -495,7 +548,8 @@ namespace btui {
   }
 
   bool MovementTree::partOfRemoval(const Search & s, const disassemblerNode_c & f) const {
-    if (s.removals.empty())
+    // a turn is never a removal's slide
+    if (s.removals.empty() || f.isRotation())
       return false;
     const disassemblerNode_c & before = *m_nodes[size_t(s.id)].state;
     const unsigned n = unsigned(m_parts[size_t(m_nodes[size_t(s.id)].part)].pieces.size());
@@ -786,22 +840,34 @@ namespace btui {
     const state_c * from = p.solution->getState(k - 1);
     const state_c * to = p.solution->getState(k);
     disassemblerNode_c * before = m_nodes[size_t(prevId)].state;
-    auto * f = new disassemblerNode_c(unsigned(p.pieces.size()), before, 0, 0);
+    /* a turn as the analysator makes its node: its axis, inverse and the
+     * path's sense in the direction, its pivot and group beside. A tree
+     * that only slides does not follow one: the path stops there */
+    const stateRotation_t * r = to->getRotation();
+    if (r && !turns())
+      return;
+    const int dir = r ? int(disassemblerNode_c::ROTATION_DIR_BASE + 4 * r->axis + 2 * (r->inverse ? 1 : 0) + r->path.sense) : 0;
+    auto * f = new disassemblerNode_c(unsigned(p.pieces.size()), before, dir, 0);
+    uint32_t group = 0;
     for (unsigned i = 0; i < p.pieces.size(); i++) {
       const unsigned j = p.solutionIndex[i];
       if (to->pieceRemoved(j))
         f->setRemove(i, unitOf(to->getX(j), from->getX(j)), unitOf(to->getY(j), from->getY(j)), unitOf(to->getZ(j), from->getZ(j)));
       else
         f->set(i, before->getX(i) + to->getX(j) - from->getX(j), before->getY(i) + to->getY(j) - from->getY(j),
-               before->getZ(i) + to->getZ(j) - from->getZ(j), before->getTrans(i));
+               before->getZ(i) + to->getZ(j) - from->getZ(j), to->hasTrans() ? to->getTrans(j) : before->getTrans(i));
+      if (r && r->turns(j))
+        group |= 1u << i;
     }
+    if (r)
+      f->setRotation(r->pivotU, r->pivotV, group);
     // a move already there, found by an Analyze
     for (int c : m_nodes[size_t(prevId)].children)
       if (const disassemblerNode_c * g = m_nodes[size_t(c)].found; g && *g == *f) {
         release(f);
         return;
       }
-    const int c = addChild(prevId, f);
+    const int c = addChild(prevId, f, r ? &r->path : nullptr);
     MoveNode & n = m_nodes[size_t(prevId)];
     n.children.push_back(c);
     sortChildren(prevId);
@@ -951,14 +1017,23 @@ namespace btui {
     return out;
   }
 
+  bool MovementTree::turns(void) const {
+    return m_analysator->getRotationContext() != nullptr;
+  }
+
   void MovementTree::positions(int id, MovePositions & out) const {
     out.at.assign(m_pieceCount, {});
+    out.turning.clear();
+    out.turns.clear();
     if (!valid(id))
       return;
     const MoveNode & r = m_nodes[root];
     const std::vector<unsigned> & all = m_parts[0].pieces;
+    // without turns every piece keeps the assembly's orientation
+    const bool oriented = turns();
     for (unsigned i = 0; i < all.size(); i++)
-      out.at[all[i]] = { float(r.state->getX(i)), float(r.state->getY(i)), float(r.state->getZ(i)), 1 };
+      out.at[all[i]] = { float(r.state->getX(i)), float(r.state->getY(i)), float(r.state->getZ(i)), 1,
+                         oriented ? int(r.state->getTrans(i)) : -1 };
 
     std::vector<int> path;
     for (int c = id; c >= 0; c = m_nodes[size_t(c)].parent)
@@ -979,6 +1054,8 @@ namespace btui {
             a.x += float(n.shift[j][0]);
             a.y += float(n.shift[j][1]);
             a.z += float(n.shift[j][2]);
+            if (j < n.trans.size())
+              a.trans = n.trans[j];
           }
           break;
         case MoveKind::Removal: {
@@ -1010,5 +1087,46 @@ namespace btui {
         }
       }
     }
+  }
+
+  void MovementTree::moveAt(int id, float t, MovePositions & out) const {
+    positions(id, out);
+    if (!valid(id) || t >= 1)
+      return;
+    const MoveNode & n = m_nodes[size_t(id)];
+    if (n.parent < 0)
+      return;
+    if (!n.turn) {
+      MovePositions from, to = out;
+      positions(n.parent, from);
+      MovePositions::blend(from, to, t, out);
+      return;
+    }
+
+    /* In `id`'s frame (a removal before it may have brought its part back
+     * in): the turning pieces back where they start, in the orientations
+     * they start in, and turning along the path on top of that, as
+     * disasmToMoves_c turns the player's pieces */
+    const std::vector<unsigned> & pieces = m_parts[size_t(n.movePart)].pieces;
+    const disassemblerNode_c & before = *m_nodes[size_t(n.parent)].state;
+    for (size_t j = 0; j < n.pieces.size(); j++) {
+      MovePositions::At & a = out.at[n.pieces[j]];
+      a.x -= float(n.shift[j][0]);
+      a.y -= float(n.shift[j][1]);
+      a.z -= float(n.shift[j][2]);
+      const auto i = std::find(pieces.begin(), pieces.end(), n.pieces[j]) - pieces.begin();
+      a.trans = int(before.getTrans(unsigned(i)));
+    }
+    if (t <= 0)
+      return;
+
+    // where the parent's state is drawn: the same offset for all its pieces
+    const MovePositions::At & first = out.at[pieces[0]];
+    const float offset[3] = { first.x - float(before.getX(0)), first.y - float(before.getY(0)), first.z - float(before.getZ(0)) };
+    const piecePositions_c::turn_t turn = rotationTurnAt(*n.turn, t, offset);
+    out.turning.assign(m_pieceCount, 0);
+    out.turns.assign(m_pieceCount, turn);
+    for (unsigned p : n.pieces)
+      out.turning[p] = 1;
   }
 }
