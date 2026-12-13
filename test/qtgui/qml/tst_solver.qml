@@ -635,7 +635,7 @@ TestCase {
         compare(item("solver.movements.row.0.marker.icon").rotation, 0)
         compare(item("solver.movements.row.1.marker.icon").name, "plus")
         // the marker is the row's to assistive tech: its tooltip the row's description
-        compare(item("solver.movements.row.0").Accessible.description, "Right or Left opens or shuts it")
+        compare(item("solver.movements.row.0").Accessible.description, "Expanded. Right or Left opens or shuts it")
         compare(item("solver.movements.row.1").Accessible.description, "Not analyzed yet: Right finds the moves from here")
         verify(item("solver.movements.row.1.marker").Accessible.ignored)
         // the selected row's frame holds its marker, the first column's too

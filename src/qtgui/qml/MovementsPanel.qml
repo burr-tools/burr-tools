@@ -351,11 +351,12 @@ Item {
                 Accessible.name: row.name
                 Accessible.selectable: true
                 Accessible.selected: row.selected
-                Accessible.expandable: row.marker === root.kToggle
-                Accessible.expanded: row.expanded
-                // the marker's tooltip, and its action: the marker itself is not a control of its own
+                // the marker's tooltip, and its action: the marker itself is not a control of its own;
+                // the open state in words, as Accessible.expandable and .expanded are Qt 6.12's
+                // (CI builds with 6.8, see AccordionSection)
                 Accessible.description: row.marker === root.kLeaf ? ""
-                                      : row.marker === root.kToggle ? qsTr("Right or Left opens or shuts it")
+                                      : row.marker === root.kToggle ? (row.expanded ? qsTr("Expanded. Right or Left opens or shuts it")
+                                                                                    : qsTr("Collapsed. Right or Left opens or shuts it"))
                                       : qsTr("Not analyzed yet: Right finds the moves from here")
                 Accessible.onPressAction: root.mv.select(row.key)
                 Accessible.onToggleAction: root.markerAction(row.key, row.marker)
