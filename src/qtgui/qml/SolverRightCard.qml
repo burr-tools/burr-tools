@@ -515,6 +515,8 @@ Card {
                 model: App.solver.solutions
                 currentIndex: App.solver.selectedRow
                 highlightMoveDuration: 0
+                // the fold's new height can come after foldedChanged's callLater (Qt 6.8)
+                onHeightChanged: area.keepSelectionShown()
                 boundsBehavior: Flickable.StopAtBounds
                 activeFocusOnTab: true
                 keyNavigationEnabled: false
