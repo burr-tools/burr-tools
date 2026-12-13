@@ -150,6 +150,15 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
       composeScene();
   });
   connect(m_movements, &MovementsController::userSelected, this, &SolverController::stopPlaying);
+  // the rotation tables the tree with turns waited for are built
+  connect(m_movements, &MovementsController::tablesReady, this, [this] {
+    if (!movementsOpen() || m_movements->active())
+      return;
+    if (openMovements())
+      composeScene();
+    else
+      closeExplorer();
+  });
   connect(m_movements, &MovementsController::announceRequested, this, &SolverController::announceRequested);
   m_poll.setInterval(kPollMs);
   connect(&m_poll, &QTimer::timeout, this, &SolverController::poll);
@@ -1133,8 +1142,7 @@ int SolverController::selectedDa(void) const {
 }
 
 bool SolverController::movementsPathStored(void) const {
-  const btui::SolutionFacts * f = selectedFacts();
-  return f && !f->turns && selectedDa() == int(btui::DaState::Stored);
+  return selectedFacts() && selectedDa() == int(btui::DaState::Stored);
 }
 
 bool SolverController::canMovements(void) const {
@@ -1258,15 +1266,26 @@ bool SolverController::openMovements(void) {
       const solution_c * s = pr->getSavedSolution(i);
       if (s->getAssemblyNumber() != m_selected.assembly || twin++ != m_selected.twin)
         continue;
-      /* the stored disassembly is the tree's path; one that turns pieces is
-       * not on a tree of slides, nor is none */
-      const btui::SolutionFacts * f = selectedFacts();
-      const separation_c * path = f && !f->turns ? s->getDisassembly() : nullptr;
+      /* where the problem's pieces may rotate, the tree turns them, along
+       * the fixed paths (btui::movementRotation: it searches on this
+       * thread); its tables are built on a worker first, and the tree opens
+       * when they are (tablesReady) */
+      const int number = int(s->getAssemblyNumber()) + 1;
+      const rotationSettings_t turns = btui::movementRotation(settings->rotation);
+      if (!m_movements->prepareTables(rotationTablesJob(*pr, turns), number)) {
+        m_movementsKey = m_selected;
+        m_movementsProblem = pr;
+        m_movementsHasPath = movementsPathStored();
+        return true;
+      }
+      std::shared_ptr<rotationContext_c> rotation = rotationContextFor(*pr, turns);
+      /* the stored disassembly is the tree's path; a tree that only slides
+       * follows one that turns pieces up to its first turn */
+      const separation_c * path = s->getDisassembly();
       const std::vector<btui::PieceChip> chips = btui::pieceChips(*pr, s->getAssembly());
       const std::vector<QColor> colours = chipColours(chips);
       const unsigned reach = 2 * getResultShape(*pr)->getBiggestDimension();
-      m_movements->open(*pr, *s->getAssembly(), path, *settings, reach,
-                        int(s->getAssemblyNumber()) + 1, chips, colours);
+      m_movements->open(*pr, *s->getAssembly(), path, *settings, std::move(rotation), reach, number, chips, colours);
       m_movementsKey = m_selected;
       m_movementsProblem = pr;
       m_movementsHasPath = path != nullptr;

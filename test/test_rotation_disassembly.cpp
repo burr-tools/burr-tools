@@ -2,6 +2,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "test_helpers.h"
+#include "turn_helpers.h"
 #include "lib/assembler.h"
 #include "lib/assembler_0.h"
 #include "lib/assembly.h"
@@ -541,6 +542,61 @@ bool sameCentres(std::vector<std::array<double, 3>> a, std::vector<std::array<do
   return true;
 }
 
+}
+
+TEST_CASE("the animation traces every kind of turn about every axis, either way, from state to state", "[rotations][disasm]") {
+
+  /* AAA_most_rotations turns about x only, and its paths are what its solve
+   * found: hand-made turns cover the rest (test/turn_helpers.h) */
+  const problem_c & problem = *aaa().puzzle->getProblem(0);
+  std::vector<const voxel_c *> shapes;
+  for (unsigned int i = 0; i < problem.getNumberOfParts(); i++)
+    for (unsigned int j = 0; j < problem.getPartMaximum(i); j++)
+      shapes.push_back(problem.getPartShape(i));
+
+  const std::vector<bttest::turnCase_t> cases = bttest::everyTurn();
+  CHECK(cases.size() == 3 * 2 * 2 * 5);
+  for (const bttest::turnCase_t & c : cases) {
+    INFO(c.name());
+    auto sep = bttest::handTurn(problem, c);
+    const stateRotation_t & r = *sep->getState(1)->getRotation();
+    const int pu = r.pivotU, pv = r.pivotV;
+    disasmToMoves_c anim(sep.get(), 20, problem.getNumberOfPieces());
+
+    anim.setStep(0);
+    const auto start = drawnCentres(anim, problem, shapes, 1);
+    anim.setStep(1);
+    const auto end = drawnCentres(anim, problem, shapes, 1);
+    CHECK_FALSE(sameCentres(start, end));
+
+    /* it starts where the piece is and ends where the next state has it */
+    anim.setStep(1e-6f);
+    CHECK(sameCentres(drawnCentres(anim, problem, shapes, 1), start));
+    anim.setStep(1 - 1e-6f);
+    CHECK(sameCentres(drawnCentres(anim, problem, shapes, 1), end));
+
+    /* on the way: the start's cells turned by the path's pose about the
+     * pivot, in the axis' plane (X -> (y, z), Y -> (z, x), Z -> (x, y)) */
+    int hx, hy, hz;
+    rotationGeometry::pivotOf(c.axis, pu, pv, &hx, &hy, &hz);
+    const double pivot[3] = { hx / 2.0 + 0.5, hy / 2.0 + 0.5, hz / 2.0 + 0.5 };
+    const unsigned int u = (c.axis + 1) % 3, v = (c.axis + 2) % 3;
+    const rotationGeometry::path_t path = rotationGeometry::makePath(c.path);
+    for (int k = 1; k < 20; k++) {
+      INFO("at " << k << "/20");
+      rotationGeometry::pose_t pose = rotationGeometry::poseAt(path, k / 20.0);
+      if (c.inverse)
+        pose = rotationGeometry::inversePose(pose);
+      std::vector<std::array<double, 3>> want = start;
+      for (auto & p : want) {
+        const double du = p[u] - pivot[u], dv = p[v] - pivot[v];
+        p[u] = pivot[u] + du * std::cos(pose.theta) - dv * std::sin(pose.theta) + pose.du;
+        p[v] = pivot[v] + du * std::sin(pose.theta) + dv * std::cos(pose.theta) + pose.dv;
+      }
+      anim.setStep(k / 20.0f);
+      CHECK(sameCentres(drawnCentres(anim, problem, shapes, 1), want));
+    }
+  }
 }
 
 TEST_CASE("a rotation model change resets the problem, and a tighter one drops the disassemblies that turn",

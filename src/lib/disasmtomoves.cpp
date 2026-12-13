@@ -41,6 +41,29 @@ disasmToMoves_c::disasmToMoves_c(const separation_c * tr, unsigned int sz, unsig
 
 disasmToMoves_c::~disasmToMoves_c() = default;
 
+piecePositions_c::turn_t rotationTurnAt(const stateRotation_t & r, float t, const float offset[3]) {
+
+  const rotationGeometry::pose_t pose = r.poseAt(t);
+
+  /* in-plane frames as rotationGeometry: X -> (y, z), Y -> (z, x),
+   * Z -> (x, y); cube (x, y, z) is drawn from x to x+1, so a pivot of
+   * doubled coordinate h lies at h/2 + 1/2 */
+  static const int uAxis[3] = { 1, 2, 0 };
+  static const int vAxis[3] = { 2, 0, 1 };
+  piecePositions_c::turn_t turn;
+  turn.angle = (float)(pose.theta * 180 / std::numbers::pi);
+  turn.axis = r.axis;
+  for (int k = 0; k < 3; k++) {
+    turn.pivot[k] = offset[k];
+    turn.shift[k] = 0;
+  }
+  turn.pivot[uAxis[r.axis]] += 0.5f * r.pivotU + 0.5f;
+  turn.pivot[vAxis[r.axis]] += 0.5f * r.pivotV + 0.5f;
+  turn.shift[uAxis[r.axis]] = (float)pose.du;
+  turn.shift[vAxis[r.axis]] = (float)pose.dv;
+  return turn;
+}
+
 void disasmToMoves_c::setStep(float step, bool fadeOut, bool center_active) {
 
   int s = int(step);
@@ -73,26 +96,8 @@ void disasmToMoves_c::setStep(float step, bool fadeOut, bool center_active) {
        * state, which is exactly where the path ends */
       turning[i] = info2[i].rotation && info[i].trans >= 0;
       if (turning[i]) {
-        const stateRotation_t * r = info2[i].rotation;
-        const rotationGeometry::pose_t pose = r->poseAt(frac);
-
-        /* in-plane frames as rotationGeometry: X -> (y, z), Y -> (z, x),
-         * Z -> (x, y); cube (x, y, z) is drawn from x to x+1, so a pivot of
-         * doubled coordinate h lies at h/2 + 1/2 */
-        static const int uAxis[3] = { 1, 2, 0 };
-        static const int vAxis[3] = { 2, 0, 1 };
-        turn_t & t = turns[i];
-        t.angle = (float)(pose.theta * 180 / std::numbers::pi);
-        t.axis = r->axis;
         const float offset[3] = { (float)info2[i].cx, (float)info2[i].cy, (float)info2[i].cz };
-        for (int k = 0; k < 3; k++) {
-          t.pivot[k] = offset[k];
-          t.shift[k] = 0;
-        }
-        t.pivot[uAxis[r->axis]] += 0.5f * r->pivotU + 0.5f;
-        t.pivot[vAxis[r->axis]] += 0.5f * r->pivotV + 0.5f;
-        t.shift[uAxis[r->axis]] = (float)pose.du;
-        t.shift[vAxis[r->axis]] = (float)pose.dv;
+        turns[i] = rotationTurnAt(*info2[i].rotation, frac, offset);
 
         mv[i] = true;
         fading[i] = false;
