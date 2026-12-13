@@ -8,6 +8,7 @@
 #include "app.h"
 #include "layoutcontroller.h"
 #include "movementscontroller.h"
+#include "puzzlecontroller.h"
 #include "settingscontroller.h"
 #include "solvercontroller.h"
 #include "statuscontroller.h"
@@ -1348,6 +1349,12 @@ void TestSolver::anAnalysisThatFindsNothingKeepsATurningDisassembly() {
   s->togglePlay();
   QVERIFY(!s->playing());
 
+  // the search without turns: the pieces only slide (Puzzle ▸ Movement)
+  QVERIFY(s->rotates());
+  app.puzzle()->refresh();                        // the problem it shows: the first
+  app.puzzle()->setRotation(false);
+  QVERIFY(!s->rotates());
+
   const problem_c & pr = *app.document()->session().puzzle().getProblem(0);
   const std::string level = pr.getSavedSolution(0)->getDisassembly()->movesText();
   QVERIFY(s->canAnalyse());
@@ -1360,6 +1367,101 @@ void TestSolver::anAnalysisThatFindsNothingKeepsATurningDisassembly() {
   QVERIFY(pr.getSavedSolution(0)->getDisassembly()->sumRotations() > 0);
   QCOMPARE(s->selectedDa(), int(btui::DaState::Stored));          // not "cannot be taken apart"
   QCOMPARE(s->playerState(), int(SolverController::Playable));
+}
+
+void TestSolver::aProblemWhosePiecesMayRotateIsSolvedWithTurns() {
+  /* design/2026-12-13-qtgui-rotations.md, R4: AAA_most_rotations comes apart
+   * only with turns */
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(QStringLiteral("test/data/turning-disassembly.xmpuzzle")));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  const problem_c & pr = *app.document()->session().puzzle().getProblem(0);
+  QVERIFY(s->rotates());                          // solved with turns before (D4)
+  QCOMPARE(s->rotationSearch(), int(btui::RotationSearch::Balanced));
+  QCOMPARE(s->changedOptions(), 0);
+
+  s->setDisassemble(true);
+  s->start();
+  QVERIFY(s->solving());
+  QVERIFY(QTest::qWaitFor([&] { return !s->solving(); }, kSolveTimeout));
+  QCOMPARE(pr.getNumSolutions(), 1UL);
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly() != nullptr);
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly()->sumRotations() > 0);
+  // the search and the model it used are the problem's, in the file
+  QVERIFY(pr.solvedWithRotationMode(ROTATION_BALANCED));
+  QVERIFY(pr.getRotationModel());
+  QCOMPARE(s->activityText(), QStringLiteral("finished"));
+
+  // another rotation search: the results are not its
+  s->setRotationSearch(int(btui::RotationSearch::Slow));
+  QCOMPARE(s->changedOptions(), 1);
+  QCOMPARE(s->activityText(), QStringLiteral("finished, with other rotation moves"));
+  s->setRotationSearch(int(btui::RotationSearch::Balanced));
+  QCOMPARE(s->activityText(), QStringLiteral("finished"));
+
+  // the pieces only slide: the assembly does not come apart
+  app.puzzle()->refresh();                        // the problem it shows: the first
+  app.puzzle()->setRotation(false);
+  QVERIFY(!s->rotates());
+  QCOMPARE(s->activityText(), QStringLiteral("finished, with other rotation moves"));
+  s->start();
+  QVERIFY(QTest::qWaitFor([&] { return !s->solving(); }, kSolveTimeout));
+  QCOMPARE(pr.getNumAssemblies(), 1UL);
+  QCOMPARE(pr.getNumSolutions(), 0UL);
+  QVERIFY(pr.solvedWithRotationMode(ROTATION_OFF));
+}
+
+void TestSolver::anAnalysisTurnsPiecesWhereTheyMayRotate() {
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(QStringLiteral("test/data/turning-disassembly.xmpuzzle")));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  s->selectRow(0);
+  const problem_c & pr = *app.document()->session().puzzle().getProblem(0);
+  s->deleteDisassembly(false);
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly() == nullptr);
+
+  QVERIFY(s->canAnalyse());
+  s->analyse(QStringLiteral("current"));
+  QVERIFY(QTest::qWaitFor([&] { return !s->analysing(); }, kSolveTimeout));
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly() != nullptr);
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly()->sumRotations() > 0);
+  QCOMPARE(s->playerState(), int(SolverController::Playable));
+}
+
+void TestSolver::theMovesSayTheTurnsAndThePlay() {
+  // legacy's moves line: the turns, and the play measured (burrTxt -P, Optimize turns)
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  QVERIFY(app.document()->loadPath(QStringLiteral("test/data/turning-disassembly.xmpuzzle")));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  s->selectRow(0);
+  const separation_c * d = app.document()->session().puzzle().getProblem(0)->getSavedSolution(0)->getDisassembly();
+  const unsigned turns = d->sumRotations();
+  QVERIFY(turns > 0);
+  const QString turnWords = turns == 1 ? QStringLiteral("1 turn") : QStringLiteral("%1 turns").arg(turns);
+  QCOMPARE(s->selectedMoves(), QStringLiteral("%1 · %2").arg(d->sumMoves()).arg(turnWords));
+  QVERIFY(s->selectedMovesTip().isEmpty());
+
+  app.document()->editResults([](puzzle_c & p) {
+    solutionPlay_t play;
+    play.upper = 0.004;
+    play.lower = 0.0021;
+    play.bevel = 0.03;
+    p.getProblem(0)->getSavedSolution(0)->setPlay(play);
+  });
+  QVERIFY(s->selectedMoves().endsWith(QStringLiteral(" · play 0.002–0.004")));
+  QCOMPARE(s->selectedMovesTip(),
+           QStringLiteral("It works at play 0.0040; no motion the planner tries works below 0.0021. Both at bevel 0.0300."));
 }
 
 void TestSolver::solutionsSharingANumberAreSelectedAndAnalysedApart() {

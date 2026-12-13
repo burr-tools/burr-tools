@@ -102,6 +102,10 @@ private:
   Q_PROPERTY(bool dropDisassemblies READ dropDisassemblies WRITE setDropDisassemblies NOTIFY optionsChanged FINAL)
   Q_PROPERTY(bool thoroughRotation READ thoroughRotation WRITE setThoroughRotation NOTIFY optionsChanged FINAL)
   Q_PROPERTY(int searchSort READ searchSort WRITE setSearchSort NOTIFY optionsChanged FINAL)
+  /* Rotation search (btui::RotationSearch), offered while the problem's
+   * pieces may rotate (design/2026-12-13-qtgui-rotations.md, R4) */
+  Q_PROPERTY(int rotationSearch READ rotationSearch WRITE setRotationSearch NOTIFY optionsChanged FINAL)
+  Q_PROPERTY(bool rotates READ rotates NOTIFY optionsChanged FINAL)
   Q_PROPERTY(int keepEvery READ keepEvery WRITE setKeepEvery NOTIFY optionsChanged FINAL)
   Q_PROPERTY(int limit READ limit WRITE setLimit NOTIFY optionsChanged FINAL)
   Q_PROPERTY(int maxCount READ maxCount CONSTANT FINAL)
@@ -147,7 +151,10 @@ private:
   Q_PROPERTY(int selectedRow READ selectedRow WRITE selectRow NOTIFY selectionChanged FINAL)
   Q_PROPERTY(int selectedNumber READ selectedNumber NOTIFY selectionChanged FINAL)
   Q_PROPERTY(QString selectedLevel READ selectedLevel NOTIFY selectionChanged FINAL)
+  // the moves, with the turns and the play measured (legacy's moves line)
   Q_PROPERTY(QString selectedMoves READ selectedMoves NOTIFY selectionChanged FINAL)
+  // what the play measured means (legacy movesTooltip); empty without one
+  Q_PROPERTY(QString selectedMovesTip READ selectedMovesTip NOTIFY selectionChanged FINAL)
   Q_PROPERTY(int selectedPieces READ selectedPieces NOTIFY selectionChanged FINAL)
   Q_PROPERTY(int selectedDa READ selectedDa NOTIFY selectionChanged FINAL)
 
@@ -194,12 +201,16 @@ public:
   void setThoroughRotation(bool v);
   int searchSort(void) const { return int(m_options.sort); }
   void setSearchSort(int v);
+  int rotationSearch(void) const { return int(m_options.rotation); }
+  void setRotationSearch(int v);
+  /* the selected problem's pieces may rotate (problem_c::getRotations) */
+  bool rotates(void) const;
   int keepEvery(void) const { return m_options.keepEvery; }
   void setKeepEvery(int v);
   int limit(void) const { return m_options.limit; }
   void setLimit(int v);
   int maxCount(void) const { return btui::maxSolverCount; }
-  int changedOptions(void) const { return btui::changedOptions(m_options); }
+  int changedOptions(void) const { return btui::changedOptions(m_options, rotates()); }
   bool optionsOpen(void) const { return m_optionsOpen; }
   void setOptionsOpen(bool v);
   bool canDisassemble(void) const;
@@ -244,6 +255,7 @@ public:
   int selectedNumber(void) const;
   QString selectedLevel(void) const;
   QString selectedMoves(void) const;
+  QString selectedMovesTip(void) const;
   int selectedPieces(void) const;
   int selectedDa(void) const;
 
