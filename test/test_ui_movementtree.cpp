@@ -803,3 +803,34 @@ TEST_CASE("the explorer searches turns with the fixed paths only, whatever the s
   CHECK(movementRotation(r).model.play == 0.01);
   CHECK(movementRotation(r).model.chamfer == 0.1);
 }
+
+TEST_CASE("a group that can come out is one removal, not also a turn at every pivot", "[ui][movements][rotations]") {
+  auto t = turningTree();
+  t->startAll(MovementTree::root, 3000);
+  while (t->analyzeNext(256)) {}
+  int removals = 0;
+  for (int id = 0; id < t->idLimit(); id++) {
+    if (!t->valid(id) || !t->node(id).analyzed)
+      continue;
+    const std::vector<unsigned> & part = t->partPieces(id);
+    std::vector<std::vector<unsigned>> out;
+    for (int c : t->node(id).children)
+      if (t->node(c).kind == MoveKind::Removal)
+        out.push_back(t->node(c).pieces);
+    removals += int(out.size());
+    for (int c : t->node(id).children) {
+      const MoveNode & n = t->node(c);
+      if (!n.turn)
+        continue;
+      std::vector<unsigned> rest;
+      for (unsigned p : part)
+        if (std::find(n.pieces.begin(), n.pieces.end(), p) == n.pieces.end())
+          rest.push_back(p);
+      for (const auto & o : out) {
+        CHECK(o != n.pieces);
+        CHECK(o != rest);
+      }
+    }
+  }
+  CHECK(removals > 0);
+}
