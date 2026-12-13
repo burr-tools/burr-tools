@@ -79,7 +79,6 @@ namespace btui {
 
   MovementTree::MovementTree(const problem_c & problem, const assembly_c & assembly, const separation_c * solution,
                              const solverSettings_t & settings, unsigned reach) :
-      m_problem(problem),
       m_analysator(std::make_unique<movementAnalysator_c>(problem, settings)),
       m_reach(reach),
       m_pieceCount(assembly.placementCount()) {
