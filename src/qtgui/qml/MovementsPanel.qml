@@ -57,6 +57,13 @@ Item {
     readonly property real markerSize: Math.round(Theme.movementRow * 0.66)
     readonly property real laneGap: Math.round(Theme.movementRow * 0.3)
     function columnX(column: int): real { return root.firstColumn + column * root.indent }
+    // what the marker does, clicked or by assistive tech's toggle: open or shut a state, or analyze one
+    function markerAction(key: int, marker: int): void {
+        if (marker === root.kToggle)
+            root.mv.toggle(key)
+        else if (marker !== root.kLeaf)
+            root.mv.analyzeNode(key)
+    }
     /* closed from inside: the card gives the keyboard to the button that opens it */
     signal closed()
     function close() {
@@ -92,6 +99,7 @@ Item {
             Layout.topMargin: 4
             spacing: 8
             Text {
+                objectName: "solver.movements.heading"
                 text: qsTr("Movements")
                 color: Theme.text
                 font.pixelSize: Theme.fontBody
@@ -175,11 +183,13 @@ Item {
                 anchors { left: parent.left; right: parent.right; top: parent.top }
                 spacing: 6
                 Text {
+                    objectName: "solver.movements.meter.label"
                     text: meter.hasPath ? qsTr("SOLUTION PATH") : qsTr("NO DISASSEMBLY STORED")
                     color: Theme.muted
                     font.pixelSize: Theme.fontMicro
                     font.weight: Font.DemiBold
                     font.letterSpacing: 0.4
+                    textFormat: Text.PlainText
                     Accessible.ignored: true
                 }
                 Text {
@@ -189,6 +199,7 @@ Item {
                     color: Theme.accent
                     font.pixelSize: Theme.fontMicro
                     font.weight: Font.Bold
+                    textFormat: Text.PlainText
                     Accessible.ignored: true
                 }
                 Item { Layout.fillWidth: true }
@@ -198,6 +209,7 @@ Item {
                     color: Theme.muted
                     font.pixelSize: Theme.fontMicro
                     elide: Text.ElideLeft
+                    textFormat: Text.PlainText
                     Layout.maximumWidth: root.width * 0.45
                     Accessible.ignored: true
                 }
@@ -341,7 +353,12 @@ Item {
                 Accessible.selected: row.selected
                 Accessible.expandable: row.marker === root.kToggle
                 Accessible.expanded: row.expanded
+                // the marker's tooltip, and its action: the marker itself is not a control of its own
+                Accessible.description: row.marker === root.kLeaf ? ""
+                                      : row.marker === root.kToggle ? qsTr("Right or Left opens or shuts it")
+                                      : qsTr("Not analyzed yet: Right finds the moves from here")
                 Accessible.onPressAction: root.mv.select(row.key)
+                Accessible.onToggleAction: root.markerAction(row.key, row.marker)
 
                 Rectangle {
                     objectName: "solver.movements.row." + row.index + ".back"
@@ -481,6 +498,7 @@ Item {
                     color: markerTap.hovered ? Theme.accent : Theme.panel
                     border.width: 1.5
                     border.color: markerTap.hovered ? Theme.accent : row.onPath ? Theme.accent : Theme.muted
+                    Accessible.ignored: true      // the row says it and does it (toggle action)
                     Icon {
                         objectName: "solver.movements.row." + row.index + ".marker.icon"
                         anchors.centerIn: parent
@@ -492,10 +510,7 @@ Item {
                     HoverHandler { id: markerTap; cursorShape: Qt.PointingHandCursor }
                     TapHandler {
                         onTapped: {
-                            if (row.marker === root.kToggle)
-                                root.mv.toggle(row.key)
-                            else
-                                root.mv.analyzeNode(row.key)
+                            root.markerAction(row.key, row.marker)
                             tree.forceActiveFocus()
                         }
                     }
@@ -506,6 +521,7 @@ Item {
                     }
                 }
                 Rectangle {
+                    objectName: "solver.movements.row." + row.index + ".dot"
                     visible: row.marker === root.kLeaf
                     x: row.markerX - width / 2
                     y: row.middle - height / 2
@@ -523,6 +539,7 @@ Item {
                     spacing: 5
                     clip: true
                     Text {
+                        objectName: "solver.movements.row." + row.index + ".move"
                         anchors.verticalCenter: parent.verticalCenter
                         text: row.moveText
                         color: Theme.text
@@ -538,6 +555,7 @@ Item {
                         delegate: Row {
                             id: chip
                             required property int index
+                            objectName: "solver.movements.row." + row.index + ".chip." + chip.index
                             // the row's middle (a Repeater's delegate has no parent while it is made)
                             y: (row.height - chip.height) / 2
                             spacing: 3
@@ -560,6 +578,7 @@ Item {
                         }
                     }
                     Text {
+                        objectName: "solver.movements.row." + row.index + ".tag"
                         visible: row.tag.length > 0
                         anchors.verticalCenter: parent.verticalCenter
                         text: row.tag
