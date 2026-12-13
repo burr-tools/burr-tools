@@ -272,7 +272,6 @@ namespace btui {
     int ensure(const separation_c * sep, unsigned k);
     void addPathStep(int prevId, int part, unsigned k);
 
-    const problem_c & m_problem;
     std::unique_ptr<movementAnalysator_c> m_analysator;
     std::unique_ptr<separation_c> m_solution;
     unsigned m_reach;
