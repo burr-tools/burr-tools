@@ -1,0 +1,671 @@
+/* BurrTools
+ *
+ * BurrTools is the legal property of its developers, whose
+ * names are listed in the COPYRIGHT file, which is included
+ * within the source distribution.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ */
+#include "movementscontroller.h"
+
+#include "guarded.h"
+#include "settingscontroller.h"
+#include "theme.h"
+
+#include "../lib/assembly.h"
+
+#include <QEasingCurve>
+#include <QStringList>
+
+#include <algorithm>
+
+namespace {
+
+  constexpr int kSliceMs = 8;        // Analyze all: at most this long a tick, so the window keeps its frames
+  constexpr qint64 kRowsMs = 150;    // and the rows at most this often while it runs
+  constexpr int kFinds = 256;        // moves a call: a burr's state has thousands, ~0.02 ms each
+
+  bool contains(const std::vector<unsigned> & v, unsigned x) {
+    return std::find(v.begin(), v.end(), x) != v.end();
+  }
+
+  MovementsController::Kind kindOf(btui::MoveKind k) {
+    switch (k) {
+      case btui::MoveKind::Root:    return MovementsController::Root;
+      case btui::MoveKind::Move:    return MovementsController::Move;
+      case btui::MoveKind::Removal: return MovementsController::Removal;
+      case btui::MoveKind::Loop:    return MovementsController::Loop;
+      case btui::MoveKind::Part:    return MovementsController::Part;
+    }
+    return MovementsController::Move;
+  }
+
+  /* "+z 1", "−x 2 +y 1"; a removal's direction alone: "+z" */
+  QString vectorText(const std::array<int, 3> & v, bool amount) {
+    static const char * const axes[3] = { "x", "y", "z" };
+    QStringList parts;
+    for (int a = 0; a < 3; a++) {
+      if (v[size_t(a)] == 0)
+        continue;
+      QString s = (v[size_t(a)] > 0 ? QStringLiteral("+") : QStringLiteral("−")) + QLatin1String(axes[a]);
+      if (amount)
+        s += QLatin1Char(' ') + QString::number(std::abs(v[size_t(a)]));
+      parts << s;
+    }
+    return parts.join(QLatin1Char(' '));
+  }
+}
+
+MovementsController::MovementsController(SettingsController * settings, QObject * parent) :
+  QObject(parent), m_settings(settings),
+  m_rows(new RowsModel({ "key", "level", "column", "kind", "marker", "expanded", "onPath", "moveText",
+                         "chipTexts", "chipColors", "tag", "name", "lines", "loops" }, this))
+{
+  m_rows->setKeyed(true);
+  m_ease.setStartValue(0.0);
+  m_ease.setEndValue(1.0);
+  m_ease.setEasingCurve(QEasingCurve::InOutQuad);
+  connect(&m_ease, &QVariantAnimation::valueChanged, this, [this](const QVariant & v) {
+    btui::MovePositions::blend(m_from, m_to, v.toFloat(), m_shown);
+    emit sceneChanged();
+  });
+  m_allTimer.setInterval(0);
+  connect(&m_allTimer, &QTimer::timeout, this, &MovementsController::allTick);
+}
+
+MovementsController::~MovementsController() = default;
+
+void MovementsController::open(const problem_c & problem, const assembly_c & assembly, const separation_c * solution,
+                               const solverSettings_t & settings, unsigned reach, int number,
+                               const std::vector<btui::PieceChip> & chips, const std::vector<QColor> & colours) {
+  m_allTimer.stop();
+  m_ease.stop();
+  m_tree = std::make_unique<btui::MovementTree>(problem, assembly, solution, settings, reach);
+  m_number = number;
+  m_pieceCount = 0;
+  for (unsigned i = 0; i < assembly.placementCount(); i++)
+    if (assembly.isPlaced(i))
+      m_pieceCount++;
+  m_pieceNames.assign(assembly.placementCount(), QString());
+  m_pieceColours.assign(assembly.placementCount(), QColor());
+  for (size_t i = 0; i < chips.size(); i++)
+    if (chips[i].piece >= 0 && size_t(chips[i].piece) < m_pieceNames.size()) {
+      m_pieceNames[size_t(chips[i].piece)] = QString::fromStdString(chips[i].id);
+      if (i < colours.size())
+        m_pieceColours[size_t(chips[i].piece)] = colours[i];
+    }
+  m_selected = btui::MovementTree::root;
+  m_hovered = -1;
+  m_note.clear();
+  m_leads = true;
+  m_tree->positions(m_selected, m_to);
+  m_shown = m_to;
+  m_from = m_to;
+  refreshRows();
+  emit changed();
+  emit selectionChanged();
+  emit hoverChanged();
+  emit sceneChanged();
+}
+
+void MovementsController::close(void) {
+  if (!m_tree)
+    return;
+  m_allTimer.stop();
+  m_ease.stop();
+  m_tree.reset();
+  m_rowData.clear();
+  m_rowOf.clear();
+  m_rows->setRows({});
+  m_lanes = 0;
+  m_maxColumn = 0;
+  m_crowded = false;
+  m_hovered = -1;
+  m_note.clear();
+  emit changed();
+  emit selectionChanged();
+  emit hoverChanged();
+  emit sceneChanged();
+}
+
+QString MovementsController::title(void) const {
+  return m_tree ? tr("Assembly #%1").arg(m_number) : QString();
+}
+
+int MovementsController::selectedRow(void) const {
+  return m_selected >= 0 && size_t(m_selected) < m_rowOf.size() ? m_rowOf[size_t(m_selected)] : -1;
+}
+
+// --- words ----------------------------------------------------------------------------------
+
+QString MovementsController::moveText(const btui::MoveNode & n) const {
+  switch (n.kind) {
+    case btui::MoveKind::Root:
+      return tr("Assembly #%1").arg(m_number);
+    case btui::MoveKind::Part:
+      return tr("Part");
+    case btui::MoveKind::Removal:
+      return n.shift.empty() ? QString() : vectorText(n.shift[0], false);
+    case btui::MoveKind::Move:
+    case btui::MoveKind::Loop:
+      if (n.shift.empty())
+        return QString();
+      for (const auto & s : n.shift)
+        if (s != n.shift[0])
+          //: a move whose pieces go different ways (coordinated motion)
+          return tr("several ways");
+      return vectorText(n.shift[0], true);
+  }
+  return QString();
+}
+
+QString MovementsController::piecesText(const std::vector<unsigned> & pieces) const {
+  QStringList names;
+  for (unsigned p : pieces)
+    names << (p < m_pieceNames.size() ? m_pieceNames[p] : QString());
+  return names.join(tr(", "));
+}
+
+QString MovementsController::nameOf(int id) const {
+  const btui::MoveNode & n = m_tree->node(id);
+  const QString pieces = piecesText(n.pieces);
+  QString s;
+  switch (n.kind) {
+    case btui::MoveKind::Root:
+      return tr("Assembly #%1, %n pieces in place", nullptr, m_pieceCount).arg(m_number);
+    case btui::MoveKind::Part:
+      return tr("Part: %1").arg(pieces);
+    case btui::MoveKind::Move:
+      s = tr("Step %1: %2, %3").arg(n.depth).arg(moveText(n), pieces);
+      break;
+    case btui::MoveKind::Removal:
+      s = n.done ? tr("Step %1: %2, %3 removed, all apart").arg(n.depth).arg(moveText(n), pieces)
+                 : tr("Step %1: %2, %3 removed").arg(n.depth).arg(moveText(n), pieces);
+      break;
+    case btui::MoveKind::Loop:
+      return m_tree->valid(n.loopTarget) && n.loopTarget != btui::MovementTree::root
+             ? tr("Step %1: %2, %3, back to step %4").arg(n.depth).arg(moveText(n), pieces).arg(m_tree->node(n.loopTarget).depth)
+             : tr("Step %1: %2, %3, back to the assembly").arg(n.depth).arg(moveText(n), pieces);
+  }
+  return n.onPath ? tr("%1, on the solution path").arg(s) : s;
+}
+
+QString MovementsController::selectedLabel(void) const {
+  if (!m_tree || !m_tree->valid(m_selected))
+    return QString();
+  const btui::MoveNode & n = m_tree->node(m_selected);
+  switch (n.kind) {
+    case btui::MoveKind::Root: return tr("Assembly #%1").arg(m_number);
+    case btui::MoveKind::Part: return tr("Part");
+    case btui::MoveKind::Move:
+    case btui::MoveKind::Removal:
+    case btui::MoveKind::Loop: return tr("Step %1").arg(n.depth);
+  }
+  return QString();
+}
+
+QString MovementsController::selectedSentence(void) const {
+  if (!m_tree || !m_tree->valid(m_selected))
+    return QString();
+  const btui::MoveNode & n = m_tree->node(m_selected);
+  const QString pieces = piecesText(n.pieces);
+  switch (n.kind) {
+    case btui::MoveKind::Root:
+      return tr("The assembly as the solver found it, %n pieces in place.", nullptr, m_pieceCount);
+    case btui::MoveKind::Part:
+      return tr("%1 still hold together; this part comes apart on its own.").arg(pieces);
+    case btui::MoveKind::Move:
+      return tr("%1 move %2.").arg(pieces, moveText(n));
+    case btui::MoveKind::Removal:
+      if (n.done)
+        return tr("%1 come out %2; every piece is apart.").arg(pieces, moveText(n));
+      if (n.part < 0)
+        return tr("%1 come out %2; each part comes apart on its own.").arg(pieces, moveText(n));
+      return tr("%1 come out %2.").arg(pieces, moveText(n));
+    case btui::MoveKind::Loop:
+      return tr("%1 move %2, back to a state already in the tree, where its arrow points. Enter goes there.").arg(pieces, moveText(n));
+  }
+  return QString();
+}
+
+QString MovementsController::foundText(int moves, int loops) const {
+  if (moves == 0 && loops == 0)
+    return tr("No new moves from here");
+  if (loops == 0)
+    return tr("Found %n move(s)", nullptr, moves);
+  //: Found 3 moves and 1 loop
+  return tr("Found %1 and %2").arg(tr("%n move(s)", nullptr, moves), tr("%n loop(s)", nullptr, loops));
+}
+
+QString MovementsController::countsText(void) const {
+  if (!m_tree)
+    return QString();
+  const int loops = m_tree->loops();
+  //: the tree's size: 24 states · 6 loops
+  return tr("%1 · %2").arg(tr("%n state(s)", nullptr, m_tree->size() - loops), tr("%n loop(s)", nullptr, loops));
+}
+
+// --- rows -----------------------------------------------------------------------------------
+
+void MovementsController::refreshRows(void) {
+  int lanes = 0;
+  bool crowded = false;
+  m_rowData = m_tree->rows(&lanes, &crowded);
+  m_shownChanges = m_tree->shownChanges();
+  m_rowOf.assign(size_t(m_tree->idLimit()), -1);
+  m_maxColumn = 0;
+  for (size_t i = 0; i < m_rowData.size(); i++) {
+    m_rowOf[size_t(m_rowData[i].id)] = int(i);
+    m_maxColumn = std::max(m_maxColumn, m_rowData[i].column);
+  }
+  std::vector<RowsModel::Row> rows;
+  rows.reserve(m_rowData.size());
+  for (const btui::MoveRow & r : m_rowData) {
+    const btui::MoveNode & n = m_tree->node(r.id);
+    const Marker marker = r.hasChildren ? Toggle : m_tree->isState(r.id) && !n.analyzed ? Analyze : Leaf;
+    QStringList texts;
+    QList<QColor> colours;
+    if (n.kind != btui::MoveKind::Root)
+      for (unsigned p : n.pieces) {
+        texts << (p < m_pieceNames.size() ? m_pieceNames[p] : QString());
+        colours << (p < m_pieceColours.size() ? m_pieceColours[p] : QColor());
+      }
+    QString tag;
+    switch (n.kind) {
+      case btui::MoveKind::Root:    tag = tr("%n pieces", nullptr, m_pieceCount); break;
+      case btui::MoveKind::Removal: tag = n.pieces.size() > 1 ? tr("removed together") : tr("removed"); break;
+      // where it goes, also when there are more loops than lanes for arrows
+      case btui::MoveKind::Loop:
+        tag = m_tree->valid(n.loopTarget) && n.loopTarget != btui::MovementTree::root
+              ? tr("back to step %1").arg(m_tree->node(n.loopTarget).depth) : tr("back to the assembly");
+        break;
+      case btui::MoveKind::Move:
+      case btui::MoveKind::Part:    break;
+    }
+    QList<int> lines, loops;
+    for (const btui::MoveLine & l : r.lines)
+      lines << l.column << l.top << l.bottom << l.elbowTo << int(l.elbowOnPath);
+    for (const btui::MoveLoopLine & l : r.loops)
+      loops << l.lane << l.loop << int(l.up) << int(l.down) << l.arm;
+    rows.push_back({ r.id, r.level, r.column, int(kindOf(n.kind)), int(marker), n.expanded, n.onPath, moveText(n),
+                     texts, QVariant::fromValue(colours), tag, nameOf(r.id), QVariant::fromValue(lines),
+                     QVariant::fromValue(loops) });
+  }
+  m_rows->setRows(std::move(rows));
+  m_crowded = crowded;
+  m_lanes = lanes + (crowded ? 1 : 0);
+  // the lit arrow's rows moved
+  emit hoverChanged();
+}
+
+void MovementsController::setNote(const QString & text, bool announce) {
+  m_note = text;
+  if (announce && !text.isEmpty())
+    emit announceRequested(text);
+}
+
+// --- selection, hover and the scene -------------------------------------------------------------
+
+void MovementsController::selectNow(int id, bool animate) {
+  if (!m_tree || !m_tree->valid(id))
+    return;
+  const int lit = highlighted();
+  m_selected = id;
+  // its row shows
+  bool hidden = false;
+  for (int p = m_tree->node(id).parent; p >= 0; p = m_tree->node(p).parent)
+    hidden = hidden || !m_tree->node(p).expanded;
+  if (hidden) {
+    m_tree->reveal(id);
+    refreshRows();
+  }
+  m_tree->positions(id, m_to);
+  const int ms = animate && Theme::instance() ? 2 * Theme::instance()->durCollapse() : 0;
+  m_ease.stop();
+  if (ms > 0) {
+    m_from = m_shown;
+    m_ease.setDuration(ms);
+    m_ease.start();
+  } else {
+    m_shown = m_to;
+    emit sceneChanged();
+  }
+  if (highlighted() != lit)
+    emit sceneChanged();
+  emit selectionChanged();
+  emit hoverChanged();
+}
+
+void MovementsController::select(int id) {
+  guarded([&] {
+    if (!m_tree || !m_tree->valid(id))
+      return;
+    // the scene comes back from the player: no easing from where the tree last was
+    const bool lead = std::exchange(m_leads, true);
+    m_note.clear();
+    selectNow(id, lead);
+    emit userSelected();
+    emit changed();
+  });
+}
+
+void MovementsController::playerAt(int step) {
+  guarded([&] {
+    if (!m_tree)
+      return;
+    const int before = m_tree->size();
+    const int id = m_tree->nodeForStep(step);
+    if (id < 0)
+      return;
+    m_leads = false;
+    if (m_tree->size() != before) {
+      m_tree->reveal(id);
+      refreshRows();
+    }
+    if (id != m_selected) {
+      m_note.clear();
+      selectNow(id, false);
+    }
+    emit changed();
+  });
+}
+
+int MovementsController::highlighted(void) const {
+  if (!m_tree || m_hovered == m_selected || !m_tree->valid(m_hovered) || !m_tree->valid(m_selected))
+    return -1;
+  const btui::MoveNode & n = m_tree->node(m_hovered);
+  if (n.kind == btui::MoveKind::Root || n.kind == btui::MoveKind::Part)
+    return -1;
+  // only a move below the selected state
+  for (int p = n.parent; p >= 0; p = m_tree->node(p).parent)
+    if (p == m_selected)
+      return m_hovered;
+  return -1;
+}
+
+void MovementsController::setHovered(int id) {
+  if (id == m_hovered)
+    return;
+  const int lit = highlighted();
+  m_hovered = id;
+  emit hoverChanged();
+  if (highlighted() != lit)
+    emit sceneChanged();
+}
+
+QList<int> MovementsController::litArrow(void) const {
+  const int loop = litLoop();
+  if (!m_crowded || loop < 0 || size_t(loop) >= m_rowOf.size())
+    return {};
+  const int target = m_tree->node(loop).loopTarget;
+  const int from = m_rowOf[size_t(loop)];
+  const int to = m_tree->valid(target) && size_t(target) < m_rowOf.size() ? m_rowOf[size_t(target)] : -1;
+  if (from < 0 || to < 0)
+    return {};
+  // drawn in its lane already
+  for (const btui::MoveLoopLine & l : m_rowData[size_t(from)].loops)
+    if (l.loop == loop)
+      return {};
+  return { from, to };
+}
+
+int MovementsController::litLoop(void) const {
+  if (!m_tree)
+    return -1;
+  for (int id : { m_hovered, m_selected })
+    if (m_tree->valid(id) && m_tree->node(id).kind == btui::MoveKind::Loop)
+      return id;
+  return -1;
+}
+
+void MovementsController::highlight(std::vector<btui::PieceState> & states) const {
+  const int h = highlighted();
+  if (h < 0)
+    return;
+  const btui::MoveNode & n = m_tree->node(h);
+  for (unsigned p : m_tree->partPieces(h)) {
+    if (p >= states.size())
+      states.resize(p + 1, btui::PieceState::Solid);
+    // a piece the user hid stays hidden
+    if (states[p] == btui::PieceState::Hidden)
+      continue;
+    states[p] = contains(n.pieces, p) ? btui::PieceState::Solid : btui::PieceState::Wireframe;
+  }
+}
+
+// --- actions ------------------------------------------------------------------------------------
+
+bool MovementsController::canAnalyze(void) const {
+  return m_tree && !busy() && m_tree->isState(m_selected);
+}
+
+bool MovementsController::canAnalyzeAll(void) const {
+  if (!m_tree)
+    return false;
+  if (busy())
+    return true;   // it is Stop then
+  if (!m_tree->valid(m_selected))
+    return false;
+  const btui::MoveNode & n = m_tree->node(m_selected);
+  return n.kind != btui::MoveKind::Loop && !n.done;
+}
+
+bool MovementsController::canPrune(void) const {
+  return m_tree && !busy() && m_tree->valid(m_selected) && m_selected != btui::MovementTree::root;
+}
+
+void MovementsController::toggle(int id) {
+  guarded([&] {
+    if (!m_tree || !m_tree->valid(id))
+      return;
+    const bool open = !m_tree->expanded(id);
+    if (open && m_tree->node(id).children.empty()) {
+      analyzeNode(id);
+      return;
+    }
+    m_tree->setExpanded(id, open);
+    // the selection inside what folds up moves to the row folding it
+    bool inside = false;
+    if (!open)
+      for (int p = m_tree->node(m_selected).parent; p >= 0 && !inside; p = m_tree->node(p).parent)
+        inside = p == id;
+    refreshRows();
+    if (inside)
+      select(id);
+    emit changed();
+  });
+}
+
+void MovementsController::analyzeNode(int id) {
+  guarded([&] {
+    if (!m_tree || busy() || !m_tree->isState(id))
+      return;
+    const std::vector<int> had = m_tree->node(id).children;
+    m_tree->analyze(id);
+    m_tree->setExpanded(id, true);
+    // what is new: the children are sorted, not appended
+    int moves = 0, loops = 0;
+    for (int c : m_tree->node(id).children)
+      if (std::find(had.begin(), had.end(), c) == had.end())
+        (m_tree->node(c).kind == btui::MoveKind::Loop ? loops : moves)++;
+    refreshRows();
+    setNote(foundText(moves, loops), true);
+    emit changed();
+  });
+}
+
+void MovementsController::analyze(void) {
+  if (canAnalyze())
+    analyzeNode(m_selected);
+}
+
+void MovementsController::analyzeAll(void) {
+  guarded([&] {
+    if (!m_tree)
+      return;
+    if (busy()) {
+      m_tree->stopAll();
+      m_allTimer.stop();
+      refreshRows();
+      setNote(tr("Analyze all stopped: %1").arg(countsText()), true);
+      emit changed();
+      return;
+    }
+    if (!canAnalyzeAll())
+      return;
+    m_tree->startAll(m_selected);
+    m_tree->setExpanded(m_selected, true);
+    m_rowsClock.start();
+    m_rowsCost = 0;
+    m_allTimer.start();
+    setNote(tr("Analyzing…"), true);
+    emit changed();
+  });
+}
+
+void MovementsController::allTick(void) {
+  const bool ok = guarded([&] {
+    QElapsedTimer slice;
+    slice.start();
+    bool more = true;
+    do
+      more = m_tree && m_tree->analyzeNext(kFinds);
+    while (more && slice.elapsed() < kSliceMs);
+    if (!more) {
+      m_allTimer.stop();
+      if (!m_tree)
+        return true;
+      refreshRows();
+      setNote(m_tree->budgetReached()
+                ? tr("Analyze all stopped at %1, the most it explores").arg(countsText())
+                : tr("Analyze all finished: %1. Loops point back instead of expanding.").arg(countsText()), true);
+      emit changed();
+    } else if (m_rowsClock.elapsed() >= std::max<qint64>(kRowsMs, 4 * m_rowsCost)) {
+      /* the rows only when one shown changed; the counts every time. The
+       * whole tree opens as it grows: twenty thousand rows take ~100 ms to
+       * lay out, so they come less often the more there are, the window
+       * keeping most of its frames */
+      if (m_tree->shownChanges() != m_shownChanges) {
+        QElapsedTimer cost;
+        cost.start();
+        refreshRows();
+        m_rowsCost = cost.elapsed();
+      }
+      m_rowsClock.restart();
+      emit changed();
+    }
+    return true;
+  });
+  if (!ok) {
+    // an internal error was reported: the run ends there
+    m_allTimer.stop();
+    if (m_tree)
+      m_tree->stopAll();
+    emit changed();
+  }
+}
+
+void MovementsController::prune(void) {
+  guarded([&] {
+    if (!canPrune())
+      return;
+    const int removed = m_tree->prune(m_selected);
+    refreshRows();
+    setNote(removed > 0 ? tr("Pruned %n branch(es); above this step only the path from the assembly is left", nullptr, removed)
+                        : tr("Nothing to prune on the way up"), true);
+    emit changed();
+    emit selectionChanged();
+  });
+}
+
+void MovementsController::jump(int id) {
+  if (!m_tree || !m_tree->valid(id) || m_tree->node(id).kind != btui::MoveKind::Loop)
+    return;
+  const int to = m_tree->node(id).loopTarget;
+  select(to);
+  if (m_tree && m_tree->valid(to))
+    emit announceRequested(nameOf(to));
+}
+
+bool MovementsController::key(int key, bool shift) {
+  if (!m_tree)
+    return false;
+  const int i = selectedRow();
+  const int count = int(m_rowData.size());
+  if (i < 0 || count == 0)
+    return false;
+  const btui::MoveRow & r = m_rowData[size_t(i)];
+  const btui::MoveNode & n = m_tree->node(r.id);
+  const int before = m_selected;
+  const bool letters = !m_settings || m_settings->singleKeyShortcuts();
+  switch (key) {
+    case Qt::Key_Up:
+      if (i > 0)
+        select(m_rowData[size_t(i - 1)].id);
+      break;
+    case Qt::Key_Down:
+      if (i + 1 < count)
+        select(m_rowData[size_t(i + 1)].id);
+      break;
+    case Qt::Key_Home:
+      select(m_rowData.front().id);
+      break;
+    case Qt::Key_End:
+      select(m_rowData.back().id);
+      break;
+    case Qt::Key_Right:
+      if (r.hasChildren && !n.expanded)
+        toggle(r.id);
+      else if (r.hasChildren && i + 1 < count)
+        select(m_rowData[size_t(i + 1)].id);
+      else if (m_tree->isState(r.id) && !n.analyzed)
+        analyzeNode(r.id);
+      break;
+    case Qt::Key_Left:
+      if (r.hasChildren && n.expanded)
+        toggle(r.id);
+      else if (n.parent >= 0)
+        select(n.parent);
+      break;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+      if (n.kind == btui::MoveKind::Loop)
+        jump(r.id);
+      else if (r.hasChildren)
+        toggle(r.id);
+      else
+        analyzeNode(r.id);
+      return true;
+    case Qt::Key_A:
+      if (!letters)
+        return false;
+      if (shift)
+        analyzeAll();
+      else
+        analyze();
+      return true;
+    case Qt::Key_P:
+      if (!letters || shift)
+        return false;
+      prune();
+      return true;
+    default:
+      return false;
+  }
+  // the tree keeps the focus: a screen reader hears the new row through this
+  if (m_selected != before)
+    emit announceRequested(nameOf(m_selected));
+  return true;
+}

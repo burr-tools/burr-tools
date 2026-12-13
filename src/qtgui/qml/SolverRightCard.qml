@@ -5,32 +5,31 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import BurrTools.Ui
 
-// C20 Solver right card: browse, play and manage the results. Everything the
-// user does with a solution happens here; the 3D view only shows it. The
-// state is SolverController's (App.solver), the rules btui::solver's.
+// C20 Solver right card: browse and manage the results, and explore one's
+// movements. The player floats over the 3D view (SolverPlayer), the piece
+// display ends the left card. The state is SolverController's (App.solver),
+// the rules btui::solver's.
 //
 // Wireframe (each number marks its code below):
 //
 //   ┌──────────────────────────────────────────┐
 //   │ Solutions (5)            ①[List|Slider][◨]│
 //   ├──────────────────────────────────────────┤
-//   │ ②#   LEVEL       MOVES ▼     PCS   DA    │   the headers sort, again reverses
-//   │ ③ 3  8.2.1       [███ 11]     6    ✓     │   rows; the selected one ringed
-//   │   1  5.1.1       [██  7 ]     6    ✓     │
-//   │ ④5 solutions · ↑↓ solution · ←→ move ...  │
-//   │ ⑤ Solution 3  of 5                        │   (Slider view instead of ②–④,
-//   │   [‹]  ──────●────────  [›]               │    only as tall as it needs)
+//   │ ②[Manage ⌄]   [Movements]   [Export STL] │   Movements: the selected solution's
+//   ├──────────────────────────────────────────┤
+//   │ ③#   LEVEL       MOVES ▼     PCS   DA    │   the headers sort, again reverses
+//   │ ④ 3  8.2.1       [███ 11]     6    ✓     │   rows, the height left; the
+//   │   1  5.1.1       [██  7 ]     6    ✓     │   selected one ringed
+//   │ ⑤5 solutions · ↑↓ solution · ←→ move ...  │
+//   │ ⑥ Solution 3  of 5                        │   (Slider view instead of ③–⑤)
+//   │   [‹]  ──────●────────  [›]               │
 //   │   Sort by [Number|Level|Moves ▼|Pieces]   │   by the slider
 //   │   [#3][Level][Moves][Pieces][DA][3/5]     │
-//   │ ⑥ No results yet  Press Start ...         │   (no rows: what to do)
+//   │ ⑦ No results yet  Press Start ...         │   (no rows: what to do)
 //   ├──────────────────────────────────────────┤
-//   │ ⑦DISASSEMBLY PLAYER         Move 4.2 / 11 │   fixed height
-//   │  [⏮][◀][▶][▶|][⏭]               [1× ⌄]  │   or a message + Analyse;
-//   │  ───────●──────────────────────────────  │   the transport one Tab stop
-//   │ ⑧[Manage solutions ⌄]  [Export to STL]   │
-//   ├──────────────────────────────────────────┤
-//   │ ⑨Piece display                [Show all] │
-//   │  [■ S1] [▫ S2] [□ S3.1] [■ S3.2] ...     │   the height left, scrolls
+//   │ ⑧ Movements  Assembly #3            [×]  │   while open: the rows fold to two
+//   │   [Analyze] [Analyze all] [Prune] ...    │   (the Slider view to its slider),
+//   │   the tree (MovementsPanel)              │   the tree takes the rest
 //   └──────────────────────────────────────────┘
 Card {
     id: root
@@ -45,6 +44,7 @@ Card {
     signal exportRequested()
 
     readonly property bool listView: App.solver.view === "list"
+    readonly property bool movementsOpen: App.solver.explorer === "movements"
     // density.md §1: Solver sections 9 x 12, Minimal 7 x 10
     readonly property real pad: Theme.solverSectionH
     readonly property real vpad: Theme.solverSectionV
@@ -55,7 +55,7 @@ Card {
     readonly property string keysHelp: qsTr("↑↓ solution · ←→ move · Space play")
     readonly property real flexWidth: list.width - Theme.solverColNumber - Theme.solverColMoves - Theme.solverColPieces - Theme.solverColDa
 
-    // the list, the slider and the seekbar share one key map (overview/04 §8)
+    // the list and the slider share one key map with the player's seekbar (overview/04 §8)
     function solverKey(context: string, event: KeyEvent): void {
         if ((event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) && context === "list") {
             if (App.solver.canManage)
@@ -87,6 +87,10 @@ Card {
         }
     }
 
+    // Movements closed from inside: the keyboard back to its button
+    function focusMovements(): void {
+        movementsButton.forceActiveFocus(App.keyboardCues.navigating ? Qt.TabFocusReason : Qt.OtherFocusReason)
+    }
     // a control that hides or disables under the keyboard hands it to the list
     function focusList(): void {
         if (list.visible)
@@ -105,45 +109,6 @@ Card {
             focusList()
         else
             focusManage()
-    }
-
-    /* a button of the player's transport: the group's one Tab stop when it
-     * is the one used last (RovingFocus); a click takes no focus */
-    component TransportButton: IconButton {
-        id: tb
-        required property RovingFocus group
-        focusPolicy: tb.group.stop === tb || tb.activeFocus ? Qt.TabFocus : Qt.NoFocus
-        Component.onCompleted: tb.group.join(tb)
-        Component.onDestruction: tb.group.leave(tb)
-        onActiveFocusChanged: if (tb.activeFocus) tb.group.current = tb
-        Keys.onPressed: (event) => {
-            if ((event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier && tb.group.navigate(tb, event.key))
-                event.accepted = true
-        }
-    }
-
-    /* a slider's handle; with nothing to choose between (one solution: from
-     * is to) it stays at the start under a drag, the slider keeping its keys */
-    component SliderHandle: Rectangle {
-        property Slider slider
-        property real size: 16
-        x: slider.leftPadding + (slider.to > slider.from ? slider.visualPosition : 0) * (slider.availableWidth - width)
-        y: slider.topPadding + slider.availableHeight / 2 - height / 2
-        width: size
-        height: size
-        radius: size / 2
-        color: Theme.panel
-        border.width: 2
-        border.color: Theme.accent
-        // the keyboard's ring, outside the handle
-        Rectangle {
-            anchors { fill: parent; margins: -4 }
-            visible: parent.slider.visualFocus
-            radius: width / 2
-            color: "transparent"
-            border.width: 2
-            border.color: Theme.accent
-        }
     }
 
     // a tile of the Slider view (C20): name over value, the value's tooltip when cut
@@ -212,28 +177,236 @@ Card {
         anchors.fill: parent
         spacing: 0
 
+        // --- Manage, Movements, Export -----------------------------------------------------
+        RowLayout { // ②
+            objectName: "solver.act"
+            Layout.fillWidth: true
+            Layout.leftMargin: root.pad
+            Layout.rightMargin: root.pad
+            Layout.topMargin: root.vpad
+            Layout.bottomMargin: root.vpad
+            spacing: 6
+            BtButton {
+                id: manageButton
+                objectName: "solver.act.manage"
+                Layout.fillWidth: true
+                small: true
+                // while an analysis runs, the way to stop it (as the Run row's Stop)
+                text: App.solver.analysing ? App.solver.analysingText : qsTr("Manage")
+                enabled: App.solver.canManage || (App.solver.analysing && App.solver.canStop)
+                Accessible.name: App.solver.analysing ? qsTr("Stop the analysis") : qsTr("Manage solutions")
+                BtToolTip {
+                    shown: !App.solver.analysing && !manageMenu.visible && (manageButton.hovered || manageButton.visualFocus)
+                    text: qsTr("Manage solutions")
+                }
+                onClicked: {
+                    if (App.solver.analysing)
+                        App.solver.stop()
+                    else
+                        manageMenu.open()
+                }
+                rightPadding: 26
+                Icon {
+                    anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                    visible: !App.solver.analysing || App.solver.canStop
+                    name: App.solver.analysing ? "close" : "chevD"
+                    size: 12
+                }
+
+                Popup {
+                    id: manageMenu
+                    objectName: "solver.manage"
+                    y: manageButton.height + 4
+                    /* its longest item and its legacy abbreviation side by side: wider
+                     * than the card, so it opens leftwards from the button's right edge,
+                     * over the view, and never past the window's edge */
+                    x: manageButton.width - width
+                    margins: 4
+                    width: 390
+                    padding: 4
+                    focus: true
+                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                    background: Rectangle {
+                        color: Theme.panel
+                        border.color: Theme.line2
+                        radius: Theme.radiusPopup
+                    }
+                    onClosed: {
+                        App.solver.previewRemove = -1
+                        manageButton.forceActiveFocus(App.keyboardCues.navigating ? Qt.TabFocusReason : Qt.MouseFocusReason)
+                    }
+                    onOpened: {
+                        const first = manageItems.itemAt(0)
+                        if (first !== null)
+                            first.forceActiveFocus(App.keyboardCues.navigating ? Qt.TabFocusReason : Qt.MouseFocusReason)
+                    }
+                    contentItem: Column {
+                        Keys.onUpPressed: (manageMenu.contentItem.Window.activeFocusItem as Item).nextItemInFocusChain(false).forceActiveFocus(Qt.TabFocusReason)
+                        Keys.onDownPressed: (manageMenu.contentItem.Window.activeFocusItem as Item).nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason)
+                        Text {
+                            leftPadding: 8; topPadding: 4; bottomPadding: 2
+                            text: qsTr("Remove assemblies")
+                            color: Theme.muted
+                            font.pixelSize: Theme.fontMicro
+                            font.weight: Font.DemiBold
+                            font.capitalization: Font.AllUppercase
+                            Accessible.ignored: true
+                            textFormat: Text.PlainText
+                        }
+                        Repeater {
+                            id: manageItems
+                            // btui::RemoveKind: At, Before, After, WithoutDisassembly, All
+                            model: [ { kind: 0, label: qsTr("This solution only") },
+                                     { kind: 1, label: qsTr("All before this one") },
+                                     { kind: 2, label: qsTr("All after this one") },
+                                     { kind: 3, label: qsTr("All without a disassembly") },
+                                     { kind: 4, label: qsTr("All solutions") } ]
+                            delegate: CheckRow {
+                                id: removeItem
+                                required property var modelData
+                                readonly property int kind: modelData.kind
+                                /* through what notifies: a method call alone is read once. Only
+                                 * while the menu shows: each count walks every solution, and the
+                                 * list changes five times a second during a solve */
+                                readonly property int count: manageMenu.visible && App.solver.solutions.revision >= 0
+                                                             && App.solver.selectedRow >= -1 && App.solver.savedCount >= 0
+                                                             ? App.solver.removeCount(kind) : 0
+                                objectName: "solver.manage.remove." + kind
+                                width: manageMenu.availableWidth
+                                implicitHeight: Theme.listRow - 4
+                                text: modelData.label
+                                enabled: count > 0
+                                Accessible.description: count === 1 ? qsTr("Removes 1 solution") : qsTr("Removes %1 solutions").arg(count)
+                                // the rows it would take are tinted and struck through
+                                onHoveredChanged: {
+                                    if (hovered)
+                                        App.solver.previewRemove = kind
+                                    else if (App.solver.previewRemove === kind)
+                                        App.solver.previewRemove = -1
+                                }
+                                onActiveFocusChanged: if (activeFocus) App.solver.previewRemove = kind
+                                onClicked: {
+                                    const k = kind
+                                    manageMenu.close()
+                                    root.removeRequested(k)
+                                }
+                            }
+                        }
+                        Rectangle { width: parent.width; height: 1; color: Theme.line }
+                        Text {
+                            leftPadding: 8; topPadding: 4; bottomPadding: 2
+                            text: qsTr("Disassemblies")
+                            color: Theme.muted
+                            font.pixelSize: Theme.fontMicro
+                            font.weight: Font.DemiBold
+                            font.capitalization: Font.AllUppercase
+                            Accessible.ignored: true
+                            textFormat: Text.PlainText
+                        }
+                        ManageRow {
+                            objectName: "solver.manage.deleteCurrent"
+                            text: qsTr("Delete the disassembly of this solution")
+                            enabled: App.solver.selectedDa === 0
+                            Accessible.description: qsTr("Keeps its level")
+                            onClicked: { manageMenu.close(); App.solver.deleteDisassembly(false) }
+                        }
+                        ManageRow {
+                            objectName: "solver.manage.deleteAll"
+                            text: qsTr("Delete all disassemblies")
+                            Accessible.description: qsTr("Keeps the assemblies and their levels")
+                            onClicked: { manageMenu.close(); App.solver.deleteDisassembly(true) }
+                        }
+                        ManageRow {
+                            objectName: "solver.manage.analyseCurrent"
+                            text: qsTr("Analyse this assembly's disassembly")
+                            enabled: App.solver.canAnalyse && App.solver.selectedRow >= 0
+                            onClicked: { manageMenu.close(); App.solver.analyse("current") }
+                        }
+                        ManageRow {
+                            objectName: "solver.manage.analyseAll"
+                            text: qsTr("Analyse the disassembly of every assembly")
+                            enabled: App.solver.canAnalyse
+                            onClicked: { manageMenu.close(); App.solver.analyse("all") }
+                        }
+                        ManageRow {
+                            objectName: "solver.manage.analyseMissing"
+                            text: qsTr("Analyse only the missing disassemblies")
+                            enabled: App.solver.canAnalyse
+                            onClicked: { manageMenu.close(); App.solver.analyse("missing") }
+                        }
+                    }
+                }
+            }
+            BtButton {
+                id: movementsButton
+                objectName: "solver.act.movements"
+                Layout.fillWidth: true
+                small: true
+                text: qsTr("Movements")
+                // open: drawn as the primary button, and checked to assistive tech
+                primary: root.movementsOpen
+                enabled: App.solver.canMovements
+                Accessible.role: Accessible.Button
+                Accessible.checkable: true
+                Accessible.checked: root.movementsOpen
+                Accessible.description: App.solver.canMovements
+                    ? qsTr("Explore how the selected solution comes apart, move by move, below the solutions")
+                    : qsTr("Needs a selected solution, while no search runs")
+                BtToolTip {
+                    objectName: "solver.act.movements.tip"
+                    shown: movementsButton.hovered || movementsButton.visualFocus
+                    text: movementsButton.Accessible.description
+                }
+                onClicked: App.solver.toggleExplorer("movements")
+            }
+            BtButton {
+                id: stlButton
+                objectName: "solver.act.stl"
+                Layout.fillWidth: true
+                small: true
+                text: qsTr("Export STL")
+                Accessible.name: qsTr("Export to STL")
+                Accessible.description: qsTr("Export the selected solution's pieces to STL")
+                BtToolTip { shown: stlButton.hovered || stlButton.visualFocus; text: stlButton.Accessible.description }
+                enabled: App.solver.savedCount > 0 && App.solver.selectedRow >= 0 && !App.solver.solving
+                onClicked: root.exportRequested()
+            }
+        }
+
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
+
         // --- the selection area -------------------------------------------------------
         Item {
             id: area
             Layout.fillWidth: true
-            // the list ten rows, the same while a solve adds rows; the Slider
-            // view only what it needs. The piece display takes the rest. In a
-            // short card the list gives way first, down to three rows, so the
-            // piece display below stays whole
-            readonly property real listChrome: listHeader.height
-                                               + (Theme.minimal ? root.vpad : keysHint.implicitHeight + 4 + root.vpad)
+            /* the height left; while Movements is open, folded to two rows
+             * (the Slider view to its title and slider), the tree below
+             * taking the rest */
+            readonly property bool folded: root.movementsOpen
             readonly property bool sliderShown: !root.listView && App.solver.shownCount > 0
-            Layout.preferredHeight: sliderShown ? sliderView.implicitHeight + 2 * root.vpad
-                                                : listChrome + 10 * Theme.solverListRow
-            Layout.maximumHeight: Layout.preferredHeight
-            Layout.minimumHeight: sliderShown ? Layout.preferredHeight : listChrome + 3 * Theme.solverListRow
-            Layout.fillHeight: true
+            readonly property real foldedHeight: area.sliderShown ? sliderView.implicitHeight + 2 * root.vpad
+                : Math.max(1, Math.min(2, App.solver.shownCount)) * Theme.solverListRow + 2 * root.vpad
+            Layout.fillHeight: !area.folded
+            Layout.preferredHeight: area.folded ? area.foldedHeight : -1
+            Layout.minimumHeight: area.folded ? area.foldedHeight : 0
+            Layout.maximumHeight: area.folded ? area.foldedHeight : Number.POSITIVE_INFINITY
+
+            // folded, the selected row in view: as it folds, and as the selection moves
+            function keepSelectionShown(): void {
+                if (area.folded && list.visible && App.solver.selectedRow >= 0)
+                    list.positionViewAtIndex(App.solver.selectedRow, ListView.Contain)
+            }
+            onFoldedChanged: Qt.callLater(area.keepSelectionShown)
+            Connections {
+                target: App.solver
+                function onSelectionChanged() { area.keepSelectionShown() }
+            }
 
             // the list's sticky header (PR-28): one Tab stop, ← → between the columns
-            FocusScope { // ②
+            FocusScope { // ③
                 id: listHeader
                 objectName: "solver.list.header"
-                visible: root.listView && App.solver.shownCount > 0
+                visible: root.listView && App.solver.shownCount > 0 && !area.folded
                 anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: root.pad; rightMargin: root.pad }
                 height: Theme.solverListRow
                 activeFocusOnTab: true
@@ -318,11 +491,12 @@ Card {
                 }
             }
 
-            ListView { // ③
+            ListView { // ④
                 id: list
                 objectName: "solver.list"
                 visible: root.listView && App.solver.shownCount > 0
-                anchors { left: parent.left; right: parent.right; top: listHeader.bottom
+                anchors { left: parent.left; right: parent.right
+                          top: listHeader.visible ? listHeader.bottom : parent.top; topMargin: listHeader.visible ? 0 : root.vpad
                           bottom: keysHint.visible ? keysHint.top : parent.bottom; bottomMargin: keysHint.visible ? 4 : root.vpad
                           leftMargin: root.pad; rightMargin: root.pad }
                 clip: true
@@ -343,12 +517,14 @@ Card {
                 Keys.onPressed: (event) => root.solverKey("list", event)
 
                 HoverHandler { id: listHover }
-                // below the list, where Standard's footer is: above, it would cover the sort headers
+                /* over the list's foot, where Standard's footer is: the list reaches the
+                 * card's end, and above, it would cover the sort headers */
                 BtToolTip {
+                    id: keysTip
                     objectName: "solver.list.keysTip"
                     shown: Theme.minimal && (listHover.hovered || (list.activeFocus && App.keyboardCues.navigating))
                     text: root.keysHelp
-                    y: list.height + 3
+                    y: list.height - keysTip.height - 4
                 }
                 // the keyboard's ring round the whole list, besides the selected row's
                 Rectangle {
@@ -482,10 +658,10 @@ Card {
                 }
             }
 
-            Text { // ④
+            Text { // ⑤
                 id: keysHint
                 objectName: "solver.list.footer"
-                visible: root.listView && App.solver.shownCount > 0 && !Theme.minimal
+                visible: root.listView && App.solver.shownCount > 0 && !Theme.minimal && !area.folded
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: root.pad; rightMargin: root.pad
                           bottomMargin: root.vpad }
                 text: (App.solver.shownCount === 1 ? qsTr("1 solution") : qsTr("%1 solutions").arg(App.solver.shownCount))
@@ -498,7 +674,7 @@ Card {
                 Accessible.ignored: true
             }
 
-            Column { // ⑤
+            Column { // ⑥
                 id: sliderView
                 objectName: "solver.sel"
                 visible: !root.listView && App.solver.shownCount > 0
@@ -578,6 +754,7 @@ Card {
                  * them where they do not (the fonts' widths differ by system) */
                 GridLayout {
                     objectName: "solver.sort.row"
+                    visible: !area.folded
                     width: parent.width
                     columnSpacing: 8
                     rowSpacing: 4
@@ -614,6 +791,7 @@ Card {
                 Grid {
                     objectName: "solver.meta"
                     id: tiles
+                    visible: !area.folded
                     width: parent.width
                     columns: 3
                     spacing: 6
@@ -631,7 +809,7 @@ Card {
                 }
             }
 
-            Column { // ⑥
+            Column { // ⑦
                 objectName: "solver.empty"
                 visible: App.solver.shownCount === 0
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: root.pad }
@@ -668,405 +846,21 @@ Card {
             }
         }
 
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
 
-        // --- the disassembly player (PR-29): one height in every state ------------------
-        Item { // ⑦
-            objectName: "solver.player"
-            Layout.fillWidth: true
-            Layout.preferredHeight: Theme.player
-            Layout.minimumHeight: Theme.player
-            Layout.maximumHeight: Theme.player
-            readonly property bool playable: App.solver.playerState === SolverController.Playable
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line; visible: root.movementsOpen }
 
-            // centred in its fixed height: the room it leaves, as much above as below
-            Column {
-                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter
-                          leftMargin: root.pad; rightMargin: root.pad }
-                spacing: Theme.minimal ? 4 : 8
-                visible: parent.playable
-                RowLayout {
-                    width: parent.width
-                    Text {
-                        // Minimal keeps the counter, not the title (density.md §1)
-                        Layout.fillWidth: true
-                        visible: !Theme.minimal
-                        text: qsTr("Disassembly player")
-                        color: Theme.muted
-                        font.pixelSize: Theme.fontMicro
-                        font.weight: Font.DemiBold
-                        font.capitalization: Font.AllUppercase
-                        textFormat: Text.PlainText
-                    }
-                    Item { Layout.fillWidth: true; visible: Theme.minimal }
-                    Text {
-                        objectName: "solver.player.move"
-                        text: App.solver.moveText
-                        color: Theme.text
-                        font.pixelSize: Theme.fontSecondary
-                        font.weight: Font.DemiBold
-                        textFormat: Text.PlainText
-                    }
-                }
-                RowLayout {
-                    width: parent.width
-                    spacing: 4
-                    /* one Tab stop, the arrows between the five (RovingFocus); a
-                     * click leaves the keyboard on the list (sticky focus, C20) */
-                    RovingFocus { id: transport }
-                    TransportButton { objectName: "solver.player.start"; group: transport; iconName: "transport-skip-start"; tip: qsTr("Assembled (Shift+←)"); onClicked: App.solver.transport("start") }
-                    TransportButton { objectName: "solver.player.back"; group: transport; iconName: "transport-step-back"; tip: qsTr("One move back (←)"); onClicked: App.solver.transport("back") }
-                    BtButton {
-                        id: playButton
-                        objectName: "solver.player.play"
-                        primary: true
-                        small: true
-                        focusPolicy: transport.stop === playButton || activeFocus ? Qt.TabFocus : Qt.NoFocus
-                        Component.onCompleted: transport.join(playButton)
-                        onActiveFocusChanged: if (activeFocus) transport.current = playButton
-                        Keys.onPressed: (event) => {
-                            if ((event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier && transport.navigate(playButton, event.key))
-                                event.accepted = true
-                        }
-                        Layout.preferredWidth: Theme.button + 12
-                        text: ""
-                        readonly property string tip: App.solver.playing ? qsTr("Pause (Space)") : qsTr("Play (Space)")
-                        Accessible.name: App.solver.playing ? qsTr("Pause") : qsTr("Play")
-                        Accessible.description: tip
-                        onClicked: App.solver.togglePlay()
-                        BtToolTip { shown: playButton.hovered || playButton.visualFocus; text: playButton.tip }
-                        Icon {
-                            anchors.centerIn: parent
-                            name: App.solver.playing ? "transport-pause" : "transport-play"
-                            size: 16
-                            color: Theme.onAccent
-                        }
-                    }
-                    TransportButton { objectName: "solver.player.fwd"; group: transport; iconName: "transport-step-forward"; tip: qsTr("One move forward (→)"); onClicked: App.solver.transport("fwd") }
-                    TransportButton { objectName: "solver.player.end"; group: transport; iconName: "transport-skip-end"; tip: qsTr("Fully disassembled (Shift+→)"); onClicked: App.solver.transport("end") }
-                    Item { Layout.fillWidth: true }
-                    Dropdown {
-                        objectName: "solver.player.speed"
-                        Layout.preferredWidth: 76
-                        implicitWidth: 76
-                        readonly property list<real> speeds: [ 0.5, 1, 2, 4, 8 ]
-                        model: [ "0.5×", "1×", "2×", "4×", "8×" ]
-                        currentIndex: speeds.indexOf(App.solver.speed)
-                        Accessible.name: qsTr("Playback speed")
-                        onActivated: (i) => {
-                            App.solver.speed = speeds[i]
-                            currentIndex = Qt.binding(() => speeds.indexOf(App.solver.speed))
-                        }
-                    }
-                }
-                Slider {
-                    id: seekbar
-                    objectName: "solver.player.seek"
-                    width: parent.width
-                    from: 0
-                    to: Math.max(0.05, App.solver.totalMoves)
-                    stepSize: 0.05
-                    value: App.solver.position
-                    live: true
-                    Accessible.name: qsTr("Move")
-                    Accessible.description: App.solver.moveText
-                    onMoved: App.solver.seek(value)
-                    Keys.priority: Keys.BeforeItem
-                    Keys.onShortcutOverride: (event) => event.accepted = root.claimsKey(event)
-                    Keys.onPressed: (event) => root.solverKey("seekbar", event)
-                    background: Rectangle {
-                        x: seekbar.leftPadding
-                        y: seekbar.topPadding + seekbar.availableHeight / 2 - height / 2
-                        width: seekbar.availableWidth
-                        height: 4
-                        radius: 2
-                        color: Theme.line2
-                        Rectangle {
-                            width: seekbar.visualPosition * parent.width
-                            height: parent.height
-                            radius: 2
-                            color: Theme.accent
-                        }
-                    }
-                    handle: SliderHandle { slider: seekbar; size: 14 }
-                }
-            }
-
-            // the alternate states, at the same height
-            Column {
-                objectName: "solver.player.message"
-                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: root.pad }
-                visible: !parent.playable
-                spacing: 6
-                Text {
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.WordWrap
-                    color: Theme.muted
-                    font.pixelSize: Theme.fontSecondary
-                    textFormat: Text.PlainText
-                    text: {
-                        switch (App.solver.playerState) {
-                        case SolverController.NotChecked: return qsTr("Disassembly was not checked for this assembly.")
-                        case SolverController.LevelOnly: return qsTr("Only the level was kept for this solution — the moves were not stored.")
-                        case SolverController.NoneStored: return qsTr("No disassembly stored.")
-                        case SolverController.CannotDisassemble: return qsTr("This assembly cannot be taken apart.")
-                        case SolverController.NoDisassembler: return qsTr("This voxel type has no disassembler: there are no moves to play.")
-                        case SolverController.HasTurns: return qsTr("This disassembly turns pieces; the player can't show turns yet.")
-                        default: return qsTr("Nothing to play yet — run the solver to find assemblies.")
-                        }
-                    }
-                }
-                BtButton {
-                    objectName: "solver.player.analyse"
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    // only where a disassembly could exist (AC-C20-04)
-                    visible: App.solver.playerState === SolverController.NotChecked
-                             || App.solver.playerState === SolverController.LevelOnly
-                             || App.solver.playerState === SolverController.NoneStored
-                    enabled: App.solver.canAnalyse
-                    small: true
-                    text: qsTr("Analyse disassembly")
-                    onClicked: App.solver.analyse("current")
-                    /* hidden, it hands the keyboard to the list; greyed out by the
-                     * analysis it starts, to Manage, which stops it then (as the
-                     * Run row's Start hands it to Stop) */
-                    onActiveFocusChanged: if (!activeFocus && (!visible || !enabled)) Qt.callLater(root.focusAfterAnalyse, !visible)
-                }
-            }
-        }
-
-        // --- Manage and Export ---------------------------------------------------------------
-        RowLayout { // ⑧
-            objectName: "solver.act"
-            Layout.fillWidth: true
-            Layout.leftMargin: root.pad
-            Layout.rightMargin: root.pad
-            Layout.bottomMargin: root.vpad
-            spacing: 6
-            BtButton {
-                id: manageButton
-                objectName: "solver.act.manage"
-                Layout.fillWidth: true
-                small: true
-                // while an analysis runs, the way to stop it (as the Run row's Stop)
-                text: App.solver.analysing ? App.solver.analysingText : qsTr("Manage solutions")
-                enabled: App.solver.canManage || (App.solver.analysing && App.solver.canStop)
-                Accessible.name: App.solver.analysing ? qsTr("Stop the analysis") : qsTr("Manage solutions")
-                onClicked: {
-                    if (App.solver.analysing)
-                        App.solver.stop()
-                    else
-                        manageMenu.open()
-                }
-                rightPadding: 26
-                Icon {
-                    anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
-                    visible: !App.solver.analysing || App.solver.canStop
-                    name: App.solver.analysing ? "close" : "chevD"
-                    size: 12
-                }
-
-                Popup {
-                    id: manageMenu
-                    objectName: "solver.manage"
-                    y: -height - 4
-                    /* its longest item and its legacy abbreviation side by side: wider
-                     * than the card, so it opens leftwards from the button's right edge,
-                     * over the view, and never past the window's edge */
-                    x: manageButton.width - width
-                    margins: 4
-                    width: 390
-                    padding: 4
-                    focus: true
-                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-                    background: Rectangle {
-                        color: Theme.panel
-                        border.color: Theme.line2
-                        radius: Theme.radiusPopup
-                    }
-                    onClosed: {
-                        App.solver.previewRemove = -1
-                        manageButton.forceActiveFocus(App.keyboardCues.navigating ? Qt.TabFocusReason : Qt.MouseFocusReason)
-                    }
-                    onOpened: {
-                        const first = manageItems.itemAt(0)
-                        if (first !== null)
-                            first.forceActiveFocus(App.keyboardCues.navigating ? Qt.TabFocusReason : Qt.MouseFocusReason)
-                    }
-                    contentItem: Column {
-                        Keys.onUpPressed: (manageMenu.contentItem.Window.activeFocusItem as Item).nextItemInFocusChain(false).forceActiveFocus(Qt.TabFocusReason)
-                        Keys.onDownPressed: (manageMenu.contentItem.Window.activeFocusItem as Item).nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason)
-                        Text {
-                            leftPadding: 8; topPadding: 4; bottomPadding: 2
-                            text: qsTr("Remove assemblies")
-                            color: Theme.muted
-                            font.pixelSize: Theme.fontMicro
-                            font.weight: Font.DemiBold
-                            font.capitalization: Font.AllUppercase
-                            Accessible.ignored: true
-                            textFormat: Text.PlainText
-                        }
-                        Repeater {
-                            id: manageItems
-                            // btui::RemoveKind: At, Before, After, WithoutDisassembly, All
-                            model: [ { kind: 0, label: qsTr("This solution only") },
-                                     { kind: 1, label: qsTr("All before this one") },
-                                     { kind: 2, label: qsTr("All after this one") },
-                                     { kind: 3, label: qsTr("All without a disassembly") },
-                                     { kind: 4, label: qsTr("All solutions") } ]
-                            delegate: CheckRow {
-                                id: removeItem
-                                required property var modelData
-                                readonly property int kind: modelData.kind
-                                /* through what notifies: a method call alone is read once. Only
-                                 * while the menu shows: each count walks every solution, and the
-                                 * list changes five times a second during a solve */
-                                readonly property int count: manageMenu.visible && App.solver.solutions.revision >= 0
-                                                             && App.solver.selectedRow >= -1 && App.solver.savedCount >= 0
-                                                             ? App.solver.removeCount(kind) : 0
-                                objectName: "solver.manage.remove." + kind
-                                width: manageMenu.availableWidth
-                                implicitHeight: Theme.listRow - 4
-                                text: modelData.label
-                                enabled: count > 0
-                                Accessible.description: count === 1 ? qsTr("Removes 1 solution") : qsTr("Removes %1 solutions").arg(count)
-                                // the rows it would take are tinted and struck through
-                                onHoveredChanged: {
-                                    if (hovered)
-                                        App.solver.previewRemove = kind
-                                    else if (App.solver.previewRemove === kind)
-                                        App.solver.previewRemove = -1
-                                }
-                                onActiveFocusChanged: if (activeFocus) App.solver.previewRemove = kind
-                                onClicked: {
-                                    const k = kind
-                                    manageMenu.close()
-                                    root.removeRequested(k)
-                                }
-                            }
-                        }
-                        Rectangle { width: parent.width; height: 1; color: Theme.line }
-                        Text {
-                            leftPadding: 8; topPadding: 4; bottomPadding: 2
-                            text: qsTr("Disassemblies")
-                            color: Theme.muted
-                            font.pixelSize: Theme.fontMicro
-                            font.weight: Font.DemiBold
-                            font.capitalization: Font.AllUppercase
-                            Accessible.ignored: true
-                            textFormat: Text.PlainText
-                        }
-                        ManageRow {
-                            objectName: "solver.manage.deleteCurrent"
-                            text: qsTr("Delete the disassembly of this solution")
-                            enabled: App.solver.selectedDa === 0
-                            Accessible.description: qsTr("Keeps its level")
-                            onClicked: { manageMenu.close(); App.solver.deleteDisassembly(false) }
-                        }
-                        ManageRow {
-                            objectName: "solver.manage.deleteAll"
-                            text: qsTr("Delete all disassemblies")
-                            Accessible.description: qsTr("Keeps the assemblies and their levels")
-                            onClicked: { manageMenu.close(); App.solver.deleteDisassembly(true) }
-                        }
-                        ManageRow {
-                            objectName: "solver.manage.analyseCurrent"
-                            text: qsTr("Analyse this assembly's disassembly")
-                            enabled: App.solver.canAnalyse && App.solver.selectedRow >= 0
-                            onClicked: { manageMenu.close(); App.solver.analyse("current") }
-                        }
-                        ManageRow {
-                            objectName: "solver.manage.analyseAll"
-                            text: qsTr("Analyse the disassembly of every assembly")
-                            enabled: App.solver.canAnalyse
-                            onClicked: { manageMenu.close(); App.solver.analyse("all") }
-                        }
-                        ManageRow {
-                            objectName: "solver.manage.analyseMissing"
-                            text: qsTr("Analyse only the missing disassemblies")
-                            enabled: App.solver.canAnalyse
-                            onClicked: { manageMenu.close(); App.solver.analyse("missing") }
-                        }
-                    }
-                }
-            }
-            BtButton {
-                objectName: "solver.act.stl"
-                small: true
-                text: qsTr("Export to STL")
-                enabled: App.solver.savedCount > 0 && App.solver.selectedRow >= 0 && !App.solver.solving
-                onClicked: root.exportRequested()
-            }
-        }
-
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
-
-        // --- the piece display (PR-30): its height fixed, it scrolls ----------------------------
-        Item { // ⑨
-            objectName: "solver.pieces"
+        // --- Movements (C19 §5): made as it opens, gone as it closes (the tree empties) ----
+        Loader { // ⑧
+            objectName: "solver.movements.loader"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.minimumHeight: Theme.cardHeader + Theme.pieceDisplay
-
-            Item {
-                id: piecesHeader
-                anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: root.pad; rightMargin: root.pad }
-                height: Theme.cardHeader
-                Text {
-                    anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-                    text: qsTr("Piece display")
-                    color: Theme.text
-                    font.pixelSize: Theme.fontBody
-                    font.weight: Font.DemiBold
-                    textFormat: Text.PlainText
+            visible: root.movementsOpen
+            active: root.movementsOpen
+            sourceComponent: Component {
+                MovementsPanel {
+                    // the keyboard back to the button that opens it
+                    onClosed: Qt.callLater(root.focusMovements)
                 }
-            }
-            Flickable {
-                id: chipsFlick
-                anchors { left: parent.left; right: parent.right; top: piecesHeader.bottom; bottom: parent.bottom
-                          leftMargin: root.pad; rightMargin: root.pad }
-                contentHeight: chips.implicitHeight + 6
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                Flow {
-                    id: chips
-                    width: chipsFlick.width
-                    spacing: 6
-                    topPadding: 3            // room for the focus ring
-                    leftPadding: 3
-                    Repeater {
-                        id: chipList
-                        model: App.solver.pieces
-                        delegate: PieceChipButton {
-                            required property int index
-                            required property string pid
-                            required property color chipColor
-                            required property string tip
-                            required pieceState
-                            objectName: "solver.pieces.chip." + pid
-                            text: pid
-                            colour: chipColor
-                            toolTipText: tip
-                            onClicked: App.solver.cyclePiece(index)
-                            Keys.onLeftPressed: { const it = chipList.itemAt(index - 1); if (it !== null) it.forceActiveFocus(Qt.TabFocusReason) }
-                            Keys.onRightPressed: { const it = chipList.itemAt(index + 1); if (it !== null) it.forceActiveFocus(Qt.TabFocusReason) }
-                        }
-                    }
-                }
-            }
-            // a chip the keys reach scrolls into view
-            ScrollToFocus { view: chipsFlick; follow: true }
-            // after the chips in the Tab order (§9), in the header on screen
-            BtButton {
-                objectName: "solver.showAll"
-                anchors { right: piecesHeader.right; verticalCenter: piecesHeader.verticalCenter }
-                small: true
-                text: qsTr("Show all")
-                enabled: App.solver.pieces.count > 0
-                Accessible.description: qsTr("Every piece solid again")
-                onClicked: App.solver.showAllPieces()
             }
         }
     }

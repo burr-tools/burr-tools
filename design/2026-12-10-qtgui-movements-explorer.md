@@ -103,3 +103,89 @@ Toolkit-free, Catch2-tested `[ui][movements]`.
    Settings ▸ Solver?
 5. **Outline highlight.** Is it worth a renderer pass, or are Ghost and Wire
    enough?
+
+## 6. As built (2026-12-10)
+
+Built from the Sliding and Turns mock's explorer and the product feedback of
+2026-12-10. Where it differs from §2–§4:
+
+- **Look.** The solution path is the theme's accent (the primary buttons'
+  colour), not orange. A row is the move first, then its pieces
+  (`+y 1  ■ A  ■ B`). Tree lines join each row to its parent; a loop has no
+  icon of its own (a ↺ read as a turn) and a solid line on the right to
+  the state it reaches, faint until the row or its target is hovered or
+  selected, with an arrowhead into the target.
+- **Prune** keeps every row's column and lines: every child is a column
+  right of its parent (2026-12-11; a single child keeping its parent's
+  column made a followed path look like siblings, so pruning at its end
+  seemed to do nothing). No Undo, and no up/down buttons: the keys walk
+  the tree.
+- **No Highlight segments, Animate or Follow checks.** Hovering a move
+  below the selection draws its pieces solid and the rest of its part as
+  wireframes. A picked row eases the scene over the move (2 × the collapse
+  duration; a jump under reduced motion). The player always leads while
+  it plays, and the tree follows its step, adding the path's states and
+  expanding the way there; a picked row stops it. Closing Movements
+  empties it: it opens again at the assembly alone, the scene still the
+  player's, and follows from the player's next move (2026-12-11).
+- **Where it is** (product decision 2026-12-12; it was a drawer of its own
+  between the left card and the 3D view, which folded the left card): the
+  lower part of the Solver's right card. Its button sits between Manage and
+  Export STL above the solutions list; opening it folds the list to two rows
+  (the Slider view to its title and slider), the selected one kept in view,
+  and the tree takes the rest of the card, with a close button. To make the
+  room, the player floats at the bottom centre of the 3D view (transparent,
+  no frame; above the hint where they would meet), the piece display is the
+  left card's last section, and the left card's Advanced section is gone
+  with the assembler's Step (`assembler_c::debug_step`, its stepped scene
+  and caption).
+  While it is open (user feedback 2026-12-13) the left card shows as its
+  rail, a session fold that leaves its collapse flag alone, and the right
+  card's left edge drags it wider (a line on hover; from its own width to
+  what leaves the 3D view 480 dp; kept for the next opening). The player
+  stays centred in the 3D view, which takes what the cards leave. The
+  player's row: the move at the left, the transport centred, a flat speed
+  dropdown at the right whose list opens upward; it no longer moves when
+  the hint fades.
+- **Analyze all runs on the GUI thread** in 8 ms slices (a zero timer),
+  the rows refreshed at most every 150 ms, or four times what the last
+  layout of them took; Stop ends it between slices. It opens every state
+  it analyzes, so the whole tree shows (2026-12-13: Sher-Lock 42's 20 713
+  rows lay out in ~70 ms, -O2). A group that can come out is one removal:
+  the analysator's slides of it partway out, one per unit up to ~10 000
+  for a free piece, are left out (`setSkipPartialRemovals`, the tree's
+  only; merges that make one are dropped by the tree), 2026-12-13.
+  The analysator is not thread-safe against the tree's reads, and a slice
+  keeps frames under 16 ms, so no worker or mutex.
+- **Slides only** (open question 1): the tree searches slides; a stored
+  disassembly that turns pieces is not its path (#231). Add movement and
+  push/pull clicks (M6) are not ported. The tree is dropped when Movements
+  closes or the selection changes (question 2). Movements opens on any
+  selected solution (question 3, 2026-12-12): without a stored
+  disassembly, or with one that turns, the tree has no path and the meter
+  says so; a disassembly analysed or deleted while it is open reopens it
+  with or without its path. Off while a search runs, and for a voxel type
+  without a disassembler. The budget is the fixed 20 000 (question 4).
+- **Code.** `btui::MovementTree` (`src/uicore/movementtree`, tests
+  `test_ui_movementtree.cpp`, `[ui][movements]`), `MovementsController`
+  (`App.solver.movements`), `MovementsPanel.qml` in `SolverRightCard.qml`,
+  the player `SolverPlayer.qml` in `ViewportCard.qml`. Keys (tree focused):
+  ↑/↓, →/← (expand or analyse / collapse or parent), Home/End, Enter (a
+  loop: go to its state), A, Shift+A, P; Esc closes. They are claimed
+  before the window's shortcuts and listed in Help ▸ Shortcuts under
+  "Movements".
+- **Big trees** (Sher-Lock 42, a level-42 burr, 2026-12-11: states with
+  ten thousand moves, 10,507 loops in a 20,000-node tree):
+  - Analyze all expands nothing; only rows shown are built.
+  - A state's search runs in pieces of 256 moves (`analyzeNext(finds)`), so
+    no slice blocks for a whole state (worst 18 ms, was 1.9 s). Found moves
+    are deduplicated by hash (was quadratic). The rows are rebuilt during
+    the run only when a shown row changed.
+  - Loops' arrows take at most 4 lanes (`MovementTree::maxLanes`). A loop
+    without a lane says "back to step N", and its arrow is drawn alone, in
+    one extra lane, while it is lit. Building the rows went from 3.3 s
+    (10,117 lanes) to 0.01 ms collapsed, 50 ms with all 20,713 rows open.
+  - Following the player adds only the path's states, each built from the
+    stored move (`addPathStep`), not by analyzing every state on the way
+    (step 48 went from 15 s and 180,000 nodes to 0.1 ms and 51).
+  - The indent narrows (to 4 px at least) so the deepest column shown fits.

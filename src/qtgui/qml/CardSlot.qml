@@ -11,10 +11,12 @@ Item {
     property real target: 0
     property real cardWidth: target
     readonly property bool animating: slide.running
+    property bool dragging: false     // its edge dragged: the width follows at once
 
     width: target
     clip: slide.running
     Behavior on width {
+        enabled: !root.dragging
         NumberAnimation { id: slide; duration: Theme.durCollapse; easing.type: Easing.InOutQuad }
     }
 

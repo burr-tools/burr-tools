@@ -38,10 +38,9 @@ import BurrTools.Ui
 //   │  Assemblies  12   Solutions  —           │
 //   │  Time used   3 seconds  Time left  ...   │
 //   ├──────────────────────────────────────────┤
-//   │ STEP-BY-STEP EXPLORER — ADVANCED         │
-//   │ ⑧[   Movements   ][      Step      ]    │
-//   │   Step advances the assembler ...        │
-//   └──────────────────────────────────────────┘
+//   │ PIECE DISPLAY                 [Show all] │   the selected solution's pieces;
+//   │ ⑧[■ S1] [▫ S2] [□ S3.1] [■ S3.2] ...     │   a click cycles solid, wireframe,
+//   └──────────────────────────────────────────┘   hidden (PR-30)
 Card {
     id: root
     objectName: "solver.left"
@@ -620,60 +619,69 @@ Card {
             }
             Divider {}
 
-            // --- Step-by-step explorer ----------------------------------------------------------
+            // --- Piece display (PR-30): the chips wrap, the card scrolls ---------------------
             Column {
+                objectName: "solver.pieces"
                 width: parent.width
                 leftPadding: root.pad
                 rightPadding: root.pad
                 topPadding: root.vpad
                 bottomPadding: root.vpad
                 spacing: 6
-                Label { text: qsTr("Step-by-step explorer — advanced") }
-                RowLayout { // ⑧
-                    id: explorerRow
-                    objectName: "solver.explorer"
+                Item {
                     width: parent.width - 2 * root.pad
-                    spacing: 6
-                    readonly property string laterNote: qsTr("Browsing the movements comes in a later version.")
-                    /* Minimal hides the note: over the greyed-out button, which gets no
-                     * hover of its own, it is the row's tooltip; Step's, which the
-                     * keyboard reaches, says it all (AC-DEN-03) */
-                    HoverHandler { id: explorerHover }
-                    BtToolTip {
-                        objectName: "solver.explorer.tip"
-                        shown: Theme.minimal && explorerHover.hovered && !stepButton.hovered
-                        text: explorerRow.laterNote
+                    height: showAll.height
+                    Label {
+                        anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+                        text: qsTr("Piece display")
                     }
+                    // in the section's title row, before the chips in the Tab order
                     BtButton {
-                        id: movementsButton
-                        objectName: "solver.explorer.movements"
-                        Layout.fillWidth: true
+                        id: showAll
+                        objectName: "solver.showAll"
+                        anchors.right: parent.right
                         small: true
-                        text: qsTr("Movements")
-                        // not in this version: the movements explorer comes later (README, deferred)
-                        enabled: false
-                        Accessible.role: Accessible.Button
-                        Accessible.description: qsTr("Not in this version")
-                    }
-                    BtButton {
-                        id: stepButton
-                        objectName: "solver.explorer.step"
-                        Layout.fillWidth: true
-                        small: true
-                        text: qsTr("Step")
-                        enabled: App.solver.canStep
-                        Accessible.description: qsTr("Advance the assembler one step")
-                        BtToolTip {
-                            shown: stepButton.hovered || stepButton.visualFocus
-                            text: Theme.minimal ? qsTr("Advance the assembler one step. %1").arg(explorerRow.laterNote)
-                                                : qsTr("Advance the assembler one step")
-                        }
-                        onClicked: App.solver.step()
+                        text: qsTr("Show all")
+                        enabled: App.solver.pieces.count > 0
+                        Accessible.description: qsTr("Every piece solid again")
+                        onClicked: App.solver.showAllPieces()
                     }
                 }
-                Help {
+                Flow { // ⑧
+                    id: chips
+                    objectName: "solver.pieces.chips"
                     width: parent.width - 2 * root.pad
-                    text: qsTr("Step advances the assembler one step. %1").arg(explorerRow.laterNote)
+                    spacing: 6
+                    topPadding: 3            // room for the focus ring
+                    leftPadding: 3
+                    Repeater {
+                        id: chipList
+                        model: App.solver.pieces
+                        delegate: PieceChipButton {
+                            required property int index
+                            required property string pid
+                            required property color chipColor
+                            required property string tip
+                            required pieceState
+                            objectName: "solver.pieces.chip." + pid
+                            text: pid
+                            colour: chipColor
+                            toolTipText: tip
+                            onClicked: App.solver.cyclePiece(index)
+                            Keys.onLeftPressed: { const it = chipList.itemAt(index - 1); if (it !== null) it.forceActiveFocus(Qt.TabFocusReason) }
+                            Keys.onRightPressed: { const it = chipList.itemAt(index + 1); if (it !== null) it.forceActiveFocus(Qt.TabFocusReason) }
+                        }
+                    }
+                }
+                Text {
+                    objectName: "solver.pieces.empty"
+                    visible: App.solver.pieces.count === 0
+                    width: parent.width - 2 * root.pad
+                    text: qsTr("Select a solution to show its pieces.")
+                    color: Theme.muted
+                    font.pixelSize: Theme.fontSecondary
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
                 }
             }
         }

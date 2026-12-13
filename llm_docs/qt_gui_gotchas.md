@@ -88,3 +88,17 @@
 - Windows draws the title bar dark or light from
   `QStyleHints::setColorScheme`; ask for the theme's scheme before the
   first window (`Theme`'s constructor), not only when it changes.
+- In a ListView delegate of `MovementsPanel.qml` (Qt 6.12, compiled),
+  `row.marker === MovementsController.Toggle` was false with both 0: an
+  `int` role compared with a controller's enum never matched, so every
+  marker drew the wrong icon (2026-12-11). The drawer reads each enum once
+  into a `readonly property int` at its root and compares ints. Main.qml's
+  `ws === LayoutController.Solver` works; test what a delegate draws, not
+  only the model's value.
+- A `Column` or `Row` hidden with `visible: false` is not laid out again
+  when its children change: it keeps the size it had. The 3D view's hint,
+  hidden while the scene covered it, kept Entities' two lines in the
+  Solver, and the player placed above it dropped once the hint first
+  showed (2026-12-13). Fade such an item by `opacity` and leave it visible
+  when something reads its size; mark its text `Accessible.ignored` while
+  it is faded out.

@@ -48,6 +48,10 @@ class LayoutController : public QObject {
   Q_PROPERTY(double leftWidth READ leftWidth NOTIFY changed FINAL)
   Q_PROPERTY(double centreWidth READ centreWidth NOTIFY changed FINAL)
   Q_PROPERTY(double rightWidth READ rightWidth NOTIFY changed FINAL)
+  /* the Solver's Movements explorer is open (SolverController sets it): the
+   * left card a rail, the right card as wide as dragged */
+  Q_PROPERTY(bool exploring READ exploring NOTIFY changed FINAL)
+  Q_PROPERTY(bool rightResizable READ rightResizable NOTIFY changed FINAL)
 
 public:
 
@@ -74,6 +78,14 @@ public:
   qreal leftWidth(void) const { return columns().left; }
   qreal centreWidth(void) const { return columns().centre; }
   qreal rightWidth(void) const { return columns().right; }
+  bool exploring(void) const { return m_model.exploring(); }
+  void setExploring(bool e);
+  bool rightResizable(void) const { return m_model.rightResizable(); }
+
+  /* the right card's drag: the width asked for, the window permitting; kept
+   * for the next time (and the next start) once the drag ends */
+  Q_INVOKABLE void dragRightWidth(qreal w);
+  Q_INVOKABLE void keepRightWidth(void);
 
   Q_INVOKABLE void toggleLeft(void);
   Q_INVOKABLE void toggleRight(void);
