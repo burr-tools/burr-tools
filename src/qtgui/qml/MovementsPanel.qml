@@ -605,7 +605,7 @@ Item {
                 objectName: "solver.movements.footer.state"
                 width: parent.width
                 text: Theme.minimal ? root.mv.selectedLabel
-                                    : qsTr("%1 · %2").arg(root.mv.selectedLabel, root.mv.selectedSentence)
+                                    : qsTr("%1 · %2").arg(root.mv.selectedLabel).arg(root.mv.selectedSentence)
                 color: Theme.text
                 font.pixelSize: Theme.fontSecondary
                 wrapMode: Text.Wrap
