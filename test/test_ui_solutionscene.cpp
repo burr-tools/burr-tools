@@ -16,6 +16,7 @@
 #include "../src/lib/voxel.h"
 
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 #include <memory>
 #include <thread>
@@ -184,4 +185,112 @@ TEST_CASE("the voxel colour view draws the solution's pieces in their voxels' co
     for (const LineSeg & e : wire)
       CHECK_FALSE((e.color.r == colour.r && e.color.g == colour.g && e.color.b == colour.b));
   }
+}
+
+namespace {
+
+  /* one piece's solid mesh at `step` of the player, the others hidden */
+  struct Drawn {
+    Vec3 lo, hi, mean;
+    size_t count = 0;
+  };
+
+  Drawn drawnPiece(const SolutionScene & scene, disasmToMoves_c & moves, int pieces, unsigned piece, float step) {
+    moves.setStep(step, true, true);
+    std::vector<PieceState> states(size_t(pieces), PieceState::Hidden);
+    states[piece] = PieceState::Solid;
+    ShapeMesh m;
+    std::vector<LineSeg> wire;
+    scene.compose(m, wire, &moves, states, true);
+    Drawn d;
+    d.lo = { 1e9f, 1e9f, 1e9f };
+    d.hi = d.lo * -1.0f;
+    Vec3 sum{ 0, 0, 0 };
+    for (const auto * list : { &m.opaque, &m.translucent })
+      for (const MeshVertex & v : *list) {
+        const Vec3 p{ v.pos[0], v.pos[1], v.pos[2] };
+        d.lo = { std::min(d.lo.x, p.x), std::min(d.lo.y, p.y), std::min(d.lo.z, p.z) };
+        d.hi = { std::max(d.hi.x, p.x), std::max(d.hi.y, p.y), std::max(d.hi.z, p.z) };
+        sum = sum + p;
+        d.count++;
+      }
+    if (d.count)
+      d.mean = sum * (1.0f / float(d.count));
+    return d;
+  }
+
+  bool near(Vec3 a, Vec3 b, float eps) {
+    return std::abs(a.x - b.x) < eps && std::abs(a.y - b.y) < eps && std::abs(a.z - b.z) < eps;
+  }
+}
+
+TEST_CASE("a piece turns through a rotation move without a jump", "[ui][solutionscene]") {
+  /* the stored disassembly turns pieces (#231): every turn starts where the
+   * piece is drawn at its state and ends where the next state draws it,
+   * in the next orientation, and moves only a little at a time between */
+  auto p = puzzle_c::load("test/data/turning-disassembly.xmpuzzle");
+  REQUIRE(p);
+  const problem_c & prob = *p->getProblem(0);
+  auto lock = prob.lockSolutions();
+  REQUIRE(prob.getNumberOfSavedSolutions() >= 1);
+  const solution_c * sol = prob.getSavedSolution(0);
+  const separation_c * da = sol->getDisassembly();
+  REQUIRE(da != nullptr);
+  REQUIRE(da->sumRotations() > 0);
+
+  const SolutionScene scene = SolutionScene::build(prob, sol->getAssembly(), MeshOptions{});
+  REQUIRE_FALSE(scene.empty());
+  const int pieces = int(prob.getNumberOfPieces());
+  disasmToMoves_c moves(da, 20, unsigned(pieces));
+
+  unsigned turnSteps = 0;
+  for (unsigned step = 0; step < da->sumMoves(); step++) {
+    moves.setStep(step + 0.5f, true, true);
+    std::vector<unsigned> turning;
+    for (unsigned q = 0; q < unsigned(pieces); q++) {
+      piecePositions_c::turn_t t;
+      if (moves.getTurn(q, &t))
+        turning.push_back(q);
+    }
+    if (turning.empty())
+      continue;
+    turnSteps++;
+
+    for (unsigned q : turning) {
+      INFO("step " << step << " piece " << q);
+      const Drawn start = drawnPiece(scene, moves, pieces, q, float(step));
+      const Drawn end = drawnPiece(scene, moves, pieces, q, float(step + 1));
+      REQUIRE(start.count > 0);
+      REQUIRE(end.count > 0);
+
+      const Drawn justAfter = drawnPiece(scene, moves, pieces, q, step + 1e-4f);
+      CHECK(near(justAfter.lo, start.lo, 1e-2f));
+      CHECK(near(justAfter.hi, start.hi, 1e-2f));
+      CHECK(near(justAfter.mean, start.mean, 1e-2f));
+      const Drawn justBefore = drawnPiece(scene, moves, pieces, q, step + 1 - 1e-4f);
+      CHECK(near(justBefore.lo, end.lo, 1e-2f));
+      CHECK(near(justBefore.hi, end.hi, 1e-2f));
+      CHECK(near(justBefore.mean, end.mean, 1e-2f));
+
+      // on the way, no jump: the mesh's middle moves a little per twentieth
+      Drawn prev = start;
+      for (int k = 1; k <= 20; k++) {
+        const Drawn now = drawnPiece(scene, moves, pieces, q, step + k / 20.0f);
+        CHECK(length(now.mean - prev.mean) < 1.0f);
+        prev = now;
+      }
+    }
+
+    // a turned normal stays a unit vector
+    moves.setStep(step + 0.37f, true, true);
+    ShapeMesh m;
+    std::vector<LineSeg> wire;
+    scene.compose(m, wire, &moves, {}, true);
+    for (const MeshVertex & v : m.opaque) {
+      const float n = std::sqrt(v.normal[0] * v.normal[0] + v.normal[1] * v.normal[1] + v.normal[2] * v.normal[2]);
+      if (n > 0)
+        CHECK(std::abs(n - 1.0f) < 1e-4f);
+    }
+  }
+  CHECK(turnSteps == da->sumRotations());
 }

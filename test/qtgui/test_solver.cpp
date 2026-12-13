@@ -1320,8 +1320,8 @@ void TestSolver::anUndoThatCostsSolutionsAsksOnceASession() {
 void TestSolver::anAnalysisThatFindsNothingKeepsATurningDisassembly() {
   /* akoehn's case on #216: solved with turns (burrTxt -d -R balanced), then
    * Analyse, which searches without them and finds nothing. The stored
-   * disassembly stays, as legacy keeps it, and the flash says why; the
-   * player does not play the turns as slides meanwhile (#231). */
+   * disassembly stays, as legacy keeps it, and the flash says why. The
+   * player plays it, turns and all (#231). */
   QTemporaryDir dir;
   App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
   app.settings()->setWorkerThreads(1);
@@ -1331,12 +1331,22 @@ void TestSolver::anAnalysisThatFindsNothingKeepsATurningDisassembly() {
   s->selectProblem(0);
   s->selectRow(0);
   QCOMPARE(s->selectedDa(), int(btui::DaState::Stored));
-  QCOMPARE(s->playerState(), int(SolverController::HasTurns));
+  QCOMPARE(s->playerState(), int(SolverController::Playable));
+  /* through every step, turns included: each frame is drawn */
+  const separation_c * stored = app.document()->session().puzzle().getProblem(0)->getSavedSolution(0)->getDisassembly();
+  QCOMPARE(s->moveText(), QStringLiteral("Move 0.0 / %1").arg(stored->sumMoves()));
+  // (at the end every piece has left; one that fades is translucent)
+  for (double at = 0; at < double(stored->sumMoves()); at += 0.25) {
+    s->seek(at);
+    const btui::ShapeMesh * m = s->sceneMesh();
+    QVERIFY2(m && m->opaque.size() + m->translucent.size() > 0, qPrintable(QString::number(at)));
+  }
+  s->seek(0);
   QSignalSpy flash(s, &SolverController::flashRequested);
   s->togglePlay();
+  QVERIFY(s->playing());
+  s->togglePlay();
   QVERIFY(!s->playing());
-  QCOMPARE(flash.count(), 1);
-  QCOMPARE(flash.last().at(0).toString(), QStringLiteral("This disassembly turns pieces; the player can't show turns yet"));
 
   const problem_c & pr = *app.document()->session().puzzle().getProblem(0);
   const std::string level = pr.getSavedSolution(0)->getDisassembly()->movesText();
@@ -1349,7 +1359,7 @@ void TestSolver::anAnalysisThatFindsNothingKeepsATurningDisassembly() {
   QCOMPARE(pr.getSavedSolution(0)->getDisassembly()->movesText(), level);
   QVERIFY(pr.getSavedSolution(0)->getDisassembly()->sumRotations() > 0);
   QCOMPARE(s->selectedDa(), int(btui::DaState::Stored));          // not "cannot be taken apart"
-  QCOMPARE(s->playerState(), int(SolverController::HasTurns));
+  QCOMPARE(s->playerState(), int(SolverController::Playable));
 }
 
 void TestSolver::solutionsSharingANumberAreSelectedAndAnalysedApart() {

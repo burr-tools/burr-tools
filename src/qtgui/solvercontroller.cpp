@@ -1167,9 +1167,8 @@ int SolverController::playerState(void) const {
   if (!f)
     return NothingToPlay;
   switch (btui::DaState(selectedDa())) {
-    // the scene moves pieces only: a turn would play as a slide through the
-    // others (#231 brings turns to the player)
-    case btui::DaState::Stored:     return f->turns ? HasTurns : m_moves && m_total > 0 ? Playable : NoneStored;
+    // turns too: the scene turns a piece about the move's pivot (#231)
+    case btui::DaState::Stored:     return m_moves && m_total > 0 ? Playable : NoneStored;
     case btui::DaState::LevelOnly:  return LevelOnly;
     case btui::DaState::Cannot:     return CannotDisassemble;
     case btui::DaState::NotChecked: return canDisassemble() ? NotChecked : NoDisassembler;
@@ -1207,10 +1206,8 @@ void SolverController::togglePlay(void) {
     stopPlaying();
     return;
   }
-  if (const int state = playerState(); state != Playable) {
-    emit flashRequested(m_row < 0 ? tr("Nothing to play yet")
-                        : state == HasTurns ? tr("This disassembly turns pieces; the player can't show turns yet")
-                        : tr("No disassembly is stored for this solution"));
+  if (playerState() != Playable) {
+    emit flashRequested(m_row < 0 ? tr("Nothing to play yet") : tr("No disassembly is stored for this solution"));
     return;
   }
   if (m_position >= m_total)

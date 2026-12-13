@@ -58,7 +58,7 @@ the tests. That is not a gap by itself: the reviews trace them by test name.
   30 x 24, Groups always shown, the fixed count's wording.
 - Additions: Selawik on Linux, the shape colour sets (Okhsl, Muted,
   Legacy), Area mode, the player refusing disassemblies that turn pieces
-  (#231).
+  (#231; it plays them since 2026-12-13, `design/2026-12-13-qtgui-rotations.md`).
 
 ### 2.3 Not documented, or documented wrongly
 
