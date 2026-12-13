@@ -170,7 +170,7 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
     if (shown())
       documentChanged();
     else
-      m_stale = true;
+      awayFromChange();
   });
   /* an undo or redo keeps the problems it does not change, and so their
    * options (puzzleHistory_c::restore); those of the problems it removes go */
@@ -179,7 +179,7 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
     if (shown())
       documentChanged();
     else
-      m_stale = true;
+      awayFromChange();
   });
   // results changed elsewhere (or here: refreshing twice costs little); they
   // can change without the count changing (Analyse), so read them all
@@ -320,6 +320,16 @@ std::optional<solverSettings_t> SolverController::solverSettings(void) {
     emit messageRequested(tr("Solver"), QString::fromUtf8(e.what()));
     return std::nullopt;
   }
+}
+
+/* A change made while the Solver is out of sight: the lists catch up when it
+ * shows. The player lets go of its disassembly now, which the change may have
+ * freed (a tighter rotation model drops the disassemblies that turn); the
+ * scene's next build makes it again. */
+void SolverController::awayFromChange(void) {
+  m_stale = true;
+  stopPlaying();
+  m_moves.reset();
 }
 
 void SolverController::documentChanged(void) {

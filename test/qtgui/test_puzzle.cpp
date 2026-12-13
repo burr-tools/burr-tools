@@ -14,6 +14,7 @@
 #include "puzzlecontroller.h"
 #include "shapesmodel.h"
 #include "settingscontroller.h"
+#include "solvercontroller.h"
 #include "statuscontroller.h"
 #include "test_gpu.h"
 #include "theme.h"
@@ -21,6 +22,7 @@
 
 #include "../../src/lib/problem.h"
 #include "../../src/lib/puzzle.h"
+#include "../../src/lib/solution.h"
 #include "../../src/lib/voxel.h"
 #include "../../src/uicore/problemlist.h"
 #include "../../src/uicore/vectorexport.h"
@@ -388,9 +390,10 @@ void TestPuzzle::theColourMatrixHasNoDefault() {
 void TestPuzzle::theRailsListComeFromTheSectionTable() {
   PuzzleFixture f;
   PuzzleController * z = f.puzzle();
-  QCOMPARE(z->sections()->count(), 3);
-  const QStringList titles = { QStringLiteral("Selected piece"), QStringLiteral("Groups"), QStringLiteral("Colour rules") };
-  for (int i = 0; i < 3; i++)
+  QCOMPARE(z->sections()->count(), 4);       // Movement: the cube grid's
+  const QStringList titles = { QStringLiteral("Selected piece"), QStringLiteral("Groups"), QStringLiteral("Colour rules"),
+                               QStringLiteral("Movement") };
+  for (int i = 0; i < 4; i++)
     QCOMPARE(z->sections()->value(i, QStringLiteral("title")).toString(), titles[i]);
 
   // a rail entry opens the card, and the section in it
@@ -1632,4 +1635,138 @@ void TestPuzzle::allPiecesOpensAndShuts() {
   QCOMPARE(f.puzzle()->allPiecesOpen(), !was);
   f.puzzle()->setAllPiecesOpen(!was);      // the same again: no signal
   QCOMPARE(view.count(), 1);
+}
+
+namespace {
+  QStringList sectionKeys(const PuzzleController * c) {
+    QStringList keys;
+    for (int i = 0; i < c->sections()->count(); i++)
+      keys << c->sections()->value(i, QStringLiteral("key")).toString();
+    return keys;
+  }
+}
+
+void TestPuzzle::movementIsOnTheCubeGridOnly() {
+  PuzzleFixture f;
+  QVERIFY(f.puzzle()->rotationOffered());
+  QVERIFY(sectionKeys(f.puzzle()).contains(QStringLiteral("movement")));
+  QVERIFY(!f.puzzle()->rotationOn());
+  QCOMPARE(f.puzzle()->rotationPlay(), 0.002);
+  QCOMPARE(f.puzzle()->rotationBevel(), 0.03);
+
+  // pieces turn on the cube grid only (design/2026-12-13-qtgui-rotations.md, R3)
+  f.app->document()->newDocument(int(gridType_c::GT_TRIANGULAR_PRISM));
+  f.puzzle()->newProblem();
+  f.puzzle()->refresh();
+  QVERIFY(!f.puzzle()->rotationOffered());
+  QVERIFY(!sectionKeys(f.puzzle()).contains(QStringLiteral("movement")));
+  f.puzzle()->setRotation(true);
+  QVERIFY(!f.problem().getRotations());
+}
+
+void TestPuzzle::piecesMayRotateIsEachProblemsUndoableSwitch() {
+  PuzzleFixture f;
+  f.puzzle()->newProblem();               // the second, selected
+  f.puzzle()->selectProblem(0);
+  DocumentController * d = f.app->document();
+  f.puzzle()->setRotation(true);
+  QVERIFY(f.puzzle()->rotationOn());
+  QVERIFY(f.problem(0).getRotations());
+  QVERIFY(!f.problem(1).getRotations());
+  QCOMPARE(f.puzzle()->sections()->value(3, QStringLiteral("summary")).toString(), QStringLiteral("may rotate"));
+
+  d->undo();
+  f.puzzle()->refresh();
+  QVERIFY(!f.problem(0).getRotations());
+  QVERIFY(!f.puzzle()->rotationOn());
+  d->redo();
+  f.puzzle()->refresh();
+  QVERIFY(f.problem(0).getRotations());
+
+  // the other problem shows its own
+  f.puzzle()->selectProblem(1);
+  QVERIFY(!f.puzzle()->rotationOn());
+}
+
+void TestPuzzle::playAndBevelOutOfRangeAreRefused() {
+  PuzzleFixture f;
+  DocumentController * d = f.app->document();
+  f.puzzle()->setRotation(true);
+  QVERIFY(f.puzzle()->rotationModelError(0.002, 0.03).isEmpty());
+  QVERIFY(f.puzzle()->rotationModelError(0.0005, 0.03).contains(QStringLiteral("0.001")));
+  // the bevel's bound follows the play: under half of what is left of a cube
+  QVERIFY(f.puzzle()->rotationModelError(0.1, 0.45).contains(QStringLiteral("0.45")));
+
+  QVERIFY(d->canUndo());
+  f.puzzle()->setRotationModel(0.0005, 0.03);         // refused: no edit
+  d->undo();                                          // ... so this undoes the switch
+  f.puzzle()->refresh();
+  QVERIFY(!f.problem().getRotations());
+  d->redo();
+
+  f.puzzle()->setRotationModel(0.004, 0.05);
+  f.puzzle()->refresh();
+  QCOMPARE(f.puzzle()->rotationPlay(), 0.004);
+  QCOMPARE(f.puzzle()->rotationBevel(), 0.05);
+  d->undo();
+  f.puzzle()->refresh();
+  QCOMPARE(f.puzzle()->rotationPlay(), 0.002);
+  QCOMPARE(f.puzzle()->rotationBevel(), 0.03);
+  QVERIFY(f.problem().getRotations());
+}
+
+void TestPuzzle::aTighterModelAsksBeforeItDropsDisassemblies() {
+  PuzzleFixture f;
+  DocumentController * d = f.app->document();
+  QVERIFY(d->loadPath(QStringLiteral("test/data/turning-disassembly.xmpuzzle")));
+  f.puzzle()->refresh();
+  QVERIFY(f.puzzle()->rotationOn());              // solved with turns (D4)
+  const auto stored = [&] { return f.problem().getSavedSolution(0)->getDisassembly() != nullptr; };
+  QVERIFY(stored());
+
+  // the Solver plays the disassembly that turns, then is left
+  SolverController * s = f.app->solver();
+  f.app->layout()->setWorkspace(LayoutController::Solver);
+  s->selectProblem(0);
+  s->selectRow(0);
+  QCOMPARE(s->playerState(), int(SolverController::Playable));
+  s->seek(2);
+  s->togglePlay();
+  f.app->layout()->setWorkspace(LayoutController::Puzzle);
+
+  // less play: asked first; no answer changes nothing
+  QSignalSpy asked(f.puzzle(), &PuzzleController::rotationDropRequested);
+  f.puzzle()->setRotationModel(0.001, 0.03);
+  QCOMPARE(asked.count(), 1);
+  QCOMPARE(asked.last().at(0).toString(), QStringLiteral("Drop 1 disassembly?"));
+  QVERIFY(stored());
+  QCOMPARE(f.problem().getRotationModel()->play, 0.002);
+  QVERIFY(!d->modified());
+
+  // more play drops nothing: no question
+  f.puzzle()->setRotationModel(0.004, 0.03);
+  QCOMPARE(asked.count(), 1);
+  QCOMPARE(f.problem().getRotationModel()->play, 0.004);
+  QVERIFY(stored());
+
+  // the answer: dropped, and the file stays changed past an undo
+  f.puzzle()->setRotationModel(0.001, 0.03);
+  QCOMPARE(asked.count(), 2);
+  f.puzzle()->confirmRotationModel();
+  QCOMPARE(f.problem().getRotationModel()->play, 0.001);
+  QVERIFY(!stored());
+  d->undo();
+  QCOMPARE(f.problem().getRotationModel()->play, 0.004);
+  QVERIFY(!stored());
+  d->undo();                                       // back to the file as saved, all but the disassembly
+  QCOMPARE(f.problem().getRotationModel()->play, 0.002);
+  QVERIFY(!d->canUndo());
+  QVERIFY(d->modified());
+
+  // the Solver let go of the dropped disassembly while away
+  f.app->layout()->setWorkspace(LayoutController::Solver);
+  QVERIFY(!s->playing());
+  // its solution stays, waiting for an analysis
+  QCOMPARE(s->selectedDa(), int(btui::DaState::NotChecked));
+  QCOMPARE(s->playerState(), int(SolverController::NotChecked));
 }

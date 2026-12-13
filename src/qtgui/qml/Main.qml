@@ -595,6 +595,18 @@ ApplicationWindow {
         }
     }
 
+    // Puzzle ▸ Movement: less play or bevel drops the disassemblies that turn (PuzzleController::setRotationModel)
+    Loader {
+        id: rotationDropDialog
+        active: false
+        sourceComponent: Component {
+            ConfirmDialog {
+                objectName: "puzzle.rotationDropDialog"
+                onConfirmed: App.puzzle.confirmRotationModel()
+            }
+        }
+    }
+
     // Manage ▸ Remove assemblies (C20, PR-32): solution deletion is not undoable
     Loader {
         id: removeSolutionsDialog
@@ -634,7 +646,7 @@ ApplicationWindow {
     }
 
     function closeConfirmations() {
-        for (const l of [solutionsDialog, removeSolutionsDialog])
+        for (const l of [solutionsDialog, removeSolutionsDialog, rotationDropDialog])
             if (shown(l))
                 (l.item as Dialog).close()
     }
@@ -868,6 +880,14 @@ ApplicationWindow {
                 win.restoreVisibility = win.visibility
                 win.showFullScreen()
             }
+        }
+    }
+
+    Connections {
+        target: App.puzzle
+        function onRotationDropRequested(title: string, text: string) {
+            rotationDropDialog.active = true
+            (rotationDropDialog.item as ConfirmDialog).ask(title, text, qsTr("Drop"))
         }
     }
 

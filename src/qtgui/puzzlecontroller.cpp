@@ -143,6 +143,7 @@ QString PuzzleController::sectionKey(int section) const {
     case btui::PuzzleSection::SelectedPiece: return QStringLiteral("piece");
     case btui::PuzzleSection::Groups:        return QStringLiteral("groups");
     case btui::PuzzleSection::ColourRules:   return QStringLiteral("rules");
+    case btui::PuzzleSection::Movement:      return QStringLiteral("movement");
   }
   return {};
 }
@@ -152,6 +153,7 @@ QString PuzzleController::sectionTitle(int section) const {
     case btui::PuzzleSection::SelectedPiece: return tr("Selected piece");
     case btui::PuzzleSection::Groups:        return tr("Groups");
     case btui::PuzzleSection::ColourRules:   return tr("Colour rules");
+    case btui::PuzzleSection::Movement:      return tr("Movement");
   }
   return {};
 }
@@ -294,6 +296,13 @@ void PuzzleController::refresh(void) {
     m_colours->setRows(std::move(colourRows));
     m_rules->setRows(std::move(rules));
 
+    // --- Movement: rotation moves --------------------------------------------------
+    v.rotationOffered = btui::rotationOffered(p) && problem >= 0;
+    v.rotationOn = btui::problemRotations(p, problem);
+    const btui::RotationModel model = btui::problemRotationModel(p, problem);
+    v.rotationPlay = model.play;
+    v.rotationBevel = model.bevel;
+
     // --- the sections, for the card and its rail --------------------------------
     std::vector<RowsModel::Row> sections;
     for (const btui::SectionInfo & info : btui::puzzleSections(p, problem)) {
@@ -316,6 +325,10 @@ void PuzzleController::refresh(void) {
           railText = colours == 0 ? tr("No colours in this puzzle")
                                   : colours == 1 ? tr("1 colour") : tr("%1 colours").arg(colours);
           summary = colours == 0 ? QString() : railText;
+          break;
+        case btui::PuzzleSection::Movement:
+          summary = v.rotationOn ? tr("may rotate") : tr("slides only");
+          railText = v.rotationOn ? tr("Pieces may rotate") : tr("Pieces only slide");
           break;
       }
       const auto open = m_sectionOpen.find(key);
@@ -742,6 +755,69 @@ void PuzzleController::setRulePreset(int preset) {
 void PuzzleController::clearHoleLimit(void) {
   const int problem = m_problem;
   change([=](puzzle_c & p) { return btui::clearHoleLimit(p, problem); });
+}
+
+// --- Movement: rotation moves ------------------------------------------------------
+
+/* Whether pieces may rotate changes how the problem is solved from now on,
+ * not what it holds: its solutions stay (those found with turns are as
+ * sound without them), so the edit is a plain one. */
+void PuzzleController::setRotation(bool on) {
+  const int problem = m_problem;
+  if (apply([=](puzzle_c & p) { return btui::setRotations(p, problem, on); }))
+    emit announceRequested(on ? tr("Pieces may rotate") : tr("Pieces only slide"));
+}
+
+QString PuzzleController::rotationModelError(double play, double bevel) const {
+  return guarded([&] {
+    const puzzle_c & p = m_doc->session().puzzle();
+    if (m_problem < 0 || btui::checkRotationModel(p, m_problem, play, bevel).valid)
+      return QString();
+    if (!(play >= 0.001 && play < 1))
+      return tr("Play is from 0.001 to under 1 cube.");
+    return tr("With play %1, the bevel is from 0 to under %2 cube.")
+        .arg(QString::number(play, 'g', 6), QString::number(0.5 * (1.0 - play), 'g', 6));
+  });
+}
+
+/* A tighter model (less play, less bevel) drops the disassemblies that turn
+ * pieces: they may collide now. The undo step brings the play and the bevel
+ * back, not them (a solution cannot be copied into the step), so the user is
+ * asked first, as the legacy Rotation model dialog asks. */
+void PuzzleController::setRotationModel(double play, double bevel) {
+  flushTyping();
+  guarded([&] {
+    const puzzle_c & p = m_doc->session().puzzle();
+    const btui::RotationModelCheck c = btui::checkRotationModel(p, m_problem, play, bevel);
+    if (!c.valid || !c.changes)
+      return;
+    m_heldModel = HeldModel{ m_problem, play, bevel };
+    if (c.dropped == 0) {
+      confirmRotationModel();
+      return;
+    }
+    emit rotationDropRequested(
+        c.dropped == 1 ? tr("Drop 1 disassembly?") : tr("Drop %1 disassemblies?").arg(c.dropped),
+        (c.dropped == 1 ? tr("Less play or a smaller bevel can make a turn collide, so the disassembly that turns pieces is dropped.")
+                        : tr("Less play or a smaller bevel can make a turn collide, so the %1 disassemblies that turn pieces are dropped.").arg(c.dropped))
+        + QLatin1Char(' ') + tr("Their solutions stay; Analyse finds the disassemblies again. Undo brings the play and bevel back, not the disassemblies."));
+  });
+}
+
+void PuzzleController::confirmRotationModel(void) {
+  const std::optional<HeldModel> held = std::exchange(m_heldModel, std::nullopt);
+  if (!held || held->problem != m_problem)
+    return;
+  const unsigned dropped = guarded([&] {
+    return btui::checkRotationModel(m_doc->session().puzzle(), held->problem, held->play, held->bevel).dropped;
+  });
+  if (!apply([=](puzzle_c & p) { return btui::setRotationModel(p, held->problem, held->play, held->bevel); }))
+    return;
+  /* the step cannot bring the dropped disassemblies back: an undo to the
+   * save must not read as the file again */
+  if (dropped > 0)
+    m_doc->editResults([](puzzle_c &) {});
+  emit announceRequested(tr("Play %1, bevel %2").arg(QString::number(held->play, 'g', 6), QString::number(held->bevel, 'g', 6)));
 }
 
 // --- sections ------------------------------------------------------------------
