@@ -57,6 +57,9 @@ private slots:
   void aContinueThatResetsTheSearchMarksTheFileUnsaved();
   void anUndoThatCostsSolutionsAsksOnceASession();
   void anAnalysisThatFindsNothingKeepsATurningDisassembly();
+  void aProblemWhosePiecesMayRotateIsSolvedWithTurns();
+  void anAnalysisTurnsPiecesWhereTheyMayRotate();
+  void theMovesSayTheTurnsAndThePlay();
   void solutionsSharingANumberAreSelectedAndAnalysedApart();
   void shapesOfOneNameExportToFilesOfTheirOwn();
   void theViewTagHasAShortAndAStackedForm();

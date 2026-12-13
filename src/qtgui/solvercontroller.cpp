@@ -128,6 +128,9 @@ struct SolverController::Analysis {
   std::vector<Result> results;              ///< under mutex
   std::atomic<bool> failed{ false };
   std::atomic<bool> stop{ false };          ///< Stop pressed: the search gives up (disassembler_a_c::setStop)
+  /* the worker's rotation context, built there (never on the GUI thread),
+   * under mutex: Stop cuts its planner runs short too */
+  std::shared_ptr<rotationContext_c> context;
   std::atomic<bool> finished{ false };      ///< the worker has returned, or is about to: joining is quick
   bool stopped = false;                     ///< Stop pressed (the GUI thread's)
   int kept = 0;                             ///< found none, a stored disassembly kept (storeAnalysis)
@@ -160,6 +163,11 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
   });
 
   connect(m_doc, &DocumentController::documentReplaced, this, [this] {
+    /* the rotation tables kept for the next solve were for the old pieces;
+     * the release waits on a table build's lock, so only with no worker
+     * left (a document is replaced only while none runs) */
+    if (!m_thread && !m_analysis)
+      releaseRotationTables();
     forgetProblemState(Forget::Rebuilt);
     m_problem = -1;
     documentChanged();
@@ -221,6 +229,11 @@ SolverController::~SolverController() {
   // App stops them before the document goes (stopAndWait); this is the last guard
   if (m_analysis) {
     m_analysis->stop = true;
+    {
+      std::lock_guard<std::mutex> g(m_analysis->mutex);
+      if (m_analysis->context)
+        m_analysis->context->stop();
+    }
     m_analysis->worker.request_stop();
     if (m_analysis->worker.joinable())
       m_analysis->worker.join();
@@ -307,12 +320,19 @@ const problem_c * SolverController::currentProblem(void) const {
   return p.getProblem(unsigned(m_problem));
 }
 
+bool SolverController::rotates(void) const {
+  const problem_c * pr = currentProblem();
+  return pr && pr->getRotations();
+}
+
 std::optional<solverSettings_t> SolverController::solverSettings(void) {
   solverConfig_t solver;
   if (m_settings->workerThreads() > 0)
     solver.threads = unsigned(m_settings->workerThreads());
-  /* no rotation moves here (PAR_ROTATION_MOVES is never given), so the
-   * rotation mode is left to its default */
+  /* the Rotation search, where the problem's pieces may rotate: a solve
+   * turns pieces only with PAR_ROTATION_MOVES (btui::solverParameters), an
+   * analysis and the explorer whenever the mode is not off */
+  solver.rotation.mode = btui::rotationMode(m_options, rotates());
   try {
     return solver.resolve();
   } catch (const std::invalid_argument & e) {
@@ -341,6 +361,8 @@ void SolverController::documentChanged(void) {
     emit optionsChanged();
   }
   emit problemChanged();
+  // whether its pieces may rotate is the Puzzle tab's: Rotation search follows
+  emit optionsChanged();
   refreshRun();
   refreshSolutions(true);
   // the same solution in a new look: a palette edit or undo, a setting changed while away
@@ -440,6 +462,14 @@ void SolverController::setThoroughRotation(bool v) {
   setOptions(o);
 }
 
+void SolverController::setRotationSearch(int v) {
+  if (v < 0 || v > int(btui::RotationSearch::Slow))
+    return;
+  btui::SolverOptions o = m_options;
+  o.rotation = btui::RotationSearch(v);
+  setOptions(o);
+}
+
 void SolverController::setSearchSort(int v) {
   if (v < 0 || v > int(btui::SearchSort::Moves))
     return;
@@ -496,6 +526,8 @@ void SolverController::run(bool fresh, bool prepareOnly) {
       return;
 
     stopPlaying();
+    const btui::SolverParameters par = btui::solverParameters(m_options, rotates());
+    const bool disassembles = (par.flags & solveThread_c::PAR_DISASSM) != 0;
     /* The problem the thread changes. The solve thread is the one writer
      * outside the document's edits: the document is busy while it runs,
      * and what it did reads unsaved once it ends (retireThread) -- or, for
@@ -510,11 +542,21 @@ void SolverController::run(bool fresh, bool prepareOnly) {
         target->removeAllSolutions();
         for (unsigned i = 0; i < p.getNumberOfShapes(); i++)
           p.getShape(i)->initHotspot();
+        /* a solve with turns stores the model it uses, so the file says
+         * which pieces its disassemblies are for (legacy cb_BtnStart) */
+        if (!prepareOnly && (par.flags & solveThread_c::PAR_ROTATION_MOVES))
+          storeSolveRotationModel(*target, settings->rotation);
       });
       m_cannot.erase(m_problem);
       m_hasSelection = false;
     }
-    const btui::SolverParameters par = btui::solverParameters(m_options);
+    /* which rotation search the results come from, so that the Activity
+     * can say when the choice differs; Prepare disassembles nothing, the
+     * Continue after it records its own */
+    if (!prepareOnly && disassembles)
+      m_doc->editResults([&](puzzle_c & p) {
+        p.getProblem(unsigned(m_problem))->noteSolveRotationMode(btui::rotationMode(m_options, rotates()));
+      });
     auto t = std::make_unique<solveThread_c>(*target, par.flags, *settings);
     t->setSortMethod(par.sortMethod);
     t->setSolutionLimits(par.limit, par.drop);
@@ -557,6 +599,12 @@ void SolverController::stopAnalysis(void) {
   // the poll finishes it once the worker has returned (finishAnalysis)
   m_analysis->stopped = true;
   m_analysis->stop = true;
+  {
+    // its results are dropped: a turn the planner leaves undecided does no harm
+    std::lock_guard<std::mutex> g(m_analysis->mutex);
+    if (m_analysis->context)
+      m_analysis->context->stop();
+  }
   m_analysis->worker.request_stop();
   updateBusy();
 }
@@ -684,6 +732,8 @@ void SolverController::refreshRun(void) {
     f.canContinue = !f.threadHere && st == SS_SOLVING && pr->canStartSolving();
     auto it = m_prepared.find(m_problem);
     f.prepared = it != m_prepared.end() && it->second;
+    f.otherRotationMoves = !pr->solvedWithRotationMode(btui::rotationMode(m_options, rotates()));
+    f.turnsSkipped = f.threadHere && m_thread->rotationsSkipped() != 0;
   }
   m_facts = f;
   m_buttons = btui::runButtons(f);
@@ -740,6 +790,12 @@ void SolverController::refreshRun(void) {
     case btui::Activity::Finished:      act = tr("finished"); break;
     case btui::Activity::Partial:       act = tr("partial"); break;
     case btui::Activity::Error:         act = tr("error"); break;
+  }
+
+  switch (btui::runNote(f)) {
+    case btui::RunNote::None:               break;
+    case btui::RunNote::OtherRotationMoves: act = tr("%1, with other rotation moves").arg(act); break;
+    case btui::RunNote::TurnsMayBeMissing:  act = tr("%1, turns may be missing").arg(act); break;
   }
 
   m_progress = progress;
@@ -1044,7 +1100,26 @@ QString SolverController::selectedMoves(void) const {
   const btui::SolutionFacts * f = selectedFacts();
   if (!f)
     return QString();
-  return f->moves < 0 ? QStringLiteral("—") : QString::number(f->moves);
+  QString text = f->moves < 0 ? QStringLiteral("—") : QString::number(f->moves);
+  if (f->turns > 0)
+    text = tr("%1 · %2").arg(text, f->turns == 1 ? tr("1 turn") : tr("%1 turns").arg(f->turns));
+  if (f->play)
+    text = tr("%1 · play %2–%3").arg(text, QString::number(f->play->lower, 'f', 3), QString::number(f->play->upper, 'f', 3));
+  return text;
+}
+
+QString SolverController::selectedMovesTip(void) const {
+  const btui::SolutionFacts * f = selectedFacts();
+  if (!f || !f->play)
+    return QString();
+  const btui::MeasuredPlay & p = *f->play;
+  auto n = [](double v) { return QString::number(v, 'f', 4); };
+  QString tip = tr("It works at play %1; no motion the planner tries works below %2. Both at bevel %3.")
+                    .arg(n(p.upper), n(p.lower), n(p.bevel));
+  if (p.hasBevel)
+    tip += QLatin1Char(' ') + tr("At play %1 it works with bevel %2, not below %3.")
+                                  .arg(n(p.bevelPlay), n(p.bevelUpper), n(p.bevelLower));
+  return tip;
 }
 
 int SolverController::selectedPieces(void) const {
@@ -1698,7 +1773,16 @@ void SolverController::analyse(const QString & which) {
         ~Finished() { f.store(true, std::memory_order_release); }
       } finished{ raw->finished };
       try {
-        disassembler_0_c dis(*prob, settings);
+        // the tables take a while the first time: here, not on the GUI thread
+        std::shared_ptr<rotationContext_c> context;
+        if (settings.rotation.mode != ROTATION_OFF) {
+          context = rotationContextFor(*prob, settings.rotation);
+          std::lock_guard<std::mutex> g(raw->mutex);
+          raw->context = context;
+          if (raw->stop)
+            return;
+        }
+        disassembler_0_c dis(*prob, settings, context);
         dis.setStop(&raw->stop);
         for (Work & w : work) {
           if (stop.stop_requested())

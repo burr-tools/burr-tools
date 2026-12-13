@@ -21,6 +21,8 @@
 #ifndef BTUI_SOLVER_H
 #define BTUI_SOLVER_H
 
+#include "../lib/rotationtables.h"
+
 #include <functional>
 #include <memory>
 #include <optional>
@@ -54,11 +56,17 @@ namespace btui {
    * and so which it keeps at the limit (OQ-27) */
   enum class SearchSort { Id, Pieces, Level, Moves };
 
+  /* "Rotation search": how hard the disassembly looks for turns, where the
+   * problem's pieces may rotate (rotationMode_e's fast, balanced, slow;
+   * design/2026-12-13-qtgui-rotations.md, R4) */
+  enum class RotationSearch { Fast, Balanced, Slow };
+
   struct SolverOptions {
     bool disassemble = false;         ///< "Assemblies and disassembly"
     bool dropDisassemblies = false;   ///< "Don't keep the disassemblies" (a Search options row); implies disassemble
     bool thoroughRotation = false;
     SearchSort sort = SearchSort::Moves;
+    RotationSearch rotation = RotationSearch::Balanced;   ///< used only where the pieces may rotate
     int keepEvery = 1;                ///< legacy "Drop": keep every n-th solution (OQ-26)
     int limit = 100;
 
@@ -79,15 +87,22 @@ namespace btui {
    * (`canDisassemble`). Takes the problem's solutions lock. */
   SolverOptions defaultOptions(const problem_c & prob, bool canDisassemble);
   SearchSort effectiveSort(const SolverOptions & o);
-  /* the Search options rows that are not at their defaults ("· n changed") */
-  int changedOptions(const SolverOptions & o);
+  /* the Search options rows that are not at their defaults ("· n changed");
+   * Rotation search is a row only where the pieces may rotate */
+  int changedOptions(const SolverOptions & o, bool rotates = false);
   /* the options with Keep every and Limit inside the solver's bounds and
    * "Don't keep" switching the check on */
   SolverOptions normalised(SolverOptions o);
 
+  /* The rotation mode a disassembly runs with, the solver's or an
+   * analysis's: off unless the problem's pieces may rotate
+   * (problem_c::getRotations). */
+  rotationMode_e rotationMode(const SolverOptions & o, bool rotates);
+
   /* what solveThread_c is given: its PAR_* flags, its sort method (SRT_*),
    * the live sort (problem_c::sortSolutions method, -1 none) and the
-   * limits. PAR_REDUCE always, as legacy. */
+   * limits. PAR_REDUCE always, as legacy; PAR_ROTATION_MOVES where the
+   * disassembly is checked and rotationMode() is not off. */
   struct SolverParameters {
     int flags = 0;
     int sortMethod = 0;
@@ -95,7 +110,7 @@ namespace btui {
     unsigned int limit = 100;
     unsigned int drop = 1;
   };
-  SolverParameters solverParameters(const SolverOptions & o);
+  SolverParameters solverParameters(const SolverOptions & o, bool rotates = false);
 
   // --- the run (C19 §4) ----------------------------------------------------
 
@@ -122,6 +137,8 @@ namespace btui {
     bool prepared = false;         ///< the last run of it was Prepare
     bool busy = false;             ///< an analysis runs
     bool analysing = false;        ///< an analysis runs, of this problem or another, not told to stop yet: Stop stops it
+    bool otherRotationMoves = false;  ///< the results come from another rotation search than the one chosen (!problem_c::solvedWithRotationMode)
+    bool turnsSkipped = false;     ///< the thread here skipped turns past its tables' limits (solveThread_c::rotationsSkipped)
   };
 
   RunState runState(const RunFacts & f);
@@ -139,6 +156,13 @@ namespace btui {
     Paused, Ready, Finished, Partial, Error,
   };
   Activity activity(const RunFacts & f);
+
+  /* What the Activity cell adds (legacy's ", with other rotation moves" and
+   * ", turns may be missing"): results of another rotation search, finished
+   * or stopped part way; or a search that finished here having skipped
+   * turns. */
+  enum class RunNote { None, OtherRotationMoves, TurnsMayBeMissing };
+  RunNote runNote(const RunFacts & f);
 
   /* legacy timeToString: a number of seconds in the largest fitting unit */
   struct TimeText {
@@ -181,6 +205,17 @@ namespace btui {
                                             const std::vector<SolutionKey> & keep);
 
   /* a saved solution as the list reads it */
+  /* The play a stored disassembly was measured to need (solution_c::getPlay:
+   * burrTxt -P, Optimize turns): it works at `upper`, and no motion the
+   * planner tries works below `lower`, both at `bevel`. With hasBevel, at
+   * bevelPlay it works with bevel bevelUpper, and not below bevelLower. */
+  struct MeasuredPlay {
+    double upper = 0, lower = 0, bevel = 0;
+    bool hasBevel = false;
+    double bevelUpper = 0, bevelLower = 0, bevelPlay = 0;
+    bool operator==(const MeasuredPlay &) const = default;
+  };
+
   struct SolutionFacts {
     int index = 0;                 ///< in the problem's saved list
     unsigned int assembly = 0;     ///< its assembly number: the search order
@@ -190,7 +225,8 @@ namespace btui {
     std::vector<unsigned int> level;   ///< moves to remove each piece in turn; empty when unknown
     std::string levelText;         ///< "3.1.1"; empty when unknown
     int moves = -1;                ///< the disassembly's sum of moves, -1 when unknown
-    bool turns = false;            ///< the stored disassembly turns pieces (the Movements explorer can't follow it yet)
+    unsigned int turns = 0;        ///< the turns of the stored disassembly (the Movements explorer can't follow them yet)
+    std::optional<MeasuredPlay> play;  ///< what its disassembly was measured to need
     SolutionKey key(void) const { return { assembly, twin }; }
     bool operator==(const SolutionFacts &) const = default;
   };

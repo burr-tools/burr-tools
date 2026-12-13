@@ -27,6 +27,8 @@ import BurrTools.Ui
 //   │ ③⌄ Search options             · 2 changed│   collapsed by default
 //   │ ④ Don't keep the disassemblies     [  ]  │   needs the disassembly check
 //   │   Thorough rotation check          [  ]  │
+//   │ ⑨ Rotation search                        │   while the pieces may rotate
+//   │   [Fast|Balanced|Slow]                   │   (needs the disassembly check)
 //   │   Sort found solutions by  [Moves ⌄]     │
 //   │   Keep every              [−  1  +]      │
 //   │   Limit                   [− 100 +]      │
@@ -386,6 +388,49 @@ Card {
                         help: qsTr("More thorough, slower check for duplicate (rotated) solutions.")
                         checked: App.solver.thoroughRotation
                         onToggled: (on) => App.solver.thoroughRotation = on
+                    }
+                    // ⑨ the problem's pieces may rotate (Puzzle ▸ Movement): how hard to look for turns
+                    Column {
+                        objectName: "solver.options.rotation"
+                        width: parent.width
+                        visible: App.solver.rotates
+                        spacing: 4
+                        topPadding: 4
+                        bottomPadding: 6
+                        Text {
+                            text: qsTr("Rotation search")
+                            color: rotationSearch.enabled ? Theme.text : Theme.muted
+                            font.pixelSize: Theme.fontBody
+                            textFormat: Text.PlainText
+                        }
+                        Segmented {
+                            id: rotationSearch
+                            objectName: "solver.options.rotation.mode"
+                            enabled: App.solver.disassemble
+                            options: [
+                                { value: 0, label: qsTr("Fast") },
+                                { value: 1, label: qsTr("Balanced") },
+                                { value: 2, label: qsTr("Slow") }
+                            ]
+                            value: App.solver.rotationSearch
+                            readonly property string help: enabled
+                                ? qsTr("How hard the disassembly looks for turns. Fast tries the quick ones; Slow every turn it can prove, and can take much longer.")
+                                : qsTr("Needs the disassembly check (Assemblies and disassembly).")
+                            Accessible.name: qsTr("Rotation search")
+                            Accessible.description: help
+                            onActivated: (v) => App.solver.rotationSearch = v
+                            HoverHandler { id: rotationHover }
+                            BtToolTip {
+                                objectName: "solver.options.rotation.tip"
+                                shown: Theme.minimal && (rotationHover.hovered || rotationSearch.activeFocus)
+                                text: rotationSearch.help
+                            }
+                        }
+                        Help {
+                            objectName: "solver.options.rotation.help"
+                            width: parent.width
+                            text: rotationSearch.help
+                        }
                     }
                     Column {
                         width: parent.width
