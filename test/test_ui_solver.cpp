@@ -461,10 +461,7 @@ namespace {
    * its solutions' numbers taken out, read again -- every one reads as 0 */
   std::unique_ptr<puzzle_c> withoutAssemblyNumbers(const puzzle_c & p) {
     std::ostringstream out;
-    {
-      xmlWriter_c xml(out);
-      p.save(xml);
-    }
+    p.save(out);
     std::string text = out.str();
     const std::string attr = " asmNum=\"";
     for (size_t at = text.find(attr); at != std::string::npos; at = text.find(attr, at))

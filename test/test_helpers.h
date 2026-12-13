@@ -1,7 +1,12 @@
 #ifndef BTTEST_TEST_HELPERS_H
 #define BTTEST_TEST_HELPERS_H
 
+#include "lib/assembler.h"
+#include "lib/assembly.h"
+#include "lib/disassembly.h"
 #include "lib/gridtype.h"
+#include "lib/rotationgeometry.h"
+#include "lib/solution.h"
 #include "lib/solver_config.h"
 #include "lib/problem.h"
 #include "lib/puzzle.h"
@@ -10,6 +15,7 @@
 
 #include <cstdlib>
 #include <initializer_list>
+#include <sstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -343,6 +349,84 @@ class ScopedEnv {
     std::string name, previous;
     bool had = false;
 };
+
+/* A brick puzzle of two pieces, a cube (piece 0, at the origin) and a bar
+ * of two cubes along x (piece 1, at (5, 5, 0)), with one solution: the
+ * turn r (its pieces are the local piece numbers 0 and 1, as in a
+ * disassembly; with inverse, the others turn the other way), then piece 1
+ * leaves along +z. Nothing checks that the turn is collision free: it is
+ * for saving and loading turns. */
+inline std::unique_ptr<puzzle_c> puzzleWithTurn(const stateRotation_t & r) {
+  auto p = std::make_unique<puzzle_c>(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  const gridType_c * gt = p->getGridType();
+  std::unique_ptr<voxel_c> cube(gt->getVoxel(1, 1, 1, voxel_c::VX_FILLED));
+  std::unique_ptr<voxel_c> bar(gt->getVoxel(2, 1, 1, voxel_c::VX_FILLED));
+  p->addShape(std::move(cube));
+  p->addShape(std::move(bar));
+  problem_c & pr = *p->getProblem(p->addProblem());
+  pr.setShapeMaximum(0, 1);
+  pr.setShapeMinimum(0, 1);
+  pr.setShapeMaximum(1, 1);
+  pr.setShapeMinimum(1, 1);
+
+  auto * a = new assembly_c(gt);
+  a->addPlacement(0, 0, 0, 0);
+  a->addPlacement(0, 5, 5, 0);
+
+  int pos[2][3] = { { 0, 0, 0 }, { 5, 5, 0 } };
+  unsigned int trans[2] = { 0, 0 };
+  auto state = [&](void) {
+    auto st = std::make_unique<state_c>(2);
+    for (unsigned int i = 0; i < 2; i++) {
+      st->set(i, pos[i][0], pos[i][1], pos[i][2]);
+      st->setTrans(i, trans[i]);
+    }
+    return st;
+  };
+  std::vector<std::unique_ptr<state_c>> states;
+  states.push_back(state());
+  int hx, hy, hz;
+  rotationGeometry::pivotOf(r.axis, r.pivotU, r.pivotV, &hx, &hy, &hz);
+  for (unsigned int i : r.pieces) {
+    rotationGeometry::turnAbout(&pos[i][0], &pos[i][1], &pos[i][2], hx, hy, hz, r.axis, r.turnSense());
+    trans[i] = gt->getSymmetries()->transAdd(trans[i], rotationGeometry::quarterTurnTrans(r.axis, r.turnSense()));
+  }
+  states.push_back(state());
+  states.back()->setRotation(r);
+  pos[1][2] += 20000;
+  states.push_back(state());
+
+  auto * sep = new separation_c(nullptr, nullptr, std::vector<unsigned int>{ 0, 1 });
+  std::vector<state_c> stateVec;
+  stateVec.reserve(states.size());
+  for (auto & s : states)
+    stateVec.push_back(std::move(*s));
+  sep->addstates(std::move(stateVec));
+
+  pr.setAssembler(std::unique_ptr<assembler_c>());
+  pr.addSolution(a, sep);
+  pr.finishedSolving();
+  return p;
+}
+
+/* the puzzle saved (as it saves by default) and loaded again */
+inline std::unique_ptr<puzzle_c> savedAndLoaded(const puzzle_c & p, std::string * file = nullptr) {
+  std::ostringstream out;
+  p.save(out);
+  if (file)
+    *file = out.str();
+  std::istringstream in(out.str());
+  return puzzle_c::load(in);
+}
+
+/* the turn of the first state with one in the first solution's disassembly */
+inline const stateRotation_t * firstTurn(const puzzle_c & p) {
+  const separation_c * s = p.getProblem(0)->getSavedSolution(0)->getDisassembly();
+  for (unsigned int i = 0; s && i <= s->getMoves(); i++)
+    if (s->getState(i)->getRotation())
+      return s->getState(i)->getRotation();
+  return nullptr;
+}
 
 } // namespace bttest
 
