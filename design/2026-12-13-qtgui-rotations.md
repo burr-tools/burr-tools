@@ -31,11 +31,21 @@ definition decides). #220 is still open on GitHub; this plan closes it so.
 | D2 | "Pieces may rotate" | **A problem flag** (`problem_c::rotations`), saved; the model fields beside it, kept when the flag goes off | one switch the user understands; switching off and on again keeps the values typed |
 | D3 | Search effort Fast / Balanced / Slow | **Per solve, for the session** (Settings-free, default Balanced), shown only for a problem whose pieces may rotate; "Off" is the flag | the design doc: the effort is the solve's, the pieces' facts the problem's. The mode a solve ran with stays saved (`rotationMode`) |
 | D4 | Old files with `<puzzle rotationPlay rotationBevel>` | each problem gets the model; `rotations` on where the problem has a turning disassembly or a saved `rotationMode` other than off | nothing turns that did not before; nothing released has the attributes, so no long tail |
-| D5 | The Entities view's STL style and the shapes' STL export | the **current problem's** model when its pieces may rotate, else the default look | shapes are shared; the problem in focus is the one being designed for |
+| D5 | The Entities view's STL style and the shapes' STL export | ~~the current problem's model~~ **none**: the Entities view keeps its own look (user, 2026-12-13); the Puzzle and Solver tabs show the problem's | shapes are shared between problems |
 | D6 | Movements explorer and turns | **in scope**, last phase: the tree passes the problem's rotation context; a turn is a row with its axis and sense | the analysator already supports turns; slides-only would hide the move that matters |
 
-These go to the user before phase R2 (D1, D2, D4, D5 change the library and
-the file format); R1 does not depend on them.
+**Decided 2026-12-13 by the user:** D1 the problem; D2 a saved flag per
+problem; D4 as proposed; D5 changed: the Entities view (its scene and the
+shapes' STL export) shows no problem's play and bevel at all, only its own
+look; the problem's model shows in the Puzzle and Solver tabs. D3 and D6 as
+proposed.
+
+One consequence for the library (R2): `rotationContextFor` does **not** gate
+on the flag. burrTxt `-R`, Python `solve(rotations=...)` and the FLTK
+Rotation moves choice ask for turns explicitly; the Qt GUI asks only for a
+problem whose pieces may rotate. A solve that turns pieces switches the
+flag on (`storeSolveRotationModel`), so the file says so whichever front
+end solved it.
 
 ## 3. Phases
 
@@ -91,8 +101,9 @@ The player plays a turning disassembly instead of refusing it.
 * `rotationModelOf(problem)` reads the problem (the search already asks
   for the problem's model, so the solver does not change);
   `rotationModelOf(puzzle)` goes.
-* `rotationContextFor` returns null when the problem's pieces may not
-  rotate, whatever the mode: one gate for every front end.
+* `rotationContextFor` does not look at the flag (see the decisions);
+  `storeSolveRotationModel(problem, settings)` stores the model when the
+  problem has none and switches the flag on.
 * File format: `<problem rotations="1" rotationPlay= rotationBevel=>`; the
   `version="3"` rule (turns or measured play force 3) is unchanged.
 * Callers:
@@ -271,6 +282,6 @@ review size, R1 and R2 can go first as their own PR.
 
 | Phase | State |
 |---|---|
-| R1 | planned |
-| R2 | planned, waiting on D1, D2, D4, D5 |
+| R1 | built 2026-12-13: `SolutionScene` keeps a mesh per orientation, built when first shown, and turns a piece in `compose`; `PlayerState::HasTurns` is gone. Tests: "a piece turns through a rotation move without a jump" (`[ui][solutionscene]`), and the Qt test plays the turning file through. The renderer's per-piece matrices are not measured yet (R8). |
+| R2 | decided 2026-12-13, in progress |
 | R3–R8 | planned |

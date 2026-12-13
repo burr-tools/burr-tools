@@ -190,7 +190,7 @@ namespace btui {
     std::vector<unsigned int> level;   ///< moves to remove each piece in turn; empty when unknown
     std::string levelText;         ///< "3.1.1"; empty when unknown
     int moves = -1;                ///< the disassembly's sum of moves, -1 when unknown
-    bool turns = false;            ///< the stored disassembly turns pieces (the player can't show that yet)
+    bool turns = false;            ///< the stored disassembly turns pieces (the Movements explorer can't follow it yet)
     SolutionKey key(void) const { return { assembly, twin }; }
     bool operator==(const SolutionFacts &) const = default;
   };

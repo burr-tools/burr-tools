@@ -64,7 +64,7 @@ C16, C17, C18, C20 and C21 are in the spec's deviation table now, with an
   30 x 24, Groups always shown, the fixed count's wording.
 - Additions: Selawik on Linux, the shape colour sets (Okhsl, Muted,
   Legacy), Area mode, the player refusing disassemblies that turn pieces
-  (#231).
+  (#231; it plays them since 2026-12-13, `design/2026-12-13-qtgui-rotations.md`).
 
 ### 2.3 Not documented, or documented wrongly
 

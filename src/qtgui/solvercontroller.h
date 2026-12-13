@@ -86,8 +86,7 @@ public:
   Q_ENUM(EmptyState)
   /* what the player shows (C20 alternate states) */
   enum PlayerState { Playable, NothingToPlay, NotChecked, LevelOnly, NoneStored, CannotDisassemble,
-                     NoDisassembler,     ///< the grid cannot take pieces apart at all
-                     HasTurns };         ///< it turns pieces, which the player can't show yet (#231)
+                     NoDisassembler };   ///< the grid cannot take pieces apart at all
   Q_ENUM(PlayerState)
 
 private:
