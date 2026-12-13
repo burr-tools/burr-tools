@@ -122,8 +122,10 @@ def main():
         if os.path.exists(written):
             with gzip.open(written, "rt") as f:
                 xml = f.read()
-            check(label, '<puzzle version="3"' in xml, "puzzle version was not bumped to 3")
-            check(label, 'rotationPlay="0.07" rotationBevel="0.04"' in xml, "the model is not in the file")
+            check(label, '<puzzle version="2"' in xml and '<burrtools version="3"' in xml,
+                  "not written as version 3 in the v2 envelope")
+            check(label, ' play="0.07" bevel="0.04"' in xml and "rotationPlay=" not in xml,
+                  "the model is not in the problem")
             check(label, 'playBevel="0.04"' in xml and "playUpper=" in xml, "the measured play is not in the file")
             check(label, 'state="2"' in xml and 'solutions="1"' in xml, "the problem is not solved in the file")
 
@@ -142,7 +144,7 @@ def main():
                 check(label, os.path.exists(remodeled), "nothing written")
             if os.path.exists(remodeled):
                 with gzip.open(remodeled, "rt") as f:
-                    check(label, 'rotationPlay="0.05"' in f.read(), "-m was not applied")
+                    check(label, ' play="0.05"' in f.read(), "-m was not applied")
 
             # without -R the turns are gone: a disassembly that no longer
             # comes apart is not kept
@@ -170,7 +172,8 @@ def main():
             if os.path.exists(out_path):
                 with gzip.open(out_path, "rt") as f:
                     xml = f.read()
-                check(label, "rotationPlay=" not in xml and '<puzzle version="2"' in xml,
+                check(label, "rotationPlay=" not in xml and " play=" not in xml
+                      and '<puzzle version="2"' in xml and "<burrtools" not in xml,
                       "unexpectedly stored a rotation model")
 
     for f in failures:

@@ -446,6 +446,9 @@ int main(int argv, char* args[]) {
 
   try {
     loaded = puzzle_c::load(*str);
+    const std::string newer = newerVersionNotice(*loaded);
+    if (!newer.empty())
+      cerr << "note: " << newer << "\n";
   }
   catch (const xmlParserException_c & e) {
     cout << "could not load the puzzle: " << e.what() << "\n";

@@ -105,6 +105,10 @@ namespace btui {
     try {
       np = puzzle_c::load(in);
     }
+    catch (newerFormatException_c & e) {
+      r.error = e.what();   // a message for users already
+      return r;
+    }
     catch (xmlParserException_c & e) {
       r.error = std::string("load error: ") + e.what();
       return r;
@@ -115,6 +119,7 @@ namespace btui {
         r.containsStartedSearch = true;
 
     r.showComment = np->getCommentPopup();
+    r.newerVersionNotice = newerVersionNotice(*np);
 
     adopt(std::move(np));
     fname = name;

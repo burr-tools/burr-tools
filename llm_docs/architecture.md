@@ -5,7 +5,7 @@
 - **`src/qtgui/`**: `burrtools-qt`, the redesigned Qt 6 Quick GUI (a preview next to the FLTK one): C++ controllers, the QML module `BurrTools.Ui` (`qml/`), the QRhi 3D renderer (`scenerenderer.cpp`, `shaders/`). Read [`src/qtgui/AGENTS.md`](../src/qtgui/AGENTS.md) (its rules, and which `llm_docs/qt_gui_*.md` to consult: wireframes, accessibility, threading, tests) and [`src/qtgui/README.md`](../src/qtgui/README.md) first; the spec is `design-spec/BurrTools-SPEC-FULL-FINAL-v6.md` (every spec document in one file, each part marked `<!-- FILE: path -->`).
 - **`src/uicore/`**: Toolkit-free UI logic shared by the Qt GUI and its tests (command table, camera, view cube, scene meshes, layout, settings store). No Qt or FLTK here; see [`src/uicore/AGENTS.md`](../src/uicore/AGENTS.md) (its rules, and which `llm_docs/uicore_*.md` to consult).
 - **`src/halfedge/`**: Half-edge data structure for 3D polyhedron mesh manipulation and STL export.
-- **`src/tools/`**: XML parser/writer (`xml.cpp`), file existence helpers, and gzip stream wrappers (`gzstream.cpp`).
+- **`src/tools/`**: XML parser/writer (`xml.cpp`), file existence helpers, gzip stream wrappers (`gzstream.cpp`), and release version strings (`releaseversion.cpp`, for the update check and the files' `<generator>`).
 - **`test/`**: Catch2 v3 automated regression test suite (`test_ui_*.cpp` cover `src/uicore`); **`test/qtgui/`** holds the Qt Test and Qt Quick Test suites and the gallery's reference images (`snapshots/<os>/`, rewritten with `just update-snapshots`).
 - **`design/`**: Durable design docs and specs (e.g. the test coverage stack design).
 - **`src/lua/`**: Bundled Lua 5.x C interpreter. **Do not modify.**
