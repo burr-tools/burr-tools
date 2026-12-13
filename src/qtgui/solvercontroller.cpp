@@ -26,6 +26,7 @@
 #include "settingscontroller.h"
 #include "theme.h"
 
+#include "../uicore/assemblyscene.h"
 #include "../uicore/palette.h"
 #include "../uicore/problemlist.h"
 
@@ -1367,6 +1368,8 @@ SolverController::SceneLook SolverController::sceneLook(void) const {
       l.palette.push_back({ r / 255.0f, g / 255.0f, b / 255.0f });
     }
   }
+  if (const auto m = btui::drawnRotationModel(currentProblem()))
+    l.stlModel = std::make_pair(m->play, m->chamfer);
   return l;
 }
 
@@ -1396,6 +1399,8 @@ void SolverController::buildScene(void) {
       opt.shapeColours = m_built.shapeColours;
       opt.colors = m_built.colours;
       opt.palette = m_built.palette;
+      if (m_built.stlModel)
+        opt.stlModel = rotationGeometry::model_t{ m_built.stlModel->first, m_built.stlModel->second };
       if (m_hasSelection) {
         // copies of what the thread may change, read under its lock; found by
         // its key, as a live-sorted search moves it between polls

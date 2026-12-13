@@ -580,22 +580,21 @@ rotationGeometry::pathSpec_t rotationContext_c::pathSpec(unsigned int sense, uns
 }
 
 rotationSettings_t rotationSettingsFor(const problem_c & problem, rotationSettings_t settings) {
-  if (problem.getPuzzle().getRotationModel())
-    settings.model = *problem.getPuzzle().getRotationModel();
+  if (problem.getRotationModel())
+    settings.model = *problem.getRotationModel();
   return settings;
 }
 
 rotationGeometry::model_t rotationModelOf(const problem_c & problem) {
-  return rotationModelOf(problem.getPuzzle());
+  return problem.getRotationModel().value_or(rotationSettings_t{}.model);
 }
 
-rotationGeometry::model_t rotationModelOf(const puzzle_c & puzzle) {
-  return puzzle.getRotationModel().value_or(rotationSettings_t{}.model);
-}
-
-void storeSolveRotationModel(puzzle_c & puzzle, const rotationSettings_t & settings) {
-  if (!puzzle.getRotationModel())
-    puzzle.setRotationModel(settings.model);
+void storeSolveRotationModel(problem_c & problem, const rotationSettings_t & settings) {
+  /* records what the solve checks with (rotationSettingsFor): no other
+   * pieces, so nothing found is reset */
+  if (!problem.getRotationModel())
+    problem.adoptRotationModel(settings.model);
+  problem.setRotations(true);
 }
 
 stlModelState_t stlModelState(const stlExporter_c & stl, const rotationGeometry::model_t & expected) {

@@ -106,3 +106,26 @@ std::unique_ptr<SolutionIterator> PyProblem::solve(bool disassemble,
   );
 }
 
+bool PyProblem::get_rotations() const {
+  return get_problem()->getRotations();
+}
+
+void PyProblem::set_rotations(bool on) {
+  get_problem()->setRotations(on);
+}
+
+std::pair<double, double> PyProblem::get_rotation_model() const {
+  const rotationGeometry::model_t m = rotationModelOf(*get_problem());
+  return { m.play, m.chamfer };
+}
+
+void PyProblem::set_rotation_model(const std::optional<std::pair<double, double>> & model) {
+  if (!model) {
+    get_problem()->clearRotationModel();
+    return;
+  }
+  const rotationGeometry::model_t m = { model->first, model->second };
+  if (!problem_c::validRotationModel(m))
+    throw std::invalid_argument("rotation_model needs 0.001 <= play < 1 and 0 <= bevel < half a cube");
+  get_problem()->setRotationModel(m);
+}

@@ -283,5 +283,5 @@ review size, R1 and R2 can go first as their own PR.
 | Phase | State |
 |---|---|
 | R1 | built 2026-12-13: `SolutionScene` keeps a mesh per orientation, built when first shown, and turns a piece in `compose`; `PlayerState::HasTurns` is gone. Tests: "a piece turns through a rotation move without a jump" (`[ui][solutionscene]`), and the Qt test plays the turning file through. The renderer's per-piece matrices are not measured yet (R8). |
-| R2 | decided 2026-12-13, in progress |
+| R2 | built 2026-12-13: `problem_c` holds `rotations` and its own model, saved as `<problem rotations="1" rotationPlay rotationBevel>`; a legacy `<puzzle rotationPlay rotationBevel>` goes to every problem and switches `rotations` on where the problem was solved with turns (D4). burrTxt `-m`, FLTK's Rotation model dialog, Python `Problem.rotations` / `Problem.rotation_model`, undo, the STL style and the STL export follow the problem; the Entities view and the shapes' export draw no model (D5). |
 | R3–R8 | planned |

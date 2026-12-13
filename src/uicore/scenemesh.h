@@ -113,7 +113,7 @@ namespace btui {
      * them opaque, a solid like the fixed voxels */
     float variableAlpha = kVariableAlpha;
     /* the Stl style's pieces: the play and bevel rotation moves are checked
-     * for, when the puzzle stores them (puzzle_c::getRotationModel); unset,
+     * for, when the problem shown stores them (drawnRotationModel); unset,
      * the view's own */
     std::optional<rotationGeometry::model_t> stlModel;
   };
