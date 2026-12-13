@@ -176,7 +176,9 @@ Built from the Sliding and Turns mock's explorer and the product feedback of
   "Movements".
 - **Big trees** (Sher-Lock 42, a level-42 burr, 2026-12-11: states with
   ten thousand moves, 10,507 loops in a 20,000-node tree):
-  - Analyze all expands nothing; only rows shown are built.
+  - Only the rows shown are built. (Analyze all expanded nothing from
+    2026-12-11 to 2026-12-13; it opens the whole tree again, the rows paced
+    by what their layout costs.)
   - A state's search runs in pieces of 256 moves (`analyzeNext(finds)`), so
     no slice blocks for a whole state (worst 18 ms, was 1.9 s). Found moves
     are deduplicated by hash (was quadratic). The rows are rebuilt during
@@ -189,3 +191,34 @@ Built from the Sliding and Turns mock's explorer and the product feedback of
     stored move (`addPathStep`), not by analyzing every state on the way
     (step 48 went from 15 s and 180,000 nodes to 0.1 ms and 51).
   - The indent narrows (to 4 px at least) so the deepest column shown fits.
+
+## 7. Status (2026-12-13)
+
+| Step | State |
+|---|---|
+| M1 core | Done: `btui::MovementTree`, Analyze, loops, labels, positions |
+| M2 parts, path, prune | Done; prune keeps columns, no undo (product feedback) |
+| M3 Analyze all | Done on the GUI thread in 8 ms slices, not a worker (see §6); opens the whole tree; partial removals skipped |
+| M4 controller and QML | Done: `MovementsController`, `MovementsPanel.qml` in the right card |
+| M5 3D | Done without the Highlight segments, Animate and Follow checks (§6): hover shows a move's pieces, a picked row eases the scene, the tree follows the player |
+| M6 Add movement, push/pull | Not ported (§6) |
+| M7 docs, Help | Done: README, the spec review rows, Help ▸ Shortcuts "Movements" |
+
+Commits on `feat/qt-movements-explorer`: 549131ce/a0e884da (Placements
+removed), efc0f2ad (this plan), 28b89bdf (`movementAnalysator_c::
+setSkipPartialRemovals`, off by default), 90e84c3d (the explorer, the
+right-card layout, the floating player, Step removed), 01a6e1cc (the QML
+review's fixes: the marker through its row's toggle action, plain text and
+names, the disabled button's tooltip, Export STL's name, the card edge on
+pointer handlers and tokens).
+
+Open, not blocking:
+- A click on a row's marker probably selects the row too (both
+  TapHandlers take the tap); check whether that is wanted.
+- A deep row draws its lines and loop lanes with a Rectangle each; profile
+  a deep tree, and draw a row's lines in one item if it shows.
+- The right card's width is the mouse's only (no keys); the README says so.
+- Focus inside the tree when the controller closes Movements (a search
+  starts, the document changes) goes nowhere.
+- Turning disassemblies (#231): the tree searches slides, and the player
+  refuses turns; the rotation work comes next, on its own branch.
