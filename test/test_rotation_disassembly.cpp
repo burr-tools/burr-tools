@@ -599,6 +599,75 @@ TEST_CASE("the animation traces every kind of turn about every axis, either way,
   }
 }
 
+TEST_CASE("a group that can come out is not also turned at every pivot, when partial removals are skipped", "[rotations][disasm]") {
+
+  /* the state before the turning file's first removal: the group about to
+   * leave is free, and turns about every pivot it reaches */
+  auto puzzle = puzzle_c::load("test/data/turning-disassembly.xmpuzzle");
+  REQUIRE(puzzle != nullptr);
+  const problem_c & problem = *puzzle->getProblem(0);
+  const separation_c * sep = problem.getSavedSolution(0)->getDisassembly();
+  REQUIRE(sep != nullptr);
+  const unsigned int m = sep->getMoves();
+  REQUIRE(m >= 1);
+  const state_c * st = sep->getState(m - 1);
+  REQUIRE(st->hasTrans());
+  const unsigned int pn = sep->getPieceNumber();
+  std::vector<unsigned int> pieces;
+  disassemblerNode_c * node = new disassemblerNode_c(pn);
+  for (unsigned int i = 0; i < pn; i++) {
+    pieces.push_back(sep->getPieceName(i));
+    node->set(i, st->getX(i), st->getY(i), st->getZ(i), st->getTrans(i));
+  }
+  rotationSettings_t fast;
+  fast.mode = ROTATION_FAST;
+  auto context = rotationContextFor(problem, fast);
+  REQUIRE(context != nullptr);
+
+  const uint32_t all = (1u << pn) - 1;
+  struct found_t { std::set<uint32_t> removals; std::vector<uint32_t> turns; };
+  auto search = [&](bool skip) {
+    movementAnalysator_c a(problem, bttest::settings(), context);
+    a.setSkipPartialRemovals(skip);
+    a.init_find(node, pieces);
+    found_t f;
+    std::vector<disassemblerNode_c *> held;
+    while (disassemblerNode_c * n = a.find()) {
+      held.push_back(n);
+      uint32_t group = 0;
+      for (unsigned int i = 0; i < pn; i++)
+        if (n->is_piece_removed(i))
+          group |= 1u << i;
+      if (group)
+        f.removals.insert(group);
+      else if (n->isRotation())
+        f.turns.push_back(n->getRotationGroup());
+    }
+    for (disassemblerNode_c * n : held)
+      if (n->decRefCount())
+        delete n;
+    return f;
+  };
+  auto turnsOfRemovable = [&](const found_t & f) {
+    return std::count_if(f.turns.begin(), f.turns.end(), [&](uint32_t g) {
+      return f.removals.count(g) || f.removals.count(all & ~g);
+    });
+  };
+
+  const found_t every = search(false);
+  REQUIRE_FALSE(every.removals.empty());
+  CHECK(turnsOfRemovable(every) > 0);
+
+  const found_t skipped = search(true);
+  CHECK(skipped.removals == every.removals);
+  CHECK(turnsOfRemovable(skipped) == 0);
+  // the other turns stay
+  CHECK(skipped.turns.size() == every.turns.size() - size_t(turnsOfRemovable(every)));
+
+  if (node->decRefCount())
+    delete node;
+}
+
 TEST_CASE("a rotation model change resets the problem, and a tighter one drops the disassemblies that turn",
           "[rotations][disasm]") {
 
