@@ -95,7 +95,6 @@
 
 puzzle_c::puzzle_c(const puzzle_c * orig)
   : gt(std::make_unique<gridType_c>(*orig->gt)),
-    rotationModel(orig->rotationModel),
     comment(orig->comment),
     commentPopup(orig->commentPopup) {
 
@@ -228,10 +227,6 @@ void puzzle_c::save(xmlWriter_c & xml) const
 
   xml.newTag("puzzle");
   xml.newAttrib("version", v3 ? "3" : "2");
-  if (rotationModel) {
-    xml.newAttrib("rotationPlay", xmlDouble(rotationModel->play));
-    xml.newAttrib("rotationBevel", xmlDouble(rotationModel->chamfer));
-  }
 
   gt->save(xml);
 
@@ -305,16 +300,19 @@ puzzle_c::puzzle_c(xmlParser_c & pars)
   if ((version < 1) || (version > 3))
     pars.exception("can only load files of version 1 to 3");
 
+  /* files from before the play and bevel were the problem's (2026-12) store
+   * them for the whole puzzle: every problem takes them over below */
+  std::optional<rotationGeometry::model_t> puzzleModel;
   {
     const std::string play = pars.getAttributeValue("rotationPlay");
     const std::string bevel = pars.getAttributeValue("rotationBevel");
     if (play.length() || bevel.length()) {
       rotationGeometry::model_t model;
       if (!xmlParseDouble(play, &model.play) || !xmlParseDouble(bevel, &model.chamfer) ||
-          !validRotationModel(model))
+          !problem_c::validRotationModel(model))
         pars.exception("rotationPlay and rotationBevel must both be given, with 0.001 <= play < 1 "
                        "and 0 <= bevel < half a cube");
-      rotationModel = model;
+      puzzleModel = model;
     }
   }
 
@@ -433,12 +431,15 @@ puzzle_c::puzzle_c(xmlParser_c & pars)
    * or exports them */
   if (gt && gt->getType() != gridType_c::GT_BRICKS)
   {
-    bool rotations = rotationModel.has_value();
+    bool rotations = puzzleModel.has_value();
     for (const auto & pr : problems)
-      rotations = rotations || hasRotationData(*pr);
+      rotations = rotations || hasRotationData(*pr) || pr->getRotations() || pr->getRotationModel();
     if (rotations)
       pars.exception("rotation moves and the rotation play and bevel need the cube grid");
   }
+  else
+    for (const auto & pr : problems)
+      pr->adoptPuzzleRotationModel(puzzleModel);
 
   pars.require(xmlParser_c::END_TAG, "puzzle");
 }
@@ -507,61 +508,4 @@ void puzzle_c::exchangeProblems(unsigned int p1, unsigned int p2) {
   bt_assert(p2 < problems.size());
 
   std::swap(problems[p1], problems[p2]);
-}
-
-
-bool puzzle_c::validRotationModel(const rotationGeometry::model_t & model)
-{
-  return rotationGeometry::validModel(model);
-}
-
-void puzzle_c::setRotationModel(const rotationGeometry::model_t & model)
-{
-  if (!validRotationModel(model))
-    bt_te("puzzle_c::setRotationModel: needs 0.001 <= play < 1 and 0 <= bevel < half a cube");
-  const rotationGeometry::model_t now = rotationModelOf(*this);
-  rotationModel = model;
-  if (model.play == now.play && model.chamfer == now.chamfer)
-    return;
-  /* more play and more bevel only remove material, so turns stay clear */
-  const bool tighter = model.play < now.play || model.chamfer < now.chamfer;
-  for (auto & p : problems)
-    p->piecesChanged(tighter);
-}
-
-unsigned int puzzle_c::droppedByRotationModel(const rotationGeometry::model_t & model) const
-{
-  const rotationGeometry::model_t now = rotationModelOf(*this);
-  if (!(model.play < now.play || model.chamfer < now.chamfer))
-    return 0;
-  unsigned int n = 0;
-  for (const auto & p : problems) {
-    auto guard = p->lockSolutions();
-    for (unsigned int s = 0; s < p->getNumberOfSavedSolutions(); s++) {
-      const separation_c * d = p->getSavedSolution(s)->getDisassembly();
-      if (d && d->sumRotations() > 0)
-        n++;
-    }
-  }
-  return n;
-}
-
-unsigned int puzzle_c::resetByRotationModel(const rotationGeometry::model_t & model) const
-{
-  const rotationGeometry::model_t now = rotationModelOf(*this);
-  if (model.play == now.play && model.chamfer == now.chamfer)
-    return 0;
-  unsigned int n = 0;
-  for (const auto & p : problems)
-    if (p->searchDependsOnRotationModel())
-      n++;
-  return n;
-}
-
-void puzzle_c::clearRotationModel(void)
-{
-  if (!rotationModel)
-    return;
-  setRotationModel(rotationSettings_t{}.model);
-  rotationModel.reset();
 }

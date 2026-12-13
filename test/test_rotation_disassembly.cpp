@@ -538,7 +538,7 @@ bool sameCentres(std::vector<std::array<double, 3>> a, std::vector<std::array<do
 
 }
 
-TEST_CASE("a rotation model change resets the problems, and a tighter one drops the disassemblies that turn",
+TEST_CASE("a rotation model change resets the problem, and a tighter one drops the disassemblies that turn",
           "[rotations][disasm]") {
 
   /* turns are proven for the model they were found with; less play or a
@@ -547,8 +547,8 @@ TEST_CASE("a rotation model change resets the problems, and a tighter one drops 
   auto solvedWithTurns = [] {
     auto puzzle = puzzle_c::load("examples/AAA_most_rotations.xmpuzzle");
     REQUIRE(puzzle != nullptr);
-    puzzle->setRotationModel(withPlanner().model);
     problem_c & problem = *puzzle->getProblem(0);
+    problem.setRotationModel(withPlanner().model);
     auto assemblies = assembleAll(problem);
     REQUIRE(assemblies.size() == 1);
     auto da = disassembler_0_c(problem, bttest::settings(), rotationContextFor(problem, inMode(ROTATION_FAST)))
@@ -570,9 +570,9 @@ TEST_CASE("a rotation model change resets the problems, and a tighter one drops 
     problem_c & problem = *puzzle->getProblem(0);
     REQUIRE(problem.getSolveState() == SS_SOLVED);
     /* a front end asks first */
-    CHECK(puzzle->droppedByRotationModel(tighter) == 1);
-    puzzle->setRotationModel(tighter);
-    CHECK(puzzle->droppedByRotationModel(tighter) == 0);
+    CHECK(problem.droppedByRotationModel(tighter) == 1);
+    problem.setRotationModel(tighter);
+    CHECK(problem.droppedByRotationModel(tighter) == 0);
     CHECK(problem.getSolveState() == SS_UNKNOWN);
     REQUIRE(problem.getNumberOfSavedSolutions() == 1);
     CHECK(problem.getSavedSolution(0)->getDisassembly() == nullptr);
@@ -582,12 +582,12 @@ TEST_CASE("a rotation model change resets the problems, and a tighter one drops 
   /* more play keeps the turns, but the problem is unknown all the same */
   auto puzzle = solvedWithTurns();
   problem_c & problem = *puzzle->getProblem(0);
-  CHECK(puzzle->droppedByRotationModel({ model.play * 2, model.chamfer }) == 0);
-  puzzle->setRotationModel({ model.play * 2, model.chamfer });
+  CHECK(problem.droppedByRotationModel({ model.play * 2, model.chamfer }) == 0);
+  problem.setRotationModel({ model.play * 2, model.chamfer });
   CHECK(problem.getSolveState() == SS_UNKNOWN);
   CHECK(problem.getSavedSolution(0)->getDisassembly() != nullptr);
   /* back to the default from more play: tighter again */
-  puzzle->clearRotationModel();
+  problem.clearRotationModel();
   CHECK(problem.getSavedSolution(0)->getDisassembly() == nullptr);
 
   /* undo and redo restore models too: a front end asks first for them as
@@ -597,7 +597,7 @@ TEST_CASE("a rotation model change resets the problems, and a tighter one drops 
     puzzleHistory_c history;
     history.reset(p.get());
     const rotationGeometry::model_t looser = { model.play * 2, model.chamfer };
-    p->setRotationModel(looser);
+    p->getProblem(0)->setRotationModel(looser);
     history.record(p.get(), puzzleHistory_c::AK_PROBLEM_STRUCTURAL);
     CHECK(history.droppedByRedo(*p) == 0);
     /* undo goes back to the tighter model: the disassembly that turns is dropped */

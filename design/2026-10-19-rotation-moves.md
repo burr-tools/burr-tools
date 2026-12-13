@@ -36,11 +36,12 @@ In short:
   Groups come from closures of a pairwise blocking relation; states are
   canonical, so results do not depend on piece order.
 * **The play a puzzle needs.** Per turn and per disassembly the play is
-  measured, and the bevel at the puzzle's play (proven upper bounds, lower
+  measured, and the bevel at the problem's play (proven upper bounds, lower
   bounds for the motions searched).
-* **The model is the puzzle's.** Play and bevel are stored with the
-  puzzle, used by the solver, the STL export and the 3D view, and set in
-  the GUI, burrTxt and Python. Changing them resets the problems.
+* **The model is the problem's** (since 2026-12-13; the puzzle's before).
+  Play and bevel are stored with each problem, with whether its pieces may
+  turn, used by the solver, the STL export and the 3D view, and set in the
+  GUIs, burrTxt and Python. Changing them resets the problem.
 
 ## Background: PR #50
 
@@ -116,12 +117,17 @@ and the corpus study all had 0), and as a third value it would have cost a
 dimension in the file, the GUI and the bisections, so it was dropped
 before review.
 
-*Why the model belongs to the puzzle.* The model describes the physical
-pieces, not how the solver searches, and the shapes are shared between
-problems, so the puzzle stores it (`puzzle_c::setRotationModel`,
-`rotationPlay` and `rotationBevel` on `<puzzle>`). Invalid values are
+*Why the model belongs to the problem.* The model describes the physical
+pieces, not how the solver searches. The shapes are shared between
+problems, which is why it was the puzzle's at first (2026-10-31); since
+2026-12-13 each problem stores its own (`problem_c::setRotationModel`,
+`rotations`, `rotationPlay` and `rotationBevel` on `<problem>`), as
+problems that share shapes may be made differently (#220, the user's
+decision; `design/2026-12-13-qtgui-rotations.md`). A file with the model on
+`<puzzle>` gives it to every problem, and marks a problem's pieces as
+turning when it was solved with turns. Invalid values are
 refused in the file and by the setter, and so is rotation data on a
-grid other than the cube grid. Other pieces are an edit of every
+grid other than the cube grid. Other pieces are an edit of the
 problem (`problem_c::piecesChanged`): its solutions become unknown, so
 the user solves again, unless its search was made with rotation moves
 off (`problem_c::searchDependsOnRotationModel`; the mode is saved with
@@ -364,7 +370,7 @@ block.
   disassembly or a solution's `playUpper`/`playLower`/`playBevel`) writes
   `<puzzle version="3">` so older BurrTools versions reject it cleanly
   instead of skipping `<dt>` and `<rotation>`; every other puzzle stays at
-  `version="2"`, also with the puzzle's `rotationPlay`/`rotationBevel` or
+  `version="2"`, also with a problem's `rotations`, `rotationPlay`/`rotationBevel` or
   a problem's `rotationMode`: 0.8 ignores attributes it does not know, and
   without turns nothing depends on them. The loader also refuses a turn
   whose pivot has mixed parity (an edge midpoint) or that names a piece
@@ -391,7 +397,7 @@ block.
 ## Rotation modes
 
 Decided 2026-11-13 (`rotationMode_e`, `rotationSettings_t::mode`). Every mode accepts
-only turns certified at the puzzle's model, a family path the tables clear
+only turns certified at the problem's model, a family path the tables clear
 or a path `answerTurn` certifies, so results found in one mode hold in any
 other; the modes differ in which candidate turns they look at.
 
@@ -793,7 +799,7 @@ proven impossible, not found when even the largest bevel the play
 allows (`validModel`) does not do. `optimizeTurns` measures both per
 turn; `turnPlay_t::bevelUpper`, `bevelLower`, `bevelFailed` are the
 disassembly's. These are two one-dimensional answers (play at the
-puzzle's bevel, bevel at the puzzle's play), not the trade-off between
+problem's bevel, bevel at the problem's play), not the trade-off between
 the two.
 
 **Per puzzle**: `burrTxt -M play:lo,hi` / `bevel:lo,hi` bisected the
@@ -816,12 +822,12 @@ re-disassembled solutions are replaced.
 **Optimize Turns (FLTK GUI).** A Solver tab button runs `optimizeTurns`
 on the selected solution on a worker thread, with progress and Cancel, on
 a copy of the disassembly (the main window keeps animating the original).
-It only reports: the play the disassembly needs at the puzzle's bevel and
-the bevel it needs at the puzzle's play, each with its upper and lower
-bound, next to the puzzle's play and bevel and the margin (the puzzle's
+It only reports: the play the disassembly needs at the problem's bevel and
+the bevel it needs at the problem's play, each with its upper and lower
+bound, next to the problem's play and bevel and the margin (the problem's
 value minus the upper bound; below 0 a turn may not work as printed).
 **Keep** stores the measurement with the solution and gives its turns the
-widest paths at the puzzle's play; the puzzle's model is never changed:
+widest paths at the problem's play; the problem's model is never changed:
 the printer fixes the play.
 
 **The round trip** (2026-11-11): solve at a model, measure what the
@@ -884,7 +890,7 @@ are the play of ideal rigid cubes.
 | | burrTxt | FLTK GUI | Python | Qt GUI |
 |---|---|---|---|---|
 | Rotation moves and mode | `-R [fast\|balanced\|slow]` (alone: balanced, or `BURRTOOLS_ROT_MODE`) | Rotation moves: Off / Fast / Balanced / Slow (cube grids) | `solve(rotations="balanced")`, default off | not yet (Solver workspace) |
-| Play and bevel | `-m play,bevel` (the puzzle's), else the file's | Play, Bevel at the top of the Puzzle tab (undoable edit) | `Puzzle.rotation_model` | — |
+| Play and bevel | `-m play,bevel` (every problem's), else the file's | Play, Bevel at the top of the Problems tab, for the selected problem (undoable edit) | `Problem.rotation_model`, `Problem.rotations` | Puzzle tab, per problem (`design/2026-12-13-qtgui-rotations.md`) |
 | Measure a solution's play and bevel | `-P` | Optimize Turns (reports only) | — | — |
 | Write results | `-w file` | save | `Puzzle.save` | — |
 
@@ -908,10 +914,10 @@ has to get right:
   be missing" and must be shown. Building tables takes a moment the first
   time; outside a solve thread (the FLTK add-disassembly buttons) it runs
   on the calling thread.
-* **The model:** it is the puzzle's, one for all problems and shapes; put
-  its fields with the puzzle's settings, not the solver's. Edit through
-  `puzzle_c::setRotationModel` / `clearRotationModel`, validate with
-  `puzzle_c::validRotationModel`, and record it as an undoable edit. A
+* **The model:** it is the problem's (since 2026-12-13); put its fields
+  with the problem's settings, not the solver's. Edit through
+  `problem_c::setRotationModel` / `clearRotationModel`, validate with
+  `problem_c::validRotationModel`, and record it as an undoable edit. A
   change makes every problem unknown, and a tighter model deletes the
   disassemblies that turn: **drop anything that points into a solution's
   disassembly (an animation, `disasmToMoves_c`) before calling it**, and
@@ -923,13 +929,13 @@ has to get right:
   `separation_c::sumRotations` and the measured play (`solution_c::getPlay`).
 * **Optimize Turns:** run `optimizeTurns` on a copy of the disassembly on a
   worker thread with `optimizeControl_t` (`stop`, `done` for progress);
-  report the play and bevel bounds with the puzzle's values and the
+  report the play and bevel bounds with the problem's values and the
   margin, never change the model; on Keep, `solution_c::setDisassembly`
   and `setPlay` on the main thread, with the animation dropped first, as
   above.
-* **STL:** `stlExporter_c::followModel` with `rotationModelOf(puzzle)`, and
+* **STL:** `stlExporter_c::followModel` with `rotationModelOf(problem)`, and
   show `stlModelNote`; the view's STL style draws `voxel_c::getSTLMeshFor`
-  of the puzzle's stored model (both already in the Qt GUI).
+  of the problem's stored model (both already in the Qt GUI).
 * **Memory:** tables are kept between solves (two sets);
   `releaseRotationTables()` frees them.
 
@@ -940,7 +946,7 @@ tables between solves too (`release_rotation_tables()`).
 (`stlExporter_c::followModel`: offset = play / 2 · unit size, bevel =
 bevel · unit size) until bevel or offset is set by hand, so the printed
 pieces are the ones the turns were checked for. Both exports start from
-the puzzle's model, and a line under the parameters says whether the
+the problem's model, and a line under the parameters says whether the
 pieces are the checked ones (`stlModelNote`).
 With the default model the export starts from exactly its old defaults.
 The dialogs now pass on only the fields actually edited (they used to
@@ -1055,6 +1061,7 @@ like-for-like comparison.
 | 2026-10-30 | Optimize Turns | the measured tightest play is the result designers want |
 | 2026-11-11 | The planner decides turns in the space of poses (`decideTurn`); the grid planner is gone | three sound answers instead of "found" and "gave up", narrow passages no longer lost between grid cells, and 3 to 27 times less planner time |
 | 2026-11-13 | Rotation modes off / fast / balanced (default) / slow; gate play + max(play, 0.04); a model change always resets; Optimize Turns only reports | one question for every front end, the planner by default, a slow mode without the gate's heuristic; the printer fixes the play |
+| 2026-12-13 | The model moves to the problem, with a saved "pieces may rotate" flag; old files give the puzzle's to every problem | the user's decision (#220): problems that share shapes may be made differently, and only problems that rotate need a model |
 
 ## Open
 

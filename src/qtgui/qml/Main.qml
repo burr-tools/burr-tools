@@ -469,6 +469,7 @@ ApplicationWindow {
                                         onRemoveRequested: (kind) => win.askRemoveSolutions(kind)
                                         onExportRequested: {
                                             App.stl.solutionShapes = App.solver.selectedShapes()
+                                            App.stl.solutionProblem = App.solver.problem
                                             win.showDialog(stlDialog)
                                         }
                                     }

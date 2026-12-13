@@ -75,9 +75,9 @@ const char * rotationModeName(rotationMode_e mode);
 std::optional<rotationMode_e> rotationModeFromName(const std::string & name);
 
 struct rotationSettings_t {
-  /** The model of a puzzle that stores none (puzzle_c::getRotationModel):
+  /** The model of a problem that stores none (problem_c::getRotationModel):
    *  the STL export's defaults from before rotation moves (offset 0.01 mm,
-   *  bevel 0.3 mm on 10 mm cubes), so a puzzle that never turns exports
+   *  bevel 0.3 mm on 10 mm cubes), so a problem that never turns exports
    *  and draws as it always did. Turns usually need more clearance than
    *  that; the GUI and burrTxt say so, and Optimize Turns / burrTxt -P
    *  measure what a disassembly needs. */
@@ -463,26 +463,24 @@ turnPlay_t optimizeTurns(separation_c * s, const assembly_c * a, const problem_c
 
 /**
  * The settings a problem's rotation moves use: the given ones with the
- * puzzle's model when it stores one (puzzle_c::getRotationModel). The model
- * describes the pieces, so it belongs to the puzzle; the rest is how the
- * solver searches. rotationContextFor and optimizeTurns apply it
+ * problem's model when it stores one (problem_c::getRotationModel). The
+ * model describes the pieces, so it belongs to the problem; the rest is how
+ * the solver searches. rotationContextFor and optimizeTurns apply it
  * themselves.
  */
 rotationSettings_t rotationSettingsFor(const problem_c & problem, rotationSettings_t settings);
 
-/** The model a problem's rotation moves are checked for: its puzzle's, else
- *  the default (rotationSettings_t::model). */
+/** The model a problem's rotation moves are checked for: its own, else
+ *  the default (rotationSettings_t::model). The 3D views' STL style draws
+ *  only a stored one (problem_c::getRotationModel), so a problem without
+ *  keeps their own look. */
 rotationGeometry::model_t rotationModelOf(const problem_c & problem);
 
-/** The pieces of a puzzle: its model, else the default. The same for every
- *  shape and problem; the 3D views' STL style draws only a stored one
- *  (puzzle_c::getRotationModel), so a puzzle without keeps their own look. */
-rotationGeometry::model_t rotationModelOf(const puzzle_c & puzzle);
-
 /** A solve that turns pieces stores the model it checks them for when the
- *  puzzle has none, so that a saved file says which pieces its
- *  disassemblies are for. The front ends call it before such a solve. */
-void storeSolveRotationModel(puzzle_c & puzzle, const rotationSettings_t & settings);
+ *  problem has none, so that a saved file says which pieces its
+ *  disassemblies are for, and marks the problem's pieces as turning
+ *  (problem_c::setRotations). The front ends call it before such a solve. */
+void storeSolveRotationModel(problem_c & problem, const rotationSettings_t & settings);
 
 /** For an STL export dialog: whether the exporter's bevel and offset make
  *  the pieces the turns are checked for (`expected`, from rotationModelOf). */
