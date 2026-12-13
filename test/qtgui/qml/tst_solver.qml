@@ -533,8 +533,8 @@ TestCase {
         // dragged left, the card widens; the 3D view gives the room, the player centred in it
         const before = slot.width
         mousePress(edge, edge.width / 2, edge.height / 2)
-        mouseMove(edge, edge.width / 2 - 40, edge.height / 2)
-        mouseMove(edge, edge.width / 2 - 80, edge.height / 2)
+        mouseMove(edge, edge.width / 2 - 40, edge.height / 2, -1, Qt.LeftButton)
+        mouseMove(edge, edge.width / 2 - 80, edge.height / 2, -1, Qt.LeftButton)
         mouseRelease(edge, edge.width / 2 - 80, edge.height / 2)
         tryVerify(() => slot.width >= before + 79, 5000, "wider: " + slot.width)
         compare(App.layout.rightWidth, slot.width)
@@ -544,7 +544,8 @@ TestCase {
         // never narrower than the card's own width
         const wide = slot.width
         mousePress(edge, edge.width / 2, edge.height / 2)
-        mouseMove(edge, edge.width / 2 + wide, edge.height / 2)
+        mouseMove(edge, edge.width / 2 + 20, edge.height / 2, -1, Qt.LeftButton)
+        mouseMove(edge, edge.width / 2 + wide, edge.height / 2, -1, Qt.LeftButton)
         mouseRelease(edge, edge.width / 2 + wide, edge.height / 2)
         tryCompare(slot, "width", own)
         // closed: the card's own width, no edge
@@ -633,6 +634,10 @@ TestCase {
         compare(item("solver.movements.row.0.marker.icon").name, "chevD")
         compare(item("solver.movements.row.0.marker.icon").rotation, 0)
         compare(item("solver.movements.row.1.marker.icon").name, "plus")
+        // the marker is the row's to assistive tech: its tooltip the row's description
+        compare(item("solver.movements.row.0").Accessible.description, "Right or Left opens or shuts it")
+        compare(item("solver.movements.row.1").Accessible.description, "Not analyzed yet: Right finds the moves from here")
+        verify(item("solver.movements.row.1.marker").Accessible.ignored)
         // the selected row's frame holds its marker, the first column's too
         for (const i of [0, 1]) {
             const marker = item("solver.movements.row." + i + ".marker")
@@ -783,6 +788,13 @@ TestCase {
         mouseMove(movements, movements.width / 2, movements.height / 2)
         compare(tipOpens("solver.act.movements.tip").text,
                 "Explore how the selected solution comes apart, move by move, below the solutions")
+        // greyed out, it still says why: the frame round it sees the pointer
+        mouseMove(win.contentItem, 5, 5)
+        tryVerify(() => !findChild(win, "solver.act.movements.tip").opened)
+        movements.enabled = false
+        mouseMove(movements, movements.width / 2, movements.height / 2)
+        tipOpens("solver.act.movements.tip")
+        movements.enabled = Qt.binding(() => App.solver.canMovements)
 
         // the list's keys: over the list's foot, not over its sort headers
         const list = item("solver.list")

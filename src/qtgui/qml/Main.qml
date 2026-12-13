@@ -514,41 +514,38 @@ ApplicationWindow {
                             objectName: "workspace.right.resize"
                             visible: App.layout.rightResizable
                             x: rightSlot.x - Theme.cardGap / 2 - width / 2
-                            width: 10
+                            width: Theme.cardEdgeHit
                             anchors { top: parent.top; bottom: parent.bottom }
                             z: 1
-                            property real startX: 0
-                            property real startWidth: 0
                             Accessible.ignored: true    // the mouse's; the card's width is no setting
+                            property real startWidth: 0
+                            // the drag's way left, read through a binding (the handler's own
+                            // signal is not named after the property)
+                            readonly property real dragX: edgeDrag.activeTranslation.x
+                            // once the start is known (set as the drag becomes active)
+                            onDragXChanged: if (rightSlot.dragging) App.layout.dragRightWidth(rightEdge.startWidth - rightEdge.dragX)
                             Rectangle {
                                 objectName: "workspace.right.resize.line"
                                 anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; bottom: parent.bottom }
-                                width: 3
-                                radius: 1.5
+                                width: Theme.cardEdgeLine
+                                radius: width / 2
                                 color: Theme.accent
-                                opacity: edgeArea.pressed ? 1 : edgeArea.containsMouse ? 0.6 : 0
-                                Behavior on opacity { NumberAnimation { duration: Theme.reducedMotion ? 0 : 120 } }
+                                opacity: edgeDrag.active ? 1 : edgeHover.hovered ? 0.6 : 0
+                                Behavior on opacity { NumberAnimation { duration: Theme.durSwitch } }
                             }
-                            MouseArea {
-                                id: edgeArea
-                                anchors.fill: parent
-                                hoverEnabled: true
+                            HoverHandler { id: edgeHover; cursorShape: Qt.SplitHCursor }
+                            DragHandler {
+                                id: edgeDrag
+                                target: null
+                                yAxis.enabled: false
                                 cursorShape: Qt.SplitHCursor
-                                onPressed: (mouse) => {
-                                    rightEdge.startX = mapToItem(body, mouse.x, 0).x
-                                    rightEdge.startWidth = App.layout.rightWidth
-                                    rightSlot.dragging = true
+                                onActiveChanged: {
+                                    rightSlot.dragging = edgeDrag.active
+                                    if (edgeDrag.active)
+                                        rightEdge.startWidth = App.layout.rightWidth
+                                    else
+                                        App.layout.keepRightWidth()
                                 }
-                                onPositionChanged: (mouse) => {
-                                    if (pressed)
-                                        App.layout.dragRightWidth(rightEdge.startWidth - (mapToItem(body, mouse.x, 0).x - rightEdge.startX))
-                                }
-                                onReleased: rightEdge.endDrag()
-                                onCanceled: rightEdge.endDrag()
-                            }
-                            function endDrag(): void {
-                                rightSlot.dragging = false
-                                App.layout.keepRightWidth()
                             }
                         }
                     }

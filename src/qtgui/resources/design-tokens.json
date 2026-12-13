@@ -234,6 +234,10 @@
       ],
       "player": 72,
       "playerWidth": 460,
+      "cardEdge": [
+        10,
+        3
+      ],
       "pieceChip": 26,
       "movementRow": 24
     },
@@ -290,6 +294,10 @@
       ],
       "player": 60,
       "playerWidth": 420,
+      "cardEdge": [
+        10,
+        3
+      ],
       "pieceChip": 24,
       "movementRow": 22,
       "toolbarAutoHide": {

@@ -89,6 +89,11 @@ Card {
 
     // Movements closed from inside: the keyboard back to its button
     function focusMovements(): void {
+        // greyed out meanwhile (a search started): the list takes it
+        if (!movementsButton.enabled) {
+            root.focusList()
+            return
+        }
         movementsButton.forceActiveFocus(App.keyboardCues.navigating ? Qt.TabFocusReason : Qt.OtherFocusReason)
     }
     // a control that hides or disables under the keyboard hands it to the list
@@ -337,27 +342,35 @@ Card {
                     }
                 }
             }
-            BtButton {
-                id: movementsButton
-                objectName: "solver.act.movements"
+            // the button in a frame that sees the pointer: greyed out, the
+            // button gets no hover of its own, and the tooltip says why
+            Item {
                 Layout.fillWidth: true
-                small: true
-                text: qsTr("Movements")
-                // open: drawn as the primary button, and checked to assistive tech
-                primary: root.movementsOpen
-                enabled: App.solver.canMovements
-                Accessible.role: Accessible.Button
-                Accessible.checkable: true
-                Accessible.checked: root.movementsOpen
-                Accessible.description: App.solver.canMovements
-                    ? qsTr("Explore how the selected solution comes apart, move by move, below the solutions")
-                    : qsTr("Needs a selected solution, while no search runs")
+                implicitWidth: movementsButton.implicitWidth
+                implicitHeight: movementsButton.implicitHeight
+                HoverHandler { id: movementsHover }
+                BtButton {
+                    id: movementsButton
+                    objectName: "solver.act.movements"
+                    anchors.fill: parent
+                    small: true
+                    text: qsTr("Movements")
+                    // open: drawn as the primary button, and checked to assistive tech
+                    primary: root.movementsOpen
+                    enabled: App.solver.canMovements
+                    Accessible.role: Accessible.Button
+                    Accessible.checkable: true
+                    Accessible.checked: root.movementsOpen
+                    Accessible.description: App.solver.canMovements
+                        ? qsTr("Explore how the selected solution comes apart, move by move, below the solutions")
+                        : qsTr("Needs a selected solution, while no search runs")
+                    onClicked: App.solver.toggleExplorer("movements")
+                }
                 BtToolTip {
                     objectName: "solver.act.movements.tip"
-                    shown: movementsButton.hovered || movementsButton.visualFocus
+                    shown: movementsHover.hovered || movementsButton.visualFocus
                     text: movementsButton.Accessible.description
                 }
-                onClicked: App.solver.toggleExplorer("movements")
             }
             BtButton {
                 id: stlButton
@@ -365,7 +378,6 @@ Card {
                 Layout.fillWidth: true
                 small: true
                 text: qsTr("Export STL")
-                Accessible.name: qsTr("Export to STL")
                 Accessible.description: qsTr("Export the selected solution's pieces to STL")
                 BtToolTip { shown: stlButton.hovered || stlButton.visualFocus; text: stlButton.Accessible.description }
                 enabled: App.solver.savedCount > 0 && App.solver.selectedRow >= 0 && !App.solver.solving

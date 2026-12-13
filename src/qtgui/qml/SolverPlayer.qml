@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Layouts
 import BurrTools.Ui
 
 // C20 the disassembly player (PR-29), floating at the bottom centre of the
@@ -187,6 +186,7 @@ Item {
         visible: !root.playable
         spacing: 4
         Text {
+            objectName: "solver.player.message.text"
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
