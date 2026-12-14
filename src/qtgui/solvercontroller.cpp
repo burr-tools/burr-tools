@@ -152,6 +152,12 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
       closeExplorer();
   });
   connect(m_movements, &MovementsController::announceRequested, this, &SolverController::announceRequested);
+  m_optimize = new OptimizeController(this);
+  // while it measures or shows a result, the document is busy and Manage waits
+  connect(m_optimize, &OptimizeController::activeChanged, this, [this] {
+    updateBusy();
+    emit runChanged();
+  });
   m_poll.setInterval(kPollMs);
   connect(&m_poll, &QTimer::timeout, this, &SolverController::poll);
   m_play.setInterval(kFrameMs);
@@ -167,7 +173,7 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
     /* the rotation tables kept for the next solve were for the old pieces;
      * the release waits on a table build's lock, so only with no worker
      * left (a document is replaced only while none runs) */
-    if (!m_thread && !m_analysis)
+    if (!m_thread && !m_analysis && !m_optimize->active())
       releaseRotationTables();
     forgetProblemState(Forget::Rebuilt);
     m_problem = -1;
@@ -224,6 +230,8 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
 SolverController::~SolverController() {
   // the tree refers to the problem: it goes before the document can
   m_movements->close();
+  // so does Optimize turns' worker
+  m_optimize->stopAndWait();
   // App stops them before the document goes (stopAndWait); this is the last guard
   if (m_analysis) {
     m_analysis->stop = true;
@@ -255,6 +263,8 @@ void SolverController::stopAndWait(void) {
       m_thread->joinThread();
       retireThread(true);
     }
+    // a planner run at the most; what it measured is not kept
+    m_optimize->stopAndWait();
     m_poll.stop();
     updateBusy();
     refreshRun();
@@ -700,8 +710,9 @@ void SolverController::updateBusy(void) {
   // what a refused action says: the analysis has a Stop of its own
   const QString why = m_thread ? QString()
                     : m_analysis && m_analysis->stopped ? tr("Wait until the analysis has stopped")
-                    : m_analysis ? tr("Stop the analysis first") : QString();
-  m_doc->setBusy(m_thread != nullptr || m_analysis != nullptr, why);
+                    : m_analysis ? tr("Stop the analysis first")
+                    : m_optimize->active() ? tr("Close Optimize turns first") : QString();
+  m_doc->setBusy(m_thread != nullptr || m_analysis != nullptr || m_optimize->active(), why);
 }
 
 QString SolverController::progressText(void) const {
@@ -1607,7 +1618,68 @@ QString SolverController::statusText(void) const {
 // --- Manage ----------------------------------------------------------------------------------
 
 bool SolverController::canManage(void) const {
-  return currentProblem() && !m_thread && !m_analysis && !m_list.all().empty();
+  return currentProblem() && !m_thread && !m_analysis && !m_optimize->active() && !m_list.all().empty();
+}
+
+bool SolverController::canOptimize(void) const {
+  const btui::SolutionFacts * sel = selectedFacts();
+  return canManage() && sel && sel->turns > 0;
+}
+
+void SolverController::optimizeTurns(void) {
+  guarded([&] {
+    if (!canOptimize() || !m_hasSelection)
+      return;
+    const std::optional<solverSettings_t> settings = solverSettings();
+    if (!settings)
+      return;
+    /* the planner measures every turn whatever the search would be; the
+     * problem's play and bevel come with it (optimizeTurns) */
+    rotationSettings_t rotation = settings->rotation;
+    if (rotation.mode == ROTATION_OFF)
+      rotation.mode = ROTATION_BALANCED;
+    stopPlaying();
+    if (m_optimize->start(m_doc->session().puzzle(), m_problem, m_selected, rotation))
+      emit optimizeRequested();
+  });
+}
+
+void SolverController::keepOptimizedTurns(void) {
+  guarded([&] {
+    if (!m_optimize->canKeep())
+      return;
+    const int problem = m_optimize->problem();
+    const btui::SolutionKey key = m_optimize->key();
+    /* the player and the explorer read the disassembly that goes: they let
+     * go first, and come back on the new one */
+    const bool explorerWasOpen = movementsOpen();
+    stopPlaying();
+    closeExplorer();
+    m_moves.reset();
+    std::unique_ptr<separation_c> optimized = m_optimize->takeDisassembly();
+    const solutionPlay_t play = m_optimize->play();
+    bool stored = false;
+    m_doc->editResults([&](puzzle_c & p) {
+      if (problem < 0 || unsigned(problem) >= p.getNumberOfProblems())
+        return;
+      problem_c * pr = p.getProblem(unsigned(problem));
+      auto lock = pr->lockSolutions();
+      const int at = btui::savedIndexOf(btui::solutionKeys(*pr), key);
+      if (at < 0)
+        return;
+      solution_c * s = pr->getSavedSolution(unsigned(at));
+      s->setDisassembly(std::move(optimized));
+      s->setPlay(play);
+      stored = true;
+    });
+    refreshSolutions(true);
+    buildScene();
+    emit selectionChanged();
+    if (explorerWasOpen && problem == m_problem)
+      toggleExplorer(QStringLiteral("movements"));
+    if (stored)
+      emit flashRequested(tr("The measured play is kept with the solution"));
+  });
 }
 
 bool SolverController::canAnalyse(void) const {

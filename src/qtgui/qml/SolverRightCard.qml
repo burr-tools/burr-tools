@@ -344,6 +344,17 @@ Card {
                             enabled: App.solver.canAnalyse
                             onClicked: { manageMenu.close(); App.solver.analyse("missing") }
                         }
+                        ManageRow {
+                            id: optimizeRow
+                            objectName: "solver.manage.optimize"
+                            text: qsTr("Optimize the turns of this disassembly…")
+                            // canOptimize notifies with the run; the selection too
+                            enabled: App.solver.selectedRow >= -1 && App.solver.canOptimize
+                            Accessible.description: optimizeRow.enabled
+                                ? qsTr("Measures the play and the bevel its turns need")
+                                : qsTr("Needs a selected solution whose disassembly turns pieces")
+                            onClicked: { manageMenu.close(); App.solver.optimizeTurns() }
+                        }
                     }
                 }
             }
