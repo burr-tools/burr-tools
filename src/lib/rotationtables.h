@@ -362,11 +362,15 @@ class rotationContext_c {
 
     /** Cut the planner runs short, those in progress and all later ones,
      *  from any thread: for a solve whose results are discarded (a solve
-     *  torn down while it runs, Python's iterator stopped). A turn left
-     *  undecided this way is skipped, so a disassembly running at the time
-     *  can come out wrong; a pause must not call this. The context's own
-     *  flag is its settings' decide.stop, replacing any given. */
-    void stop(void) { stopFlag.store(true, std::memory_order_relaxed); }
+     *  torn down while it runs, Python's iterator stopped), or whose jobs
+     *  in flight are given up and done again later (a pause, through
+     *  disassemblerPool_c::requestStop). A turn left undecided this way is
+     *  skipped, so a disassembly running at the time can come out wrong:
+     *  its result must not be kept. The context's own flag is its
+     *  settings' decide.stop, replacing any given. */
+    void stop(void) { stopFlag.store(true, std::memory_order_release); }
+    /** stop() was called: a disassembly that ran meanwhile may be wrong */
+    bool stopping(void) const { return stopFlag.load(std::memory_order_acquire); }
 
     // no copying and assigning
     rotationContext_c(const rotationContext_c &) = delete;

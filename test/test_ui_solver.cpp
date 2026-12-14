@@ -13,6 +13,7 @@
 #include "../src/lib/disasmtomoves.h"
 #include "../src/lib/problem.h"
 #include "../src/lib/puzzle.h"
+#include "../src/lib/rotationtables.h"
 #include "../src/lib/solution.h"
 #include "../src/lib/solvethread.h"
 #include "../src/lib/voxel.h"
@@ -1013,6 +1014,23 @@ TEST_CASE("the activity says when the results come from another rotation search,
   f.otherRotationMoves = false;
   f.action = solveThread_c::ACT_ASSEMBLING;      // still going
   CHECK(runNote(f) == RunNote::None);
+
+  // its thread has ended: still said, as long as the solve stands
+  f.threadHere = false;
+  f.action = -1;
+  f.solveState = SS_SOLVED;
+  CHECK(runNote(f) == RunNote::TurnsMayBeMissing);
+  f.turnsSkipped = false;
+  CHECK(runNote(f) == RunNote::None);
+}
+
+TEST_CASE("the reasons turns were skipped, in burrTxt's order", "[ui][solver][rotations]") {
+  CHECK(skippedTurns(0).empty());
+  CHECK(skippedTurns(rotationContext_c::SKIP_PLANNER) == std::vector<SkippedTurns>{ SkippedTurns::Planner });
+  CHECK(skippedTurns(rotationContext_c::SKIP_GROUPS | rotationContext_c::SKIP_RADIUS)
+        == std::vector<SkippedTurns>{ SkippedTurns::Radius, SkippedTurns::Groups });
+  CHECK(skippedTurns(rotationContext_c::SKIP_RADIUS | rotationContext_c::SKIP_PLANNER | rotationContext_c::SKIP_PIECES
+                     | rotationContext_c::SKIP_GROUPS).size() == 4);
 }
 
 TEST_CASE("the thread's every action names the run and its activity", "[ui][solver]") {

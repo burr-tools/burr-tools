@@ -75,6 +75,7 @@ NoJob == -1
     skipped = 0,                         (* merger skips over dropped_      *)
     delivered = <<>>,
     salvagedSeq = <<>>,
+    salvagedInFlight = {},               (* jobs given up at a stop         *)
     busy = [w \in DWorkers |-> NoJob],
     finished = FALSE,
     stopReq = FALSE,
@@ -247,13 +248,24 @@ NoJob == -1
       DRel:
         available := available + 1;
         holdsD[self] := FALSE;
-        \* File under the reorder wait, token already returned (window slot
-        \* guaranteed by WindowBounded, so the await never blocks).
-      DFile:
-        await Cardinality(filed) < MaxR;
-        filed := filed \cup {seq};
-        busy[self] := NoJob;
-        seq := NoJob;
+        if (stopReq) {
+          \* The stop reached the job (worker_loop): given up, token
+          \* already returned, salvaged and its seqNo dropped for the
+          \* merger to skip (the queue_mutex/result_mutex window and the
+          \* salvage order are DisasmPool.tla's).
+          salvagedInFlight := salvagedInFlight \cup {seq};
+          dropped := dropped \cup {seq};
+          busy[self] := NoJob;
+          seq := NoJob;
+        } else {
+          \* File under the reorder wait, token already returned (window
+          \* slot guaranteed by WindowBounded, so the await never blocks).
+        DFile:
+          await Cardinality(filed) < MaxR;
+          filed := filed \cup {seq};
+          busy[self] := NoJob;
+          seq := NoJob;
+        };
       };
     };
   }
@@ -310,16 +322,16 @@ NoJob == -1
   }
 
 } *)
-\* BEGIN TRANSLATION (chksum(pcal) = "dccc5cf0" /\ chksum(tla) = "e7a690df")
+\* BEGIN TRANSLATION (chksum(pcal) = "e14730b0" /\ chksum(tla) = "a04d5edb")
 VARIABLES aq, activeA, completedA, adone, holdsA, hasTaskA, available, dq, 
           nextSubmit, nextMerge, filed, dropped, skipped, delivered, 
-          salvagedSeq, busy, finished, stopReq, ddone, holdsD, mdone, 
-          lastDelivered, pc, atask, seq
+          salvagedSeq, salvagedInFlight, busy, finished, stopReq, ddone, 
+          holdsD, mdone, lastDelivered, pc, atask, seq
 
 vars == << aq, activeA, completedA, adone, holdsA, hasTaskA, available, dq, 
            nextSubmit, nextMerge, filed, dropped, skipped, delivered, 
-           salvagedSeq, busy, finished, stopReq, ddone, holdsD, mdone, 
-           lastDelivered, pc, atask, seq >>
+           salvagedSeq, salvagedInFlight, busy, finished, stopReq, ddone, 
+           holdsD, mdone, lastDelivered, pc, atask, seq >>
 
 ProcSet == (1..NA) \cup ((NA + 1)..(NA + ND)) \cup {0} \cup {-1} \cup {-2}
 
@@ -339,6 +351,7 @@ Init == (* Global variables *)
         /\ skipped = 0
         /\ delivered = <<>>
         /\ salvagedSeq = <<>>
+        /\ salvagedInFlight = {}
         /\ busy = [w \in DWorkers |-> NoJob]
         /\ finished = FALSE
         /\ stopReq = FALSE
@@ -363,8 +376,8 @@ ALoop(self) == /\ pc[self] = "ALoop"
                /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, 
                                hasTaskA, available, dq, nextSubmit, nextMerge, 
                                filed, dropped, skipped, delivered, salvagedSeq, 
-                               busy, finished, stopReq, ddone, holdsD, mdone, 
-                               lastDelivered, atask, seq >>
+                               salvagedInFlight, busy, finished, stopReq, 
+                               ddone, holdsD, mdone, lastDelivered, atask, seq >>
 
 AWait(self) == /\ pc[self] = "AWait"
                /\ Len(aq) > 0 \/ activeA = 0 \/ stopReq
@@ -374,7 +387,7 @@ AWait(self) == /\ pc[self] = "AWait"
                           /\ UNCHANGED << holdsA, available >>
                      ELSE /\ IF Len(aq) = 0
                                 THEN /\ Assert(activeA = 0, 
-                                               "Failure of assertion at line 100, column 9.")
+                                               "Failure of assertion at line 101, column 9.")
                                      /\ adone' = [adone EXCEPT ![self] = TRUE]
                                      /\ pc' = [pc EXCEPT ![self] = "ALoop"]
                                      /\ UNCHANGED << holdsA, available >>
@@ -392,8 +405,9 @@ AWait(self) == /\ pc[self] = "AWait"
                                      /\ adone' = adone
                /\ UNCHANGED << aq, activeA, completedA, hasTaskA, dq, 
                                nextSubmit, nextMerge, filed, dropped, skipped, 
-                               delivered, salvagedSeq, busy, finished, stopReq, 
-                               ddone, holdsD, mdone, lastDelivered, atask, seq >>
+                               delivered, salvagedSeq, salvagedInFlight, busy, 
+                               finished, stopReq, ddone, holdsD, mdone, 
+                               lastDelivered, atask, seq >>
 
 APop(self) == /\ pc[self] = "APop"
               /\ IF ~adone[self] /\ holdsA[self] /\ Len(aq) > 0
@@ -406,8 +420,9 @@ APop(self) == /\ pc[self] = "APop"
               /\ pc' = [pc EXCEPT ![self] = "ASubmit"]
               /\ UNCHANGED << completedA, adone, holdsA, available, dq, 
                               nextSubmit, nextMerge, filed, dropped, skipped, 
-                              delivered, salvagedSeq, busy, finished, stopReq, 
-                              ddone, holdsD, mdone, lastDelivered, seq >>
+                              delivered, salvagedSeq, salvagedInFlight, busy, 
+                              finished, stopReq, ddone, holdsD, mdone, 
+                              lastDelivered, seq >>
 
 ASubmit(self) == /\ pc[self] = "ASubmit"
                  /\ IF hasTaskA[self] /\ holdsA[self]
@@ -418,9 +433,10 @@ ASubmit(self) == /\ pc[self] = "ASubmit"
                  /\ pc' = [pc EXCEPT ![self] = "SubmitLoop"]
                  /\ UNCHANGED << aq, activeA, completedA, adone, hasTaskA, dq, 
                                  nextSubmit, nextMerge, filed, dropped, 
-                                 skipped, delivered, salvagedSeq, busy, 
-                                 finished, stopReq, ddone, holdsD, mdone, 
-                                 lastDelivered, atask, seq >>
+                                 skipped, delivered, salvagedSeq, 
+                                 salvagedInFlight, busy, finished, stopReq, 
+                                 ddone, holdsD, mdone, lastDelivered, atask, 
+                                 seq >>
 
 SubmitLoop(self) == /\ pc[self] = "SubmitLoop"
                     /\ IF hasTaskA[self]
@@ -431,9 +447,9 @@ SubmitLoop(self) == /\ pc[self] = "SubmitLoop"
                     /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, 
                                     hasTaskA, available, dq, nextSubmit, 
                                     nextMerge, filed, dropped, skipped, 
-                                    delivered, salvagedSeq, busy, finished, 
-                                    stopReq, ddone, holdsD, mdone, 
-                                    lastDelivered, atask, seq >>
+                                    delivered, salvagedSeq, salvagedInFlight, 
+                                    busy, finished, stopReq, ddone, holdsD, 
+                                    mdone, lastDelivered, atask, seq >>
 
 ARequeue(self) == /\ pc[self] = "ARequeue"
                   /\ aq' = Append(aq, atask[self])
@@ -443,9 +459,9 @@ ARequeue(self) == /\ pc[self] = "ARequeue"
                   /\ pc' = [pc EXCEPT ![self] = "SubmitLoop"]
                   /\ UNCHANGED << completedA, adone, holdsA, available, dq, 
                                   nextSubmit, nextMerge, filed, dropped, 
-                                  skipped, delivered, salvagedSeq, busy, 
-                                  finished, stopReq, ddone, holdsD, mdone, 
-                                  lastDelivered, seq >>
+                                  skipped, delivered, salvagedSeq, 
+                                  salvagedInFlight, busy, finished, stopReq, 
+                                  ddone, holdsD, mdone, lastDelivered, seq >>
 
 ASpace(self) == /\ pc[self] = "ASpace"
                 /\ (Len(dq) < MaxQ /\ nextSubmit - nextMerge < MaxR) \/ stopReq
@@ -459,9 +475,9 @@ ASpace(self) == /\ pc[self] = "ASpace"
                            /\ UNCHANGED << aq, activeA, hasTaskA, atask >>
                 /\ UNCHANGED << completedA, adone, holdsA, available, dq, 
                                 nextSubmit, nextMerge, filed, dropped, skipped, 
-                                delivered, salvagedSeq, busy, finished, 
-                                stopReq, ddone, holdsD, mdone, lastDelivered, 
-                                seq >>
+                                delivered, salvagedSeq, salvagedInFlight, busy, 
+                                finished, stopReq, ddone, holdsD, mdone, 
+                                lastDelivered, seq >>
 
 AReacquire(self) == /\ pc[self] = "AReacquire"
                     /\ available > 0
@@ -479,9 +495,9 @@ AReacquire(self) == /\ pc[self] = "AReacquire"
                                /\ UNCHANGED << activeA, completedA, hasTaskA, 
                                                dq, nextSubmit, atask >>
                     /\ UNCHANGED << aq, adone, nextMerge, filed, dropped, 
-                                    skipped, delivered, salvagedSeq, busy, 
-                                    finished, stopReq, ddone, holdsD, mdone, 
-                                    lastDelivered, seq >>
+                                    skipped, delivered, salvagedSeq, 
+                                    salvagedInFlight, busy, finished, stopReq, 
+                                    ddone, holdsD, mdone, lastDelivered, seq >>
 
 ARetryRel(self) == /\ pc[self] = "ARetryRel"
                    /\ available' = available + 1
@@ -489,9 +505,10 @@ ARetryRel(self) == /\ pc[self] = "ARetryRel"
                    /\ pc' = [pc EXCEPT ![self] = "SubmitLoop"]
                    /\ UNCHANGED << aq, activeA, completedA, adone, hasTaskA, 
                                    dq, nextSubmit, nextMerge, filed, dropped, 
-                                   skipped, delivered, salvagedSeq, busy, 
-                                   finished, stopReq, ddone, holdsD, mdone, 
-                                   lastDelivered, atask, seq >>
+                                   skipped, delivered, salvagedSeq, 
+                                   salvagedInFlight, busy, finished, stopReq, 
+                                   ddone, holdsD, mdone, lastDelivered, atask, 
+                                   seq >>
 
 AFin(self) == /\ pc[self] = "AFin"
               /\ IF holdsA[self]
@@ -502,8 +519,9 @@ AFin(self) == /\ pc[self] = "AFin"
               /\ pc' = [pc EXCEPT ![self] = "ALoop"]
               /\ UNCHANGED << aq, activeA, completedA, adone, hasTaskA, dq, 
                               nextSubmit, nextMerge, filed, dropped, skipped, 
-                              delivered, salvagedSeq, busy, finished, stopReq, 
-                              ddone, holdsD, mdone, lastDelivered, atask, seq >>
+                              delivered, salvagedSeq, salvagedInFlight, busy, 
+                              finished, stopReq, ddone, holdsD, mdone, 
+                              lastDelivered, atask, seq >>
 
 APark(self) == /\ pc[self] = "APark"
                /\ available > 0 \/ stopReq
@@ -519,8 +537,9 @@ APark(self) == /\ pc[self] = "APark"
                           /\ adone' = adone
                /\ UNCHANGED << aq, activeA, completedA, hasTaskA, dq, 
                                nextSubmit, nextMerge, filed, dropped, skipped, 
-                               delivered, salvagedSeq, busy, finished, stopReq, 
-                               ddone, holdsD, mdone, lastDelivered, atask, seq >>
+                               delivered, salvagedSeq, salvagedInFlight, busy, 
+                               finished, stopReq, ddone, holdsD, mdone, 
+                               lastDelivered, atask, seq >>
 
 ARecheckRel(self) == /\ pc[self] = "ARecheckRel"
                      /\ available' = available + 1
@@ -534,9 +553,10 @@ ARecheckRel(self) == /\ pc[self] = "ARecheckRel"
                      /\ pc' = [pc EXCEPT ![self] = "APop"]
                      /\ UNCHANGED << aq, activeA, completedA, hasTaskA, dq, 
                                      nextSubmit, nextMerge, filed, dropped, 
-                                     skipped, delivered, salvagedSeq, busy, 
-                                     finished, stopReq, ddone, holdsD, mdone, 
-                                     lastDelivered, atask, seq >>
+                                     skipped, delivered, salvagedSeq, 
+                                     salvagedInFlight, busy, finished, stopReq, 
+                                     ddone, holdsD, mdone, lastDelivered, 
+                                     atask, seq >>
 
 aworker(self) == ALoop(self) \/ AWait(self) \/ APop(self) \/ ASubmit(self)
                     \/ SubmitLoop(self) \/ ARequeue(self) \/ ASpace(self)
@@ -550,8 +570,8 @@ DLoop(self) == /\ pc[self] = "DLoop"
                /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, 
                                hasTaskA, available, dq, nextSubmit, nextMerge, 
                                filed, dropped, skipped, delivered, salvagedSeq, 
-                               busy, finished, stopReq, ddone, holdsD, mdone, 
-                               lastDelivered, atask, seq >>
+                               salvagedInFlight, busy, finished, stopReq, 
+                               ddone, holdsD, mdone, lastDelivered, atask, seq >>
 
 DWait(self) == /\ pc[self] = "DWait"
                /\ Len(dq) > 0 \/ finished
@@ -578,17 +598,25 @@ DWait(self) == /\ pc[self] = "DWait"
                           /\ ddone' = ddone
                /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, 
                                hasTaskA, nextSubmit, nextMerge, filed, dropped, 
-                               skipped, delivered, salvagedSeq, finished, 
-                               stopReq, mdone, lastDelivered, atask >>
+                               skipped, delivered, salvagedSeq, 
+                               salvagedInFlight, finished, stopReq, mdone, 
+                               lastDelivered, atask >>
 
 DRel(self) == /\ pc[self] = "DRel"
               /\ available' = available + 1
               /\ holdsD' = [holdsD EXCEPT ![self] = FALSE]
-              /\ pc' = [pc EXCEPT ![self] = "DFile"]
+              /\ IF stopReq
+                    THEN /\ salvagedInFlight' = (salvagedInFlight \cup {seq[self]})
+                         /\ dropped' = (dropped \cup {seq[self]})
+                         /\ busy' = [busy EXCEPT ![self] = NoJob]
+                         /\ seq' = [seq EXCEPT ![self] = NoJob]
+                         /\ pc' = [pc EXCEPT ![self] = "DLoop"]
+                    ELSE /\ pc' = [pc EXCEPT ![self] = "DFile"]
+                         /\ UNCHANGED << dropped, salvagedInFlight, busy, seq >>
               /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, hasTaskA, 
-                              dq, nextSubmit, nextMerge, filed, dropped, 
-                              skipped, delivered, salvagedSeq, busy, finished, 
-                              stopReq, ddone, mdone, lastDelivered, atask, seq >>
+                              dq, nextSubmit, nextMerge, filed, skipped, 
+                              delivered, salvagedSeq, finished, stopReq, ddone, 
+                              mdone, lastDelivered, atask >>
 
 DFile(self) == /\ pc[self] = "DFile"
                /\ Cardinality(filed) < MaxR
@@ -599,8 +627,8 @@ DFile(self) == /\ pc[self] = "DFile"
                /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, 
                                hasTaskA, available, dq, nextSubmit, nextMerge, 
                                dropped, skipped, delivered, salvagedSeq, 
-                               finished, stopReq, ddone, holdsD, mdone, 
-                               lastDelivered, atask >>
+                               salvagedInFlight, finished, stopReq, ddone, 
+                               holdsD, mdone, lastDelivered, atask >>
 
 DPark(self) == /\ pc[self] = "DPark"
                /\ available > 0
@@ -609,9 +637,9 @@ DPark(self) == /\ pc[self] = "DPark"
                /\ pc' = [pc EXCEPT ![self] = "DRel"]
                /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, 
                                hasTaskA, dq, nextSubmit, nextMerge, filed, 
-                               dropped, skipped, delivered, salvagedSeq, busy, 
-                               finished, stopReq, ddone, mdone, lastDelivered, 
-                               atask, seq >>
+                               dropped, skipped, delivered, salvagedSeq, 
+                               salvagedInFlight, busy, finished, stopReq, 
+                               ddone, mdone, lastDelivered, atask, seq >>
 
 dworker(self) == DLoop(self) \/ DWait(self) \/ DRel(self) \/ DFile(self)
                     \/ DPark(self)
@@ -622,9 +650,9 @@ MLoop == /\ pc[0] = "MLoop"
                ELSE /\ pc' = [pc EXCEPT ![0] = "Done"]
          /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, hasTaskA, 
                          available, dq, nextSubmit, nextMerge, filed, dropped, 
-                         skipped, delivered, salvagedSeq, busy, finished, 
-                         stopReq, ddone, holdsD, mdone, lastDelivered, atask, 
-                         seq >>
+                         skipped, delivered, salvagedSeq, salvagedInFlight, 
+                         busy, finished, stopReq, ddone, holdsD, mdone, 
+                         lastDelivered, atask, seq >>
 
 MWait == /\ pc[0] = "MWait"
          /\    (nextMerge \in filed) \/ (nextMerge \in dropped)
@@ -636,22 +664,23 @@ MWait == /\ pc[0] = "MWait"
                     /\ UNCHANGED << filed, delivered, mdone, lastDelivered >>
                ELSE /\ IF nextMerge \in filed
                           THEN /\ Assert(nextMerge > lastDelivered, 
-                                         "Failure of assertion at line 273, column 9.")
+                                         "Failure of assertion at line 285, column 9.")
                                /\ filed' = filed \ {nextMerge}
                                /\ delivered' = Append(delivered, nextMerge)
                                /\ lastDelivered' = nextMerge
                                /\ nextMerge' = nextMerge + 1
                                /\ mdone' = mdone
                           ELSE /\ Assert(finished /\ nextMerge = nextSubmit, 
-                                         "Failure of assertion at line 279, column 9.")
+                                         "Failure of assertion at line 291, column 9.")
                                /\ mdone' = TRUE
                                /\ UNCHANGED << nextMerge, filed, delivered, 
                                                lastDelivered >>
                     /\ UNCHANGED << dropped, skipped >>
          /\ pc' = [pc EXCEPT ![0] = "MLoop"]
          /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, hasTaskA, 
-                         available, dq, nextSubmit, salvagedSeq, busy, 
-                         finished, stopReq, ddone, holdsD, atask, seq >>
+                         available, dq, nextSubmit, salvagedSeq, 
+                         salvagedInFlight, busy, finished, stopReq, ddone, 
+                         holdsD, atask, seq >>
 
 merger == MLoop \/ MWait
 
@@ -663,8 +692,9 @@ StopDo == /\ pc[-1] = "StopDo"
                 /\ UNCHANGED stopReq
           /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, hasTaskA, 
                           available, dq, nextSubmit, nextMerge, filed, dropped, 
-                          skipped, delivered, salvagedSeq, busy, finished, 
-                          ddone, holdsD, mdone, lastDelivered, atask, seq >>
+                          skipped, delivered, salvagedSeq, salvagedInFlight, 
+                          busy, finished, ddone, holdsD, mdone, lastDelivered, 
+                          atask, seq >>
 
 DSalvLoop == /\ pc[-1] = "DSalvLoop"
              /\ IF Len(dq) > 0
@@ -676,8 +706,9 @@ DSalvLoop == /\ pc[-1] = "DSalvLoop"
                         /\ UNCHANGED << dq, dropped, salvagedSeq >>
              /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, hasTaskA, 
                              available, nextSubmit, nextMerge, filed, skipped, 
-                             delivered, busy, finished, stopReq, ddone, holdsD, 
-                             mdone, lastDelivered, atask, seq >>
+                             delivered, salvagedInFlight, busy, finished, 
+                             stopReq, ddone, holdsD, mdone, lastDelivered, 
+                             atask, seq >>
 
 stopper == StopDo \/ DSalvLoop
 
@@ -687,9 +718,9 @@ FinWait == /\ pc[-2] = "FinWait"
            /\ pc' = [pc EXCEPT ![-2] = "Done"]
            /\ UNCHANGED << aq, activeA, completedA, adone, holdsA, hasTaskA, 
                            available, dq, nextSubmit, nextMerge, filed, 
-                           dropped, skipped, delivered, salvagedSeq, busy, 
-                           stopReq, ddone, holdsD, mdone, lastDelivered, atask, 
-                           seq >>
+                           dropped, skipped, delivered, salvagedSeq, 
+                           salvagedInFlight, busy, stopReq, ddone, holdsD, 
+                           mdone, lastDelivered, atask, seq >>
 
 finisher == FinWait
 
@@ -729,6 +760,7 @@ TypeOK ==
   /\ filed \subseteq Nat /\ dropped \subseteq Nat
   /\ \A i \in 1..Len(delivered) : delivered[i] \in Nat
   /\ \A i \in 1..Len(salvagedSeq) : salvagedSeq[i] \in Nat
+  /\ salvagedInFlight \subseteq Nat
   /\ \A w \in DWorkers : busy[w] = NoJob \/ busy[w] \in Nat
   /\ lastDelivered \in Int
   /\ finished \in BOOLEAN /\ stopReq \in BOOLEAN
@@ -787,7 +819,7 @@ CleanShutdown ==
   /\ mdone => filed = {} /\ dropped = {}
 
 (* Liveness: every run ends -- full submission and drain, or stop with
-   salvaged queue drained through skips and in-flight completion. *)
+   salvaged queue and the jobs given up in flight drained through skips. *)
 AllTerminate ==
   <>((\A w \in AWorkers : adone[w]) /\ (\A w \in DWorkers : ddone[w]) /\ mdone)
 =============================================================================

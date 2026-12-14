@@ -135,9 +135,14 @@ Card {
         id: stat
         property string name
         property string value
+        // what the value means, on hover (the Activity's note); none for most
+        property string tip
         spacing: 8
         Accessible.role: Accessible.StaticText
         Accessible.name: qsTr("%1: %2").arg(name).arg(value.length > 0 ? value : qsTr("none"))
+        Accessible.description: tip
+        HoverHandler { id: statHover; enabled: stat.tip.length > 0 }
+        BtToolTip { shown: statHover.hovered && stat.tip.length > 0; text: stat.tip }
         Text {
             width: 76
             text: stat.name
@@ -655,7 +660,7 @@ Card {
                     objectName: "solver.stat"
                     columns: 1
                     rowSpacing: 3
-                    Stat { objectName: "solver.stat.activity"; name: qsTr("Activity"); value: App.solver.activityText }
+                    Stat { objectName: "solver.stat.activity"; name: qsTr("Activity"); value: App.solver.activityText; tip: App.solver.activityTip }
                     Stat { objectName: "solver.stat.assemblies"; name: qsTr("Assemblies"); value: App.solver.assembliesText }
                     Stat { objectName: "solver.stat.solutions"; name: qsTr("Solutions"); value: App.solver.solutionsText }
                     Stat { objectName: "solver.stat.used"; name: qsTr("Time used"); value: App.solver.timeUsedText }

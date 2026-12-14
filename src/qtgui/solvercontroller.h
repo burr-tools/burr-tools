@@ -125,6 +125,8 @@ private:
   Q_PROPERTY(double progress READ progress NOTIFY runChanged FINAL)
   Q_PROPERTY(QString progressText READ progressText NOTIFY runChanged FINAL)
   Q_PROPERTY(QString activityText READ activityText NOTIFY runChanged FINAL)
+  // what the Activity's note means: why turns may be missing, or which search found the results
+  Q_PROPERTY(QString activityTip READ activityTip NOTIFY runChanged FINAL)
   Q_PROPERTY(QString assembliesText READ assembliesText NOTIFY runChanged FINAL)
   Q_PROPERTY(QString solutionsText READ solutionsText NOTIFY runChanged FINAL)
   Q_PROPERTY(QString timeUsedText READ timeUsedText NOTIFY runChanged FINAL)
@@ -232,6 +234,7 @@ public:
   double progress(void) const { return m_progress; }
   QString progressText(void) const;
   QString activityText(void) const { return m_activityText; }
+  QString activityTip(void) const { return m_activityTip; }
   QString assembliesText(void) const { return m_assembliesText; }
   QString solutionsText(void) const { return m_solutionsText; }
   QString timeUsedText(void) const { return m_timeUsedText; }
@@ -480,6 +483,16 @@ private:
   btui::RunButtons m_buttons;
   double m_progress = 0;
   QString m_activityText, m_assembliesText, m_solutionsText, m_timeUsedText, m_timeLeftText;
+  QString m_activityTip;
+  /* per problem position: why its last search skipped turns, and the
+   * tables' radius then (solveThread_c::rotationsSkipped), kept once its
+   * thread has ended; a new search of it, or an edit that moves problems,
+   * forgets it */
+  struct SkippedTurns {
+    unsigned int skipped = 0;
+    unsigned int radius = 0;
+  };
+  std::map<int, SkippedTurns> m_skipped;
 
   /* the solutions read, kept from one read to the next: a refresh during a
    * solve reads only the new ones and inserts their rows */

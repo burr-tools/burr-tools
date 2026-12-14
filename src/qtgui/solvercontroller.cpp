@@ -288,6 +288,7 @@ void SolverController::forgetProblemState(Forget how) {
   m_prepared.clear();
   m_cannot.clear();
   m_floor.clear();
+  m_skipped.clear();
   closeExplorer();
   if (how == Forget::Edited)
     return;
@@ -586,6 +587,7 @@ void SolverController::run(bool fresh, bool prepareOnly) {
     }
     m_thread = std::move(t);
     m_threadProblem = m_problem;
+    m_skipped.erase(m_problem);
     // after the start: a failed one leaves Ready or Paused as they were
     m_prepared[m_problem] = prepareOnly;
     if (fresh)
@@ -707,6 +709,11 @@ void SolverController::poll(void) {
 }
 
 void SolverController::retireThread(bool results) {
+  // why it skipped turns outlives it: the Activity says so until the next search
+  if (m_thread && m_threadProblem >= 0) {
+    if (const unsigned skipped = m_thread->rotationsSkipped())
+      m_skipped[m_threadProblem] = { skipped, m_thread->rotationRadius() };
+  }
   m_thread.reset();
   m_threadProblem = -1;
   if (results)
@@ -753,7 +760,7 @@ void SolverController::refreshRun(void) {
     auto it = m_prepared.find(m_problem);
     f.prepared = it != m_prepared.end() && it->second;
     f.otherRotationMoves = !pr->solvedWithRotationMode(btui::rotationMode(m_options, rotates()));
-    f.turnsSkipped = f.threadHere && m_thread->rotationsSkipped() != 0;
+    f.turnsSkipped = f.threadHere ? m_thread->rotationsSkipped() != 0 : m_skipped.contains(m_problem);
   }
   m_facts = f;
   m_buttons = btui::runButtons(f);
@@ -812,11 +819,44 @@ void SolverController::refreshRun(void) {
     case btui::Activity::Error:         act = tr("error"); break;
   }
 
+  QString tip;
   switch (btui::runNote(f)) {
-    case btui::RunNote::None:               break;
-    case btui::RunNote::OtherRotationMoves: act = tr("%1, with other rotation moves").arg(act); break;
-    case btui::RunNote::TurnsMayBeMissing:  act = tr("%1, turns may be missing").arg(act); break;
+    case btui::RunNote::None:
+      break;
+    case btui::RunNote::OtherRotationMoves:
+      act = tr("%1, with other rotation moves").arg(act);
+      tip = tr("These results come from another Rotation search than the one chosen in Search options. Start finds them with the one chosen.");
+      break;
+    case btui::RunNote::TurnsMayBeMissing: {
+      act = tr("%1, turns may be missing").arg(act);
+      // the thread's own while it is here, else what it left
+      SkippedTurns why;
+      if (f.threadHere)
+        why = { m_thread->rotationsSkipped(), m_thread->rotationRadius() };
+      else if (auto it = m_skipped.find(m_problem); it != m_skipped.end())
+        why = it->second;
+      QStringList lines;
+      for (btui::SkippedTurns s : btui::skippedTurns(why.skipped))
+        switch (s) {
+          case btui::SkippedTurns::Radius:
+            lines << tr("Turns about pivots more than %n cell(s) from a turning cube were not checked (the reach of the rotation tables), so turns of pieces that have slid far out may have been missed.",
+                        "", int(why.radius));
+            break;
+          case btui::SkippedTurns::Planner:
+            lines << tr("The planner left some turns undecided; they may have been missed.");
+            break;
+          case btui::SkippedTurns::Pieces:
+            lines << tr("Rotation moves were not considered in (sub)problems of more than 32 pieces.");
+            break;
+          case btui::SkippedTurns::Groups:
+            lines << tr("With very many loosely blocked pieces, turns of several groups together were not tried.");
+            break;
+        }
+      tip = lines.join(QLatin1Char('\n'));
+      break;
+    }
   }
+  m_activityTip = tip;
 
   m_progress = progress;
   m_activityText = act;
