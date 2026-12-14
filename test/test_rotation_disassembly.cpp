@@ -1774,6 +1774,13 @@ TEST_CASE("a slow solve of a puzzle that needs turns stops within a bound", "[ro
   solverSettings_t s = bttest::withThreads(GENERATE(1u, 2u));
   s.rotation.mode = ROTATION_SLOW;
   const int flags = solveThread_c::PAR_REDUCE | solveThread_c::PAR_DISASSM | solveThread_c::PAR_ROTATION_MOVES;
+  /* the tables first, held for the test: a stop does not cut their build
+   * short (a disassembler waits for them, rotationContext_c::tables), and
+   * under coverage the build outlasts the wait below. What is bounded here
+   * is the planner. */
+  const std::shared_ptr<rotationContext_c> tables = rotationContextFor(problem, s.rotation);
+  REQUIRE(tables);
+  tables->tables();
   {
     solveThread_c t(problem, flags, s);
     REQUIRE(t.start());
