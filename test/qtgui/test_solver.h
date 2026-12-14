@@ -60,6 +60,9 @@ private slots:
   void aProblemWhosePiecesMayRotateIsSolvedWithTurns();
   void anAnalysisTurnsPiecesWhereTheyMayRotate();
   void theExplorerTurnsPiecesWhereTheyMayRotate();
+  void optimizeTurnsMeasuresAndKeepsOnlyWhenAsked();
+  void optimizeTurnsRunningLetsTheDocumentGo();
+  void anUndoBackToLessPlayAsksBeforeDroppingTurns();
   void theMovesSayTheTurnsAndThePlay();
   void solutionsSharingANumberAreSelectedAndAnalysedApart();
   void shapesOfOneNameExportToFilesOfTheirOwn();

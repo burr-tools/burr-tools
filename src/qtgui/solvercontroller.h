@@ -23,6 +23,7 @@
 
 #include "documentcontroller.h"
 #include "movementscontroller.h"
+#include "optimizecontroller.h"
 #include "rowsmodel.h"
 
 #include "../uicore/solutionscene.h"
@@ -172,6 +173,9 @@ private:
   Q_PROPERTY(bool analysing READ analysing NOTIFY runChanged FINAL)
   Q_PROPERTY(QString analysingText READ analysingText NOTIFY runChanged FINAL)
   Q_PROPERTY(int previewRemove READ previewRemove WRITE setPreviewRemove NOTIFY solutionsChanged FINAL)
+  // Manage ▸ Optimize turns: the selected solution's disassembly turns pieces
+  Q_PROPERTY(bool canOptimize READ canOptimize NOTIFY runChanged FINAL)
+  Q_PROPERTY(OptimizeController * optimize READ optimize CONSTANT FINAL)
 
   // --- the piece display (C20) and the scene (C21) ------------------------------------
   Q_PROPERTY(RowsModel * pieces READ pieces CONSTANT FINAL)
@@ -273,6 +277,8 @@ public:
   QString analysingText(void) const;
   int previewRemove(void) const { return m_preview; }
   void setPreviewRemove(int kind);
+  bool canOptimize(void) const;
+  OptimizeController * optimize(void) const { return m_optimize; }
 
   RowsModel * pieces(void) const { return m_pieces; }
   bool xray(void) const { return m_xray; }
@@ -341,6 +347,12 @@ public:
   Q_INVOKABLE void deleteDisassembly(bool all);
   /* which: current, all, missing */
   Q_INVOKABLE void analyse(const QString & which);
+  /* Manage ▸ Optimize turns: measures the selected solution's turns
+   * (App.solver.optimize) and asks for its dialog (optimizeRequested) */
+  Q_INVOKABLE void optimizeTurns(void);
+  /* the dialog's Keep: the measured play and the turns' roomiest paths
+   * stored with the solution, the player and the explorer let go first */
+  Q_INVOKABLE void keepOptimizedTurns(void);
   /* Export to STL: the shapes the selected solution places */
   Q_INVOKABLE QList<int> selectedShapes(void) const;
 
@@ -360,6 +372,8 @@ signals:
   void messageRequested(const QString & title, const QString & text);
   /* a solve could not place a piece: the shape, to show in Entities */
   void shapeRequested(int shape);
+  /* Optimize turns started: Main opens its dialog */
+  void optimizeRequested(void);
 
 private:
 
@@ -496,6 +510,7 @@ private:
   bool sameMovementsPath(void);
   bool movementsOpen(void) const { return m_explorer == QLatin1String("movements"); }
   MovementsController * m_movements = nullptr;
+  OptimizeController * m_optimize = nullptr;
   btui::SolutionKey m_movementsKey;                 ///< the solution the tree is of
   const problem_c * m_movementsProblem = nullptr;
   bool m_movementsHasPath = false;                  ///< the tree marks a stored disassembly's path
