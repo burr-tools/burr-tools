@@ -160,6 +160,8 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
       closeExplorer();
   });
   connect(m_movements, &MovementsController::announceRequested, this, &SolverController::announceRequested);
+  // while the explorer searches on its worker, the problem it reads stays as it is
+  connect(m_movements, &MovementsController::busyChanged, this, &SolverController::updateBusy);
   m_optimize = new OptimizeController(this);
   // while it measures or shows a result, the document is busy and Manage waits
   connect(m_optimize, &OptimizeController::activeChanged, this, [this] {
@@ -460,6 +462,8 @@ void SolverController::setOptions(const btui::SolverOptions & o) {
   if (filter)
     refreshSolutions(true);     // the list shows only what comes apart, or all
   refreshRun();
+  // the tree searches turns as a solve would: another Rotation search, another tree
+  keepExplorer();
 }
 
 void SolverController::setDisassemble(bool v) {
@@ -729,8 +733,9 @@ void SolverController::updateBusy(void) {
   const QString why = m_thread ? QString()
                     : m_analysis && m_analysis->stopped ? tr("Wait until the analysis has stopped")
                     : m_analysis ? tr("Stop the analysis first")
-                    : m_optimize->active() ? tr("Close Optimize turns first") : QString();
-  m_doc->setBusy(m_thread != nullptr || m_analysis != nullptr || m_optimize->active(), why);
+                    : m_optimize->active() ? tr("Close Optimize turns first")
+                    : m_movements->busy() ? tr("Stop the Movements search first") : QString();
+  m_doc->setBusy(m_thread != nullptr || m_analysis != nullptr || m_optimize->active() || m_movements->busy(), why);
 }
 
 QString SolverController::progressText(void) const {
@@ -1268,7 +1273,8 @@ void SolverController::keepExplorer(void) {
     return;
   }
   if (m_movements->active() && m_movementsKey == m_selected && m_movementsProblem == currentProblem()
-      && m_movementsHasPath == movementsPathStored() && sameMovementsPath())
+      && m_movementsHasPath == movementsPathStored() && sameMovementsPath()
+      && m_movementsRotation == btui::rotationMode(m_options, rotates()))
     return;
   if (openMovements())
     composeScene();
@@ -1317,12 +1323,15 @@ bool SolverController::openMovements(void) {
       const solution_c * s = pr->getSavedSolution(i);
       if (s->getAssemblyNumber() != m_selected.assembly || twin++ != m_selected.twin)
         continue;
-      /* where the problem's pieces may rotate, the tree turns them, along
-       * the fixed paths (btui::movementRotation: it searches on this
-       * thread); its tables are built on a worker first, and the tree opens
-       * when they are (tablesReady) */
+      /* where the problem's pieces may rotate, the tree turns them, searched
+       * as the solve searches (its search runs on a worker); its tables are
+       * built on a worker first, and the tree opens when they are
+       * (tablesReady) */
       const int number = int(s->getAssemblyNumber()) + 1;
-      const rotationSettings_t turns = btui::movementRotation(settings->rotation);
+      const rotationSettings_t & turns = settings->rotation;
+      m_movementsRotation = turns.mode;
+      // the tree it replaces goes now, not once the tables are built
+      m_movements->close();
       if (!m_movements->prepareTables(rotationTablesJob(*pr, turns), number)) {
         m_movementsKey = m_selected;
         m_movementsProblem = pr;

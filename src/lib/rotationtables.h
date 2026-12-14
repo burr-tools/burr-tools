@@ -371,6 +371,11 @@ class rotationContext_c {
     void stop(void) { stopFlag.store(true, std::memory_order_release); }
     /** stop() was called: a disassembly that ran meanwhile may be wrong */
     bool stopping(void) const { return stopFlag.load(std::memory_order_acquire); }
+    /** Undo stop(), once nothing that ran meanwhile is kept and none of it
+     *  still runs (the Movements explorer drops the search it cut short):
+     *  a planner run cut short was neither cached nor reported
+     *  (plannedPath), so later ones decide as if it never ran. */
+    void resume(void) { stopFlag.store(false, std::memory_order_release); }
 
     // no copying and assigning
     rotationContext_c(const rotationContext_c &) = delete;

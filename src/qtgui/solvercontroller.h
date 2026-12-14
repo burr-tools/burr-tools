@@ -528,6 +528,7 @@ private:
   const problem_c * m_movementsProblem = nullptr;
   bool m_movementsHasPath = false;                  ///< the tree marks a stored disassembly's path
   uint64_t m_movementsChanges = 0;                  ///< solution_c::changeCount() when the tree last held the stored path
+  rotationMode_e m_movementsRotation = ROTATION_OFF;   ///< how the tree searches turns: as a solve would
   /* the selected solution has a disassembly the tree can mark: stored, slides only */
   bool movementsPathStored(void) const;
   int m_followedStep = -1;                          ///< the player's step the tree last followed

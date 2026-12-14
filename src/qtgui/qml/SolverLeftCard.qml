@@ -346,9 +346,11 @@ Card {
                     enabled: App.solver.canDisassemble
                     opacity: enabled ? 1 : 0.5
                     text: qsTr("Assemblies and disassembly")
-                    readonly property string help: App.solver.canDisassemble
-                        ? qsTr("Also check that each assembly can be taken apart, moving pieces along the voxel axes.")
-                        : qsTr("This voxel type has no disassembler.")
+                    readonly property string help: !App.solver.canDisassemble
+                        ? qsTr("This voxel type has no disassembler.")
+                        : App.solver.rotates
+                        ? qsTr("Also check that each assembly can be taken apart, sliding pieces along the voxel axes and turning them where they may rotate.")
+                        : qsTr("Also check that each assembly can be taken apart, moving pieces along the voxel axes.")
                     /* why it is greyed out is a state, not help: it stays on the card in
                      * Minimal too, where a disabled card would show no tooltip */
                     description: Theme.minimal && enabled ? "" : help

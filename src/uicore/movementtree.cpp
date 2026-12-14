@@ -68,12 +68,6 @@ namespace btui {
     }
   }
 
-  rotationSettings_t movementRotation(rotationSettings_t settings) {
-    if (settings.mode != ROTATION_OFF)
-      settings.mode = ROTATION_FAST;
-    return settings;
-  }
-
   // --- MovePositions -------------------------------------------------------------------------
 
   void MovePositions::blend(const MovePositions & from, const MovePositions & to, float t, MovePositions & out) {
@@ -608,6 +602,10 @@ namespace btui {
    * Held until handed to the tree, so that a throw or a stop frees them. */
   struct MovementTree::Search {
     int id = -1;
+    /* the state searched, a reference of its own, and its part's size: the
+     * search reads no node, as it may run on another thread (searchStep) */
+    disassemblerNode_c * before = nullptr;
+    unsigned pieces = 0;
     std::vector<disassemblerNode_c *> found, duplicates;
     std::unordered_set<const disassemblerNode_c *, ByState, ByState> seen;
     /* the removals found so far, each its pieces out (by index in the part)
@@ -615,6 +613,7 @@ namespace btui {
      * partway, and is left out (find() returns the removals first) */
     std::vector<std::pair<std::vector<bool>, std::array<int, 3>>> removals;
     ~Search(void) {
+      release(before);
       for (auto * n : found)
         release(n);
       for (auto * n : duplicates)
@@ -667,6 +666,9 @@ namespace btui {
     finishSearch();
     auto s = std::make_unique<Search>();
     s->id = id;
+    s->before = m_nodes[size_t(id)].state;
+    s->before->incRefCount();
+    s->pieces = unsigned(m_parts[size_t(m_nodes[size_t(id)].part)].pieces.size());
     m_analysator->init_find(m_nodes[size_t(id)].state, m_parts[size_t(m_nodes[size_t(id)].part)].pieces);
     m_search = std::move(s);
   }
@@ -687,8 +689,8 @@ namespace btui {
     // a turn is never a removal's slide
     if (s.removals.empty() || f.isRotation())
       return false;
-    const disassemblerNode_c & before = *m_nodes[size_t(s.id)].state;
-    const unsigned n = unsigned(m_parts[size_t(m_nodes[size_t(s.id)].part)].pieces.size());
+    const disassemblerNode_c & before = *s.before;
+    const unsigned n = s.pieces;
     // a slide of two groups against each other; a coordinated move is no removal's
     std::array<int, 3> a{}, b{};
     std::vector<bool> inA(n, false);
@@ -720,7 +722,7 @@ namespace btui {
 
   bool MovementTree::stepSearch(int finds) {
     Search & s = *m_search;
-    const unsigned n = unsigned(m_parts[size_t(m_nodes[size_t(s.id)].part)].pieces.size());
+    const unsigned n = s.pieces;
     for (int i = 0; i < finds; i++) {
       disassemblerNode_c * f = m_analysator->find();
       if (!f)
@@ -817,13 +819,23 @@ namespace btui {
   }
 
   bool MovementTree::analyzeNext(int finds) {
+    if (!m_search && !beginNext())
+      return false;
+    if (stepSearch(finds))
+      endSearch();
+    return true;
+  }
+
+  bool MovementTree::beginAnalyze(int id) {
+    if (!isState(id))
+      return false;
+    beginSearch(id);
+    return true;
+  }
+
+  bool MovementTree::beginNext(void) {
     if (!m_allRunning)
       return false;
-    if (m_search) {
-      if (stepSearch(finds))
-        endSearch();
-      return true;
-    }
     while (!m_queue.empty()) {
       const int id = m_queue.front();
       m_queue.pop_front();
@@ -836,8 +848,6 @@ namespace btui {
           return false;
         }
         beginSearch(id);
-        if (stepSearch(finds))
-          endSearch();
         return true;
       }
       // analyzed already: opened, and on below it
@@ -852,6 +862,10 @@ namespace btui {
     }
     m_allRunning = false;
     return false;
+  }
+
+  void MovementTree::dropSearch(void) {
+    m_search.reset();
   }
 
   // --- prune ------------------------------------------------------------------------------------
