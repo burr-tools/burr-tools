@@ -32,7 +32,6 @@
 #include <QElapsedTimer>
 #include <QObject>
 #include <QString>
-#include <QTimer>
 #include <QVariantAnimation>
 #include <QtQml/qqmlregistration.h>
 
@@ -50,15 +49,18 @@ struct solverSettings_t;
 /* The Movements explorer (C19 §5, design/2026-12-10-qtgui-movements-explorer.md):
  * the lower part of the Solver's right card while open, for the selected solution. Its
  * tree is btui::MovementTree; this adapts it to the panel -- the rows as a
- * keyed RowsModel, the selection and the hover, Analyze, Analyze all (time-
- * sliced on the GUI thread, a node at a time), Prune -- and to the scene:
+ * keyed RowsModel, the selection and the hover, Analyze, Analyze all (a
+ * state's search on a worker thread, its rows added on the GUI thread),
+ * Prune -- and to the scene:
  * the pieces where the selected state has them, eased there, and the pieces
  * of a move hovered below the selection solid with the rest as wireframe.
  * While the player moves, the tree follows it instead (playerAt). Owned by
  * SolverController (App.solver.movements), which opens and closes it.
- * Where the problem's pieces may rotate the tree turns them too: the
- * rotation tables it needs are built first, on a worker thread
- * (prepareTables), and a turn is eased along its path (MovementTree::moveAt).
+ * Where the problem's pieces may rotate the tree turns them too, searched
+ * as the solve searches: the rotation tables it needs are built first, on a
+ * worker thread (prepareTables), and a turn is eased along its path
+ * (MovementTree::moveAt). Balanced and slow run the planner, which can take
+ * minutes on a state; Stop cuts it short and drops the state's search.
  */
 class MovementsController : public QObject {
   Q_OBJECT
@@ -139,7 +141,8 @@ public:
   void setHovered(int id);
   int litLoop(void) const;
   QList<int> litArrow(void) const;
-  bool busy(void) const { return m_tree && m_tree->allRunning(); }
+  /* a state's search runs (Analyze or Analyze all): the document waits */
+  bool busy(void) const { return m_stepping; }
   bool canAnalyze(void) const;
   bool canAnalyzeAll(void) const;
   bool canPrune(void) const;
@@ -165,7 +168,7 @@ public:
   /* the row's own + button: analyze that state and open it */
   Q_INVOKABLE void analyzeNode(int id);
   Q_INVOKABLE void analyze(void);
-  /* Analyze all from the selection, or Stop it */
+  /* Analyze all from the selection, or Stop the search under way */
   Q_INVOKABLE void analyzeAll(void);
   Q_INVOKABLE void prune(void);
   /* a loop row: select the state it returns to */
@@ -185,13 +188,20 @@ signals:
   void announceRequested(const QString & text);
   /* the tables prepareTables asked for are built: open the tree now */
   void tablesReady(void);
+  void busyChanged(void);
 
 private:
 
   void selectNow(int id, bool animate);
   void refreshRows(void);
   void setNote(const QString & text, bool announce);
-  void allTick(void);
+  // a state's search: a step on the worker, its end here (stepDone)
+  void runStep(void);
+  void stepDone(void);
+  void stopSearch(void);
+  /* the step under way cut short and waited for, before the tree goes */
+  void waitForSearch(void);
+  void searchEnded(void);
   int highlighted(void) const;
   QString moveText(const btui::MoveNode & n) const;
   /* a move as a screen reader says it: a turn in words */
@@ -228,17 +238,24 @@ private:
   int m_easeTurn = -1;
   bool m_easeBack = false;
 
-  // Analyze all
-  QTimer m_allTimer;
+  // a state's search: the tree's rotation context, which Stop cuts short;
+  // Analyze's state (-1: Analyze all) and its children before
+  std::shared_ptr<rotationContext_c> m_context;
+  int m_one = -1;
+  std::vector<int> m_had;
+  bool m_stepping = false;
+  bool m_stopping = false;
   QElapsedTimer m_rowsClock;
   qint64 m_rowsCost = 0;      // what the last refresh of the rows took, in ms, while Analyze all runs
-  int m_allAdded = 0;
 
   // the rotation tables: held once built, a build under way, one asked for after it
   rotationTablesJob_c m_tablesJob;
   std::vector<std::shared_ptr<const rotationGeometry::rotationTables_c>> m_tables;
   bool m_preparing = false;
   std::optional<rotationTablesJob_c> m_nextJob;
+  struct Searcher;
+  // after m_tree: its thread steps the tree, and is joined first
+  std::unique_ptr<Searcher> m_searcher;
   struct TablesBuild;
   // last: a build under way is joined before the rest goes
   std::unique_ptr<TablesBuild> m_build;

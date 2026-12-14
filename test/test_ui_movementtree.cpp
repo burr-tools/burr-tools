@@ -24,6 +24,7 @@
 #include <memory>
 #include <numeric>
 #include <set>
+#include <string>
 #include <thread>
 
 using namespace btui;
@@ -62,13 +63,32 @@ namespace {
     return *p->getProblem(0);
   }
 
-  std::unique_ptr<MovementTree> turningTree(bool turns = true) {
+  /* the turning file's tree; its turns searched `mode`, by `context` if given */
+  std::unique_ptr<MovementTree> turningTree(bool turns = true, rotationMode_e mode = ROTATION_FAST,
+                                            std::shared_ptr<rotationContext_c> context = nullptr) {
     const problem_c & prob = turning();
     solverSettings_t settings = bttest::settings();
-    settings.rotation.mode = ROTATION_BALANCED;
+    settings.rotation.mode = mode;
+    if (turns && !context)
+      context = rotationContextFor(prob, settings.rotation);
     const solution_c * s = prob.getSavedSolution(0);
     return std::make_unique<MovementTree>(prob, *s->getAssembly(), s->getDisassembly(), settings, 20,
-                                          turns ? rotationContextFor(prob, movementRotation(settings.rotation)) : nullptr);
+                                          turns ? std::move(context) : nullptr);
+  }
+
+  /* what a state's children are, in order: kind, pieces, shift, turned */
+  std::vector<std::string> childrenOf(const MovementTree & t, int id) {
+    std::vector<std::string> out;
+    for (int c : t.node(id).children) {
+      const MoveNode & n = t.node(c);
+      std::string s = std::to_string(int(n.kind)) + (n.turn ? " turn" : " slide");
+      for (unsigned p : n.pieces)
+        s += " " + std::to_string(p);
+      for (const auto & v : n.shift)
+        s += " (" + std::to_string(v[0]) + "," + std::to_string(v[1]) + "," + std::to_string(v[2]) + ")";
+      out.push_back(s);
+    }
+    return out;
   }
 
   /* the player's step of the stored disassembly's first turn */
@@ -789,19 +809,66 @@ TEST_CASE("Analyze all ends on a puzzle whose pieces turn", "[ui][movements][rot
   CHECK(turned);
 }
 
-TEST_CASE("the explorer searches turns with the fixed paths only, whatever the solve's mode", "[ui][movements][rotations]") {
-  rotationSettings_t r;
-  for (rotationMode_e mode : { ROTATION_FAST, ROTATION_BALANCED, ROTATION_SLOW }) {
-    r.mode = mode;
-    CHECK(movementRotation(r).mode == ROTATION_FAST);
+TEST_CASE("a state's search runs on another thread while the player's path grows, to the moves Analyze finds",
+          "[ui][movements][rotations]") {
+  // balanced, as a solve searches: the planner decides what the fixed paths cannot
+  auto ref = turningTree(true, ROTATION_BALANCED);
+  const int g = firstTurnStep(*ref);
+  REQUIRE(g > 0);
+  const int refBefore = ref->nodeForStep(g - 1);
+  ref->analyze(refBefore);
+  const std::vector<std::string> want = childrenOf(*ref, refBefore);
+  REQUIRE(want.size() > 1);
+
+  auto t = turningTree(true, ROTATION_BALANCED);
+  const int before = t->nodeForStep(g - 1);
+  REQUIRE(t->beginAnalyze(before));
+  CHECK(t->searching());
+  std::thread worker([&] { while (!t->searchStep(4)) {} });
+  // meanwhile the player walks the stored disassembly to its end, the rows drawn
+  MovePositions at;
+  for (int s = g; s <= t->solutionMoves(); s++) {
+    const int id = t->nodeForStep(s);
+    REQUIRE(id >= 0);
+    t->reveal(id);
+    t->positions(id, at);
+    CHECK_FALSE(t->rows().empty());
   }
-  r.mode = ROTATION_OFF;
-  CHECK(movementRotation(r).mode == ROTATION_OFF);
-  // the model stays
-  r.mode = ROTATION_SLOW;
-  r.model = { 0.01, 0.1 };
-  CHECK(movementRotation(r).model.play == 0.01);
-  CHECK(movementRotation(r).model.chamfer == 0.1);
+  worker.join();
+  t->endSearch();
+  CHECK_FALSE(t->searching());
+  CHECK(t->node(before).analyzed);
+  // the stored move, added by the path meanwhile, is among them once
+  CHECK(childrenOf(*t, before) == want);
+}
+
+TEST_CASE("a search cut short by stopping its context is dropped; resumed, the context decides as before",
+          "[ui][movements][rotations]") {
+  auto ref = turningTree(true, ROTATION_BALANCED);
+  const int g = firstTurnStep(*ref);
+  REQUIRE(g > 0);
+  const int refBefore = ref->nodeForStep(g - 1);
+  ref->analyze(refBefore);
+
+  solverSettings_t settings = bttest::settings();
+  settings.rotation.mode = ROTATION_BALANCED;
+  std::shared_ptr<rotationContext_c> context = rotationContextFor(turning(), settings.rotation);
+  REQUIRE(context);
+  auto t = turningTree(true, ROTATION_BALANCED, context);
+  const int before = t->nodeForStep(g - 1);
+  context->stop();
+  REQUIRE(t->beginAnalyze(before));
+  while (!t->searchStep()) {}
+  t->dropSearch();
+  CHECK_FALSE(t->searching());
+  CHECK_FALSE(t->node(before).analyzed);
+  CHECK(t->node(before).children.empty());
+  CHECK((context->getSkipped() & rotationContext_c::SKIP_PLANNER) == 0);
+
+  context->resume();
+  CHECK_FALSE(context->stopping());
+  t->analyze(before);
+  CHECK(childrenOf(*t, before) == childrenOf(*ref, refBefore));
 }
 
 TEST_CASE("a group that can come out is one removal, not also a turn at every pivot", "[ui][movements][rotations]") {

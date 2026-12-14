@@ -25,18 +25,22 @@
 #include "theme.h"
 
 #include "../lib/assembly.h"
+#include "../lib/rotationtables.h"
 
 #include <QEasingCurve>
 #include <QStringList>
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <exception>
+#include <mutex>
 #include <thread>
 
 namespace {
 
-  constexpr int kSliceMs = 8;        // Analyze all: at most this long a tick, so the window keeps its frames
-  constexpr qint64 kRowsMs = 150;    // and the rows at most this often while it runs
-  constexpr int kFinds = 256;        // moves a call: a burr's state has thousands, ~0.02 ms each
+  constexpr qint64 kRowsMs = 150;    // Analyze all: the rows at most this often while it runs
+  constexpr int kFinds = 256;        // moves between looks at Stop: a burr's state has thousands, ~0.02 ms each
 
   bool contains(const std::vector<unsigned> & v, unsigned x) {
     return std::find(v.begin(), v.end(), x) != v.end();
@@ -80,6 +84,79 @@ struct MovementsController::TablesBuild {
   std::jthread worker;
 };
 
+/* The worker a state's search runs on (MovementTree::searchStep), one
+ * thread for the controller's life: the step loop posts a job, the worker
+ * runs the search to its end or a Stop and hands back by a queued call.
+ * Meanwhile the GUI thread uses the tree only as searchStep allows. */
+struct MovementsController::Searcher {
+  std::mutex mutex;
+  std::condition_variable cv;
+  btui::MovementTree * tree = nullptr;   // the job's tree; under mutex
+  bool job = false;                      // under mutex
+  bool quit = false;                     // under mutex
+  bool done = false;                     // the search ended; under mutex
+  std::exception_ptr error;              // what it threw; under mutex
+  std::atomic<bool> cancel{ false };
+  std::jthread worker;
+
+  explicit Searcher(MovementsController * owner) {
+    worker = std::jthread([this, owner] {
+      for (;;) {
+        btui::MovementTree * t = nullptr;
+        {
+          std::unique_lock<std::mutex> lock(mutex);
+          cv.wait(lock, [this] { return job || quit; });
+          if (!job)
+            return;
+          t = tree;
+        }
+        bool finished = false;
+        std::exception_ptr e;
+        try {
+          while (!cancel.load(std::memory_order_relaxed) && !(finished = t->searchStep(kFinds))) {}
+        } catch (...) {
+          e = std::current_exception();
+        }
+        {
+          std::lock_guard<std::mutex> lock(mutex);
+          job = false;
+          done = finished;
+          error = e;
+        }
+        cv.notify_all();
+        // the owner joins this thread before it goes: `owner` is alive here
+        QMetaObject::invokeMethod(owner, [owner] { owner->stepDone(); }, Qt::QueuedConnection);
+      }
+    });
+  }
+
+  ~Searcher(void) {
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      quit = true;
+    }
+    cancel = true;
+    cv.notify_all();
+  }
+
+  void post(btui::MovementTree * t) {
+    cancel = false;
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      tree = t;
+      job = true;
+      done = false;
+      error = nullptr;
+    }
+    cv.notify_all();
+  }
+
+  void wait(void) {
+    std::unique_lock<std::mutex> lock(mutex);
+    cv.wait(lock, [this] { return !job; });
+  }
+};
+
 MovementsController::MovementsController(SettingsController * settings, QObject * parent) :
   QObject(parent), m_settings(settings),
   m_rows(new RowsModel({ "key", "level", "column", "kind", "marker", "expanded", "onPath", "moveText",
@@ -104,19 +181,26 @@ MovementsController::MovementsController(SettingsController * settings, QObject 
     m_easeTurn = -1;
     emit sceneChanged();
   });
-  m_allTimer.setInterval(0);
-  connect(&m_allTimer, &QTimer::timeout, this, &MovementsController::allTick);
+  m_searcher = std::make_unique<Searcher>(this);
 }
 
-MovementsController::~MovementsController() = default;
+MovementsController::~MovementsController() {
+  // a planner run under way is cut short: the worker's join does not wait for it
+  if (m_stepping) {
+    m_searcher->cancel = true;
+    if (m_context)
+      m_context->stop();
+  }
+}
 
 void MovementsController::open(const problem_c & problem, const assembly_c & assembly, const separation_c * solution,
                                const solverSettings_t & settings, std::shared_ptr<rotationContext_c> rotation,
                                unsigned reach, int number, const std::vector<btui::PieceChip> & chips,
                                const std::vector<QColor> & colours) {
-  m_allTimer.stop();
+  waitForSearch();
   m_ease.stop();
   m_easeTurn = -1;
+  m_context = rotation;
   m_tree = std::make_unique<btui::MovementTree>(problem, assembly, solution, settings, reach, std::move(rotation));
   m_preparing = false;
   m_number = number;
@@ -151,10 +235,11 @@ void MovementsController::close(void) {
   const bool waited = std::exchange(m_preparing, false);
   if (!m_tree && !waited)
     return;
-  m_allTimer.stop();
+  waitForSearch();
   m_ease.stop();
   m_easeTurn = -1;
   m_tree.reset();
+  m_context.reset();
   m_rowData.clear();
   m_rowOf.clear();
   m_rows->setRows({});
@@ -605,16 +690,12 @@ void MovementsController::analyzeNode(int id) {
   guarded([&] {
     if (!m_tree || busy() || !m_tree->isState(id))
       return;
-    const std::vector<int> had = m_tree->node(id).children;
-    m_tree->analyze(id);
-    m_tree->setExpanded(id, true);
-    // what is new: the children are sorted, not appended
-    int moves = 0, loops = 0;
-    for (int c : m_tree->node(id).children)
-      if (std::find(had.begin(), had.end(), c) == had.end())
-        (m_tree->node(c).kind == btui::MoveKind::Loop ? loops : moves)++;
-    refreshRows();
-    setNote(foundText(moves, loops), true);
+    // its moves are searched on the worker; stepDone adds them
+    m_had = m_tree->node(id).children;
+    m_one = id;
+    m_tree->beginAnalyze(id);
+    runStep();
+    setNote(tr("Analyzing…"), false);
     emit changed();
   });
 }
@@ -629,11 +710,7 @@ void MovementsController::analyzeAll(void) {
     if (!m_tree)
       return;
     if (busy()) {
-      m_tree->stopAll();
-      m_allTimer.stop();
-      refreshRows();
-      setNote(tr("Analyze all stopped: %1").arg(countsText()), true);
-      emit changed();
+      stopSearch();
       return;
     }
     if (!canAnalyzeAll())
@@ -642,52 +719,146 @@ void MovementsController::analyzeAll(void) {
     m_tree->setExpanded(m_selected, true);
     m_rowsClock.start();
     m_rowsCost = 0;
-    m_allTimer.start();
-    setNote(tr("Analyzing…"), true);
+    m_one = -1;
+    if (m_tree->beginNext()) {
+      runStep();
+      setNote(tr("Analyzing…"), true);
+    } else
+      searchEnded();
     emit changed();
   });
 }
 
-void MovementsController::allTick(void) {
-  const bool ok = guarded([&] {
-    QElapsedTimer slice;
-    slice.start();
-    bool more = true;
-    do
-      more = m_tree && m_tree->analyzeNext(kFinds);
-    while (more && slice.elapsed() < kSliceMs);
-    if (!more) {
-      m_allTimer.stop();
-      if (!m_tree)
-        return true;
+void MovementsController::runStep(void) {
+  const bool was = std::exchange(m_stepping, true);
+  m_searcher->post(m_tree.get());
+  if (!was)
+    emit busyChanged();
+}
+
+void MovementsController::stopSearch(void) {
+  if (!m_stepping || m_stopping)
+    return;
+  // the worker gives up at its next look, a planner run at once
+  m_stopping = true;
+  m_searcher->cancel = true;
+  if (m_context)
+    m_context->stop();
+  setNote(tr("Stopping…"), true);
+  emit changed();
+}
+
+void MovementsController::waitForSearch(void) {
+  if (!m_stepping)
+    return;
+  m_searcher->cancel = true;
+  if (m_context)
+    m_context->stop();
+  m_searcher->wait();
+  // the queued stepDone finds nothing to do
+  m_stepping = m_stopping = false;
+  if (m_tree)
+    m_tree->dropSearch();
+  if (m_context)
+    m_context->resume();
+  emit busyChanged();
+}
+
+void MovementsController::stepDone(void) {
+  if (!m_stepping)
+    return;
+  bool done = false;
+  std::exception_ptr error;
+  {
+    std::lock_guard<std::mutex> lock(m_searcher->mutex);
+    if (m_searcher->job)
+      return;     // a later job's: it hands back on its own
+    done = m_searcher->done;
+    error = m_searcher->error;
+  }
+  const bool ok = guarded([&]() -> bool {
+    if (error)
+      std::rethrow_exception(error);
+    if (m_stopping || !done) {
+      // stopped: the state's search is dropped, and the context's planner runs again
+      m_tree->dropSearch();
+      m_tree->stopAll();
+      if (m_context)
+        m_context->resume();
+      const bool all = m_one < 0;
+      m_one = -1;
+      m_stepping = m_stopping = false;
+      emit busyChanged();
       refreshRows();
-      setNote(m_tree->budgetReached()
-                ? tr("Analyze all stopped at %1, the most it explores").arg(countsText())
-                : tr("Analyze all finished: %1. Loops point back instead of expanding.").arg(countsText()), true);
+      setNote(all ? tr("Analyze all stopped: %1").arg(countsText()) : tr("Analyze stopped"), true);
       emit changed();
-    } else if (m_rowsClock.elapsed() >= std::max<qint64>(kRowsMs, 4 * m_rowsCost)) {
-      /* the rows only when one shown changed; the counts every time. The
-       * whole tree opens as it grows: twenty thousand rows take ~100 ms to
-       * lay out, so they come less often the more there are, the window
-       * keeping most of its frames */
-      if (m_tree->shownChanges() != m_shownChanges) {
-        QElapsedTimer cost;
-        cost.start();
-        refreshRows();
-        m_rowsCost = cost.elapsed();
-      }
-      m_rowsClock.restart();
-      emit changed();
+      return true;
     }
+    m_tree->endSearch();
+    if (m_one >= 0) {
+      // Analyze: the state opens on its moves
+      const int id = std::exchange(m_one, -1);
+      m_tree->setExpanded(id, true);
+      // what is new: the children are sorted, not appended
+      int moves = 0, loops = 0;
+      for (int c : m_tree->node(id).children)
+        if (std::find(m_had.begin(), m_had.end(), c) == m_had.end())
+          (m_tree->node(c).kind == btui::MoveKind::Loop ? loops : moves)++;
+      m_had.clear();
+      m_stepping = false;
+      emit busyChanged();
+      refreshRows();
+      setNote(foundText(moves, loops), true);
+      emit changed();
+      return true;
+    }
+    // Analyze all: on to the next state
+    if (m_tree->beginNext()) {
+      runStep();
+      if (m_rowsClock.elapsed() >= std::max<qint64>(kRowsMs, 4 * m_rowsCost)) {
+        /* the rows only when one shown changed; the counts every time. The
+         * whole tree opens as it grows: twenty thousand rows take ~100 ms to
+         * lay out, so they come less often the more there are, the window
+         * keeping most of its frames */
+        if (m_tree->shownChanges() != m_shownChanges) {
+          QElapsedTimer cost;
+          cost.start();
+          refreshRows();
+          m_rowsCost = cost.elapsed();
+        }
+        m_rowsClock.restart();
+        emit changed();
+      }
+      return true;
+    }
+    searchEnded();
+    emit changed();
     return true;
   });
-  if (!ok) {
-    // an internal error was reported: the run ends there
-    m_allTimer.stop();
-    if (m_tree)
+  if (!ok && m_stepping) {
+    // an internal error was reported: the search ends there
+    if (m_tree) {
+      m_tree->dropSearch();
       m_tree->stopAll();
+    }
+    if (m_context)
+      m_context->resume();
+    m_one = -1;
+    m_stepping = m_stopping = false;
+    emit busyChanged();
     emit changed();
   }
+}
+
+void MovementsController::searchEnded(void) {
+  // Analyze all is over: nothing left, or as far as it goes
+  const bool was = std::exchange(m_stepping, false);
+  refreshRows();
+  setNote(m_tree->budgetReached()
+            ? tr("Analyze all stopped at %1, the most it explores").arg(countsText())
+            : tr("Analyze all finished: %1. Loops point back instead of expanding.").arg(countsText()), true);
+  if (was)
+    emit busyChanged();
 }
 
 void MovementsController::prune(void) {

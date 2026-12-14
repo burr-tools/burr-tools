@@ -889,13 +889,13 @@ are the play of ideal rigid cubes.
 
 | | burrTxt | FLTK GUI | Python | Qt GUI |
 |---|---|---|---|---|
-| Rotation moves and mode | `-R [fast\|balanced\|slow]` (alone: balanced, or `BURRTOOLS_ROT_MODE`) | Rotation moves: Off / Fast / Balanced / Slow (cube grids) | `solve(rotations="balanced")`, default off | not yet (Solver workspace) |
+| Rotation moves and mode | `-R [fast\|balanced\|slow]` (alone: balanced, or `BURRTOOLS_ROT_MODE`) | Rotation moves: Off / Fast / Balanced / Slow (cube grids) | `solve(rotations="balanced")`, default off | Search options ▸ Rotation search: Fast / Balanced / Slow, where the problem's pieces may rotate; the Movements explorer searches the same way |
 | Play and bevel | `-m play,bevel` (every problem's), else the file's | Play, Bevel at the top of the Problems tab, for the selected problem (undoable edit) | `Problem.rotation_model`, `Problem.rotations` | Puzzle tab, per problem (`design/2026-12-13-qtgui-rotations.md`) |
-| Measure a solution's play and bevel | `-P` | Optimize Turns (reports only) | — | — |
-| Write results | `-w file` | save | `Puzzle.save` | — |
+| Measure a solution's play and bevel | `-P` | Optimize Turns (reports only) | — | Solver ▸ Manage ▸ Optimize turns… (reports; Keep stores the measured paths and play) |
+| Write results | `-w file` | save | `Puzzle.save` | save |
 
-**For a new front end** (the Qt GUI's Solver workspace is still to be
-built): everything above goes through the library, and the FLTK GUI
+**For a new front end** (the Qt GUI follows this list:
+`design/2026-12-13-qtgui-rotations.md`): everything above goes through the library, and the FLTK GUI
 (`src/gui/mainwindow.cpp`, `optimizeturns.*`) is the reference. What it
 has to get right:
 

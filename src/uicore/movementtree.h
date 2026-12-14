@@ -59,17 +59,10 @@ struct solverSettings_t;
  * With a rotation context (the problem's pieces may rotate) the moves
  * include turns, and a state holds the pieces' orientations, canonical as
  * the disassembler keeps them; without one, only slides, as legacy's.
- * Not thread-safe; everything runs on the caller's thread, a node at a time.
+ * Not thread-safe, but for a search's middle part (searchStep), which may
+ * run on another thread under the rule given there.
  */
 namespace btui {
-
-  /* The rotation settings the explorer's tree searches with: the fixed path
-   * family alone (ROTATION_FAST) wherever turns are on, whatever the solve's
-   * mode. The tree searches on the caller's thread, and a state's turns come
-   * in one call: balanced and slow run the planner, which took 293 s on one
-   * state of AAA_most_rotations (Analyze all, measured 2026-12-14), fast
-   * 4 ms. A stored path's turns are followed whatever their path. */
-  rotationSettings_t movementRotation(rotationSettings_t settings);
 
   enum class MoveKind {
     Root,      ///< the assembly
@@ -244,6 +237,29 @@ namespace btui {
     void stopAll(void);
     bool budgetReached(void) const { return m_budgetReached; }
 
+    /* A state's search in three parts, for a caller that runs the middle
+     * one on another thread: with turns searched balanced or slow, the
+     * planner took 293 s on one state of AAA_most_rotations (measured
+     * 2026-12-14; fast 4 ms). In order:
+     * beginAnalyze(id), or beginNext() for Analyze all's next state; then
+     * searchStep() until it returns true; then endSearch(), which adds the
+     * children as analyze() and analyzeNext() do. dropSearch() leaves the
+     * state not analyzed instead.
+     *
+     * searchStep() alone may run on another thread, one call at a time;
+     * until it returns, the caller's thread uses only the const members,
+     * setExpanded, reveal and nodeForStep (which add no move the search
+     * finds). A search under way must have ended before a begin. */
+    bool beginAnalyze(int id);
+    /* false when Analyze all is over: nothing left, or the budget reached */
+    bool beginNext(void);
+    bool searching(void) const { return bool(m_search); }
+    /* at most `finds` moves of the search; true when it has found them all */
+    bool searchStep(int finds = std::numeric_limits<int>::max()) { return stepSearch(finds); }
+    /* the children of the state searched; the number added */
+    int endSearch(void);
+    void dropSearch(void);
+
     /* Keep only the path from the assembly to `id`: every sibling of a node
      * on it goes, with what is below; `id`'s own children stay, and so does
      * the other part of a removal into two parts. A loop whose state went
@@ -311,7 +327,6 @@ namespace btui {
      * removals takes out, the same way: the removal partway (the analysator
      * leaves out most of them; a merge of two slides can still make one) */
     bool partOfRemoval(const Search & s, const disassemblerNode_c & f) const;
-    int endSearch(void);
     void finishSearch(void);
     int ensure(const separation_c * sep, unsigned k);
     void addPathStep(int prevId, int part, unsigned k);

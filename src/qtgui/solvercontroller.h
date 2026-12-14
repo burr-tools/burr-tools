@@ -526,6 +526,7 @@ private:
   btui::SolutionKey m_movementsKey;                 ///< the solution the tree is of
   const problem_c * m_movementsProblem = nullptr;
   bool m_movementsHasPath = false;                  ///< the tree marks a stored disassembly's path
+  rotationMode_e m_movementsRotation = ROTATION_OFF;   ///< how the tree searches turns: as a solve would
   /* the selected solution has a disassembly the tree can mark: stored, slides only */
   bool movementsPathStored(void) const;
   int m_followedStep = -1;                          ///< the player's step the tree last followed

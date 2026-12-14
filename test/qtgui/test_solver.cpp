@@ -42,6 +42,11 @@ namespace {
 
   constexpr int kSolveTimeout = 60000;
 
+  /* the explorer's search, on its worker, has ended */
+  bool settled(MovementsController * m) {
+    return QTest::qWaitFor([&] { return !m->busy(); }, kSolveTimeout);
+  }
+
   /* an App in the Solver workspace on Pelikan Burr, its stored results gone */
   struct SolverFixture {
     QTemporaryDir dir;
@@ -505,6 +510,7 @@ void TestSolver::movementsOpensASolutionWithOrWithoutItsDisassembly() {
   QCOMPARE(m->pathTotal(), 0);
   QCOMPARE(m->rows()->count(), 1);
   m->analyze();
+  QVERIFY(settled(m));
   QVERIFY(m->rows()->count() > 1);               // the assembly's moves, found all the same
   // closed and opened again on it
   s->closeExplorer();
@@ -573,6 +579,11 @@ void TestSolver::theExplorerAnalyzesJumpsALoopAndPrunes() {
   QVERIFY(m->canAnalyze());
   QVERIFY(!m->canPrune());                         // nothing above the assembly
   m->analyze();
+  QVERIFY(m->busy());                              // on the worker: the document waits
+  QVERIFY(f.app->document()->busy());
+  QVERIFY(!m->canAnalyze());
+  QVERIFY(settled(m));
+  QVERIFY(!f.app->document()->busy());
   QVERIFY(m->rows()->count() > 2);
   QVERIFY(m->note().startsWith(QStringLiteral("Found")));
   QCOMPARE(m->pathFound(), 1);                     // the path's first move is among them, first
@@ -582,6 +593,7 @@ void TestSolver::theExplorerAnalyzesJumpsALoopAndPrunes() {
   m->select(first);
   QCOMPARE(m->selected(), first);
   m->analyze();
+  QVERIFY(settled(m));
   int loop = -1;
   for (int r = 0; r < m->rows()->count(); r++)
     if (m->rows()->value(r, QStringLiteral("kind")).toInt() == MovementsController::Loop)
@@ -642,6 +654,7 @@ void TestSolver::hoveringAMoveBelowTheSelectionLightsItsPieces() {
   MovementsController * m = s->movements();
   s->toggleExplorer(QStringLiteral("movements"));
   m->analyze();
+  QVERIFY(settled(m));
   const int move = nodeAt(m, 1);
   std::vector<btui::PieceState> states;
   m->highlight(states);
@@ -676,6 +689,7 @@ void TestSolver::theExplorersKeysWalkTheTree() {
   s->toggleExplorer(QStringLiteral("movements"));
   // Right on a state not analyzed yet analyzes it; again, goes to its first move
   QVERIFY(m->key(Qt::Key_Right, false));
+  QVERIFY(settled(m));
   QVERIFY(m->rows()->count() > 2);
   QVERIFY(m->key(Qt::Key_Right, false));
   QCOMPARE(m->selectedRow(), 1);
@@ -690,6 +704,7 @@ void TestSolver::theExplorersKeysWalkTheTree() {
   // A analyzes, P prunes; off with Settings' single-key shortcuts
   m->select(0);
   QVERIFY(m->key(Qt::Key_A, false));
+  QVERIFY(settled(m));
   f.app->settings()->setSingleKeyShortcuts(false);
   QVERIFY(!m->key(Qt::Key_P, false));
   QVERIFY(!m->key(Qt::Key_Escape, false));         // Esc is the panel's: it closes
@@ -703,17 +718,19 @@ void TestSolver::analyzeAllRunsInSlicesAndStops() {
   QVERIFY(m->canAnalyzeAll());
   m->analyzeAll();
   QVERIFY(m->busy());
+  QVERIFY(f.app->document()->busy());              // the problem it reads stays as it is
   QVERIFY(!m->canAnalyze());                       // nothing else changes the tree meanwhile
   QVERIFY(!m->canPrune());
   const QString before = m->countsText();
-  // it runs in slices: the window's events go on, and the counts grow
+  // it runs on a worker: the window's events go on, and the counts grow
   QVERIFY(QTest::qWaitFor([&] { return m->countsText() != before || !m->busy(); }, 20000));
   QTest::qWait(100);
   if (m->busy()) {
-    m->analyzeAll();                               // Stop
-    QVERIFY(!m->busy());
+    m->analyzeAll();                               // Stop: the worker gives up at its next look
+    QVERIFY(settled(m));
     QVERIFY(m->note().startsWith(QStringLiteral("Analyze all stopped")));
   }
+  QVERIFY(!f.app->document()->busy());
   QVERIFY(m->pathFound() >= 1);
   // it opens what it analyzed: the whole tree shows (user feedback 2026-12-13)
   int open = 0;
@@ -736,14 +753,17 @@ void TestSolver::moreLoopsThanLanesDrawTheLitOneAlone() {
   MovementsController * m = s->movements();
   s->toggleExplorer(QStringLiteral("movements"));
   m->analyze();
+  QVERIFY(settled(m));
   // the assembly's moves, each opened: each has a loop back to the assembly,
   // all crossing its row -- more than there are lanes
   QList<int> moves;
   for (int r = 1; r < m->rows()->count(); r++)
     moves << nodeAt(m, r);
   QVERIFY(moves.size() > btui::MovementTree::maxLanes);
-  for (int id : moves)
+  for (int id : moves) {
     m->analyzeNode(id);
+    QVERIFY(settled(m));
+  }
   QCOMPARE(m->lanes(), btui::MovementTree::maxLanes + 1);   // and one for the lit arrow
   // a loop without an arrow of its own says where it goes, and lit, is drawn alone
   int loop = -1, loopRow = -1;
@@ -1871,4 +1891,73 @@ void TestSolver::skippedTurnsSayWhyAfterTheRunEnds() {
   QVERIFY(QTest::qWaitFor([&] { return !s->solving(); }, kSolveTimeout));
   QVERIFY(!s->activityText().contains(QStringLiteral("turns may be missing")));
   QVERIFY(s->activityTip().isEmpty());
+}
+
+void TestSolver::theExplorerSearchesTurnsAsTheSolveDoesAndStopCutsItShort() {
+  /* R4 of design/2026-12-13-qtgui-rotations.md: the Movements tree searches
+   * turns with the Rotation search a solve would use, on a worker; another
+   * Rotation search opens another tree, and Stop cuts the planner short,
+   * the tree going on as before */
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(QStringLiteral("test/data/turning-disassembly.xmpuzzle")));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  s->selectRow(0);
+  MovementsController * m = s->movements();
+  s->toggleExplorer(QStringLiteral("movements"));
+  QVERIFY(QTest::qWaitFor([&] { return m->active(); }, kSolveTimeout));
+  m->analyze();
+  QVERIFY(settled(m));
+  QVERIFY(m->rows()->count() > 1);
+
+  // Slow: the planner decides every turn the fixed paths cannot make
+  s->setRotationSearch(int(btui::RotationSearch::Slow));
+  QVERIFY(QTest::qWaitFor([&] { return m->active(); }, kSolveTimeout));
+  QCOMPARE(m->rows()->count(), 1);                 // a tree of its own, at the assembly
+  m->analyzeAll();
+  QVERIFY(m->busy());
+  QTest::qWait(300);
+  QVERIFY2(m->busy(), "a slow Analyze all of the turning file runs for longer than this");
+  QVERIFY(app.document()->busy());
+  QElapsedTimer stop;
+  stop.start();
+  m->analyzeAll();                                 // Stop
+  QVERIFY(m->busy());                              // until the worker has given up
+  QCOMPARE(m->note(), QStringLiteral("Stopping…"));
+  QVERIFY(settled(m));
+  QVERIFY2(stop.elapsed() < 3000, qPrintable(QString::number(stop.elapsed())));
+  QVERIFY(m->note().startsWith(QStringLiteral("Analyze all stopped")));
+  QVERIFY(!app.document()->busy());
+
+  // the tree goes on: the stored path, turns and all, and Analyze where it stopped
+  // (what a resumed context decides: test_ui_movementtree.cpp)
+  s->transport(QStringLiteral("end"));
+  QCOMPARE(m->pathFound(), m->pathTotal());
+  int turns = 0, fresh = -1;
+  for (int r = 0; r < m->rows()->count(); r++) {
+    if (m->rows()->value(r, QStringLiteral("tag")).toString() == QStringLiteral("turn"))
+      turns++;
+    if (fresh < 0 && m->rows()->value(r, QStringLiteral("marker")).toInt() == MovementsController::Analyze)
+      fresh = nodeAt(m, r);
+  }
+  QVERIFY(turns >= 1);
+  QVERIFY(fresh >= 0);
+  m->analyzeNode(fresh);
+  QVERIFY(m->busy());
+  QVERIFY(settled(m));
+  QVERIFY2(m->note().startsWith(QStringLiteral("Found")) || m->note().startsWith(QStringLiteral("No new moves")),
+           qPrintable(m->note()));
+
+  // closing mid-search does not wait for the planner either
+  m->select(0);
+  m->analyzeAll();
+  QVERIFY(m->busy());
+  stop.restart();
+  s->closeExplorer();
+  QVERIFY(!m->busy());
+  QVERIFY2(stop.elapsed() < 3000, qPrintable(QString::number(stop.elapsed())));
+  QVERIFY(!app.document()->busy());
 }
