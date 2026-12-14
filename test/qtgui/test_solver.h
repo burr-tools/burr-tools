@@ -61,6 +61,7 @@ private slots:
   void optimizeTurnsMeasuresAndKeepsOnlyWhenAsked();
   void optimizeTurnsRunningLetsTheDocumentGo();
   void anUndoBackToLessPlayAsksBeforeDroppingTurns();
+  void skippedTurnsSayWhyAfterTheRunEnds();
   void theMovesSayTheTurnsAndThePlay();
   void solutionsSharingANumberAreSelectedAndAnalysedApart();
   void shapesOfOneNameExportToFilesOfTheirOwn();

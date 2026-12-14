@@ -23,6 +23,7 @@
 #include "../lib/assembly.h"
 #include "../lib/disassembly.h"
 #include "../lib/problem.h"
+#include "../lib/rotationtables.h"
 #include "../lib/solution.h"
 #include "../lib/solvethread.h"
 
@@ -197,9 +198,22 @@ namespace btui {
       return RunNote::None;
     if (f.otherRotationMoves)
       return RunNote::OtherRotationMoves;
-    if (a == Activity::Finished && f.threadHere && f.turnsSkipped)
+    if (a == Activity::Finished && f.turnsSkipped)
       return RunNote::TurnsMayBeMissing;
     return RunNote::None;
+  }
+
+  std::vector<SkippedTurns> skippedTurns(unsigned int skipped) {
+    std::vector<SkippedTurns> out;
+    if (skipped & rotationContext_c::SKIP_RADIUS)
+      out.push_back(SkippedTurns::Radius);
+    if (skipped & rotationContext_c::SKIP_PLANNER)
+      out.push_back(SkippedTurns::Planner);
+    if (skipped & rotationContext_c::SKIP_PIECES)
+      out.push_back(SkippedTurns::Pieces);
+    if (skipped & rotationContext_c::SKIP_GROUPS)
+      out.push_back(SkippedTurns::Groups);
+    return out;
   }
 
   TimeText timeText(double t) {

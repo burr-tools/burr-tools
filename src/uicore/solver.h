@@ -138,7 +138,10 @@ namespace btui {
     bool busy = false;             ///< an analysis runs
     bool analysing = false;        ///< an analysis runs, of this problem or another, not told to stop yet: Stop stops it
     bool otherRotationMoves = false;  ///< the results come from another rotation search than the one chosen (!problem_c::solvedWithRotationMode)
-    bool turnsSkipped = false;     ///< the thread here skipped turns past its tables' limits (solveThread_c::rotationsSkipped)
+    /** the last search of this problem this session skipped turns past its
+     *  tables' limits (solveThread_c::rotationsSkipped): while it runs, and
+     *  kept once its thread has ended, as legacy keeps its thread */
+    bool turnsSkipped = false;
   };
 
   RunState runState(const RunFacts & f);
@@ -163,6 +166,16 @@ namespace btui {
    * turns. */
   enum class RunNote { None, OtherRotationMoves, TurnsMayBeMissing };
   RunNote runNote(const RunFacts & f);
+
+  /* Why a search skipped turns, for the Activity's tooltip (burrTxt's
+   * notes): the bits of rotationContext_c::skip_e, in this order */
+  enum class SkippedTurns {
+    Radius,      ///< a pivot farther than the tables reach from a turning cube
+    Planner,     ///< the planner left a turn undecided
+    Pieces,      ///< a (sub)problem of more pieces than groups can address
+    Groups,      ///< too many loose closures: their unions not tried
+  };
+  std::vector<SkippedTurns> skippedTurns(unsigned int skipped);
 
   /* legacy timeToString: a number of seconds in the largest fitting unit */
   struct TimeText {

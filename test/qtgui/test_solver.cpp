@@ -17,6 +17,7 @@
 #include "viewportcontroller.h"
 
 #include "../../src/lib/disassembly.h"
+#include "../../src/lib/gridtype.h"
 #include "../../src/lib/problem.h"
 #include "../../src/lib/puzzle.h"
 #include "../../src/lib/rotationtables.h"
@@ -1811,4 +1812,59 @@ void TestSolver::theViewTagHasAShortAndAStackedForm() {
   QCOMPARE(s->tagText(), QStringLiteral("Solution 2 of 12"));
   QCOMPARE(s->tagShortText(), QStringLiteral("Soln 2/12"));
   QCOMPARE(s->tagStackedText(), QStringLiteral("Solution\n2 of 12"));
+}
+
+void TestSolver::skippedTurnsSayWhyAfterTheRunEnds() {
+  /* R4 of design/2026-12-13-qtgui-rotations.md: a run that skipped turns
+   * says "turns may be missing", and the Activity's tooltip says why, as
+   * burrTxt's notes do -- also once the run has ended, until the next one.
+   * A closed shell round 32 packed unit cubes: nothing slides, so turns
+   * are looked for, and 33 pieces are more than turns can address */
+  QTemporaryDir dir;
+  const QString path = dir.filePath(QStringLiteral("shell.xmpuzzle"));
+  {
+    puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+    const unsigned int result = p.addShape(4, 6, 6);
+    const unsigned int shell = p.addShape(4, 6, 6);
+    const unsigned int cube = p.addShape(1, 1, 1);
+    for (unsigned int x = 0; x < 4; x++)
+      for (unsigned int y = 0; y < 6; y++)
+        for (unsigned int z = 0; z < 6; z++) {
+          p.getShape(result)->set(x, y, z, voxel_c::VX_FILLED);
+          const bool inside = x >= 1 && x <= 2 && y >= 1 && y <= 4 && z >= 1 && z <= 4;
+          if (!inside)
+            p.getShape(shell)->set(x, y, z, voxel_c::VX_FILLED);
+        }
+    p.getShape(cube)->set(0, 0, 0, voxel_c::VX_FILLED);
+    problem_c & pr = *p.getProblem(p.addProblem());
+    pr.setResultId(result);
+    pr.setShapeMaximum(shell, 1);
+    pr.setShapeMaximum(cube, 32);
+    pr.setRotations(true);
+    p.save(std::filesystem::path(path.toStdString()));
+  }
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(path));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->resetOptions();
+  s->selectProblem(0);
+  QVERIFY(s->activityTip().isEmpty());
+
+  s->setDisassemble(true);
+  s->start();
+  QVERIFY(s->solving());
+  QVERIFY(QTest::qWaitFor([&] { return !s->solving(); }, kSolveTimeout));
+  QCOMPARE(s->assembliesText(), QStringLiteral("1"));
+  QCOMPARE(s->solutionsText(), QStringLiteral("0"));   // it cannot come apart
+  QVERIFY2(s->activityText().endsWith(QStringLiteral(", turns may be missing")), qPrintable(s->activityText()));
+  QCOMPARE(s->activityTip(), QStringLiteral("Rotation moves were not considered in (sub)problems of more than 32 pieces."));
+
+  // an Assemblies-only run turns nothing: the reason goes with the note
+  s->setDisassemble(false);
+  s->start();
+  QVERIFY(QTest::qWaitFor([&] { return !s->solving(); }, kSolveTimeout));
+  QVERIFY(!s->activityText().contains(QStringLiteral("turns may be missing")));
+  QVERIFY(s->activityTip().isEmpty());
 }

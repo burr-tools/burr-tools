@@ -313,6 +313,10 @@ unsigned int solveThread_c::rotationsSkipped(void) const {
   return (disasm_pool && disasm_pool->getRotationContext()) ? disasm_pool->getRotationContext()->getSkipped() : 0;
 }
 
+unsigned int solveThread_c::rotationRadius(void) const {
+  return (disasm_pool && disasm_pool->getRotationContext()) ? disasm_pool->getRotationContext()->radius() : 0;
+}
+
 solveThread_c::~solveThread_c(void) {
 
   /* signal the worker to stop and wait for it to actually finish before we
@@ -506,6 +510,10 @@ void solveThread_c::stopInternal(void) {
 
   if (disasm_pool)
     disasm_pool->requestStop();
+  /* the jobs in flight are given up and salvaged (requestStop()): their
+   * planner runs, which can take minutes with turns, may end now */
+  if (disasm_pool && disasm_pool->getRotationContext())
+    disasm_pool->getRotationContext()->stop();
 
   stopPressed = true;
 }
