@@ -1655,14 +1655,18 @@ void TestSolver::aProblemWhosePiecesMayRotateIsSolvedWithTurns() {
   // the search and the model it used are the problem's, in the file
   QVERIFY(pr.solvedWithRotationMode(ROTATION_BALANCED));
   QVERIFY(pr.getRotationModel());
-  QCOMPARE(s->activityText(), QStringLiteral("finished"));
+  // once a free piece has slid out, pivots past the tables' reach are not
+  // tried; burrTxt notes the same, and so does the Activity after the run
+  QCOMPARE(s->activityText(), QStringLiteral("finished, turns may be missing"));
+  QVERIFY2(s->activityTip().startsWith(QStringLiteral("Turns about pivots more than 5 cell(s) from a turning cube")),
+           qPrintable(s->activityTip()));
 
   // another rotation search: the results are not its
   s->setRotationSearch(int(btui::RotationSearch::Slow));
   QCOMPARE(s->changedOptions(), 1);
   QCOMPARE(s->activityText(), QStringLiteral("finished, with other rotation moves"));
   s->setRotationSearch(int(btui::RotationSearch::Balanced));
-  QCOMPARE(s->activityText(), QStringLiteral("finished"));
+  QCOMPARE(s->activityText(), QStringLiteral("finished, turns may be missing"));
 
   // the pieces only slide: the assembly does not come apart
   app.puzzle()->refresh();                        // the problem it shows: the first
