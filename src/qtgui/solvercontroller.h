@@ -421,7 +421,7 @@ private:
     btui::ShapeColours shapeColours;
     btui::ColorMode colours = btui::ColorMode::Piece;
     std::vector<btui::Rgb> palette;
-    /* the problem's play and bevel for the STL style (btui::drawnRotationModel) */
+    /* the problem's play and bevel for the STL and Legacy styles (btui::drawnRotationModel) */
     std::optional<std::pair<double, double>> stlModel;
     bool operator==(const SceneLook &) const = default;
   };
