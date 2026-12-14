@@ -128,7 +128,7 @@ public:
   btui::ColorMode colourViewValue(void) const;
   /* how the 3D views draw a shape of `p`: the style, the colour view, the
    * shapes' colours (Theme) and the puzzle's palette; `piece` is the caller's */
-  /* `problem`: whose play and bevel the STL style draws (btui::drawnRotationModel);
+  /* `problem`: whose play and bevel the STL and Legacy styles draw (btui::drawnRotationModel);
    * none for a shape alone, as in the Entities view (D5) */
   static btui::MeshOptions meshOptions(const puzzle_c & p, btui::VoxelStyle style, btui::ColorMode colours,
                                        int problem = -1);
