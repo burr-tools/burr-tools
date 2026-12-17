@@ -1,17 +1,8 @@
-# Manifold master at 529fc8d (2026-11-28), on its way to the 4.0 release. It
-# has elalish/manifold#1887 (tie decisions in Boolean3 contradicted each other
-# where a direction was exactly 0 and left flaps of overlapping triangles on
-# coplanar unions), #1898 (the broad phase reached less far than tie
-# decisions), our earlier fixes #1884, #1885 and #1886, and #1877's tie
-# tolerance; of these v3.5.5 has only #1885. It also has #2075, after which a
-# hull built from points has float precision unless told otherwise: stepExact
-# in src/lib/minkmesh.cpp asks for the finest. Back to a release tarball once
-# one includes them.
-[wrap-git]
-directory = manifold-529fc8d
-url = https://github.com/elalish/manifold.git
-revision = 529fc8db25a55f6c0aabe7d466cf572c6113767e
-depth = 1
+[wrap-file]
+directory = manifold-4.0.0
+source_url = https://github.com/elalish/manifold/archive/refs/tags/v4.0.0.tar.gz
+source_filename = manifold-4.0.0.tar.gz
+source_hash = 9de660d74004d2fd0ee13f5c05638069130e3ca9afc4ef75d2089283788ab13e
 method = cmake
 
 [provide]
