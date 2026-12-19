@@ -1016,7 +1016,8 @@ bool exactFaces(const Manifold & m, faces_s & out, std::string & err) {
     for (size_t t : members) for (int c = 0; c < 3; c++) { long u = neighbour(t, c); if (u >= 0 && inGroup.count((size_t)u)) continue; next.insert(std::make_pair(byPlace(tv[3 * t + c]), byPlace(tv[3 * t + (c + 1) % 3]))); }
     std::vector<std::vector<uint64_t> > loops;
     std::set<std::pair<uint64_t, uint64_t> > used;
-    for (const auto & e0 : next) {
+    for (const auto & first : next) {
+      const std::pair<uint64_t, uint64_t> e0(first.first, first.second);
       if (used.count(e0)) continue;
       std::vector<uint64_t> loop;
       std::pair<uint64_t, uint64_t> e = e0;
