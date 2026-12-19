@@ -32,7 +32,17 @@ namespace btui {
   }
 
   bool LayoutModel::leftShownAsRail(void) const {
-    return foc != Focus::None || leftCollapsed();
+    return foc != Focus::None || leftCollapsed() || exploreFolds();
+  }
+
+  void LayoutModel::setExploring(bool e) {
+    if (e && !exploring_)
+      leftUnfolded = false;
+    exploring_ = e;
+  }
+
+  bool LayoutModel::rightResizable(void) const {
+    return exploring_ && ws == Workspace::Solver && !rightShownAsRail();
   }
 
   bool LayoutModel::rightShownAsRail(void) const {
@@ -53,7 +63,12 @@ namespace btui {
   }
 
   void LayoutModel::setLeftCollapsed(bool c) {
-    if (!c) foc = Focus::None;
+    if (!c) {
+      foc = Focus::None;
+      // expanded from the explorer's rail: shown until it opens again
+      if (exploreFolds())
+        leftUnfolded = true;
+    }
     left[idx(ws)] = c;
   }
 
@@ -63,7 +78,7 @@ namespace btui {
   }
 
   void LayoutModel::toggleLeft(void) {
-    if (foc != Focus::None)
+    if (foc != Focus::None || exploreFolds())
       setLeftCollapsed(false);
     else
       setLeftCollapsed(!leftCollapsed());
@@ -114,6 +129,8 @@ namespace btui {
       c.centre = std::max(0.0, avail - c.left - c.right);
     } else {
       c.right = c.rightIsRail ? m.collapsedRail : m.rightCard;
+      if (rightResizable() && exploreWidth_ > 0)
+        c.right = std::max(m.rightCard, std::min(exploreWidth_, avail - c.left - kMinExploreCentre));
       c.centre = std::max(0.0, avail - c.left - c.right);
     }
 

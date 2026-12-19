@@ -39,11 +39,10 @@ static void cb_ShapeSelect_stub(Fl_Widget* /*o*/, void* v) { ((stlExport_c*)(v))
 
 stlExport_c::stlExport_c(puzzle_c * p, const std::string & puzzleFile) : stlExportDialog_c(p, puzzleFile, "Export STL") {
 
-  /* the pieces rotation moves are checked for, when the puzzle says which:
-   * else bevel and offset stay the exporter's mm, as in earlier releases */
-  if (p->getRotationModel())
-    stl->followModel(*p->getRotationModel());
-
+  /* shapes are shared between problems, whose pieces may be made
+   * differently (problem_c::getRotationModel): bevel and offset stay the
+   * exporter's mm, as in earlier releases; the solution export follows the
+   * problem's model */
   addOutputFrame(0, "test");
   addParameterFrame(1);
 
@@ -67,7 +66,7 @@ stlExport_c::stlExport_c(puzzle_c * p, const std::string & puzzleFile) : stlExpo
 
 rotationGeometry::model_t stlExport_c::expectedModel(void) const
 {
-  return rotationModelOf(*puzzle);
+  return rotationSettings_t{}.model;
 }
 
 std::unique_ptr<Polyhedron> stlExport_c::previewMesh(std::string & text)

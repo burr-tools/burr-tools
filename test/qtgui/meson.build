@@ -60,7 +60,9 @@ if qt6_test_dep.found()
   test('qtgui', test_qtgui,
     suite: 'fast',
     env: qt_test_env,
-    timeout: 120,
+    # some 95 s on a Windows desktop, 82 s under coverage before the turning
+    # solves (2026-12-14), which take twice as long there: room to grow
+    timeout: 240,
     workdir: meson.project_source_root())
 
   test_qtgui_qml = executable('test_qtgui_qml',

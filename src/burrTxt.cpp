@@ -239,8 +239,8 @@ void usage(bool full = false) {
   cout << "                    plans turns the fixed paths make with more play\n";
   cout << "          slow      also plans every other turn whose end pose is free; can take\n";
   cout << "                    long, and up to about 1 GB of memory\n";
-  cout << "  -m play,bevel  physical model for -R, in cube sizes, in place of the one the file\n";
-  cout << "        stores (else 0.002,0.03, the STL export's, made for slides; turns usually\n";
+  cout << "  -m play,bevel  physical model for -R, in cube sizes, for every problem, in place of\n";
+  cout << "        the one it stores (else 0.002,0.03, the STL export's, made for slides; turns usually\n";
   cout << "        need more, see -P): gap between cubes, length a 45 degree bevel cuts\n";
   cout << "        off each face; from puzzlecad's $burr_inset i, $burr_bevel b, $burr_scale s:\n";
   cout << "        play 2 i / s, bevel b / (1.414 s). Every cube is checked as a body of its own:\n";
@@ -333,7 +333,7 @@ int main(int argv, char* args[]) {
         double play, chamfer;
         char rest;
         if (i+1 >= argv || sscanf(args[i+1], "%lf,%lf%c", &play, &chamfer, &rest) != 2 ||
-            !puzzle_c::validRotationModel({ play, chamfer })) {
+            !problem_c::validRotationModel({ play, chamfer })) {
           cout << "-m requires play,bevel with 0.001 <= play < 1 and the bevel below half a cube\n";
           return 1;
         }
@@ -456,9 +456,10 @@ int main(int argv, char* args[]) {
   }
 
   puzzle_c & p = *loaded;
-  /* -m: the pieces as they are, the puzzle's model, replacing the file's */
+  /* -m: the pieces as they are, every problem's model, replacing the file's */
   if (cliModel)
-    p.setRotationModel(*cliModel);
+    for (unsigned int i = 0; i < p.getNumberOfProblems(); i++)
+      p.getProblem(i)->setRotationModel(*cliModel);
 
   if (ask) {
 
@@ -533,7 +534,10 @@ int main(int argv, char* args[]) {
     }
 
   /* once, for every problem that checks turns (-d or -x) */
-  if (rotationMoves && settings.rotation.mode != ROTATION_OFF && (disassemble || !assemble) && !p.getRotationModel())
+  bool defaultModel = false;
+  for (unsigned int pr = firstProblem; pr < lastProblem && pr < p.getNumberOfProblems(); pr++)
+    defaultModel = defaultModel || !p.getProblem(pr)->getRotationModel();
+  if (rotationMoves && settings.rotation.mode != ROTATION_OFF && (disassemble || !assemble) && defaultModel)
     cerr << "note: turns are checked for the default play 0.002 and bevel 0.03, made for slides;"
             " turns usually need more: set them with -m\n";
 
@@ -559,7 +563,7 @@ int main(int argv, char* args[]) {
         const bool turns = rotationMoves && disassemble && settings.rotation.mode != ROTATION_OFF &&
             p.getGridType()->getType() == gridType_c::GT_BRICKS;
         if (turns)
-          storeSolveRotationModel(p, settings.rotation);
+          storeSolveRotationModel(*problem, settings.rotation);
         problem->removeAllSolutions();
         /* the file says whether other pieces can change what was found */
         problem->noteSolveRotationMode(turns ? settings.rotation.mode : ROTATION_OFF);
@@ -635,7 +639,7 @@ int main(int argv, char* args[]) {
       /* as when assembling: with -w the file says which pieces its
        * disassemblies are for */
       if (context && writeFile)
-        storeSolveRotationModel(p, settings.rotation);
+        storeSolveRotationModel(*problem, settings.rotation);
 
       d = std::make_unique<disassembler_0_c>(*problem, settings, context);
 

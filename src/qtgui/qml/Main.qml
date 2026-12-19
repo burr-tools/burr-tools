@@ -25,6 +25,8 @@ import BurrTools.Ui
 //   └────┴──────────────────────────────────────────────────────┘
 //   ⑦ until the first frame: this outline, no text
 //   ⑧ the dialogs, each made when first opened
+//   ⑨ the Solver's right card's left edge, while Movements is open: a line
+//     on hover, dragged it widens the card (the left card a rail meanwhile)
 ApplicationWindow {
     id: win
     objectName: "shell.window"
@@ -424,6 +426,12 @@ ApplicationWindow {
                             id: centre
                             anchors { left: leftSlot.right; leftMargin: Theme.cardGap; right: rightSlot.left; rightMargin: Theme.cardGap
                                       top: parent.top; bottom: parent.bottom }
+                            // the player's Analyse gave up the keyboard: to the list, or to Manage
+                            onSolverFocusAway: (hidden) => {
+                                const card = solverRightLoader.item as SolverRightCard
+                                if (card)
+                                    card.focusAfterAnalyse(hidden)
+                            }
                         }
 
                         CardSlot { // ⑤
@@ -448,6 +456,7 @@ ApplicationWindow {
                                 sourceComponent: Component { PuzzleRightCard {} }
                             }
                             Loader {
+                                id: solverRightLoader
                                 objectName: "solver.right.loader"
                                 anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
                                 width: rightSlot.cardWidth
@@ -460,6 +469,7 @@ ApplicationWindow {
                                         onRemoveRequested: (kind) => win.askRemoveSolutions(kind)
                                         onExportRequested: {
                                             App.stl.solutionShapes = App.solver.selectedShapes()
+                                            App.stl.solutionProblem = App.solver.problem
                                             win.showDialog(stlDialog)
                                         }
                                     }
@@ -498,6 +508,47 @@ ApplicationWindow {
                                 ]
                             }
                         }
+
+                        // the right card's edge, in the gap before it
+                        Item { // ⑨
+                            id: rightEdge
+                            objectName: "workspace.right.resize"
+                            visible: App.layout.rightResizable
+                            x: rightSlot.x - Theme.cardGap / 2 - width / 2
+                            width: Theme.cardEdgeHit
+                            anchors { top: parent.top; bottom: parent.bottom }
+                            z: 1
+                            Accessible.ignored: true    // the mouse's; the card's width is no setting
+                            property real startWidth: 0
+                            // the drag's way left, read through a binding (the handler's own
+                            // signal is not named after the property)
+                            readonly property real dragX: edgeDrag.activeTranslation.x
+                            // once the start is known (set as the drag becomes active)
+                            onDragXChanged: if (rightSlot.dragging) App.layout.dragRightWidth(rightEdge.startWidth - rightEdge.dragX)
+                            Rectangle {
+                                objectName: "workspace.right.resize.line"
+                                anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; bottom: parent.bottom }
+                                width: Theme.cardEdgeLine
+                                radius: width / 2
+                                color: Theme.accent
+                                opacity: edgeDrag.active ? 1 : edgeHover.hovered ? 0.6 : 0
+                                Behavior on opacity { NumberAnimation { duration: Theme.durSwitch } }
+                            }
+                            HoverHandler { id: edgeHover; cursorShape: Qt.SplitHCursor }
+                            DragHandler {
+                                id: edgeDrag
+                                target: null
+                                yAxis.enabled: false
+                                cursorShape: Qt.SplitHCursor
+                                onActiveChanged: {
+                                    rightSlot.dragging = edgeDrag.active
+                                    if (edgeDrag.active)
+                                        rightEdge.startWidth = App.layout.rightWidth
+                                    else
+                                        App.layout.keepRightWidth()
+                                }
+                            }
+                        }
                     }
 
                     StatusBar { // ⑥
@@ -523,6 +574,7 @@ ApplicationWindow {
     Loader { id: importAssembliesDialog; active: false; source: "ImportAssembliesDialog.qml" }
     Loader { id: statusDialog; active: false; source: "StatusDialog.qml" }
     Loader { id: stlDialog; active: false; source: "StlExportDialog.qml" }
+    Loader { id: optimizeDialog; active: false; source: "OptimizeTurnsDialog.qml" }
     Loader { id: vectorDialog; active: false; source: "VectorExportDialog.qml" }
     Loader { id: imageDialog; active: false; source: "ImageExportDialog.qml" }
     Loader { id: shortcutsDialog; active: false; source: "KeyboardShortcutsDialog.qml" }
@@ -540,6 +592,33 @@ ApplicationWindow {
                 onAboutToShow: answered = false
                 onConfirmed: { answered = true; App.document.resolveSolutionsWarning(true) }
                 onClosed: if (!answered) App.document.resolveSolutionsWarning(false)
+            }
+        }
+    }
+
+    // Puzzle ▸ Movement: less play or bevel drops the disassemblies that turn (PuzzleController::setRotationModel)
+    Loader {
+        id: rotationDropDialog
+        active: false
+        sourceComponent: Component {
+            ConfirmDialog {
+                objectName: "puzzle.rotationDropDialog"
+                onConfirmed: App.puzzle.confirmRotationModel()
+            }
+        }
+    }
+
+    // Undo or Redo back to less play or bevel drops the disassemblies that turn (DocumentController::mayDropTurns)
+    Loader {
+        id: turnsDropDialog
+        active: false
+        sourceComponent: Component {
+            ConfirmDialog {
+                objectName: "shell.turnsDropDialog"
+                property bool answered: false
+                onAboutToShow: answered = false
+                onConfirmed: { answered = true; App.document.resolveTurnsDrop(true) }
+                onClosed: if (!answered) App.document.resolveTurnsDrop(false)
             }
         }
     }
@@ -583,7 +662,7 @@ ApplicationWindow {
     }
 
     function closeConfirmations() {
-        for (const l of [solutionsDialog, removeSolutionsDialog])
+        for (const l of [solutionsDialog, removeSolutionsDialog, rotationDropDialog, turnsDropDialog])
             if (shown(l))
                 (l.item as Dialog).close()
     }
@@ -796,6 +875,7 @@ ApplicationWindow {
     Connections {
         target: App.solver
         function onMessageRequested(title: string, text: string) { win.showMessage(title, text) }
+        function onOptimizeRequested() { win.showDialog(optimizeDialog) }
     }
 
     Connections {
@@ -821,7 +901,19 @@ ApplicationWindow {
     }
 
     Connections {
+        target: App.puzzle
+        function onRotationDropRequested(title: string, text: string) {
+            rotationDropDialog.active = true
+            (rotationDropDialog.item as ConfirmDialog).ask(title, text, qsTr("Drop"))
+        }
+    }
+
+    Connections {
         target: App.document
+        function onTurnsDropRequested(title: string, text: string) {
+            turnsDropDialog.active = true
+            (turnsDropDialog.item as ConfirmDialog).ask(title, text, qsTr("Drop"))
+        }
         function onSolutionsWarningRequested(tooBigToKeep: bool) {
             solutionsDialog.active = true
             const d = solutionsDialog.item as ConfirmDialog

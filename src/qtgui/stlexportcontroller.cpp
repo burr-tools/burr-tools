@@ -24,10 +24,12 @@
 #include "localpath.h"
 #include "shapesmodel.h"
 
+#include "../uicore/assemblyscene.h"
 #include "../uicore/stlnames.h"
 
 #include "../halfedge/polyhedron.h"
 #include "../halfedge/volume.h"
+#include "../lib/problem.h"
 #include "../lib/puzzle.h"
 #include "../lib/rotationtables.h"
 #include "../lib/stl.h"
@@ -117,13 +119,22 @@ void StlExportController::begin(void) {
   rebuild();
 }
 
+const problem_c * StlExportController::modelProblem(void) const {
+  const puzzle_c & p = m_doc->session().puzzle();
+  if (m_solution.isEmpty() || m_solutionProblem < 0 || unsigned(m_solutionProblem) >= p.getNumberOfProblems())
+    return nullptr;
+  return p.getProblem(unsigned(m_solutionProblem));
+}
+
 void StlExportController::followShapeModel(bool start) {
-  const puzzle_c & puzzle = m_doc->session().puzzle();
-  /* a new exporter follows only a model the puzzle stores: else bevel and
-   * offset stay the exporter's mm, as in earlier releases */
-  if (!m_stl || !(start ? puzzle.getRotationModel().has_value() : m_stl->followsModel()))
+  /* a new exporter follows only a model the solution's problem stores for
+   * pieces that may rotate: else bevel and offset stay the exporter's mm,
+   * as in earlier releases */
+  const std::optional<rotationGeometry::model_t> model = btui::drawnRotationModel(modelProblem());
+  if (!m_stl)
     return;
-  m_stl->followModel(rotationModelOf(puzzle));
+  if (start ? model.has_value() : m_stl->followsModel())
+    m_stl->followModel(model.value_or(rotationSettings_t{}.model));
 }
 
 QString StlExportController::modelNote(void) const {
@@ -132,7 +143,7 @@ QString StlExportController::modelNote(void) const {
   const puzzle_c & p = m_doc->session().puzzle();
   if (unsigned(m_shape) >= p.getNumberOfShapes())
     return {};
-  const stlModelState_t s = stlModelState(*m_stl, rotationModelOf(p));
+  const stlModelState_t s = stlModelState(*m_stl, btui::drawnRotationModel(modelProblem()).value_or(rotationSettings_t{}.model));
   auto f = [](double v) { return QString::number(v, 'f', 4); };
   switch (s.match) {
     case stlModelState_t::NO_CUBES:
@@ -180,6 +191,7 @@ void StlExportController::documentChanged(void) {
 void StlExportController::end(void) {
   m_open = false;
   setSolutionShapes({});
+  setSolutionProblem(-1);
   m_stl.reset();
   m_mesh.reset();
   m_meshRevision++;
@@ -335,6 +347,13 @@ void StlExportController::setSolutionShapes(const QList<int> & shapes) {
   // the preview starts on the solution's first shape
   if (!m_solution.isEmpty() && !m_solution.contains(m_shape))
     setShape(m_solution.first());
+  emit solutionChanged();
+}
+
+void StlExportController::setSolutionProblem(int problem) {
+  if (problem == m_solutionProblem)
+    return;
+  m_solutionProblem = problem;
   emit solutionChanged();
 }
 

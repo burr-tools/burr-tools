@@ -580,22 +580,21 @@ rotationGeometry::pathSpec_t rotationContext_c::pathSpec(unsigned int sense, uns
 }
 
 rotationSettings_t rotationSettingsFor(const problem_c & problem, rotationSettings_t settings) {
-  if (problem.getPuzzle().getRotationModel())
-    settings.model = *problem.getPuzzle().getRotationModel();
+  if (problem.getRotationModel())
+    settings.model = *problem.getRotationModel();
   return settings;
 }
 
 rotationGeometry::model_t rotationModelOf(const problem_c & problem) {
-  return rotationModelOf(problem.getPuzzle());
+  return problem.getRotationModel().value_or(rotationSettings_t{}.model);
 }
 
-rotationGeometry::model_t rotationModelOf(const puzzle_c & puzzle) {
-  return puzzle.getRotationModel().value_or(rotationSettings_t{}.model);
-}
-
-void storeSolveRotationModel(puzzle_c & puzzle, const rotationSettings_t & settings) {
-  if (!puzzle.getRotationModel())
-    puzzle.setRotationModel(settings.model);
+void storeSolveRotationModel(problem_c & problem, const rotationSettings_t & settings) {
+  /* records what the solve checks with (rotationSettingsFor): no other
+   * pieces, so nothing found is reset */
+  if (!problem.getRotationModel())
+    problem.adoptRotationModel(settings.model);
+  problem.setRotations(true);
 }
 
 stlModelState_t stlModelState(const stlExporter_c & stl, const rotationGeometry::model_t & expected) {
@@ -661,6 +660,39 @@ rotationContextFor(const problem_c & problem, const rotationSettings_t & given, 
     }
   }
   return std::make_shared<rotationContext_c>(problem, settings, tables, std::move(relaxed));
+}
+
+rotationTablesJob_c rotationTablesJob(const problem_c & problem, const rotationSettings_t & given) {
+
+  rotationTablesJob_c job;
+  /* where rotationContextFor gives no context */
+  if (given.mode == ROTATION_OFF ||
+      problem.getPuzzle().getGridType()->getType() != gridType_c::GT_BRICKS || !problem.resultValid())
+    return job;
+
+  job.settings = rotationSettingsFor(problem, given);
+  job.radius = rotationRadiusFor(problem);
+  return job;
+}
+
+std::vector<std::shared_ptr<const rotationTables_c>> rotationTablesJob_c::run(void) const {
+
+  std::vector<std::shared_ptr<const rotationTables_c>> held;
+  if (!needed())
+    return held;
+
+  /* the tables rotationContextFor asks for, in its order */
+  held.push_back(sharedRotationTables(settings, radius));
+  if (settings.mode == ROTATION_BALANCED) {
+    rotationSettings_t r = settings;
+    r.model.play = rotationGatePlay(settings.model);
+    held.push_back(sharedRotationTables(r, radius, held.front()));
+  }
+  return held;
+}
+
+bool rotationTablesJob_c::operator==(const rotationTablesJob_c & other) const {
+  return radius == other.radius && settings.mode == other.settings.mode && sameSettings(settings, other.settings);
 }
 
 namespace {

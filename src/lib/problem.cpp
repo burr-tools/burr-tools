@@ -95,6 +95,10 @@ problem_c::problem_c(const problem_c * orig, puzzle_c & puz) :
 
   maxHoles = orig->maxHoles;
 
+  // the pieces as made: a copy is made the same way
+  rotations = orig->rotations;
+  rotationModel = orig->rotationModel;
+
   // solutions are NOT copied including the fields assm, solve state is set to unsolved
   // number of solutions and time to find them are unknown...
 
@@ -102,7 +106,7 @@ problem_c::problem_c(const problem_c * orig, puzzle_c & puz) :
   // likely give a new name any way
 }
 
-void problem_c::save(xmlWriter_c & xml, const rotationGeometry::model_t * model) const
+void problem_c::save(xmlWriter_c & xml, bool v3) const
 {
   xml.newTag("problem");
 
@@ -133,10 +137,15 @@ void problem_c::save(xmlWriter_c & xml, const rotationGeometry::model_t * model)
   if (maxHoles != 0xFFFFFFFF)
     xml.newAttrib("maxHoles", maxHoles);
 
-  if (model)
+  /* the pieces may turn, and how they are made; BurrTools 0.8 ignores
+   * attributes it does not know, and without turns nothing depends on them,
+   * so version 2 keeps them too, under names that say what they are for */
+  if (rotations)
+    xml.newAttrib("rotations", "1");
+  if (rotationModel)
   {
-    xml.newAttrib("play", xmlDouble(model->play));
-    xml.newAttrib("bevel", xmlDouble(model->chamfer));
+    xml.newAttrib(v3 ? "play" : "rotationPlay", xmlDouble(rotationModel->play));
+    xml.newAttrib(v3 ? "bevel" : "rotationBevel", xmlDouble(rotationModel->chamfer));
   }
 
   xml.newTag("shapes"); // for historical reasons, parts are saved in an XML-tag called shapes
@@ -251,6 +260,10 @@ problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node,
   numSolutions = 0;
   usedTime = 0;
   maxHoles = 0xFFFFFFFF;
+
+  /* see save: whether the pieces may turn. How they are made is read by
+   * puzzle_c::loadBody, which knows the file's version */
+  rotations = std::strcmp(node.attribute("rotations").value(), "1") == 0;
 
   const char * str = node.attribute("maxHoles").value();
   /* Legacy's holes field is free text read with atoi, so a typed -5 is
@@ -1224,6 +1237,66 @@ void problem_c::piecesChanged(bool tighter)
   }
   if (searchDependsOnRotationModel())
     makeUnknown();
+}
+
+bool problem_c::validRotationModel(const rotationGeometry::model_t & model)
+{
+  return rotationGeometry::validModel(model);
+}
+
+void problem_c::setRotationModel(const rotationGeometry::model_t & model)
+{
+  if (!validRotationModel(model))
+    bt_te("problem_c::setRotationModel: needs 0.001 <= play < 1 and 0 <= bevel < half a cube");
+  const rotationGeometry::model_t now = rotationModelOf(*this);
+  rotationModel = model;
+  if (model.play == now.play && model.chamfer == now.chamfer)
+    return;
+  /* more play and more bevel only remove material, so turns stay clear */
+  piecesChanged(model.play < now.play || model.chamfer < now.chamfer);
+}
+
+void problem_c::clearRotationModel(void)
+{
+  const rotationGeometry::model_t now = rotationModelOf(*this);
+  const rotationGeometry::model_t def = rotationSettings_t{}.model;
+  rotationModel.reset();
+  if (def.play != now.play || def.chamfer != now.chamfer)
+    piecesChanged(def.play < now.play || def.chamfer < now.chamfer);
+}
+
+unsigned int problem_c::droppedByRotationModel(const rotationGeometry::model_t & model) const
+{
+  const rotationGeometry::model_t now = rotationModelOf(*this);
+  if (!(model.play < now.play || model.chamfer < now.chamfer))
+    return 0;
+  unsigned int n = 0;
+  auto guard = lockSolutions();
+  for (const auto & s : solutions) {
+    const separation_c * d = s->getDisassembly();
+    if (d && d->sumRotations() > 0)
+      n++;
+  }
+  return n;
+}
+
+bool problem_c::resetByRotationModel(const rotationGeometry::model_t & model) const
+{
+  const rotationGeometry::model_t now = rotationModelOf(*this);
+  return (model.play != now.play || model.chamfer != now.chamfer) && searchDependsOnRotationModel();
+}
+
+void problem_c::adoptPuzzleRotationModel(const std::optional<rotationGeometry::model_t> & model)
+{
+  if (model && !rotationModel)
+    rotationModel = model;
+  if (rotations)
+    return;
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  bool turned = solveRotationModeMixed || (solveRotationMode && *solveRotationMode != ROTATION_OFF);
+  for (const auto & s : solutions)
+    turned = turned || s->getPlay() || (s->getDisassembly() && s->getDisassembly()->sumRotations() > 0);
+  rotations = turned;
 }
 
 bool problem_c::searchDependsOnRotationModel(void) const
