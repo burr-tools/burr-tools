@@ -27,6 +27,8 @@
 #include <string_view>
 #include <variant>
 
+#include "releaseversion.h"
+
 /* The decision logic of the update check: version strings, the GitHub
  * release response, and whether to check and what to tell the user. Pure
  * functions only -- no network, no GUI, no clock -- so all of it is unit
@@ -34,31 +36,11 @@
  */
 namespace updatecheck {
 
-  /* Field names avoid major/minor, which older glibc defines as macros. */
-  struct Version {
-    unsigned vMajor = 0;
-    unsigned vMinor = 0;
-    unsigned vPatch = 0;
-    bool isDev = false;   ///< commits past the tag, or a dirty worktree
-  };
-
-  /* Components are capped so packVersion() fits a 32-bit int. */
-  inline constexpr unsigned MAX_COMPONENT = 999;
-
-  /* Accepts "X.Y.Z" with an optional leading "v", optionally followed by
-   * git describe's "-N-gHASH" and/or "-dirty" (either makes it a dev
-   * version). Anything else -- "temp-64-bit", "0.8.0-unknown", a bare
-   * hash -- has no comparable version and yields nullopt.
-   */
-  std::optional<Version> parseVersion(std::string_view s);
-
-  /* <0, 0, >0 by (major, minor, patch). isDev does not participate: a dev
-   * build is compared as the release it was built from.
-   */
-  int compareVersions(const Version & a, const Version & b);
-
-  /* "X.Y.Z" */
-  std::string toString(const Version & v);
+  using btversion::Version;
+  using btversion::MAX_COMPONENT;
+  using btversion::parseVersion;
+  using btversion::compareVersions;
+  using btversion::toString;
 
   /* A version as one int, for the configuration file, which can only store
    * bools and numbers. 0 is reserved for "none"; 0.0.0 is not a release.
@@ -73,8 +55,7 @@ namespace updatecheck {
   inline constexpr const char * RELEASES_URL_PREFIX =
       "https://github.com/burr-tools/burr-tools/";
 
-  inline constexpr const char * RELEASES_PAGE =
-      "https://github.com/burr-tools/burr-tools/releases";
+  using btversion::RELEASES_PAGE;
 
   struct Release {
     std::string tag;       ///< "v0.7.2"

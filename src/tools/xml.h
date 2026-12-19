@@ -21,18 +21,19 @@
 #ifndef __XML_H__
 #define __XML_H__
 
-#include <vector>
-#include <string>
-#include <iostream>
-
-#include <map>
+#include <cstddef>
 #include <exception>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace pugi {
+class xml_document;
+class xml_node;
+}
 
 /** \file
- * This file contains the XML load and save stuff.
- *
- * The load functions are base on xmlpat and the save stuff is self written
- * I used to use xml2 with xmlwrapp, but that got way to bulky and slow
+ * This file contains the XML save writer and pugixml-based load helpers.
  */
 
 /** this exception is thrown by xmlWriter_c, when it is used in a wrong way */
@@ -72,7 +73,7 @@ class xmlWriter_c
 
   public:
 
-    /** open an XML writer, wirte header */
+    /** open an XML writer, write header */
     xmlWriter_c(std::ostream & str);
 
     /** all tags must be closed by now, otherwise an exception is thrown */
@@ -96,7 +97,7 @@ class xmlWriter_c
     /**
      * ends the current tag and pops it off the tag stack
      * when no content has been written to this tag, the short form is used
-     * otherwise a normal and tag is written
+     * otherwise a normal end tag is written
      */
     void endTag(const std::string & name);
 
@@ -111,7 +112,7 @@ class xmlWriter_c
      * You may use this stream to write out content if all the other
      * functions are too unhandy.
      * Be careful to not use xml special characters (like <, >, &, and so on) or
-     * confert them properly.
+     * convert them properly.
      * Also don't use this stream once you called any other function from this class
      * You need to get it again using this function.
      */
@@ -119,14 +120,10 @@ class xmlWriter_c
     //@}
 };
 
-// this parser is taken from wsdlpull.sf.net, but heavily modified
-
-/** this class is thriown by the xml parser */
+/** this class is thrown when XML parsing or puzzle deserialization fails */
 class xmlParserException_c : public std::exception
 {
   public:
-
-    xmlParserException_c(const std::string & desc, const std::string & state, int line, int col);
 
     xmlParserException_c(const std::string & desc);
 
@@ -134,226 +131,37 @@ class xmlParserException_c : public std::exception
 
     const char * what(void) const noexcept override { return description.c_str(); }
 
+  protected:
+
+    /** a message for users as it is, without the technical prefix */
+    struct plain_t {};
+    xmlParserException_c(const std::string & desc, plain_t) : description(desc) {}
+
   private:
 
     std::string description;
 };
 
-/** A simple, pull based XML parser.
- *
- * As this parser is taken from an other project I don't understand it completely
- * I only comment the functions that I used...
- */
-class xmlParser_c
-{
-  public:
+/** Read all bytes from `is` into `buf` and parse as an XML document in-place
+ *  into `doc`. `buf` must outlive `doc`. Throws xmlParserException_c on
+ *  malformed or empty XML. */
+void xmlLoadStream(std::istream & is, pugi::xml_document & doc, std::vector<char> & buf);
 
-    xmlParser_c(std::istream & is);
-    xmlParser_c(void);
+/** Parse a mutable XML buffer in-place into `doc`. `data` must outlive `doc`.
+ *  Throws xmlParserException_c on malformed XML (or empty document when
+ *  `fragment` is false). */
+void xmlLoadBufferInplace(char * data, size_t size, pugi::xml_document & doc, bool fragment = false);
 
-    ~xmlParser_c(void);
+/** Verify `node` is an element node, and if `expected` is non-empty, that its
+ *  name matches `expected`. Throws xmlParserException_c otherwise. */
+void xmlRequireNode(const pugi::xml_node & node, const char * expected);
 
-    const std::string & getInputEncoding(void) const;
+/** Throw xmlParserException_c with `desc`. */
+[[noreturn]] void xmlError(const pugi::xml_node & node, const std::string & desc);
 
-    void defineEntityReplacementText(const std::string & entity, const std::string & value);
-
-    int getDepth(void);
-
-    bool isWhitespace(void);
-
-    /** return the text of the current text node.
-     * Only call when you are actually in a text node.
-     */
-    std::string getText(void);
-
-    const char *getTextCharacters(int *poslen);
-
-    /** get the name of the current tag */
-    const std::string & getName(void) const
-    {
-      return name;
-    }
-
-    const std::string & getPrefix(void) const
-    {
-      return prefix;
-    }
-
-    bool isEmptyElementTag(void);
-
-    /** get the number of attributes in the current tag */
-    int getAttributeCount(void)
-    {
-      return attributeCount;
-    }
-
-    /** get the name of one of the attributes */
-    std::string getAttributeName(int index);
-    std::string getAttributePrefix(int index);
-    /** get the value of one of the attributes */
-    std::string getAttributeValue(int index);
-
-    /** get the value of the given attribut.
-     * If the attribut doesn't exist an empty string is returned
-     */
-    std::string getAttributeValue(const std::string & name);
-
-    int getEventType(void)
-    {
-      return type;
-    }
-
-    /** go to the next xml event, and return the event type */
-    int next(void);
-    int nextToken(void);
-    int nextTag(void);
-    void prevTag(void);
-
-    /** check, if the parser is in a certain state.
-     *
-     * type is one of the even type enum, name is used when a tag name
-     * is required, e.g
-     * \verbatim require(xmlParser_c::START_TAG, "puzzle") \endverbatim
-     * to enforce that we are at an open puzzle tag
-     */
-    void require(int type, const std::string & name);
-
-    std::string nextText(void);
-
-    /** skip the complete tree until the close of the current tag.
-     * The stream must be at the beginning of a tag, otherwise an exception
-     * will be thrown
-     */
-    void skipSubTree(void);
-
-    /** possible xml events */
-    enum
-    {
-      START_DOCUMENT,
-      END_DOCUMENT,
-      START_TAG,               ///< an open tag (can be both tag types)
-      END_TAG,                 ///< the end of a node (either closing tag, or short tag)
-      TEXT,                    ///< a text node
-      CDSECT,
-      ENTITY_REF,
-      IGNORABLE_WHITESPACE,
-      PROCESSING_INSTRUCTION,
-      COMMENT,
-      DOCDECL,
-      UNKNOWN
-    };
-
-    /** throws XmlPullParserException with the current line and col.
-     * You may use this, if you have encounteted a faulty XML, e.g missing attribute or what not.
-     */
-    [[noreturn]] void exception(const std::string & desc);
-
-  private:
-
-    void commonInit (void);
-    void initBuf (void);
-
-    //returns the state name as  a std::string
-    std::string state (int eventType);
-    std::string *ensureCapacity (std::string * arr, int required);
-
-    /**
-     * common base for next and nextToken. Clears the state, except from
-     * txtPos and whitespace. Does not set the type variable */
-    void nextImpl ();                             //throws IOException, XmlPullParserException
-    int parseLegacy (bool push);
-
-    //throws IOException, XmlPullParserException
-
-    /** precondition: &lt! consumed */
-    void parseDoctype (bool push);
-
-    /* precondition: &lt;/ consumed */
-    void parseEndTag ();
-    int peekType ();
-    std::string get (int pos);
-    void push (int c);
-
-    /** Sets name and attributes */
-    void parseStartTag (bool xmldecl);
-
-    /** result: isWspace; if the setName parameter is set,
-      the name of the entity is stored in "name" */
-
-    //vivek
-    void pushEntity ();
-
-    /** types:
-      '<': parse to any token (for nextToken ())
-      '"': parse to quote
-      ' ': parse to whitespace or '>'
-      */
-    void pushText (int delimiter, bool resolveEntities);
-    void read (char c);
-    int read ();
-
-    /** Does never read more than needed */
-    int peekbuf (int pos);
-    std::string readName ();
-    void skip ();
-    std::string unexpected_eof;
-    std::string illegal_type;
-    int LEGACY;
-    int XML_DECL;
-
-    // general
-    std::string version;
-    bool standalone;
-
-    //   private bool reportNspAttr;
-    bool processNsp = false;
-    bool relaxed = false;
-    std::map < std::string, std::string > entityMap;
-    int depth = 0;
-    std::vector < std::string > nspStack;
-    std::vector < std::string > elementStack;
-    std::vector<int> nspCounts;
-    int nspSize = 0;
-
-
-    std::string encoding;
-    std::vector<char> srcBuf;
-    int srcPos = 0;
-    int srcCount = 0;
-    int srcBuflength = 0;
-
-    //    private bool eof;
-    int line = 1;
-    int column = 0;
-
-    // txtbuffer
-    std::vector<char> txtBuf;
-    int txtPos = 0;
-    int txtBufSize = 0;
-
-    // Event-related
-    int type = 0;
-    std::string text;
-    bool isWspace = false, skipNextTag = false;
-    std::string Ns;
-    std::string prefix;
-    std::string name;
-    bool degenerated = false;
-    int attributeCount = 0;
-    std::vector < std::string > attributes;
-    // source
-    std::istream & reader;
-
-    /**
-     * A separate peek buffer seems simpler than managing
-     * wrap around in the first level read buffer */
-    int peek[2] = {0, 0};
-    int peekCount = 0;
-    bool wasCR = false;
-    bool unresolved = false;
-    bool token = false;
-};
-
+/** Return the text content of `node`, requiring its first child to be a
+ *  pcdata or cdata node. Throws xmlParserException_c otherwise. */
+const char * xmlRequireText(const pugi::xml_node & node, const char * desc);
 
 /** A double for an attribute: the shortest text of 10 to 17 significant
  *  digits that reads back exactly (0.081, not 0.081000000000000003), since

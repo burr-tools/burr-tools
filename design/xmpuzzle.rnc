@@ -1,0 +1,400 @@
+# BurrTools puzzle files (.xmpuzzle), as this version of BurrTools writes them
+#
+# RELAX NG, compact syntax. Check a file with
+#   zcat puzzle.xmpuzzle > puzzle.xml; jing -c design/xmpuzzle.rnc puzzle.xml
+#
+# This file is the specification: the comments say what the elements mean.
+# It describes exactly what BurrTools writes. Reading is more lenient: it
+# also takes version 1 files and older forms, ignores elements and
+# attributes it does not know, accepts missing optional containers and
+# reads numbers with atoi. Change this file together with the code.
+#
+# A file is gzip-compressed XML 1.0 in UTF-8 (uncompressed XML is read as
+# well). It is one of:
+#
+# - a version 2 file, the format of the released BurrTools 0.6 to 0.8:
+#   <puzzle version="2">
+# - a version 3 file in the v2 envelope:
+#   <puzzle version="2"> holding <burrtools version="3">
+# - a standalone <burrtools version="3"> (read, never written)
+#
+# Versions
+# --------
+# A file has ONE format version: the whole puzzle is either version 2 or
+# version 3. A reader reads the versions it knows and refuses every other
+# one as a whole, naming the program that wrote the file and where to get it
+# (<generator>). There are no compatible minor versions: a file that needs a
+# newer BurrTools is not opened partly.
+#
+# A writer writes the oldest version that holds the puzzle. BurrTools writes
+# version 2 unless the puzzle holds something version 2 cannot keep, which
+# BurrTools 0.8 would silently drop on saving:
+# - turns in a disassembly (<state> with <dt> or <rotation>), or
+# - a measured clearance (<solution playUpper ...>).
+# Then it writes version 3 in the v2 envelope.
+#
+# Version 3 is version 2 with the turns and the clearance, with the play
+# and bevel per problem, and with <meta>. Formats that were never in a
+# release change in place: version 3 stays version 3 until a release has
+# it.
+#
+# The v2 envelope
+# ---------------
+# BurrTools 0.8 and older read the envelope as a version 2 file: an empty
+# puzzle on the cube grid whose comment pops up on opening, telling to
+# download a newer BurrTools and not to save the file. They skip
+# <burrtools>, which they do not know. The envelope's comment repeats the
+# puzzle's own comment after "--- Puzzle description ---", without "@"
+# and "%", which FLTK's message box would interpret.
+#
+# A reader of version 3 ignores everything in the envelope but <burrtools>:
+# the envelope is made again on every save.
+
+default namespace = ""
+datatypes xsd = "http://www.w3.org/2001/XMLSchema-datatypes"
+
+start = puzzle2 | envelope | burrtools
+
+# ---------------------------------------------------------------------------
+# The roots
+# ---------------------------------------------------------------------------
+
+puzzle2 =
+  element puzzle {
+    attribute version { "2" },
+    ## The pieces' actual play and bevel (see problemModel), when one was
+    ## chosen. BurrTools 0.8 ignores them, so they need no version 3.
+    (attribute rotationPlay { play },
+     attribute rotationBevel { bevel })?,
+    body2
+  }
+
+envelope =
+  element puzzle {
+    attribute version { "2" },
+    element gridType { attribute type { "0" } },
+    element comment {
+      attribute popup { "" },
+      text
+    },
+    burrtools
+  }
+
+burrtools =
+  element burrtools {
+    ## The format version of the whole file.
+    attribute version { "3" },
+    meta,
+    body3
+  }
+
+## Information about the file, not the puzzle.
+meta =
+  element meta {
+    ## The program that wrote the file: its name, version and where to get
+    ## it. BurrTools writes name="BurrTools", its version in git describe's
+    ## form without the "v" ("0.9.0", "0.8.0-87-g5f2e8a9a") and its release
+    ## page. A reader refusing the file names the program and its version
+    ## and links the url, but only an https:// url, else BurrTools' release
+    ## page. When BurrTools opens a file saved by a newer BurrTools release
+    ## (comparing major.minor.patch only: a development build counts as the
+    ## release it is based on), it says so; information only, the file was
+    ## read completely.
+    element generator {
+      attribute name { text },
+      attribute version { text }?,
+      attribute url { text }?
+    }?
+  }
+
+# ---------------------------------------------------------------------------
+# The puzzle: grid, colours, shapes, problems, comment
+# ---------------------------------------------------------------------------
+
+body2 = gridType, colors, shapes, element problems { problem2* }, comment
+body3 = gridType, colors, shapes, element problems { problem3* }, comment
+
+## The grid all shapes are on:
+##   0 cubes, 1 triangular prisms, 2 spheres, 3 rhombic tetrahedra
+##   (rhombic dodecahedra cut into 24 pieces), 4 tetrahedra and octahedra.
+## Each grid is embedded in a box of cubic positions (x, y, z); grids 1 to 4
+## use only some positions of the box, or interpret them differently.
+gridType = element gridType { attribute type { "0" | "1" | "2" | "3" | "4" } }
+
+## The constraint colours. A cell's colour n (see <voxel>) is the n-th
+## <color> here, counting from 1; colour 0 is neutral. At most 63.
+colors =
+  element colors {
+    element color {
+      attribute red { xsd:unsignedByte },
+      attribute green { xsd:unsignedByte },
+      attribute blue { xsd:unsignedByte }
+    }*
+  }
+
+## The shapes, numbered from 0 in the order given.
+shapes = element shapes { voxel* }
+
+## A shape: a box of x * y * z positions, each empty, filled or variable.
+voxel =
+  element voxel {
+    attribute x { xsd:unsignedInt },
+    attribute y { xsd:unsignedInt },
+    attribute z { xsd:unsignedInt },
+    ## The hotspot: the point of the shape that an assembly's placement
+    ## puts at the given position. Omitted when 0.
+    attribute hx { xsd:int }?,
+    attribute hy { xsd:int }?,
+    attribute hz { xsd:int }?,
+    ## The shape's weight, omitted when 1: when the disassembler separates
+    ## two groups, it moves the lighter one.
+    attribute weight { xsd:int }?,
+    attribute name { text }?,
+    attribute type { "0" },
+    ## One character per position, x fastest, then y, then z (position
+    ## x + X * (y + Y * z) for a box of X * Y * Z): "_" empty, "#" filled,
+    ## "+" variable (filled or not in a solution). A filled or variable
+    ## position may be followed by its colour, 1 to 63:
+    ## (_|[#+]([1-9][0-9]?)?)*, checked here only for its characters (a
+    ## regular expression with that loop is too much for some validators on
+    ## large shapes).
+    xsd:string { pattern = "[_#+0-9]*" }
+  }
+
+## The puzzle's description. popup: show it on opening the file.
+comment =
+  element comment {
+    attribute popup { "" }?,
+    text
+  }
+
+# ---------------------------------------------------------------------------
+# Problems
+# ---------------------------------------------------------------------------
+
+# Versions 2 and 3 differ in the play and bevel (on <problem> in 3) and in
+# what only version 3 keeps: the clearance on <solution> and the turns in
+# <state>. Everything else is shared.
+
+problem2 =
+  element problem {
+    problemAttributes,
+    problemDefinition,
+    assembler?,
+    element solutions { solution2+ }?,
+    stashedAssemblies?
+  }
+
+problem3 =
+  element problem {
+    problemAttributes,
+    problemModel?,
+    problemDefinition,
+    assembler?,
+    element solutions { solution3+ }?,
+    stashedAssemblies?
+  }
+
+## The pieces' actual play and bevel, as they are or will be printed or cut:
+## turns in disassemblies are checked against them. In version 3 they
+## belong to each problem. In version 2 they are <puzzle rotationPlay
+## rotationBevel>. Absent: none was chosen.
+##
+## For now BurrTools has one model per puzzle: it writes it into every
+## problem, and on reading takes the first problem that has them (the
+## others are not looked at). That must change before a release has
+## version 3: a version 3 file is read completely, so a release must keep
+## every problem's model.
+problemModel =
+  attribute play { play },
+  attribute bevel { bevel }
+
+## Gap between neighbouring cubes, as a fraction of a cube: 0.001 <= play < 1.
+play = xsd:double
+## The 45 degree bevel of the cube edges, the length cut off each adjacent
+## face, as a fraction of a cube: 0 <= bevel < 0.5.
+bevel = xsd:double
+
+problemAttributes =
+  attribute name { text }?,
+  ## 0 unsolved, 1 solving (paused), 2 solved, 3 unknown (the definition
+  ## changed after solving).
+  attribute state { "0" | "1" | "2" | "3" },
+  ## Only when not unsolved: the assemblies and solutions found and the
+  ## time used, in seconds.
+  (attribute assemblies { xsd:unsignedLong },
+   attribute solutions { xsd:unsignedLong },
+   attribute time { xsd:unsignedLong })?,
+  ## Only when solving or solved, and known: the rotation mode the search
+  ## used, "mixed" when it changed during the search. Changing the pieces'
+  ## play or bevel keeps a search that turns cannot have affected.
+  attribute rotationMode { "off" | "fast" | "balanced" | "slow" | "mixed" }?,
+  ## The most holes an assembly may have; omitted: no limit.
+  attribute maxHoles { xsd:unsignedInt }?
+
+problemDefinition =
+  ## The parts: called shapes for historical reasons. The pieces of the
+  ## problem are numbered from 0, part after part, each part's pieces one
+  ## after the other.
+  element shapes { part* },
+  ## The shape to build; 4294967295: none.
+  element result { attribute id { xsd:unsignedInt } },
+  ## Colour constraints, when the puzzle has colours: a piece cell of
+  ## colour piece + 1 may fill a result cell of colour result + 1 (the
+  ## numbers count from 0 here). A neutral cell fits any colour; any other
+  ## pair, the same colour included, does not fit.
+  element bitmap {
+    element pair {
+      attribute piece { xsd:unsignedInt },
+      attribute result { xsd:unsignedInt }
+    }*
+  }
+
+## A paused search (state 1): the state of the assembler of the given
+## version, opaque. Only the same assembler version resumes it.
+assembler =
+  element assembler {
+    attribute version { text },
+    text
+  }
+
+## Assemblies found but not yet disassembled when a search was stopped,
+## disassembled when it continues.
+stashedAssemblies = element stashedAssemblies { assembly+ }
+
+## A part: the shape id and how many pieces of it, either exactly count or
+## between min and max. Groups: pieces of one group that is not 0 may
+## together make a subassembly that comes apart from the rest, which does
+## not count against a disassembly. group: all pieces of the part in one
+## group; <group>: count pieces in the given group, the rest in group 0.
+part =
+  element shape {
+    attribute id { xsd:unsignedInt },
+    (attribute count { xsd:unsignedInt }
+     | (attribute min { xsd:unsignedInt },
+        attribute max { xsd:unsignedInt })),
+    (attribute group { xsd:unsignedInt }
+     | element group {
+         attribute group { xsd:unsignedInt },
+         attribute count { xsd:unsignedInt }
+       }*)
+  }
+
+# ---------------------------------------------------------------------------
+# Solutions
+# ---------------------------------------------------------------------------
+
+## The solutions found (or, in solving, the assemblies found so far), in
+## the order found. After the assembly: its disassembly, or only the
+## disassembly's summary (moves per step, without the moves), as kept for
+## solutions whose disassembly was not stored.
+solution2 = element solution { solutionNumbers, assembly, (separation2 | separationInfo)? }
+solution3 = element solution { solutionNumbers, clearance?, assembly, (separation3 | separationInfo)? }
+
+## The number of the assembly among all found, and, when it has a
+## disassembly, of the solution among all solutions. Omitted when 0
+## (unknown).
+solutionNumbers =
+  attribute asmNum { xsd:unsignedLong }?,
+  attribute solNum { xsd:unsignedLong }?
+
+clearance =
+  ## The measured clearance (version 3): how much play the disassembly
+  ## needs. It works for any play from playLower to playUpper; playBevel
+  ## is the bevel this was measured at. With a bevel measurement as well:
+  ## it works for bevels from bevelLower to bevelUpper at play bevelPlay.
+  ## 0 <= playLower <= playUpper < 1, playBevel >= 0;
+  ## 0 <= bevelLower <= bevelUpper < 0.5, 0 < bevelPlay < 1.
+  (attribute playUpper { xsd:double },
+   attribute playLower { xsd:double },
+   attribute playBevel { xsd:double },
+   (attribute bevelUpper { xsd:double },
+    attribute bevelLower { xsd:double },
+    attribute bevelPlay { xsd:double })?)
+
+## Where each piece of the problem goes: per piece "x y z t", or "x" when the
+## piece is not placed. (x, y, z) is the position of the piece's hotspot in
+## the result's box, t the orientation: an index into the grid's table of
+## rotations (24 on cubes), as BurrTools numbers them.
+assembly = element assembly { list { ((xsd:int, xsd:int, xsd:int, xsd:unsignedByte) | "x")+ } }
+
+## A step of a disassembly: the pieces still together move until they come
+## apart into two groups, each of which is taken apart further. The root
+## covers all placed pieces; the sub-separations (left: the part that stays,
+## removed: the part that was moved out) only the pieces of their group, and
+## only when the group has more than one piece. Written removed first.
+separation2 = element separation { separationContent2 }
+separation3 = element separation { separationContent3 }
+
+separationContent2 =
+  pieces,
+  state2+,
+  element separation { attribute type { "removed" }, separationContent2 }?,
+  element separation { attribute type { "left" }, separationContent2 }?
+
+separationContent3 =
+  pieces,
+  state3+,
+  element separation { attribute type { "removed" }, separationContent3 }?,
+  element separation { attribute type { "left" }, separationContent3 }?
+
+## The numbers of the pieces in this step. The states that follow hold the
+## positions after each move, the first being where the step starts (all 0
+## at the root).
+pieces =
+  element pieces {
+    attribute count { xsd:unsignedInt },
+    list { xsd:unsignedInt+ }
+  }
+
+## The positions of the step's pieces after a move, one number per piece in
+## the order of <pieces>, relative to the assembly, in the grid's box
+## positions. A piece more than 10000 away in any direction has been
+## removed: the last state of a step moves one group out that way.
+state2 = element state { positions }
+state3 = element state { positions, turns }
+
+positions =
+  element dx { list { xsd:int+ } },
+  element dy { list { xsd:int+ } },
+  element dz { list { xsd:int+ } }
+
+turns =
+  ## (version 3) The pieces' orientations after the move, one per piece:
+  ## the index of the grid's transformation (as in <assembly>) that
+  ## takes each piece from its orientation in the assembly to its
+  ## orientation now. Omitted when no piece has turned in this
+  ## disassembly.
+  element dt { list { xsd:unsignedByte+ } }?,
+  ## (version 3) The move into this state is a quarter turn on the cube
+  ## grid, not a slide.
+  rotation?
+
+rotation =
+  element rotation {
+    ## The axis turned about.
+    attribute axis { "x" | "y" | "z" },
+    ## The axis's position in the plane across it (y z, z x, x y for axes
+    ## x, y, z), in half cubes: both even, a cube centre; both odd, a cube
+    ## corner.
+    attribute pu { xsd:int },
+    attribute pv { xsd:int },
+    ## Degrees about the axis, right-handed.
+    attribute angle { "90" | "-90" },
+    ## The pieces that follow the path below, as indices into the step's
+    ## <pieces>; the others stand still. When piece 0 is among them, they
+    ## are the step's other pieces that stood still, turned the other way
+    ## (the step's first piece keeps its place).
+    attribute pieces { list { xsd:unsignedInt+ } },
+    ## The certified motion as a polyline of poses "theta du dv": the turn
+    ## so far in radians, and a shift in the plane in cubes. It runs from
+    ## 0 0 0 to +-pi/2 0 0 (the sign of angle), |theta| <= pi, |du|, |dv| <= 2.
+    ## Every digit is written, so the polyline read is exactly the one that
+    ## was checked.
+    attribute waypoints { list { (xsd:double, xsd:double, xsd:double)+ } }
+  }
+
+## A disassembly's summary, the tree of steps in preorder: for each step
+## the number of its states (its moves plus 1), then its left and its
+## removed group; 0 for a group of a single piece, which has no step.
+separationInfo = element separationInfo { list { xsd:unsignedInt+ } }

@@ -2424,12 +2424,17 @@ bool mainWindow_c::tryToLoadStdin(void) {
 
 bool mainWindow_c::loadPuzzle(std::istream & str, const char * name, bool * reportedError) {
 
-  xmlParser_c pars(str);
-
   std::unique_ptr<puzzle_c> newPuzzle;
 
   try {
-    newPuzzle = std::make_unique<puzzle_c>(pars);
+    newPuzzle = puzzle_c::load(str);
+  }
+
+  catch (newerFormatException_c & e)
+  {
+    fl_message("%s", e.what());   // a message for users already
+    if (reportedError) *reportedError = true;
+    return false;
   }
 
   catch (xmlParserException_c &e)
@@ -2465,6 +2470,11 @@ bool mainWindow_c::loadPuzzle(std::istream & str, const char * name, bool * repo
       break;
     }
   }
+
+  /* information only: the file was read completely */
+  const std::string newer = newerVersionNotice(*puzzle);
+  if (!newer.empty())
+    fl_message("%s", newer.c_str());
 
   if (containsStarted)
     fl_message("This puzzle file contains started but not finished search for solutions.");

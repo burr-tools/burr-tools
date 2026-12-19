@@ -470,8 +470,7 @@ namespace {
     for (size_t at = text.find(attr); at != std::string::npos; at = text.find(attr, at))
       text.erase(at, text.find('"', at + attr.size()) + 1 - at);
     std::istringstream in(text);
-    xmlParser_c pars(in);
-    return std::make_unique<puzzle_c>(pars);
+    return puzzle_c::load(in);
   }
 }
 

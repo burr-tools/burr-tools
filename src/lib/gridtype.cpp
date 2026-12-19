@@ -37,26 +37,25 @@
 
 #include "../tools/xml.h"
 
+#include <pugixml.hpp>
 #include <stdlib.h>
 
-gridType_c::gridType_c(xmlParser_c & pars)
+gridType_c::gridType_c(const pugi::xml_node & node)
 {
-  pars.require(xmlParser_c::START_TAG, "gridType");
+  xmlRequireNode(node, "gridType");
 
-  std::string typeStr = pars.getAttributeValue("type");
+  const char * typeStr = node.attribute("type").value();
 
-  if (!typeStr.length())
-    pars.exception("grid type needs a valid 'type' attribute");
+  if (!typeStr[0])
+    xmlError(node, "grid type needs a valid 'type' attribute");
 
   /* checked as a number before it becomes a gridType: a value outside the
    * enumeration is undefined behaviour already when stored (UBSan:
    * "load of value 42, which is not a valid value for type 'gridType'") */
-  const int number = atoi(typeStr.c_str());
+  const int number = atoi(typeStr);
   if (number < GT_BRICKS || number >= GT_NUM_GRIDS)
-    pars.exception("puzzle with unknown grid type");
+    xmlError(node, "puzzle with unknown grid type");
   type = gridType(number);
-
-  pars.skipSubTree();
 }
 
 gridType_c::gridType_c(const gridType_c & orig) : type(orig.type), sym(nullptr)
@@ -125,14 +124,14 @@ voxel_c * gridType_c::getVoxel(unsigned int x, unsigned int y, unsigned int z, v
   }
 }
 
-voxel_c * gridType_c::getVoxel(xmlParser_c & pars) const
+voxel_c * gridType_c::getVoxel(const pugi::xml_node & node) const
 {
   switch (type) {
-    case GT_BRICKS:           return new voxel_0_c(pars, this);
-    case GT_TRIANGULAR_PRISM: return new voxel_1_c(pars, this);
-    case GT_SPHERES:          return new voxel_2_c(pars, this);
-    case GT_RHOMBIC:          return new voxel_3_c(pars, this);
-    case GT_TETRA_OCTA:       return new voxel_4_c(pars, this);
+    case GT_BRICKS:           return new voxel_0_c(node, this);
+    case GT_TRIANGULAR_PRISM: return new voxel_1_c(node, this);
+    case GT_SPHERES:          return new voxel_2_c(node, this);
+    case GT_RHOMBIC:          return new voxel_3_c(node, this);
+    case GT_TETRA_OCTA:       return new voxel_4_c(node, this);
     default: return 0;
   }
 }

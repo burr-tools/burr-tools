@@ -103,8 +103,11 @@ namespace btui {
     std::unique_ptr<puzzle_c> np;
 
     try {
-      xmlParser_c pars(in);
-      np = std::make_unique<puzzle_c>(pars);
+      np = puzzle_c::load(in);
+    }
+    catch (newerFormatException_c & e) {
+      r.error = e.what();   // a message for users already
+      return r;
     }
     catch (xmlParserException_c & e) {
       r.error = std::string("load error: ") + e.what();
@@ -116,6 +119,7 @@ namespace btui {
         r.containsStartedSearch = true;
 
     r.showComment = np->getCommentPopup();
+    r.newerVersionNotice = newerVersionNotice(*np);
 
     adopt(std::move(np));
     fname = name;
