@@ -636,12 +636,11 @@ Card {
                     spacing: 6
                     readonly property string laterNote: qsTr("Browsing the placements and the movements comes in a later version.")
                     /* Minimal hides the note: over the greyed-out buttons, which get no
-                     * hover of their own, it is the row's tooltip; Step's, which the
-                     * keyboard reaches, says it all (AC-DEN-03) */
+                     * hover of their own, it is the row's tooltip (AC-DEN-03) */
                     HoverHandler { id: explorerHover }
                     BtToolTip {
                         objectName: "solver.explorer.tip"
-                        shown: Theme.minimal && explorerHover.hovered && !stepButton.hovered
+                        shown: Theme.minimal && explorerHover.hovered
                         text: explorerRow.laterNote
                     }
                     BtButton {
@@ -661,25 +660,10 @@ Card {
                         enabled: false
                         Accessible.description: qsTr("Not in this version")
                     }
-                    BtButton {
-                        id: stepButton
-                        objectName: "solver.explorer.step"
-                        Layout.fillWidth: true
-                        small: true
-                        text: qsTr("Step")
-                        enabled: App.solver.canStep
-                        Accessible.description: qsTr("Advance the assembler one step")
-                        BtToolTip {
-                            shown: stepButton.hovered || stepButton.visualFocus
-                            text: Theme.minimal ? qsTr("Advance the assembler one step. %1").arg(explorerRow.laterNote)
-                                                : qsTr("Advance the assembler one step")
-                        }
-                        onClicked: App.solver.step()
-                    }
                 }
                 Help {
                     width: parent.width - 2 * root.pad
-                    text: qsTr("Step advances the assembler one step. %1").arg(explorerRow.laterNote)
+                    text: explorerRow.laterNote
                 }
             }
         }

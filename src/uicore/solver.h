@@ -130,7 +130,7 @@ namespace btui {
   /* the Run row's and the explorer's buttons (C19 table; OQ-29) */
   struct RunButtons {
     bool prepare = false, start = false, cont = false, stop = false;
-    bool placements = false, step = false;
+    bool placements = false;
     bool operator==(const RunButtons &) const = default;
   };
   RunButtons runButtons(const RunFacts & f);
