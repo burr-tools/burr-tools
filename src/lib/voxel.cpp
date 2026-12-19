@@ -1114,6 +1114,13 @@ Polyhedron * voxel_c::getDrawingMesh(void) const
   return getMeshInternal(0.03, 0.005, true);
 }
 
+Polyhedron * voxel_c::getDrawingMeshFor(const rotationGeometry::model_t & model) const
+{
+  if (getGridType()->getType() == gridType_c::GT_BRICKS)
+    return getMeshInternal(model.chamfer, 0.5 * model.play, true);
+  return getDrawingMesh();
+}
+
 Polyhedron * voxel_c::getWireframeMesh(void) const
 {
   Polyhedron * p = getMeshInternal(0.03, 0.005, false);

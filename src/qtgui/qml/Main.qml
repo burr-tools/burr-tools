@@ -469,6 +469,7 @@ ApplicationWindow {
                                         onRemoveRequested: (kind) => win.askRemoveSolutions(kind)
                                         onExportRequested: {
                                             App.stl.solutionShapes = App.solver.selectedShapes()
+                                            App.stl.solutionProblem = App.solver.problem
                                             win.showDialog(stlDialog)
                                         }
                                     }
@@ -573,6 +574,7 @@ ApplicationWindow {
     Loader { id: importAssembliesDialog; active: false; source: "ImportAssembliesDialog.qml" }
     Loader { id: statusDialog; active: false; source: "StatusDialog.qml" }
     Loader { id: stlDialog; active: false; source: "StlExportDialog.qml" }
+    Loader { id: optimizeDialog; active: false; source: "OptimizeTurnsDialog.qml" }
     Loader { id: vectorDialog; active: false; source: "VectorExportDialog.qml" }
     Loader { id: imageDialog; active: false; source: "ImageExportDialog.qml" }
     Loader { id: shortcutsDialog; active: false; source: "KeyboardShortcutsDialog.qml" }
@@ -590,6 +592,33 @@ ApplicationWindow {
                 onAboutToShow: answered = false
                 onConfirmed: { answered = true; App.document.resolveSolutionsWarning(true) }
                 onClosed: if (!answered) App.document.resolveSolutionsWarning(false)
+            }
+        }
+    }
+
+    // Puzzle ▸ Movement: less play or bevel drops the disassemblies that turn (PuzzleController::setRotationModel)
+    Loader {
+        id: rotationDropDialog
+        active: false
+        sourceComponent: Component {
+            ConfirmDialog {
+                objectName: "puzzle.rotationDropDialog"
+                onConfirmed: App.puzzle.confirmRotationModel()
+            }
+        }
+    }
+
+    // Undo or Redo back to less play or bevel drops the disassemblies that turn (DocumentController::mayDropTurns)
+    Loader {
+        id: turnsDropDialog
+        active: false
+        sourceComponent: Component {
+            ConfirmDialog {
+                objectName: "shell.turnsDropDialog"
+                property bool answered: false
+                onAboutToShow: answered = false
+                onConfirmed: { answered = true; App.document.resolveTurnsDrop(true) }
+                onClosed: if (!answered) App.document.resolveTurnsDrop(false)
             }
         }
     }
@@ -633,7 +662,7 @@ ApplicationWindow {
     }
 
     function closeConfirmations() {
-        for (const l of [solutionsDialog, removeSolutionsDialog])
+        for (const l of [solutionsDialog, removeSolutionsDialog, rotationDropDialog, turnsDropDialog])
             if (shown(l))
                 (l.item as Dialog).close()
     }
@@ -846,6 +875,7 @@ ApplicationWindow {
     Connections {
         target: App.solver
         function onMessageRequested(title: string, text: string) { win.showMessage(title, text) }
+        function onOptimizeRequested() { win.showDialog(optimizeDialog) }
     }
 
     Connections {
@@ -871,7 +901,19 @@ ApplicationWindow {
     }
 
     Connections {
+        target: App.puzzle
+        function onRotationDropRequested(title: string, text: string) {
+            rotationDropDialog.active = true
+            (rotationDropDialog.item as ConfirmDialog).ask(title, text, qsTr("Drop"))
+        }
+    }
+
+    Connections {
         target: App.document
+        function onTurnsDropRequested(title: string, text: string) {
+            turnsDropDialog.active = true
+            (turnsDropDialog.item as ConfirmDialog).ask(title, text, qsTr("Drop"))
+        }
         function onSolutionsWarningRequested(tooBigToKeep: bool) {
             solutionsDialog.active = true
             const d = solutionsDialog.item as ConfirmDialog

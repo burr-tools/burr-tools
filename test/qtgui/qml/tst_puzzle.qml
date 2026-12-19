@@ -371,6 +371,75 @@ TestCase {
         compare(textOf("puzzle.problems.empty"), "No problems yet — click +")
     }
 
+    // Movement (design/2026-12-13-qtgui-rotations.md, R3): the cube grid's
+    function test_movementShowsPlayAndBevelWhilePiecesMayRotate() {
+        const sw = item("puzzle.movement.rotation")
+        verify(sw.visible)
+        verify(!sw.checked)
+        compare(item("puzzle.movement.model").visible, false)
+        compare(textOf("puzzle.movement.rotation.help"), "Pieces only slide. Most puzzles are designed this way.")
+
+        mouseClick(sw)
+        tryVerify(() => App.puzzle.rotationOn)
+        tryVerify(() => item("puzzle.movement.model").visible)
+        verify(sw.checked)
+        const play = item("puzzle.movement.play")
+        compare(play.text, "0.002")
+        compare(textOf("puzzle.movement.bevel"), "0.03")
+
+        // out of range: refused, saying why; the field shows the problem's value again
+        play.text = "0.0005"
+        play.editingFinished()
+        const refusal = item("puzzle.movement.refusal")
+        verify(refusal.visible)
+        verify(refusal.text.indexOf("0.001") >= 0, refusal.text)
+        compare(App.puzzle.rotationPlay, 0.002)
+        compare(play.text, "0.002")
+
+        // in range: the problem's, and the refusal goes
+        play.text = "0.004"
+        play.editingFinished()
+        compare(App.puzzle.rotationPlay, 0.004)
+        compare(play.text, "0.004")
+        verify(!refusal.visible)
+
+        // one undo step each
+        App.document.undo()
+        tryCompare(App.puzzle, "rotationPlay", 0.002)
+        App.document.undo()
+        tryVerify(() => !App.puzzle.rotationOn)
+        tryVerify(() => !item("puzzle.movement.model").visible)
+    }
+
+    function test_movementIsNotOfferedOffTheCubeGrid() {
+        verify(item("puzzle.section.movement").visible)
+        App.document.newDocument(1)            // triangular prisms
+        App.layout.workspace = LayoutController.Puzzle
+        App.puzzle.newProblem()
+        waitForRendering(win.contentItem)
+        verify(!App.puzzle.rotationOffered)
+        tryVerify(() => findChild(win.contentItem, "puzzle.section.movement") === null)
+    }
+
+    function test_minimalSaysTheMovementHelpAsTooltips() {
+        App.settings.tooltips = true
+        App.settings.density = "minimal"
+        App.puzzle.setRotation(true)
+        waitForRendering(win.contentItem)
+        verify(!item("puzzle.movement.model.help").visible)
+        // the card slides for Minimal (Theme.durCollapse); hover at its end
+        // is checked again, so hover once it has stopped
+        wait(Theme.durCollapse + 50)
+        const sw = item("puzzle.movement.rotation")
+        mouseMove(sw, sw.width / 2, sw.height / 2)
+        verify(tipOpens("puzzle.movement.rotation.tip", sw).text.indexOf("quarter") >= 0)
+        away()
+        const play = item("puzzle.movement.play")
+        mouseMove(play, play.width / 2, play.height / 2)
+        verify(tipOpens("puzzle.movement.play.tip", play).text.indexOf("cube sizes") >= 0)
+        away()
+    }
+
     function test_theOnlyProblemsDeleteSaysWhyItDoesNothing() {
         // greyed out, not disabled: a disabled button has no hover for its tooltip
         App.settings.tooltips = true

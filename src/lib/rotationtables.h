@@ -75,9 +75,9 @@ const char * rotationModeName(rotationMode_e mode);
 std::optional<rotationMode_e> rotationModeFromName(const std::string & name);
 
 struct rotationSettings_t {
-  /** The model of a puzzle that stores none (puzzle_c::getRotationModel):
+  /** The model of a problem that stores none (problem_c::getRotationModel):
    *  the STL export's defaults from before rotation moves (offset 0.01 mm,
-   *  bevel 0.3 mm on 10 mm cubes), so a puzzle that never turns exports
+   *  bevel 0.3 mm on 10 mm cubes), so a problem that never turns exports
    *  and draws as it always did. Turns usually need more clearance than
    *  that; the GUI and burrTxt say so, and Optimize Turns / burrTxt -P
    *  measure what a disassembly needs. */
@@ -362,11 +362,20 @@ class rotationContext_c {
 
     /** Cut the planner runs short, those in progress and all later ones,
      *  from any thread: for a solve whose results are discarded (a solve
-     *  torn down while it runs, Python's iterator stopped). A turn left
-     *  undecided this way is skipped, so a disassembly running at the time
-     *  can come out wrong; a pause must not call this. The context's own
-     *  flag is its settings' decide.stop, replacing any given. */
-    void stop(void) { stopFlag.store(true, std::memory_order_relaxed); }
+     *  torn down while it runs, Python's iterator stopped), or whose jobs
+     *  in flight are given up and done again later (a pause, through
+     *  disassemblerPool_c::requestStop). A turn left undecided this way is
+     *  skipped, so a disassembly running at the time can come out wrong:
+     *  its result must not be kept. The context's own flag is its
+     *  settings' decide.stop, replacing any given. */
+    void stop(void) { stopFlag.store(true, std::memory_order_release); }
+    /** stop() was called: a disassembly that ran meanwhile may be wrong */
+    bool stopping(void) const { return stopFlag.load(std::memory_order_acquire); }
+    /** Undo stop(), once nothing that ran meanwhile is kept and none of it
+     *  still runs (the Movements explorer drops the search it cut short):
+     *  a planner run cut short was neither cached nor reported
+     *  (plannedPath), so later ones decide as if it never ran. */
+    void resume(void) { stopFlag.store(false, std::memory_order_release); }
 
     // no copying and assigning
     rotationContext_c(const rotationContext_c &) = delete;
@@ -463,26 +472,24 @@ turnPlay_t optimizeTurns(separation_c * s, const assembly_c * a, const problem_c
 
 /**
  * The settings a problem's rotation moves use: the given ones with the
- * puzzle's model when it stores one (puzzle_c::getRotationModel). The model
- * describes the pieces, so it belongs to the puzzle; the rest is how the
- * solver searches. rotationContextFor and optimizeTurns apply it
+ * problem's model when it stores one (problem_c::getRotationModel). The
+ * model describes the pieces, so it belongs to the problem; the rest is how
+ * the solver searches. rotationContextFor and optimizeTurns apply it
  * themselves.
  */
 rotationSettings_t rotationSettingsFor(const problem_c & problem, rotationSettings_t settings);
 
-/** The model a problem's rotation moves are checked for: its puzzle's, else
- *  the default (rotationSettings_t::model). */
+/** The model a problem's rotation moves are checked for: its own, else
+ *  the default (rotationSettings_t::model). The 3D views' STL style draws
+ *  only a stored one (problem_c::getRotationModel), so a problem without
+ *  keeps their own look. */
 rotationGeometry::model_t rotationModelOf(const problem_c & problem);
 
-/** The pieces of a puzzle: its model, else the default. The same for every
- *  shape and problem; the 3D views' STL style draws only a stored one
- *  (puzzle_c::getRotationModel), so a puzzle without keeps their own look. */
-rotationGeometry::model_t rotationModelOf(const puzzle_c & puzzle);
-
 /** A solve that turns pieces stores the model it checks them for when the
- *  puzzle has none, so that a saved file says which pieces its
- *  disassemblies are for. The front ends call it before such a solve. */
-void storeSolveRotationModel(puzzle_c & puzzle, const rotationSettings_t & settings);
+ *  problem has none, so that a saved file says which pieces its
+ *  disassemblies are for, and marks the problem's pieces as turning
+ *  (problem_c::setRotations). The front ends call it before such a solve. */
+void storeSolveRotationModel(problem_c & problem, const rotationSettings_t & settings);
 
 /** For an STL export dialog: whether the exporter's bevel and offset make
  *  the pieces the turns are checked for (`expected`, from rotationModelOf). */
@@ -510,5 +517,34 @@ std::string stlModelNote(const stlExporter_c & stl, const rotationGeometry::mode
  */
 std::shared_ptr<rotationContext_c>
 rotationContextFor(const problem_c & problem, const rotationSettings_t & settings, bool background = false);
+
+/**
+ * The part of rotationContextFor(problem, settings) that takes long, the
+ * tables, as a job that keeps no reference to the problem: a front end runs
+ * it on a worker thread and holds what it returns; rotationContextFor with
+ * the same problem and settings then finds the tables built. Jobs are equal
+ * when they build the same tables. A job is not needed where
+ * rotationContextFor gives no context.
+ */
+class rotationTablesJob_c {
+
+  public:
+
+    bool needed(void) const { return radius > 0; }
+
+    /** the tables, built or taken from the cache; on any thread */
+    std::vector<std::shared_ptr<const rotationGeometry::rotationTables_c>> run(void) const;
+
+    bool operator==(const rotationTablesJob_c & other) const;
+
+  private:
+
+    friend rotationTablesJob_c rotationTablesJob(const problem_c & problem, const rotationSettings_t & settings);
+
+    rotationSettings_t settings = {};
+    int radius = 0;
+};
+
+rotationTablesJob_c rotationTablesJob(const problem_c & problem, const rotationSettings_t & settings);
 
 #endif

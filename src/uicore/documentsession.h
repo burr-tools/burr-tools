@@ -137,6 +137,11 @@ namespace btui {
        * problem holds (the history keeps neither), for the warning before it */
       bool undoCostsSolutions(void) const { return hist->undoCostsSolutions(puz.get()); }
       bool redoCostsSolutions(void) const { return hist->redoCostsSolutions(puz.get()); }
+      /* the disassemblies that turn pieces the undo / redo drops, bringing
+       * back less play or bevel (puzzleHistory_c::droppedByUndo): asked
+       * about first, as the direct edit asks; neither brings them back */
+      unsigned int droppedByUndo(void) const { return hist->droppedByUndo(*puz); }
+      unsigned int droppedByRedo(void) const { return hist->droppedByRedo(*puz); }
       puzzleHistory_c::undoResult_t undo(void);
       puzzleHistory_c::undoResult_t redo(void);
 

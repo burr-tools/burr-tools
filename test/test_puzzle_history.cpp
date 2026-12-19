@@ -87,28 +87,37 @@ TEST_CASE("undo restores shape voxel state", "[gui][history]") {
   CHECK(puzzle->getShape(0)->get(0, 0, 0) == voxel_c::VX_FILLED);
 }
 
-TEST_CASE("undo and redo restore the pieces' play and bevel", "[gui][history]") {
+TEST_CASE("undo and redo restore the pieces' play and bevel, and whether they turn", "[gui][history]") {
   auto puzzle = makePuzzleWithShapes(1);
+  puzzle->addProblem();
+  puzzle->addProblem();
+  problem_c * pr = puzzle->getProblem(0);
   puzzleHistory_c h;
   h.reset(puzzle.get());
 
-  puzzle->setRotationModel({ 0.05, 0.04 });
+  pr->setRotations(true);
+  pr->setRotationModel({ 0.05, 0.04 });
   h.record(puzzle.get(), puzzleHistory_c::AK_PROBLEM_STRUCTURAL);
-  puzzle->setRotationModel({ 0.03, 0.04 });
+  pr->setRotationModel({ 0.03, 0.04 });
   h.record(puzzle.get(), puzzleHistory_c::AK_PROBLEM_STRUCTURAL);
 
   h.undo(puzzle.get());
-  REQUIRE(puzzle->getRotationModel());
-  CHECK(puzzle->getRotationModel()->play == 0.05);
+  REQUIRE(pr->getRotationModel());
+  CHECK(pr->getRotationModel()->play == 0.05);
+  CHECK(pr->getRotations());
+  // the other problem's pieces are its own
+  CHECK_FALSE(puzzle->getProblem(1)->getRotationModel());
 
-  /* back to the baseline: no model stored */
+  /* back to the baseline: no model stored, the pieces do not turn */
   h.undo(puzzle.get());
-  CHECK_FALSE(puzzle->getRotationModel());
+  CHECK_FALSE(pr->getRotationModel());
+  CHECK_FALSE(pr->getRotations());
 
   h.redo(puzzle.get());
   h.redo(puzzle.get());
-  REQUIRE(puzzle->getRotationModel());
-  CHECK(puzzle->getRotationModel()->play == 0.03);
+  REQUIRE(pr->getRotationModel());
+  CHECK(pr->getRotationModel()->play == 0.03);
+  CHECK(pr->getRotations());
 }
 
 TEST_CASE("redo after undo reapplies the state", "[gui][history]") {

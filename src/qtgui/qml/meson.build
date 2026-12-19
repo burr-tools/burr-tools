@@ -52,6 +52,7 @@ qtgui_qml_files = files(
   'MovementsPanel.qml',
   'NewFileDialog.qml',
   'NumberField.qml',
+  'OptimizeTurnsDialog.qml',
   'PieceChipButton.qml',
   'PieceTile.qml',
   'ProblemList.qml',

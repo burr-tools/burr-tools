@@ -138,7 +138,7 @@ public:
   /** How many disassemblies undo() / redo() would drop: those that turn
    *  pieces, when the step brings back less play or bevel. Solutions are
    *  not snapshotted, so the opposite step does not bring them back: front
-   *  ends ask first, as for a direct edit (puzzle_c::droppedByRotationModel). */
+   *  ends ask first, as for a direct edit (problem_c::droppedByRotationModel). */
   unsigned int droppedByUndo(const puzzle_c & puzzle) const;
   unsigned int droppedByRedo(const puzzle_c & puzzle) const;
 
@@ -228,6 +228,11 @@ private:
     std::set<uint32_t> colorConstraints;
     std::vector<partSnap_t> parts;
     unsigned int maxHoles = 0xFFFFFFFF;  ///< as problem_c stores it: this value is "no limit"
+    /* whether the pieces may turn, and their play and bevel (problem_c::
+     * getRotations, getRotationModel): not part of the structure, a
+     * restore sets them on the problem it pairs the snapshot with */
+    bool rotations = false;
+    std::optional<rotationGeometry::model_t> rotationModel;
     /* the problem object that stood here when the snapshot was taken, never
      * dereferenced: the library moves a problem by moving its pointer, so a
      * reorder keeps it, and restore tells twins alike in name and structure
@@ -240,7 +245,6 @@ private:
     std::vector<std::shared_ptr<const voxel_c>> shapes; ///< COW — unchanged shapes shared across snapshots
     std::vector<uint32_t> colors;                       ///< R | G<<8 | B<<16
     std::vector<problemSnap_t> problems;
-    std::optional<rotationGeometry::model_t> rotationModel;
     unsigned int selectedShape;
     actionKind_e kind;
     /* What this step discarded while in the state after it, what undoing it

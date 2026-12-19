@@ -144,6 +144,29 @@ TEST_CASE("classic style: variable voxels are opaque and carry the black marker"
   CHECK(marker);
 }
 
+TEST_CASE("classic style: a problem's play and bevel shape its pieces, the flat style keeps the voxels", "[ui][scenemesh]") {
+  // design/2026-12-13-qtgui-rotations.md, D5: the STL and legacy styles draw
+  // the pieces rotation moves are checked for; the flat style the voxels
+  gridType_c gt(gridType_c::GT_BRICKS);
+  auto v = bttest::makeVoxel(gt, 1, 1, 1);
+  v->setState(0, 0, 0, voxel_c::VX_FILLED);
+  auto lowest = [](const ShapeMesh & m) {
+    float lo = 1e9f;
+    for (const auto & vert : m.opaque)
+      lo = std::min(lo, vert.pos[0]);
+    return lo;
+  };
+  MeshOptions o = blue();
+  o.style = VoxelStyle::Legacy;
+  const float own = lowest(buildShapeMesh(*v, o));
+  o.stlModel = rotationGeometry::model_t{ 0.2, 0.05 };
+  const float model = lowest(buildShapeMesh(*v, o));
+  CHECK_THAT(own, Catch::Matchers::WithinAbs(0.005, 1e-5));
+  CHECK_THAT(model, Catch::Matchers::WithinAbs(0.1, 1e-5));
+
+  o.style = VoxelStyle::Flat;
+  CHECK_THAT(lowest(buildShapeMesh(*v, o)), Catch::Matchers::WithinAbs(0.0, 1e-5));
+}
 TEST_CASE("classic style: piece colour alternates the legacy light and dark shades", "[ui][scenemesh]") {
   // legacy's voxel style checker: neighbouring voxels take opposite shades
   gridType_c gt(gridType_c::GT_BRICKS);
