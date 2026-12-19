@@ -3634,8 +3634,12 @@ TEST_CASE("a resumed solve keeps the assembly cost basis alive",
        * MAGNITUDE of leverage: a/(a-base) is a measure of how little the
        * resumed run got through, which is a property of the runner, not of
        * the code under test.
+       *
+       * And at least one disassembly result has to be counted: the check
+       * below needs one, and a slow build (ASan) can reach both floors
+       * before the first one is in.
        */
-      if (samples > 300 && fraction >= paused * 1.02f) break;
+      if (samples > 300 && fraction >= paused * 1.02f && second.assembliesFound() > 0) break;
     }
 
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
