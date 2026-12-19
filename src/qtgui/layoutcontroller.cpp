@@ -39,6 +39,7 @@ LayoutController::LayoutController(SettingsController * settings, QObject * pare
     m_model.restoreCollapsed(btui::Workspace(w),
                              m_settings->boolValue(key(w, "left"), false),
                              m_settings->boolValue(key(w, "right"), false));
+  m_model.setExploreWidth(m_settings->stringValue(QStringLiteral("layout.solver.movementsWidth"), QString()).toDouble());
 
   // a density change moves every column
   connect(m_settings, &SettingsController::changed, this, &LayoutController::changed);
@@ -74,7 +75,8 @@ void LayoutController::persist(void) {
 template <typename Change>
 void LayoutController::changeLayout(Change change) {
   const auto state = [this] {
-    return std::tuple(m_model.workspace(), m_model.focus(), m_model.leftCollapsed(), m_model.rightCollapsed());
+    return std::tuple(m_model.workspace(), m_model.focus(), m_model.leftCollapsed(), m_model.rightCollapsed(),
+                      m_model.leftShownAsRail(), m_model.exploring(), m_model.exploreWidth());
   };
   const auto before = state();
   change();
@@ -101,6 +103,24 @@ void LayoutController::setRightCollapsed(bool c) {
     m_model.setRightCollapsed(c);
     persist();
   });
+}
+
+void LayoutController::setExploring(bool e) {
+  changeLayout([&] { m_model.setExploring(e); });
+}
+
+void LayoutController::dragRightWidth(qreal w) {
+  if (!m_model.rightResizable())
+    return;
+  // what the window allows, so that what is kept is what was seen
+  changeLayout([&] {
+    m_model.setExploreWidth(w);
+    m_model.setExploreWidth(columns().right);
+  });
+}
+
+void LayoutController::keepRightWidth(void) {
+  m_settings->setStringValue(QStringLiteral("layout.solver.movementsWidth"), QString::number(m_model.exploreWidth()));
 }
 
 void LayoutController::setWindowWidth(qreal w) {

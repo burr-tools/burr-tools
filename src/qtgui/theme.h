@@ -126,9 +126,15 @@ class Theme : public QObject {
   Q_PROPERTY(double puzzleTileHeight READ puzzleTileHeight NOTIFY changed FINAL)
   Q_PROPERTY(double libraryChip READ libraryChip NOTIFY changed FINAL)
   Q_PROPERTY(double solverListRow READ solverListRow NOTIFY changed FINAL)
+  // the disassembly player floating over the Solver's 3D view: its height, its widest
   Q_PROPERTY(double player READ player NOTIFY changed FINAL)
-  Q_PROPERTY(double pieceDisplay READ pieceDisplay NOTIFY changed FINAL)
+  Q_PROPERTY(double playerWidth READ playerWidth NOTIFY changed FINAL)
+  // the right card's edge while it can be dragged wider: where the pointer takes it, the line drawn
+  Q_PROPERTY(double cardEdgeHit READ cardEdgeHit NOTIFY changed FINAL)
+  Q_PROPERTY(double cardEdgeLine READ cardEdgeLine NOTIFY changed FINAL)
   Q_PROPERTY(double pieceChip READ pieceChip NOTIFY changed FINAL)
+  // a row of the Movements explorer's tree (C19 §5)
+  Q_PROPERTY(double movementRow READ movementRow NOTIFY changed FINAL)
   Q_PROPERTY(double solverColNumber READ solverColNumber NOTIFY changed FINAL)
   Q_PROPERTY(double solverColMoves READ solverColMoves NOTIFY changed FINAL)
   Q_PROPERTY(double solverColPieces READ solverColPieces NOTIFY changed FINAL)
@@ -265,8 +271,11 @@ public:
   qreal libraryChip(void) const { return dens("libraryChip"); }
   qreal solverListRow(void) const { return dens("solverListRow"); }
   qreal player(void) const { return dens("player"); }
-  qreal pieceDisplay(void) const { return dens("pieceDisplay"); }
+  qreal playerWidth(void) const { return dens("playerWidth"); }
+  qreal cardEdgeHit(void) const { return dens("cardEdge.0"); }
+  qreal cardEdgeLine(void) const { return dens("cardEdge.1"); }
   qreal pieceChip(void) const { return dens("pieceChip"); }
+  qreal movementRow(void) const { return dens("movementRow"); }
   qreal solverColNumber(void) const { return dens("solverColumns.0"); }
   qreal solverColMoves(void) const { return dens("solverColumns.1"); }
   qreal solverColPieces(void) const { return dens("solverColumns.2"); }

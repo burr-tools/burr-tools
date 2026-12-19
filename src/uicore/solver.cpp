@@ -142,10 +142,6 @@ namespace btui {
         b.prepare = b.start = free && f.solvable;
         // OQ-29: Continue runs a stopped search, and a prepared one too
         b.cont = free && f.solvable && (s == RunState::Paused || s == RunState::Ready) && f.canContinue;
-        // legacy: the placement browser and Step need the assembler, no thread;
-        // Step also an unfinished search
-        b.placements = free && f.hasAssembler;
-        b.step = b.placements && f.solveState != SS_SOLVED;
         break;
       case RunState::Preparing:
       case RunState::Running:
@@ -737,38 +733,28 @@ namespace btui {
 
   // --- the pieces ------------------------------------------------------------------
 
-  namespace {
-    std::vector<PieceChip> chipsOf(const problem_c & prob, const assembly_c * assembly) {
-      std::vector<PieceChip> out;
-      int piece = 0;
-      for (unsigned p = 0; p < prob.getNumberOfParts(); p++) {
-        const unsigned copies = prob.getPartMaximum(p);
-        const int shape = int(prob.getShapeIdOfPart(p));
-        for (unsigned q = 0; q < copies; q++, piece++) {
-          if (assembly && (unsigned(piece) >= assembly->placementCount() || !assembly->isPlaced(unsigned(piece))))
-            continue;
-          PieceChip c;
-          c.id = "S" + std::to_string(shape + 1);
-          if (copies > 1)
-            c.id += "." + std::to_string(q + 1);
-          c.shape = shape;
-          c.copy = int(q);
-          c.piece = piece;
-          out.push_back(std::move(c));
-        }
-      }
-      return out;
-    }
-  }
-
   std::vector<PieceChip> pieceChips(const problem_c & prob, const assembly_c * assembly) {
+    std::vector<PieceChip> out;
     if (!assembly)
-      return {};
-    return chipsOf(prob, assembly);
-  }
-
-  std::vector<PieceChip> pieceChips(const problem_c & prob) {
-    return chipsOf(prob, nullptr);
+      return out;
+    int piece = 0;
+    for (unsigned p = 0; p < prob.getNumberOfParts(); p++) {
+      const unsigned copies = prob.getPartMaximum(p);
+      const int shape = int(prob.getShapeIdOfPart(p));
+      for (unsigned q = 0; q < copies; q++, piece++) {
+        if (unsigned(piece) >= assembly->placementCount() || !assembly->isPlaced(unsigned(piece)))
+          continue;
+        PieceChip c;
+        c.id = "S" + std::to_string(shape + 1);
+        if (copies > 1)
+          c.id += "." + std::to_string(q + 1);
+        c.shape = shape;
+        c.copy = int(q);
+        c.piece = piece;
+        out.push_back(std::move(c));
+      }
+    }
+    return out;
   }
 
   std::vector<int> placedShapes(const problem_c & prob, const assembly_c * assembly) {

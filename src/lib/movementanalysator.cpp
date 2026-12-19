@@ -764,6 +764,15 @@ void movementAnalysator_c::init_find(disassemblerNode_c * nd, const std::vector<
  * the next thing to do is to check if something can be removed, and finally we look for longer
  * movements in the actual direction
  */
+bool movementAnalysator_c::slideIsPartOfRemoval(void) {
+  slidScratch.assign(movement.begin(), movement.end());
+  bool same = checkmovement(next_pn/2, 30000);
+  for (int i = 0; same && i < next_pn; i++)
+    same = (slidScratch[i] != 0) == (movement[i] != 0);
+  std::copy(slidScratch.begin(), slidScratch.end(), movement.begin());
+  return same;
+}
+
 disassemblerNode_c * movementAnalysator_c::find(void) {
 
   disassemblerNode_c * n = 0;
@@ -805,7 +814,8 @@ disassemblerNode_c * movementAnalysator_c::find(void) {
         break;
       case 2:
         // check, if pieces can be moved
-        if ((nextstep <= maxstep) && checkmovement(next_pn/2, nextstep)) {
+        if ((nextstep <= maxstep) && checkmovement(next_pn/2, nextstep)
+            && !(skipPartialRemovals && slideIsPartOfRemoval())) {
           n = newNode(nextstep);
           bt_assert(n);
 

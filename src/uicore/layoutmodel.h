@@ -21,6 +21,7 @@
 #ifndef BTUI_LAYOUTMODEL_H
 #define BTUI_LAYOUTMODEL_H
 
+#include <algorithm>
 #include <array>
 
 /* The workspace layout: which workspace is shown, which side cards are
@@ -34,6 +35,10 @@
  *  - Focus 2D exists only in Entities (it enlarges the voxel editor);
  *  - the layer slab and dim-other-layers in the 3D view are drawn only while
  *    the voxel editor is on screen (editorVisible()).
+ *  - while the Solver's Movements explorer is open (C19 §5) its left card
+ *    shows as a rail and its right card is as wide as dragged; this too is
+ *    session-only and leaves the collapse flags as they were (user decision
+ *    2026-12-13).
  * All widths are in dp and come from the density tables, which win over the
  * older numbers in the component specs.
  */
@@ -55,6 +60,10 @@ namespace btui {
    * (focus2dCentre) leaves; the rest widens the 3D view (user decision
    * 2026-10-28: the editor 20 % narrower than all of it) */
   inline constexpr double kFocus2dEditorShare = 0.8;
+
+  /* The least the 3D view keeps while the Movements explorer's right card is
+   * dragged wider: the player's width and its margins (density.md) */
+  inline constexpr double kMinExploreCentre = 480;
 
   const DensityMetrics & densityMetrics(Density d);
 
@@ -114,6 +123,21 @@ namespace btui {
        */
       bool escape(void);
 
+      /* The Solver's Movements explorer opened or closed. Open, the Solver's
+       * left card shows as its rail until expanded from there (which leaves
+       * it expanded until the explorer opens again), and its right card takes
+       * exploreWidth, between the card's own width and what leaves the 3D
+       * view kMinExploreCentre. */
+      void setExploring(bool e);
+      bool exploring(void) const { return exploring_; }
+      /* The right card is the drag's to widen: the explorer open in the
+       * Solver, the card not a rail. */
+      bool rightResizable(void) const;
+      /* What the drag asked for, kept as asked; columns() clamps it to the
+       * window. 0: the card's own width. */
+      void setExploreWidth(double w) { exploreWidth_ = std::max(0.0, w); }
+      double exploreWidth(void) const { return exploreWidth_; }
+
       /* Restore persisted state (focus is never restored). */
       void restoreCollapsed(Workspace w, bool leftC, bool rightC);
 
@@ -123,10 +147,15 @@ namespace btui {
 
       static int idx(Workspace w) { return static_cast<int>(w); }
 
+      bool exploreFolds(void) const { return exploring_ && ws == Workspace::Solver && !leftUnfolded; }
+
       Workspace ws = Workspace::Entities;
       Focus foc = Focus::None;
       std::array<bool, 3> left = { false, false, false };
       std::array<bool, 3> right = { false, false, false };
+      bool exploring_ = false;
+      bool leftUnfolded = false;     // the Solver's left card expanded from its rail while exploring
+      double exploreWidth_ = 0;
   };
 }
 

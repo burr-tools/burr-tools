@@ -49,6 +49,7 @@ TestCase {
     }
 
     function cleanup() {
+        App.solver.closeExplorer()            // the left card unfolds with it
         App.settings.density = "standard"
         App.solver.view = "list"
         App.layout.workspace = LayoutController.Solver
@@ -77,13 +78,31 @@ TestCase {
         verify(item("solver.left").visible)
         verify(item("solver.right").visible)
         compare(item("solver.right").title, "Solutions")
-        const order = ["solver.problem", "solver.mode.asm", "solver.options", "solver.run", "solver.explorer"]
+        const order = ["solver.problem", "solver.mode.asm", "solver.options", "solver.run", "solver.pieces"]
             .map((n) => item(n).mapToItem(item("solver.left"), 0, 0).y)
         for (let i = 1; i < order.length; i++)
             verify(order[i - 1] < order[i], "section " + i + " below the one before")
         verify(item("solver.mode.dis").selected, "the stored results were found with the disassembly")
         verify(!item("solver.options.drop").visible, "Don't keep is in the collapsed Search options")
         compare(item("solver.list").count, 1)
+        // no assembler Step (product decision 2026-12-12), no Placements (2026-12-10)
+        compare(findChild(win.contentItem, "solver.explorer"), null)
+        compare(findChild(win.contentItem, "solver.explorer.step"), null)
+        // the right card: Manage, Movements, Export, then the list down to the card's end
+        const right = item("solver.right")
+        const at = (n) => item(n).mapToItem(right, 0, 0)
+        verify(at("solver.act.manage").x < at("solver.act.movements").x)
+        verify(at("solver.act.movements").x < at("solver.act.stl").x)
+        verify(at("solver.act.manage").y < at("solver.list").y, "the buttons above the list")
+        const list = item("solver.list")
+        verify(right.mapToItem(null, 0, right.height).y - list.mapToItem(null, 0, list.height).y < 60,
+               "the list takes the height left")
+        // the player floats at the bottom centre of the 3D view
+        const view = item("entities.viewport")
+        const player = item("solver.player")
+        compare(player.parent, view)
+        verify(Math.abs(player.x + player.width / 2 - view.width / 2) <= 1, "centred")
+        verify(player.y + player.height <= view.height && player.y > view.height / 2, "at the bottom")
     }
 
     function test_searchOptionsAreCollapsedAndCountTheirChanges() {
@@ -104,16 +123,14 @@ TestCase {
     function test_theFixedHeightsFollowTheDensity_data() {
         // density.md §1 (AC-C20-08)
         return [
-            { tag: "standard", density: "standard", player: 112, pieces: 104, row: 28 },
-            { tag: "minimal", density: "minimal", player: 84, pieces: 76, row: 26 },
+            { tag: "standard", density: "standard", player: 72, row: 28 },
+            { tag: "minimal", density: "minimal", player: 60, row: 26 },
         ]
     }
     function test_theFixedHeightsFollowTheDensity(data) {
         App.settings.density = data.density
         waitForRendering(win.contentItem)
         compare(item("solver.player").height, data.player)
-        // the piece display at least its own height: it takes what the list leaves
-        verify(item("solver.pieces").height >= Theme.cardHeader + data.pieces)
         compare(item("solver.list.row.0").height, data.row)
         // the player keeps its height without a disassembly to play
         App.solver.deleteDisassembly(false)
@@ -409,6 +426,9 @@ TestCase {
         const back = item("solver.player.back")
         const play = item("solver.player.play")
         const end = item("solver.player.end")
+        // Tab enters at Play until another is used (user feedback 2026-12-13)
+        compare(play.focusPolicy, Qt.TabFocus)
+        compare(start.focusPolicy, Qt.NoFocus)
         start.forceActiveFocus(Qt.TabFocusReason)
         tryVerify(() => start.activeFocus)
         keyClick(Qt.Key_Right)
@@ -424,9 +444,8 @@ TestCase {
         verify(end.activeFocus, "Shift+Tab comes back to the one used last")
     }
 
-    function test_theSliderViewHasItsSortByItsSliderAndOnlyItsHeight() {
-        // Slider view: Sort by sits with the slider; the selection area is as
-        // tall as it needs, and the piece display takes the rest
+    function test_theSliderViewHasItsSortByItsSlider() {
+        // Slider view: Sort by sits with the slider
         App.solver.view = "slider"
         waitForRendering(win.contentItem)
         const view = item("solver.sel")
@@ -450,21 +469,192 @@ TestCase {
         const slider = item("solver.slider")
         verify(sort.mapToItem(view, 0, 0).y > slider.mapToItem(view, 0, 0).y, "below the slider")
         verify(sort.mapToItem(view, 0, 0).y < item("solver.meta").mapToItem(view, 0, 0).y, "above the tiles")
-        verify(item("solver.pieces").height > Theme.cardHeader + Theme.pieceDisplay)
-        // in the List view the list keeps ten rows' height, the pieces the rest
         App.solver.view = "list"
         waitForRendering(win.contentItem)
         verify(!sort.visible)
-        verify(item("solver.list").height <= 11 * Theme.solverListRow)
-        verify(item("solver.pieces").height > Theme.cardHeader + Theme.pieceDisplay)
     }
 
-    function test_theExplorerIsNotInThisVersion() {
-        // Placements and Movements are off, with no drawer; Step works
-        verify(!item("solver.explorer.placements").enabled)
-        verify(!item("solver.explorer.movements").enabled)
-        verify(item("solver.explorer.step").visible)
-        compare(findChild(win.contentItem, "solver.drawer"), null)
+    function test_movementsOpensUnderTheSolutionsFoldedToTwoRows() {
+        solveAssemblies()
+        App.solver.selectRow(5)
+        const button = item("solver.act.movements")
+        verify(button.enabled, "a solution without a disassembly opens too")
+        compare(button.Accessible.checked, false)
+        const list = item("solver.list")
+        const tall = list.height
+        mouseClick(button)
+        const panel = item("solver.movements")
+        tryVerify(() => panel.visible)
+        verify(button.Accessible.checked)
+        // the left card folds to its rail (its collapse flag as it was); the player stays centred in the view
+        tryVerify(() => item("workspace.left.rail").visible)
+        verify(!App.layout.leftCollapsed)
+        const view = item("entities.viewport")
+        const player = item("solver.player")
+        tryVerify(() => Math.abs(player.mapToItem(view, 0, 0).x + player.width / 2 - view.width / 2) <= 1)
+        // the list folds to two rows, the selected one in view; the tree below it
+        tryCompare(list, "height", 2 * Theme.solverListRow)
+        verify(tall > list.height)
+        verify(!item("solver.list.header").visible)
+        const sel = item("solver.list.row.5")
+        const y = sel.mapToItem(list, 0, 0).y
+        verify(y >= -0.5 && y + sel.height <= list.height + 0.5, "the selected row in view: " + y)
+        verify(panel.mapToItem(null, 0, 0).y >= list.mapToItem(null, 0, list.height).y, "below the list")
+        compare(item("solver.movements.meter.found").visible, false)   // no disassembly: no path
+        // another solution picked in the folded list: its tree
+        App.solver.selectRow(6)
+        tryCompare(item("solver.movements.title"), "text", "Assembly #%1".arg(App.solver.selectedNumber))
+        // the close button: the list as it was, the keys back to the button
+        mouseClick(item("solver.movements.close"))
+        tryVerify(() => !panel.visible || findChild(win.contentItem, "solver.movements") === null)
+        compare(App.solver.explorer, "")
+        tryCompare(list, "height", tall)
+        tryVerify(() => button.activeFocus)
+        tryVerify(() => !item("workspace.left.rail").visible)
+        verify(item("solver.left").visible, "the left card back")
+    }
+
+    function test_theRightCardsEdgeWidensItWhileMovementsIsOpen() {
+        const edge = item("workspace.right.resize")
+        verify(!edge.visible, "no edge to drag while Movements is shut")
+        const slot = item("workspace.right")
+        const own = slot.width
+        App.solver.toggleExplorer("movements")
+        tryVerify(() => edge.visible)
+        tryVerify(() => !slot.animating)
+        const line = item("workspace.right.resize.line")
+        compare(line.opacity, 0)
+        // the edge in the gap before the card
+        const at = edge.mapToItem(slot, edge.width / 2, 0)
+        verify(at.x < 0 && at.x > -Theme.cardGap - 1, "in the gap: " + at.x)
+        // a line on hover
+        mouseMove(edge, edge.width / 2, edge.height / 2)
+        tryVerify(() => line.opacity > 0.5)
+        // dragged left, the card widens; the 3D view gives the room, the player centred in it
+        const before = slot.width
+        mousePress(edge, edge.width / 2, edge.height / 2)
+        mouseMove(edge, edge.width / 2 - 40, edge.height / 2, -1, Qt.LeftButton)
+        mouseMove(edge, edge.width / 2 - 80, edge.height / 2, -1, Qt.LeftButton)
+        mouseRelease(edge, edge.width / 2 - 80, edge.height / 2)
+        tryVerify(() => slot.width >= before + 79, 5000, "wider: " + slot.width)
+        compare(App.layout.rightWidth, slot.width)
+        const view = item("entities.viewport")
+        const player = item("solver.player")
+        verify(Math.abs(player.mapToItem(view, 0, 0).x + player.width / 2 - view.width / 2) <= 1)
+        // never narrower than the card's own width
+        const wide = slot.width
+        mousePress(edge, edge.width / 2, edge.height / 2)
+        mouseMove(edge, edge.width / 2 + 20, edge.height / 2, -1, Qt.LeftButton)
+        mouseMove(edge, edge.width / 2 + wide, edge.height / 2, -1, Qt.LeftButton)
+        mouseRelease(edge, edge.width / 2 + wide, edge.height / 2)
+        tryCompare(slot, "width", own)
+        // closed: the card's own width, no edge
+        App.solver.closeExplorer()
+        tryVerify(() => !edge.visible)
+        tryCompare(slot, "width", own)
+    }
+
+    function test_thePlayerSaysTheMoveLeftPlaysCentredAndSpeedsRight() {
+        const player = item("solver.player")
+        tryVerify(() => player.visible && App.solver.playerState === SolverController.Playable)
+        const move = item("solver.player.move")
+        const play = item("solver.player.play")
+        const speed = item("solver.player.speed")
+        const start = item("solver.player.start")
+        const end = item("solver.player.end")
+        const x = (it) => it.mapToItem(player, 0, 0).x
+        verify(Math.abs(x(play) + play.width / 2 - player.width / 2) <= 1, "the transport centred")
+        verify(Math.abs(x(move) - player.pad) <= 1, "the move at the left edge: " + x(move))
+        verify(x(move) + move.width <= x(start) + 0.5, "left of the transport")
+        verify(x(speed) >= x(end) + end.width, "the speed at the right")
+        verify(Math.abs(x(speed) + speed.width - (player.width - player.pad)) <= 1, "the speed at the right edge")
+        // a narrow, flat dropdown; its list as narrow, opening upward over the scene
+        verify(speed.width <= 60, "narrow: " + speed.width)
+        verify(speed.flat)
+        mouseClick(speed)
+        tryVerify(() => speed.popup.opened)
+        verify(speed.popup.width <= 90, "the list narrow: " + speed.popup.width)
+        verify(speed.popup.y < 0, "upward")
+        speed.popup.close()
+        tryVerify(() => !speed.popup.visible)
+    }
+
+    function test_thePlayerStaysPutWhileTheHintFades() {
+        // the hint stepped aside in Entities (its two lines), then the Solver
+        // opens: the hint is laid out for it while faded out, and the player
+        // is where it stays when the hint comes back (user feedback 2026-12-13)
+        const hint = item("entities.viewport.hint")
+        App.layout.workspace = LayoutController.Entities
+        waitForRendering(win.contentItem)
+        hint.opacity = 0                      // as when the scene reaches it
+        App.layout.workspace = LayoutController.Solver
+        const player = item("solver.player")
+        tryVerify(() => player.visible)
+        waitForRendering(win.contentItem)
+        tryCompare(hint, "height", item("entities.viewport.hint.navigation").height)
+        const y = player.y
+        hint.opacity = 1                      // the scene leaves it
+        waitForRendering(win.contentItem)
+        compare(player.y, y)
+        hint.opacity = 0
+        waitForRendering(win.contentItem)
+        compare(player.y, y)
+        hint.opacity = Qt.binding(() => App.viewport.hintCovered ? 0 : 1)
+    }
+
+    function test_theMovementsTreeWalksAndCloses() {
+        // Placements is gone for good (product decision 2026-12-10)
+        compare(findChild(win.contentItem, "solver.explorer.placements"), null)
+        const button = item("solver.act.movements")
+        verify(button.enabled)
+        App.solver.toggleExplorer("movements")
+        const panel = item("solver.movements")
+        tryVerify(() => panel.visible)
+        // the panel in the right card
+        const right = item("solver.right")
+        const at = panel.mapToItem(right, 0, 0)
+        verify(at.x >= 0 && at.x + panel.width <= right.width + 0.5)
+        // the tree has the keys, and says what it is
+        const tree = item("solver.movements.tree")
+        tryVerify(() => tree.activeFocus)
+        compare(tree.Accessible.role, Accessible.Tree)
+        compare(item("solver.movements.title").text, "Assembly #%1".arg(App.solver.selectedNumber))
+        // Right analyzes the assembly; Down goes to its first move, on the path
+        keyClick(Qt.Key_Right)
+        tryVerify(() => App.solver.movements.rows.count > 2)
+        keyClick(Qt.Key_Down)
+        compare(App.solver.movements.selectedRow, 1)
+        const row = item("solver.movements.row.1")
+        compare(row.Accessible.role, Accessible.TreeItem)
+        verify(row.Accessible.selected)
+        verify(App.solver.movements.rows.value(1, "onPath"))
+        verify(App.solver.movements.rows.value(1, "moveText").length > 0)
+        compare(item("solver.movements.meter.found").text, "1 of %1 moves".arg(App.solver.movements.pathTotal))
+        // the markers: an open state's chevron, a state not analyzed yet its plus
+        compare(item("solver.movements.row.0.marker.icon").name, "chevD")
+        compare(item("solver.movements.row.0.marker.icon").rotation, 0)
+        compare(item("solver.movements.row.1.marker.icon").name, "plus")
+        // the marker is the row's to assistive tech: its tooltip the row's description
+        compare(item("solver.movements.row.0").Accessible.description, "Expanded. Right or Left opens or shuts it")
+        compare(item("solver.movements.row.1").Accessible.description, "Not analyzed yet: Right finds the moves from here")
+        verify(item("solver.movements.row.1.marker").Accessible.ignored)
+        // the selected row's frame holds its marker, the first column's too
+        for (const i of [0, 1]) {
+            const marker = item("solver.movements.row." + i + ".marker")
+            const back = item("solver.movements.row." + i + ".back")
+            const m = marker.mapToItem(back, 0, 0)
+            verify(m.x >= 1 && m.x + marker.width <= back.width, "row " + i + ": the marker in the frame")
+            verify(m.y >= 0 && m.y + marker.height <= back.height, "row " + i + ": the marker in the frame")
+        }
+        // a child a column right of its parent
+        verify(item("solver.movements.row.1.marker").x > item("solver.movements.row.0.marker").x)
+        // a click picks a row; Esc closes, the keys go back to the button
+        mouseClick(item("solver.movements.row.0"))
+        compare(App.solver.movements.selected, 0)
+        tree.forceActiveFocus()
+        keyClick(Qt.Key_Escape)
+        tryCompare(App.solver, "explorer", "")
+        tryVerify(() => button.activeFocus)
     }
 
     function test_anOptionsTitleFlipsItsSwitch() {
@@ -592,19 +782,26 @@ TestCase {
         compare(tipOpens("solver.options.thorough.tip").text,
                 "More thorough, slower check for duplicate (rotated) solutions.")
 
-        // the explorer's note, over the greyed-out buttons
-        flick.contentY = flick.contentHeight - flick.height
-        waitForRendering(win.contentItem)
-        const placements = item("solver.explorer.placements")
-        mouseMove(placements, placements.width / 2, placements.height / 2)
-        compare(tipOpens("solver.explorer.tip").text,
-                "Browsing the placements and the movements comes in a later version.")
+        // the Movements button's tooltip
+        const movements = item("solver.act.movements")
+        verify(movements.enabled)
+        mouseMove(movements, movements.width / 2, movements.height / 2)
+        compare(tipOpens("solver.act.movements.tip").text,
+                "Explore how the selected solution comes apart, move by move, below the solutions")
+        // greyed out, it still says why: the frame round it sees the pointer
+        mouseMove(win.contentItem, 5, 5)
+        tryVerify(() => !findChild(win, "solver.act.movements.tip").opened)
+        movements.enabled = false
+        mouseMove(movements, movements.width / 2, movements.height / 2)
+        tipOpens("solver.act.movements.tip")
+        movements.enabled = Qt.binding(() => App.solver.canMovements)
 
-        // the list's keys: below the list, not over its sort headers
+        // the list's keys: over the list's foot, not over its sort headers
         const list = item("solver.list")
         mouseMove(list, list.width / 2, 10)
         const keys = tipOpens("solver.list.keysTip")
-        verify(keys.background.mapToItem(list, 0, 0).y >= list.height, "below the list")
+        const keysAt = keys.background.mapToItem(list, 0, 0).y
+        verify(keysAt > list.height / 2 && keysAt + keys.background.height <= list.height + 0.5, "over the list's foot: " + keysAt)
         mouseMove(win.contentItem, 5, 5)
         tryVerify(() => !keys.visible)
 
@@ -760,18 +957,31 @@ TestCase {
         compare(words.text, "Solution 1 of 12")
     }
 
-    function test_thePieceDisplayStaysWholeInASmallWindow() {
-        // akoehn on #216: at 960 x 640 the list pushed the piece buttons out
-        // of the card. The list gives way first, down to three rows
+    function test_theSolverFitsASmallWindow() {
+        // akoehn on #216: at 960 x 640 the piece buttons were pushed out of the
+        // card. The piece display is the left card's last section, which
+        // scrolls; the player stays inside the 3D view, clear of the hint
         win.width = 960
         win.height = 640
         waitForRendering(win.contentItem)
-        const card = item("solver.right")
-        const pieces = item("solver.pieces")
-        const cardBottom = card.mapToItem(null, 0, card.height).y
-        const piecesBottom = pieces.mapToItem(null, 0, pieces.height).y
-        verify(piecesBottom <= cardBottom + 1, "the piece display ends at " + piecesBottom + ", the card at " + cardBottom)
-        verify(pieces.height >= Theme.cardHeader + Theme.pieceDisplay - 1, "the piece display whole: " + pieces.height)
+        // Tab from Show all, in the section's title row, to the first chip
+        item("solver.showAll").forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Tab)
+        const chip = item("solver.pieces.chip." + App.solver.pieces.value(0, "pid"))
+        tryVerify(() => chip.activeFocus)
+        waitForRendering(win.contentItem)
+        const left = item("solver.left")
+        const c = chip.mapToItem(left, 0, 0)
+        verify(c.y >= 0 && c.y + chip.height <= left.height + 1, "the focused chip scrolled into view: " + c.y)
+        const view = item("entities.viewport")
+        const player = item("solver.player")
+        const p = player.mapToItem(view, 0, 0)
+        verify(p.x >= 0 && p.x + player.width <= view.width + 0.5, "the player inside the view")
+        const hint = item("entities.viewport.hint")
+        if (hint.visible) {
+            const h = hint.mapToItem(view, 0, 0)
+            verify(p.y + player.height <= h.y + 0.5 || h.x + hint.width <= p.x, "clear of the hint")
+        }
         verify(item("solver.list").height >= 3 * Theme.solverListRow - 1, "three rows of the list at least")
     }
 

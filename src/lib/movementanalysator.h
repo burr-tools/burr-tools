@@ -108,6 +108,11 @@ class movementAnalysator_c {
      * the moved pieces, and propagate relaxations via dirty worklist */
     void prepareIncremental(const std::vector<unsigned int> & moved);
     bool checkmovement(unsigned int maxPieces, unsigned int nextstep);
+    /* the slide checkmovement just admitted moves the very group that can
+     * leave that way (skipPartialRemovals); movement[] is kept as it was */
+    bool slideIsPartOfRemoval(void);
+    bool skipPartialRemovals = false;
+    std::vector<unsigned int> slidScratch;
     disassemblerNode_c * newNode(unsigned int amount);
     disassemblerNode_c * newNodeMerge(const disassemblerNode_c *n0, const disassemblerNode_c *n1);
 
@@ -212,6 +217,18 @@ class movementAnalysator_c {
      */
     void init_find(disassemblerNode_c * nd, const std::vector<unsigned int> & pieces);
     disassemblerNode_c * find(void);
+
+    /**
+     * Leave out the slides that are only a removal partway: a group of
+     * pieces that find() removes in a direction is not also returned slid
+     * 1, 2, ... units that way (for a free piece that was thousands of
+     * moves, one per unit, up to the "infinite" distance). A slide of a
+     * smaller group, before the group grows into the one that comes out,
+     * is still returned. Off by default: the disassembler stops at the
+     * first removal and never meets those slides; the movement tree of
+     * the redesigned GUI turns it on.
+     */
+    void setSkipPartialRemovals(bool skip) { skipPartialRemovals = skip; }
 
     void completeFind(disassemblerNode_c * searchnode, const std::vector<unsigned int> & pieces, std::vector<disassemblerNode_c*> * result);
 
