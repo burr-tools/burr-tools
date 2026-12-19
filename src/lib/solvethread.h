@@ -130,6 +130,9 @@ class solveThread_c : public assembler_cb {
       return session_->workOutstanding();
     }
 
+    /** assemblies counted so far; may be polled while the solver runs */
+    uint64_t assembliesFound(void) const { return session_->assembliesFound(); }
+
     void run(void);
 
   protected:
