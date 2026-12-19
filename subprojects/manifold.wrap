@@ -1,8 +1,8 @@
 [wrap-file]
-directory = manifold-3.5.2
-source_url = https://github.com/elalish/manifold/archive/refs/tags/v3.5.2.tar.gz
-source_filename = manifold-3.5.2.tar.gz
-source_hash = 35cb5e0d78882f461ec39b17d8f09c2aceca761356f3ce948e3f3908289b8f2e
+directory = manifold-4.0.0
+source_url = https://github.com/elalish/manifold/archive/refs/tags/v4.0.0.tar.gz
+source_filename = manifold-4.0.0.tar.gz
+source_hash = 9de660d74004d2fd0ee13f5c05638069130e3ca9afc4ef75d2089283788ab13e
 method = cmake
 
 [provide]
