@@ -230,6 +230,7 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
 }
 
 SolverController::~SolverController() {
+  disconnect(m_movements, nullptr, this, nullptr);
   // the tree refers to the problem: it goes before the document can
   m_movements->close();
   // so does Optimize turns' worker
