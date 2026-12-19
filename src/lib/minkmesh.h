@@ -45,10 +45,11 @@ namespace minkMesh {
 
   /* the chamfered surface of the shape v as a halfedge Polyhedron in cell
    * units, finalized: gap g, bevel legs r, with or without the interior
-   * chamfers. Faces carry the voxel and cell face the 3D view acts on
-   * when clicked; split (the view) cuts the merged facet faces along
-   * the cell faces' edges, so that each triangle lies over one cell
-   * face (more triangles, so not for the export). Returns 0 with a
+   * chamfers. With split (the 3D view), faces carry the voxel and cell
+   * face the view acts on when clicked, and the merged facet faces are
+   * cut along the cell faces' edges, so that each triangle lies over one
+   * cell face (more triangles and more work, so not for the export,
+   * whose faces carry voxel 0 and no cell face). Returns 0 with a
    * message when the construction fails or nothing is left of the
    * shape. */
   Polyhedron * polyhedron(const voxel_c & v, double g, double r, bool fills, bool split, std::string & err);

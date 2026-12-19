@@ -32,15 +32,90 @@ const double SQRT2 = 1.4142135623730951;
 
 /* A solid without its cavities: only the shells enclosing positive
  * volume. A printed piece never wants an enclosed void, so the voids of the
- * voxel shape, and any a step leaves, are filled. Never applied to a sweep
- * tube, whose one cavity is the part of the solid an inward step keeps. */
-Manifold outerShells(const Manifold & m) {
-  std::vector<Manifold> shells = m.Decompose();
-  std::vector<Manifold> outer;
-  for (const Manifold & s : shells)
-    if (s.Volume() > 0) outer.push_back(s);
-  if (outer.size() == shells.size()) return m;
-  return Manifold::BatchBoolean(outer, manifold::OpType::Add);
+ * voxel shape, and any a step leaves, are filled, and a piece inside one
+ * goes with it. The shells are the mesh's connected surfaces, found here
+ * (Manifold's Decompose keeps a cavity with the shell around it); the ones
+ * kept are put together as they are, with no boolean: they never overlap
+ * (they are parts of one solid), and parts that touch only along an edge
+ * or at a corner are separate shells (sheetSolid gives each sheet its own
+ * vertex), which a float union would have to rediscover. Never applied to
+ * a sweep tube, whose one cavity is the part of the solid an inward step
+ * keeps. */
+bool outerShells(const Manifold & m, Manifold & out, std::string & err) {
+  using manifold::la::dot;
+  using manifold::la::cross;
+  const manifold::MeshGL64 g = m.GetMeshGL64();
+  const size_t np = g.numProp, nv = g.vertProperties.size() / np, nt = g.triVerts.size() / 3;
+  auto at = [&](uint64_t i) { return vec3(g.vertProperties[i * np], g.vertProperties[i * np + 1], g.vertProperties[i * np + 2]); };
+  /* the shells: triangles joined through their corners */
+  std::vector<size_t> parent(nv);
+  for (size_t i = 0; i < nv; i++) parent[i] = i;
+  std::function<size_t(size_t)> find = [&](size_t i) { while (parent[i] != i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+  for (size_t t = 0; t < nt; t++)
+    for (int k = 1; k < 3; k++) parent[find(g.triVerts[3 * t + k])] = find(g.triVerts[3 * t]);
+  std::map<size_t, size_t> shellOf;
+  std::vector<std::vector<size_t> > tris;   /* per shell */
+  for (size_t t = 0; t < nt; t++) {
+    auto it = shellOf.insert(std::make_pair(find(g.triVerts[3 * t]), tris.size())).first;
+    if (it->second == tris.size()) tris.emplace_back();
+    tris[it->second].push_back(t);
+  }
+  std::vector<double> volume6(tris.size(), 0);
+  for (size_t s = 0; s < tris.size(); s++)
+    for (size_t t : tris[s]) volume6[s] += dot(at(g.triVerts[3 * t]), cross(at(g.triVerts[3 * t + 1]), at(g.triVerts[3 * t + 2])));
+  bool anyCavity = false;
+  for (double v : volume6) if (v < 0) anyCavity = true;
+  if (!anyCavity) { out = m; return true; }
+
+  /* how many times shell s winds around p: its solid angle over 4 pi
+   * (van Oosterom and Strackee), -1 inside a cavity's inward-facing shell */
+  auto winding = [&](size_t s, const vec3 & p) {
+    double total = 0;
+    for (size_t t : tris[s]) {
+      const vec3 a = at(g.triVerts[3 * t]) - p, b = at(g.triVerts[3 * t + 1]) - p, c = at(g.triVerts[3 * t + 2]) - p;
+      const double la = manifold::la::length(a), lb = manifold::la::length(b), lc = manifold::la::length(c);
+      total += 2 * std::atan2(dot(a, cross(b, c)), la * lb * lc + dot(a, b) * lc + dot(a, c) * lb + dot(b, c) * la);
+    }
+    return total / (4 * std::numbers::pi);
+  };
+  manifold::MeshGL64 mesh;
+  mesh.numProp = 3;
+  std::vector<uint64_t> newIndex(nv, ~(uint64_t)0);
+  for (size_t s = 0; s < tris.size(); s++) {
+    if (volume6[s] < 0) continue;
+    /* inside a cavity? Asked at the centroid of its largest triangle,
+     * which lies on no other shell (shells meet at most along edges) */
+    vec3 probe(0, 0, 0);
+    double largest = -1;
+    for (size_t t : tris[s]) {
+      const vec3 a = at(g.triVerts[3 * t]), b = at(g.triVerts[3 * t + 1]), c = at(g.triVerts[3 * t + 2]);
+      const double area = manifold::la::length(cross(b - a, c - a));
+      if (area > largest) { largest = area; probe = (a + b + c) / 3.0; }
+    }
+    bool inside = false;
+    for (size_t c = 0; c < tris.size(); c++) {
+      if (volume6[c] >= 0) continue;
+      const double w = winding(c, probe);
+      if (std::fabs(w) > 1e-6 && std::fabs(w + 1) > 1e-6) { err = "can't tell whether a piece of the solid lies in one of its cavities"; return false; }
+      if (w < -0.5) inside = true;
+    }
+    if (inside) continue;
+    for (size_t t : tris[s])
+      for (int k = 0; k < 3; k++) {
+        const uint64_t v = g.triVerts[3 * t + k];
+        if (newIndex[v] == ~(uint64_t)0) {
+          newIndex[v] = mesh.vertProperties.size() / 3;
+          const vec3 p = at(v);
+          mesh.vertProperties.push_back(p.x); mesh.vertProperties.push_back(p.y); mesh.vertProperties.push_back(p.z);
+        }
+        mesh.triVerts.push_back(newIndex[v]);
+      }
+  }
+  const size_t keptTris = mesh.triVerts.size() / 3, keptVerts = mesh.vertProperties.size() / 3;
+  out = Manifold(mesh);
+  if (out.Status() != Manifold::Error::NoError) { err = "the solid without its cavities is not a valid solid"; return false; }
+  if (out.NumTri() != keptTris || out.NumVert() != keptVerts) { err = "the solid without its cavities was changed on its way into Manifold"; return false; }
+  return true;
 }
 
 /* A solid from outward triangles over welded points, its vertices from how
@@ -212,7 +287,9 @@ Manifold exactBody(const voxel_c & v, std::string & err) {
 
   Manifold m;
   if (!sheetSolid(points, tris, "the shape's surface", m, err)) return Manifold();
-  return outerShells(m);
+  Manifold outer;
+  if (!outerShells(m, outer, err)) return Manifold();
+  return outer;
 }
 
 /* the distinct unit face normals of one cell (the grid's facet directions
@@ -290,9 +367,17 @@ struct cellFaces_s {
 };
 
 /* the view's split: points closer than this are one, a point closer
- * than this to a line lies on it (cell units: the rebuilt mesh's
- * rounding is far below it, its features far above) */
-const double SPLIT_EPS = 1e-7;
+ * than this to a line lies on it. The polyhedron holds single precision,
+ * so this is 16 of its steps at the mesh's largest coordinate (2^-19 of
+ * it, or of 1 cell if that is more): points the split keeps apart stay
+ * apart there. The rebuilt mesh's rounding is far below it (its
+ * vertices are whole units of the integer frame, exact in double), its
+ * features (the gap and the bevel) far above. */
+double splitEps(const std::vector<vec3> & pos) {
+  double m = 1;
+  for (const vec3 & p : pos) m = std::max(m, std::max(std::fabs(p.x), std::max(std::fabs(p.y), std::fabs(p.z))));
+  return std::ldexp(m, -19);
+}
 
 /* a point of a facet triangle being split: its vertex, its place in the
  * plane's 2D frame, the triangle's edges it lies on (bit k: corner k to
@@ -316,9 +401,9 @@ double polygonDistance(double x, double y, const std::vector<std::pair<double, d
   return inside ? 0 : best;
 }
 
-/* do two convex polygons overlap by more than SPLIT_EPS (no edge of
- * either has the other all on its outside, up to that) */
-bool overlaps(const std::vector<std::pair<double, double> > & a, const std::vector<std::pair<double, double> > & b) {
+/* do two convex polygons overlap by more than eps (no edge of either
+ * has the other all on its outside, up to that) */
+bool overlaps(const std::vector<std::pair<double, double> > & a, const std::vector<std::pair<double, double> > & b, double eps) {
   for (int pass = 0; pass < 2; pass++) {
     const std::vector<std::pair<double, double> > & p = pass ? b : a, & q = pass ? a : b;
     const size_t n = p.size();
@@ -330,27 +415,27 @@ bool overlaps(const std::vector<std::pair<double, double> > & a, const std::vect
       if (l == 0) continue;
       double inside = -1e300;   /* how far the other reaches inside this edge */
       for (const auto & r : q) inside = std::max(inside, (dx * (r.second - ay) - dy * (r.first - ax)) / l * (area > 0 ? 1 : -1));
-      if (inside < SPLIT_EPS) return false;
+      if (inside < eps) return false;
     }
   }
   return true;
 }
 
 /* does the segment a-b pass through the inside of the triangle p, more
- * than SPLIT_EPS away from its edges */
-bool crossesInside(double ax, double ay, double bx, double by, const splitPt_s p[3]) {
+ * than eps away from its edges */
+bool crossesInside(double ax, double ay, double bx, double by, const splitPt_s p[3], double eps) {
   const double area = (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[2].x - p[0].x) * (p[1].y - p[0].y);
   double lo = 0, hi = 1;
   for (int k = 0; k < 3; k++) {
     const splitPt_s & e0 = p[k], & e1 = p[(k + 1) % 3];
     const double ex = e1.x - e0.x, ey = e1.y - e0.y, el = std::hypot(ex, ey);
-    auto inward = [&](double x, double y) { return (ex * (y - e0.y) - ey * (x - e0.x)) / el * (area > 0 ? 1 : -1) - SPLIT_EPS; };
+    auto inward = [&](double x, double y) { return (ex * (y - e0.y) - ey * (x - e0.x)) / el * (area > 0 ? 1 : -1) - eps; };
     const double fa = inward(ax, ay), fb = inward(bx, by);
     if (fa <= 0 && fb <= 0) return false;
     if (fa < 0) lo = std::max(lo, fa / (fa - fb));
     if (fb < 0) hi = std::min(hi, fa / (fa - fb));
   }
-  return (hi - lo) * std::hypot(bx - ax, by - ay) > SPLIT_EPS;
+  return (hi - lo) * std::hypot(bx - ax, by - ay) > eps;
 }
 
 /* the manifold's triangles into the polyhedron, one polyhedron vertex per
@@ -359,25 +444,27 @@ bool crossesInside(double ax, double ay, double bx, double by, const splitPt_s p
  * precision tells apart and break that). Facet faces (normal on a facet
  * direction) plain, everything else flagged as bevel.
  *
- * Every face is tagged with a voxel (the 3D view removes it on a click)
- * and a facet face with the cell face it was inset from (the view adds
- * the neighbour across it). A facet face lies g inside the exposed cell
- * faces of its plane and belongs to the one it was inset from: moved
- * back by g onto the plane, its centroid lies in that face's polygon,
- * even where the face itself passes through a neighbouring cell (the
- * tips of the prism grid's downward triangles above a row's bottom,
- * tetra-octa's slanted neighbours). Beyond them (the strip a concave
- * edge leaves, g cot(a / 2) wide at angle a) it belongs to the nearest
- * exposed face its own flat face lies over somewhere. A flat face over
- * none (the floor the bit's face leaves at a concave vertex or edge), and
- * a bevel, belong to the cell holding their centroid, the one whose
- * planes it violates least, with no cell face.
+ * With split (the view), every face is tagged with a voxel (the view
+ * removes it on a click) and a facet face with the cell face it was
+ * inset from (the view adds the neighbour across it); the export's faces
+ * carry no tags (voxel 0, no cell face), and none of this is computed.
+ * A facet face lies g inside the exposed cell faces of its plane and
+ * belongs to the one it was inset from: moved back by g onto the plane,
+ * its centroid lies in that face's polygon, even where the face itself
+ * passes through a neighbouring cell (the tips of the prism grid's
+ * downward triangles above a row's bottom, tetra-octa's slanted
+ * neighbours). Beyond them (the strip a concave edge leaves, g cot(a / 2)
+ * wide at angle a) it belongs to the nearest exposed face its own flat
+ * face lies over somewhere. A flat face over none (the floor the bit's
+ * face leaves at a concave vertex or edge), and a bevel, belong to the
+ * cell holding their centroid, the one whose planes it violates least,
+ * with no cell face.
  *
  * The rebuild merges coplanar faces across cells, so one triangle can
- * span several cell faces. With split (the view), every facet triangle
- * is cut along the lines of the exposed cell faces' edges that cross it,
- * so that each piece lies over one of them, and every triangle gets the
- * cut points on its edges (the mesh stays closed). */
+ * span several cell faces. With split, every facet triangle is cut
+ * along the lines of the exposed cell faces' edges that cross it, so
+ * that each piece lies over one of them, and every triangle gets the cut
+ * points on its edges (the mesh stays closed). */
 bool addFaces(Polyhedron * poly, const Manifold & m, const std::vector<vec3> & facets, const std::vector<cellFaces_s> & cells, double gAxial, double gSide, bool split, std::string & err) {
   using manifold::la::dot;
   using manifold::la::cross;
@@ -388,6 +475,7 @@ bool addFaces(Polyhedron * poly, const Manifold & m, const std::vector<vec3> & f
   for (size_t i = 0; i * np < mesh.vertProperties.size(); i++) pos.push_back(vec3(mesh.vertProperties[i * np], mesh.vertProperties[i * np + 1], mesh.vertProperties[i * np + 2]));
   const std::vector<uint64_t> & tv = mesh.triVerts;
   const size_t nt = tv.size() / 3;
+  const double eps = splitEps(pos);
 
   /* per triangle: its corners, its unit normal and a 2D frame of its
    * plane, and for a facet triangle the exposed cell faces it was inset
@@ -416,7 +504,7 @@ bool addFaces(Polyhedron * poly, const Manifold & m, const std::vector<vec3> & f
     const vec3 a = std::fabs(T.n.x) < 0.5 ? vec3(1, 0, 0) : vec3(0, 1, 0);
     T.u = cross(T.n, a); T.u = T.u / length(T.u);
     T.w = cross(T.n, T.u);
-    if (!T.facet) continue;
+    if (!T.facet || !split) continue;
     const vec3 c = (p0 + p1 + p2) / 3.0;
     for (size_t k = 0; k < cells.size(); k++)
       for (size_t f = 0; f < cells[k].faces.size(); f++) {
@@ -434,7 +522,7 @@ bool addFaces(Polyhedron * poly, const Manifold & m, const std::vector<vec3> & f
     if (a > b) { std::swap(a, b); t = 1 - t; }
     std::vector<std::pair<double, size_t> > & on = cuts[std::make_pair(a, b)];
     const double len = length(pos[b] - pos[a]);
-    for (const auto & c : on) if (std::fabs(c.first - t) * len < SPLIT_EPS) return c.second;
+    for (const auto & c : on) if (std::fabs(c.first - t) * len < eps) return c.second;
     const vec3 p = pos[a] + (pos[b] - pos[a]) * t;
     pos.push_back(p);
     on.push_back(std::make_pair(t, pos.size() - 1));
@@ -464,13 +552,13 @@ bool addFaces(Polyhedron * poly, const Manifold & m, const std::vector<vec3> & f
       for (size_t i = 0; i < C.size(); i++) {
         const double ax = dot(C[i], T.u), ay = dot(C[i], T.w);
         const double bx = dot(C[(i + 1) % C.size()], T.u), by = dot(C[(i + 1) % C.size()], T.w);
-        if (!crossesInside(ax, ay, bx, by, P.data())) continue;
+        if (!crossesInside(ax, ay, bx, by, P.data(), eps)) continue;
         const double l = std::hypot(bx - ax, by - ay);
         double nx = (ay - by) / l, ny = (bx - ax) / l;
         if (nx < -1e-9 || (std::fabs(nx) <= 1e-9 && ny < 0)) { nx = -nx; ny = -ny; }
         const double off = nx * ax + ny * ay;
         bool seen = false;
-        for (const auto & L : lines) if (nx * L[0] + ny * L[1] > 1 - 1e-12 && std::fabs(off - L[2]) < SPLIT_EPS) seen = true;
+        for (const auto & L : lines) if (nx * L[0] + ny * L[1] > 1 - 1e-12 && std::fabs(off - L[2]) < eps) seen = true;
         if (!seen) lines.push_back({ nx, ny, off });
       }
     }
@@ -489,7 +577,7 @@ bool addFaces(Polyhedron * poly, const Manifold & m, const std::vector<vec3> & f
         return c;
       }
       c.x = a.x + f * (b.x - a.x); c.y = a.y + f * (b.y - a.y);
-      for (const splitPt_s & q : inner) if (std::hypot(q.x - c.x, q.y - c.y) < SPLIT_EPS) return q;
+      for (const splitPt_s & q : inner) if (std::hypot(q.x - c.x, q.y - c.y) < eps) return q;
       const vec3 p = T.u * c.x + T.w * c.y + T.n * off;
       pos.push_back(p);
       c.id = pos.size() - 1;
@@ -505,16 +593,16 @@ bool addFaces(Polyhedron * poly, const Manifold & m, const std::vector<vec3> & f
         bool above = false, below = false;
         for (size_t i = 0; i < n; i++) {
           s[i] = L[0] * Q[i].x + L[1] * Q[i].y - L[2];
-          if (s[i] > SPLIT_EPS) above = true;
-          if (s[i] < -SPLIT_EPS) below = true;
+          if (s[i] > eps) above = true;
+          if (s[i] < -eps) below = true;
         }
         if (!above || !below) { next.push_back(Q); continue; }
         std::vector<splitPt_s> A, B;
         for (size_t i = 0; i < n; i++) {
           const size_t j = (i + 1) % n;
-          if (s[i] >= -SPLIT_EPS) A.push_back(Q[i]);
-          if (s[i] <= SPLIT_EPS) B.push_back(Q[i]);
-          if ((s[i] > SPLIT_EPS && s[j] < -SPLIT_EPS) || (s[i] < -SPLIT_EPS && s[j] > SPLIT_EPS)) {
+          if (s[i] >= -eps) A.push_back(Q[i]);
+          if (s[i] <= eps) B.push_back(Q[i]);
+          if ((s[i] > eps && s[j] < -eps) || (s[i] < -eps && s[j] > eps)) {
             const splitPt_s c = crossing(Q[i], Q[j], s[i] / (s[i] - s[j]));
             A.push_back(c); B.push_back(c);
           }
@@ -550,8 +638,8 @@ bool addFaces(Polyhedron * poly, const Manifold & m, const std::vector<vec3> & f
         std::vector<std::pair<double, size_t> > on;
         for (const auto & c : it->second) {
           const double tk = e0 < e1 ? c.first : 1 - c.first;
-          if (std::min(tk - a.t[k], b.t[k] - tk) * len > SPLIT_EPS) on.push_back(std::make_pair(tk, c.second));
-          else if (std::min(tk - b.t[k], a.t[k] - tk) * len > SPLIT_EPS) on.push_back(std::make_pair(-tk, c.second));
+          if (std::min(tk - a.t[k], b.t[k] - tk) * len > eps) on.push_back(std::make_pair(tk, c.second));
+          else if (std::min(tk - b.t[k], a.t[k] - tk) * len > eps) on.push_back(std::make_pair(-tk, c.second));
         }
         std::sort(on.begin(), on.end());
         for (const auto & c : on) ids.push_back(c.second);
@@ -559,12 +647,18 @@ bool addFaces(Polyhedron * poly, const Manifold & m, const std::vector<vec3> & f
       const size_t n = ids.size();
       for (size_t i = 0; i < n; i++)
         if (ids[i] == ids[(i + 1) % n]) { err = "the view's split of the Minkowski mesh made a piece with a repeated corner"; return false; }
+      /* flat: a corner less than eps from the opposite side, which single
+       * precision may not tell from a line */
+      auto flat = [&](size_t a, size_t b, size_t c) {
+        const vec3 ab = pos[b] - pos[a], ac = pos[c] - pos[a];
+        return length(cross(ab, ac)) < eps * std::max(length(ab), std::max(length(ac), length(pos[c] - pos[b])));
+      };
       size_t from = n;
       for (size_t s = 0; s < n && from == n && n > 3; s++) {
-        bool flat = false;
+        bool any = false;
         for (size_t i = 1; i + 1 < n; i++)
-          if (length(cross(pos[ids[(s + i) % n]] - pos[ids[s]], pos[ids[(s + i + 1) % n]] - pos[ids[s]])) < 1e-12) flat = true;
-        if (!flat) from = s;
+          if (flat(ids[s], ids[(s + i) % n], ids[(s + i + 1) % n])) any = true;
+        if (!any) from = s;
       }
       if (n == 3) from = 0;
       if (from < n) {
@@ -588,12 +682,12 @@ bool addFaces(Polyhedron * poly, const Manifold & m, const std::vector<vec3> & f
       }
   }
 
-  /* the flat faces: facet triangles joined across their shared edges
-   * when coplanar */
+  /* the flat faces (for the view's tags): facet triangles joined across
+   * their shared edges when coplanar */
   std::vector<size_t> region(nt);
   for (size_t t = 0; t < nt; t++) region[t] = t;
   std::function<size_t(size_t)> root = [&](size_t t) { return region[t] == t ? t : region[t] = root(region[t]); };
-  {
+  if (split) {
     std::map<std::pair<size_t, size_t>, size_t> owner;
     for (size_t t = 0; t < nt; t++) for (int k = 0; k < 3; k++) owner[std::make_pair(tris[t].v[k], tris[t].v[(k + 1) % 3])] = t;
     for (size_t t = 0; t < nt; t++) {
@@ -613,11 +707,11 @@ bool addFaces(Polyhedron * poly, const Manifold & m, const std::vector<vec3> & f
     return q;
   };
   std::map<size_t, std::set<std::pair<size_t, size_t> > > covers;   /* region -> (cell, face) */
-  for (size_t t = 0; t < nt; t++) {
+  for (size_t t = 0; split && t < nt; t++) {
     const tri_s & T = tris[t];
     const std::vector<std::pair<double, double> > a = polygon2(T, { pos[T.v[0]], pos[T.v[1]], pos[T.v[2]] });
     for (const auto & fc : T.faces)
-      if (overlaps(a, polygon2(T, cells[fc.first].faces[fc.second].corners))) covers[root(t)].insert(fc);
+      if (overlaps(a, polygon2(T, cells[fc.first].faces[fc.second].corners), eps)) covers[root(t)].insert(fc);
   }
 
   std::vector<int> id(pos.size());
@@ -637,28 +731,31 @@ bool addFaces(Polyhedron * poly, const Manifold & m, const std::vector<vec3> & f
       snprintf(why, sizeof why, "the Minkowski mesh has a face without area (%.12g %.12g %.12g) (%.12g %.12g %.12g) (%.12g %.12g %.12g)", p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z);
       err = why; return false;
     }
+    /* the view's tags; the export's faces carry none */
     size_t best = 0;
     int side = -1;
-    /* the nearest exposed face its flat face covers */
-    const vec3 c = (p0 + p1 + p2) / 3.0;
-    auto it = covers.find(root(parent[o]));
-    if (it != covers.end()) {
-      double bestDistance = 1e300;
-      for (const auto & fc : it->second) {
-        const double d = polygonDistance(dot(c, T.u), dot(c, T.w), polygon2(T, cells[fc.first].faces[fc.second].corners));
-        if (d < bestDistance) { bestDistance = d; best = fc.first; side = cells[fc.first].faces[fc.second].n; }
-      }
-    } else {
-      /* the cell holding the centroid: the one it violates least */
-      double bestViolation = 1e300;
-      for (size_t k = 0; k < cells.size(); k++) {
-        double violation = -1e300;
-        for (const cellFaces_s::face_s & cf : cells[k].faces) violation = std::max(violation, dot(cf.normal, c) - cf.d);
-        if (violation < bestViolation) { bestViolation = violation; best = k; }
+    if (split) {
+      /* the nearest exposed face its flat face covers */
+      const vec3 c = (p0 + p1 + p2) / 3.0;
+      auto it = covers.find(root(parent[o]));
+      if (it != covers.end()) {
+        double bestDistance = 1e300;
+        for (const auto & fc : it->second) {
+          const double d = polygonDistance(dot(c, T.u), dot(c, T.w), polygon2(T, cells[fc.first].faces[fc.second].corners));
+          if (d < bestDistance) { bestDistance = d; best = fc.first; side = cells[fc.first].faces[fc.second].n; }
+        }
+      } else {
+        /* the cell holding the centroid: the one it violates least */
+        double bestViolation = 1e300;
+        for (size_t k = 0; k < cells.size(); k++) {
+          double violation = -1e300;
+          for (const cellFaces_s::face_s & cf : cells[k].faces) violation = std::max(violation, dot(cf.normal, c) - cf.d);
+          if (violation < bestViolation) { bestViolation = violation; best = k; }
+        }
       }
     }
     Face * f = poly->addFace(id[out[o][0]], id[out[o][1]], id[out[o][2]]);
-    f->_fb_face = side; f->_fb_index = cells.empty() ? 0 : (int)cells[best].index;
+    f->_fb_face = side; f->_fb_index = split && !cells.empty() ? (int)cells[best].index : 0;
     f->_flags = T.facet ? 0 : FF_BEVEL_FACE;
   }
   return true;
@@ -905,10 +1002,18 @@ bool exactFaces(const Manifold & m, faces_s & out, std::string & err) {
     const std::vector<size_t> & members = g.second;
     const iplane_s & pl = planes[plane[members[0]]];
     const vec3 n = manifold::la::normalize(vec3((double)pl.a, (double)pl.b, (double)pl.c));
-    /* the outline loops, taking the sharpest left turn where one touches itself */
+    /* the outline loops, taking the sharpest left turn where one touches
+     * itself. Corners go by their exact place: where two loops touch at a
+     * point (a hole's corner on the tip of a notch), the mesh may have a
+     * vertex there for each, and by vertex the trace could not turn from
+     * one loop into the other, which would leave the face's two wedges at
+     * that point each bounded by edges of two loops. rebuiltExact welds the
+     * corners by place anyway. */
     std::set<size_t> inGroup(members.begin(), members.end());
+    std::map<std::array<int64_t, 3>, uint64_t> cornerAt;
+    auto byPlace = [&](uint64_t v) { return kind[v] == CORNER ? cornerAt.insert(std::make_pair(std::array<int64_t, 3>{ exact[v].x, exact[v].y, exact[v].z }, v)).first->second : v; };
     std::multimap<uint64_t, uint64_t> next;
-    for (size_t t : members) for (int c = 0; c < 3; c++) { long u = neighbour(t, c); if (u >= 0 && inGroup.count((size_t)u)) continue; next.insert(std::make_pair(tv[3 * t + c], tv[3 * t + (c + 1) % 3])); }
+    for (size_t t : members) for (int c = 0; c < 3; c++) { long u = neighbour(t, c); if (u >= 0 && inGroup.count((size_t)u)) continue; next.insert(std::make_pair(byPlace(tv[3 * t + c]), byPlace(tv[3 * t + (c + 1) % 3]))); }
     std::vector<std::vector<uint64_t> > loops;
     std::set<std::pair<uint64_t, uint64_t> > used;
     for (const auto & e0 : next) {
@@ -919,18 +1024,24 @@ bool exactFaces(const Manifold & m, faces_s & out, std::string & err) {
       for (size_t guard = 0; guard <= next.size() + 1; guard++) {
         used.insert(e); loop.push_back(e.first);
         uint64_t v = e.second;
-        if (v == e0.first) { closed = true; break; }
         auto range = next.equal_range(v);
         std::pair<uint64_t, uint64_t> pick(0, 0); bool have = false; double bestAng = -10;
         vec3 din = pos[v] - pos[e.first];
         for (auto it = range.first; it != range.second; ++it) {
           std::pair<uint64_t, uint64_t> cand(it->first, it->second);
-          if (used.count(cand)) continue;
+          if (used.count(cand) && cand != e0) continue;
           vec3 dout = pos[cand.second] - pos[v];
-          double ang = std::atan2(manifold::la::dot(manifold::la::cross(din, dout), n), manifold::la::dot(din, dout));
+          const double turn = manifold::la::dot(manifold::la::cross(din, dout), n), ahead = manifold::la::dot(din, dout);
+          /* straight back (up the other side of a slit) is the last resort,
+           * not the sharpest left turn */
+          double ang = std::atan2(turn, ahead);
+          if (ahead < 0 && std::fabs(turn) <= 1e-9 * manifold::la::length(din) * manifold::la::length(dout)) ang = -std::numbers::pi;
           if (!have || ang > bestAng) { bestAng = ang; pick = cand; have = true; }
         }
         if (!have) break;
+        /* back at the start, closed only if the turn there leads into the
+         * first edge (the start may be a point the outline passes twice) */
+        if (pick == e0) { closed = true; break; }
         e = pick;
       }
       if (!closed) { err = "the outline of a face of a Minkowski step does not close"; return false; }
@@ -967,11 +1078,11 @@ bool exactFaces(const Manifold & m, faces_s & out, std::string & err) {
     if (outline <= 0) { err = "a face of a Minkowski step has no area (or runs backwards)"; return false; }
     std::vector<int> tt;
     {
-      /* Where cells touch along an edge (no gap), a face's outline can pass
-       * one point twice through two different corners: a slit, with the
-       * face on both sides. Each such corner is moved a quarter unit into
-       * the face on its own side (the face lies left of its outline) for
-       * the triangulator, which would otherwise close the slit with a
+      /* Where cells touch along an edge (no gap), or a hole's corner touches
+       * the outline, a face's outline passes one point twice: a slit, with
+       * the face on both sides. Each pass is moved a quarter unit into the
+       * face on its own side (the face lies left of its outline) for the
+       * triangulator, which would otherwise close the slit with a
        * triangle of no area; every other corner is a whole unit away. The
        * exact checks below use the true coordinates. */
       std::map<std::array<int64_t, 2>, int> seenAt;
@@ -1102,7 +1213,8 @@ bool stepExact(Manifold & m, faces_s & f, const std::vector<vec3> & unit, int64_
     if (hulls.back().IsEmpty()) { err = "a piece of a Minkowski step sweeps into nothing"; return false; }
   }
   Manifold tube = Manifold::BatchBoolean(hulls, manifold::OpType::Add);
-  Manifold u = outerShells(add ? m + tube : m - tube);
+  Manifold u;
+  if (!outerShells(add ? m + tube : m - tube, u, err)) return false;
   faces_s g;
   if (!exactFaces(u, g, err)) return false;
   if (!rebuiltExact(g, m, err)) return false;
