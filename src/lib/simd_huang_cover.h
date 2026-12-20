@@ -191,6 +191,92 @@ protected:
   workerProgressSlots_c * progressSlots = nullptr;
 };
 
+/** Lightweight contiguous uint32_t buffer with zero-init-free reserve(+1 slack)
+ *  so branchless SIMD filterRows() writes directly through a raw pointer. */
+struct FastU32Vec {
+  uint32_t * ptr_ = nullptr;
+  size_t size_ = 0;
+  size_t cap_ = 0;
+
+  FastU32Vec() = default;
+  ~FastU32Vec() { delete[] ptr_; }
+  FastU32Vec(const FastU32Vec & o) {
+    if (o.size_ > 0) {
+      reserve(o.size_);
+      std::copy(o.ptr_, o.ptr_ + o.size_, ptr_);
+      size_ = o.size_;
+    }
+  }
+  FastU32Vec & operator=(const FastU32Vec & o) {
+    if (this != &o) {
+      if (o.size_ > cap_)
+        reserve(o.size_);
+      if (o.size_ > 0)
+        std::copy(o.ptr_, o.ptr_ + o.size_, ptr_);
+      size_ = o.size_;
+    }
+    return *this;
+  }
+  FastU32Vec(FastU32Vec && o) noexcept : ptr_(o.ptr_), size_(o.size_), cap_(o.cap_) {
+    o.ptr_ = nullptr;
+    o.size_ = 0;
+    o.cap_ = 0;
+  }
+  FastU32Vec & operator=(FastU32Vec && o) noexcept {
+    if (this != &o) {
+      delete[] ptr_;
+      ptr_ = o.ptr_;
+      size_ = o.size_;
+      cap_ = o.cap_;
+      o.ptr_ = nullptr;
+      o.size_ = 0;
+      o.cap_ = 0;
+    }
+    return *this;
+  }
+
+  void reserve(size_t n) {
+    // Always keep at least +1 element slack so branchless *out_p = idx; out_p += keep
+    // never writes past the allocation even on the final rejected element.
+    const size_t need = n + 1;
+    if (need <= cap_)
+      return;
+    size_t newCap = cap_ ? cap_ * 2 : 64;
+    while (newCap < need)
+      newCap *= 2;
+    uint32_t * np = new uint32_t[newCap];
+    if (size_ > 0)
+      std::copy(ptr_, ptr_ + size_, np);
+    delete[] ptr_;
+    ptr_ = np;
+    cap_ = newCap;
+  }
+  void resize(size_t n) {
+    reserve(n);
+    if (n > size_)
+      std::fill(ptr_ + size_, ptr_ + n, 0u);
+    size_ = n;
+  }
+  void clear() noexcept { size_ = 0; }
+  void setSize(size_t n) noexcept { size_ = n; }
+  void push_back(uint32_t v) {
+    if (size_ + 1 >= cap_)
+      reserve(size_ + 1);
+    ptr_[size_++] = v;
+  }
+  size_t size() const noexcept { return size_; }
+  size_t capacity() const noexcept { return cap_; }
+  bool empty() const noexcept { return size_ == 0; }
+  uint32_t * data() noexcept { return ptr_; }
+  const uint32_t * data() const noexcept { return ptr_; }
+  uint32_t & operator[](size_t i) noexcept { return ptr_[i]; }
+  const uint32_t & operator[](size_t i) const noexcept { return ptr_[i]; }
+  uint32_t * begin() noexcept { return ptr_; }
+  uint32_t * end() noexcept { return ptr_ + size_; }
+  const uint32_t * begin() const noexcept { return ptr_; }
+  const uint32_t * end() const noexcept { return ptr_ + size_; }
+};
+
 /** 64-byte aligned stateless allocator for packed SIMD row bitset arrays. */
 template <typename T>
 struct Aligned64Alloc {
@@ -354,6 +440,8 @@ private:
   }
   bool unit_cell_weights = true;
   bool dense_shape_ids = true;
+  bool shapes_contiguous = true;
+  unsigned int last_added_shape = 0;
   bool req_voxel_cells_valid = true;
   unsigned int req_voxel_min_col = UINT32_MAX;
   unsigned int req_voxel_max_col = 0;
@@ -381,6 +469,7 @@ private:
   }
   [[maybe_unused]] bool use_avx2 = false;
   [[maybe_unused]] bool use_avx512 = false;
+  [[maybe_unused]] bool use_avx512bw = false;
   [[maybe_unused]] bool use_popcnt = false;
   [[maybe_unused]] bool use_vpopcntdq = false;
 
@@ -411,8 +500,9 @@ private:
   struct SearchContext {
     BitsetType placed_voxels;
     std::vector<uint32_t> col_weights;
-    std::vector<std::vector<uint32_t>> scratch_active_rows;
+    std::vector<FastU32Vec> scratch_active_rows;
     std::vector<std::vector<uint32_t>> scratch_shape_cnt;
+    std::vector<std::vector<uint32_t>> scratch_shape_off;
     std::vector<unsigned int> current_solution;
     std::vector<uint32_t> col_counts;
     uint64_t local_iterations = 0;
@@ -545,12 +635,33 @@ private:
     const size_t maxDepth = std::min(searchDepthBound(), num_columns) + 16;
     ctx.scratch_active_rows.resize(maxDepth);
     ctx.scratch_shape_cnt.resize(maxDepth);
+    ctx.scratch_shape_off.resize(maxDepth);
     for (auto & sc : ctx.scratch_shape_cnt)
       sc.assign(num_shapes, 0);
+    for (auto & so : ctx.scratch_shape_off)
+      so.assign(num_shapes + 1, 0);
     ctx.current_solution.reserve(num_columns);
     ctx.col_weights.assign(num_columns + 1, 0);
     ctx.col_counts.assign(num_columns + 1, 0);
     ctx.flushed_iterations = 0;
+  }
+
+  /** Compute per-shape slice offsets [0..num_shapes] for a sorted active list. */
+  void computeShapeOffsets(const FastU32Vec &act, std::vector<uint32_t> &off) const {
+    if (!shapes_contiguous || !dense_shape_ids)
+      return;
+    off.assign(num_shapes + 1, 0);
+    const uint16_t * sids = row_shape_id.data();
+    const uint32_t * ptr = act.data();
+    const size_t n = act.size();
+    unsigned int cur = 0;
+    for (size_t i = 0; i < n; ++i) {
+      const unsigned int s = sids[ptr[i]];
+      while (cur < s)
+        off[++cur] = static_cast<uint32_t>(i);
+    }
+    while (cur < num_shapes)
+      off[++cur] = static_cast<uint32_t>(n);
   }
 
   struct SubtreeTask {
@@ -639,6 +750,13 @@ private:
 #if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
   unsigned int countMissingPopcnt(const BitsetType &bits, const BitsetType &mask) const;
   unsigned int countMissingVpopcnt(const BitsetType &bits, const BitsetType &mask) const;
+  bool countVoxelMrvAvx512Bw(
+    const FastU32Vec &act,
+    const BitsetType &placed,
+    unsigned int &min_metric,
+    unsigned int &best_col,
+    unsigned int &best_count
+  ) const;
 #endif
   inline unsigned int countMissingFast(const BitsetType &bits, const BitsetType &mask) const {
 #if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
@@ -651,7 +769,7 @@ private:
   }
 
   void filterRows(
-    const std::vector<uint32_t> &src,
+    const FastU32Vec &src,
     uint32_t chosen_idx,
     const uint64_t *chosen_voxel_mask,
     unsigned int chosen_shape,
@@ -660,15 +778,17 @@ private:
     unsigned int chosen_shape_row_idx,
     bool check_range,
     unsigned int max_allowed_range_weight,
-    std::vector<uint32_t> &dst,
+    FastU32Vec &dst,
     BitsetType *out_reach = nullptr,
     uint32_t *out_shape_cnt = nullptr,
-    uint64_t *out_range_sum = nullptr
+    uint64_t *out_range_sum = nullptr,
+    const uint32_t *src_shape_off = nullptr,
+    uint32_t *dst_shape_off = nullptr
   ) const;
 
 #if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
   void filterRowsAvx512(
-    const std::vector<uint32_t> &src,
+    const FastU32Vec &src,
     uint32_t chosen_idx,
     const uint64_t *chosen_voxel_mask,
     unsigned int chosen_shape,
@@ -677,14 +797,16 @@ private:
     unsigned int chosen_shape_row_idx,
     bool check_range,
     unsigned int max_allowed_range_weight,
-    std::vector<uint32_t> &dst,
+    FastU32Vec &dst,
     BitsetType *out_reach,
     uint32_t *out_shape_cnt,
-    uint64_t *out_range_sum
+    uint64_t *out_range_sum,
+    const uint32_t *src_shape_off,
+    uint32_t *dst_shape_off
   ) const;
 
   void filterRowsAvx2(
-    const std::vector<uint32_t> &src,
+    const FastU32Vec &src,
     uint32_t chosen_idx,
     const uint64_t *chosen_voxel_mask,
     unsigned int chosen_shape,
@@ -693,14 +815,16 @@ private:
     unsigned int chosen_shape_row_idx,
     bool check_range,
     unsigned int max_allowed_range_weight,
-    std::vector<uint32_t> &dst,
+    FastU32Vec &dst,
     BitsetType *out_reach,
     uint32_t *out_shape_cnt,
-    uint64_t *out_range_sum
+    uint64_t *out_range_sum,
+    const uint32_t *src_shape_off,
+    uint32_t *dst_shape_off
   ) const;
 #elif defined(__aarch64__) || defined(__ARM_NEON)
   void filterRowsNeon(
-    const std::vector<uint32_t> &src,
+    const FastU32Vec &src,
     uint32_t chosen_idx,
     const uint64_t *chosen_voxel_mask,
     unsigned int chosen_shape,
@@ -709,7 +833,7 @@ private:
     unsigned int chosen_shape_row_idx,
     bool check_range,
     unsigned int max_allowed_range_weight,
-    std::vector<uint32_t> &dst,
+    FastU32Vec &dst,
     BitsetType *out_reach,
     uint32_t *out_shape_cnt,
     uint64_t *out_range_sum
