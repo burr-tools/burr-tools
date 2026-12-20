@@ -131,10 +131,10 @@ private:
   bool findSeparations(known_t & k, unsigned int longest);
 
   /** find k.best; false if there is none within the bound */
-  bool improve(known_t & k, bound_t bound);
+  bool improve(known_t & k, const bound_t & bound);
 
   /** the best disassembly whose first step ends in one of these separations, all of the same length */
-  improved_t bestOf(const std::vector<unsigned int> & pieces, const std::vector<nodeRef> & separations, bound_t bound);
+  improved_t bestOf(const std::vector<unsigned int> & pieces, const std::vector<nodeRef> & separations, const bound_t & bound);
 
   /** the separations possible from node, which init_find was called for (and find() any number of times) */
   void collectSeparations(std::vector<nodeRef> & into);

@@ -224,6 +224,14 @@ static std::vector<unsigned int> levelOf(const separation_c & s) {
   return l;
 }
 
+/* the node the path to n starts at */
+static const disassemblerNode_c * rootOf(const disassemblerNode_c & n) {
+  const disassemblerNode_c * root = &n;
+  while (root->getComefrom())
+    root = root->getComefrom();
+  return root;
+}
+
 /* A step has at least one move, so two states: nothing is shorter. */
 static bool canImprove(const std::vector<unsigned int> & level, size_t from) {
   for (size_t i = from; i < level.size(); i++)
@@ -427,7 +435,7 @@ bool disassembler_0_c::findSeparations(known_t & k, unsigned int longest) {
   return false;
 }
 
-bool disassembler_0_c::improve(known_t & k, bound_t bound) {
+bool disassembler_0_c::improve(known_t & k, const bound_t & bound) {
 
   level_t limit;
   if (bound.level) {
@@ -464,13 +472,11 @@ bool disassembler_0_c::improve(known_t & k, bound_t bound) {
   }
 
   /* which start the path to the chosen separation comes from */
-  const disassemblerNode_c * root = k.separations[best.separation].get();
-  while (root->getComefrom())
-    root = root->getComefrom();
-  while (k.starts[k.bestStart].get() != root) {
-    k.bestStart++;
-    bt_assert(k.bestStart < k.starts.size());
-  }
+  const disassemblerNode_c * root = rootOf(*k.separations[best.separation]);
+  const auto start = std::find_if(k.starts.begin(), k.starts.end(),
+                                  [root](const nodeRef & s) { return s.get() == root; });
+  bt_assert(start != k.starts.end());
+  k.bestStart = start - k.starts.begin();
   k.level = levelOf(*best.tree);
   k.best = std::move(best.tree);
   k.separations.clear();
@@ -478,7 +484,7 @@ bool disassembler_0_c::improve(known_t & k, bound_t bound) {
 }
 
 disassembler_0_c::improved_t disassembler_0_c::bestOf(const std::vector<unsigned int> & pieces,
-                                                      const std::vector<nodeRef> & separations, bound_t bound) {
+                                                      const std::vector<nodeRef> & separations, const bound_t & bound) {
   improved_t best;
 
   if (separations.empty())
