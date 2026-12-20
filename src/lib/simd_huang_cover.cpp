@@ -2360,11 +2360,14 @@ void SimdHuangCover<BitsetType>::search(
     }
   }
 
+  unsigned int visited_piv = 0;
+  const unsigned int stop_after = (piv_is_voxel && owned > 0) ? owned : UINT32_MAX;
   for (size_t i = loop_start; i < end; i++) {
     const uint32_t r_idx = curr_active[i];
     if (piv_is_voxel) {
       if ((masks_base[static_cast<size_t>(r_idx) * BitsetType::NUM_WORDS + piv_word] & piv_bit_mask) == 0)
         continue;
+      visited_piv++;
     } else if (piv_is_shape && piv_sid16 < 65535u) {
       if (!use_shape_slices && sids_base[r_idx] != piv_sid16)
         continue;
@@ -2440,6 +2443,8 @@ void SimdHuangCover<BitsetType>::search(
         recordFrame(depth, best_col, i + 1, end, ctx);
       return;
     }
+    if (visited_piv == stop_after)
+      break;
   }
 }
 
