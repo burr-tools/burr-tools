@@ -36,18 +36,13 @@ void mirrorInfo_c::addPieces(unsigned int p1, unsigned int p2, trans_t trans) {
   e.pc2 = p2;
   e.trans = trans;
   entries.push_back(e);
-}
-
-bool mirrorInfo_c::getPieceInfo(unsigned int p, unsigned int * p_out, trans_t * trans) const {
-
-  for (unsigned int i = 0; i < entries.size(); i++)
-    if (entries[i].pc1 == p) {
-      *p_out = entries[i].pc2;
-      *trans = entries[i].trans;
-      return true;
-    }
-
-  return false;
+  if (p1 >= byPiece.size())
+    byPiece.resize(static_cast<size_t>(p1) + 1);
+  if (!byPiece[p1].valid) {
+    byPiece[p1].pc2 = p2;
+    byPiece[p1].trans = trans;
+    byPiece[p1].valid = true;
+  }
 }
 
 
@@ -222,44 +217,22 @@ bool assembly_c::transform(trans_t trans, const solverSpec_t & puz, const mirror
 
   if (trans == 0) return true;
 
+  const unsigned int nTrans = sym->getNumTransformations();
+  const voxel_c * res = getResultShape(puz);
+  const unsigned int numParts = puz.getNumberOfParts();
+
   // if we want to mirror, we need mirroring information for the involved shapes
-  bt_assert((trans < sym->getNumTransformations()) || mir);
+  bt_assert((trans < nTrans) || mir);
 
   int rx, ry, rz;
-  if (!getResultShape(puz)->getHotspot(trans, &rx, &ry, &rz)) return false;
-
-  /* the hole idea behind this is:
-   *
-   * the position of a piece is given as a vector from the origin, now when
-   * transforming we can rotate that vector easily but we don't know from where
-   * to start it. To find that out we have the hotspot. This hotspot of the
-   * result shape is the new point zero from where we start with our rotated
-   * vector leading to the final position of the piece
-   *
-   * this is not all, of course, what we really want to have here is a transformation
-   * that is placed in the very same position so that when the result matches itself
-   * in this new orientation the rotated assembly is exactly at the same place.
-   * This doesn't work when the result changes place when is corresponding voxel
-   * space is rotated, so we need to find out how much it changed place via this
-   * rotation. That is done with the bounding box.
-   *
-   * the 2nd problem is that the 0 vector for piece positions may not be zero
-   * after being transformed. This is fixed below
-   */
+  if (!res->getHotspot(trans, &rx, &ry, &rz)) return false;
 
   {
-    /* in some grid spaces the 0 coordinate doesn't stay in place when transformed
-     * because a state needs to change which can only be achieved by changing place
-     * (e.g Triangles, when rotating by 60° the orientation of the triangle changes)
-     * to accommodate this shift we check, where the hotspot moves to, when transformed
-     * and accommodate for this change
-     */
+    int hx = res->getHx();
+    int hy = res->getHy();
+    int hz = res->getHz();
 
-    int hx = getResultShape(puz)->getHx();
-    int hy = getResultShape(puz)->getHy();
-    int hz = getResultShape(puz)->getHz();
-
-    getResultShape(puz)->transformPoint(&hx, &hy, &hz, trans);
+    res->transformPoint(&hx, &hy, &hz, trans);
 
     rx -= hx;
     ry -= hy;
@@ -267,37 +240,23 @@ bool assembly_c::transform(trans_t trans, const solverSpec_t & puz, const mirror
   }
 
   {
-    /* when the result shape is not minimised, or in space grids that are not
-     * cubes is happens that the rotation of the result shape makes it jump
-     * around which makes comparisons of rotated assemblies impossible,
-     * this code makes the rotation stay in place. This is possible because
-     * this normally only gets called when when the result shape looks
-     * identical with the new orientation
-     */
-
     int cx, cy, cz, dx, dy, dz;
 
-    if (!getResultShape(puz)->getBoundingBox(trans, &cx, &cy, &cz)) return false;
-    if (!getResultShape(puz)->getBoundingBox(0, &dx, &dy, &dz)) return false;
+    if (!res->getBoundingBox(trans, &cx, &cy, &cz)) return false;
+    if (!res->getBoundingBox(0, &dx, &dy, &dz)) return false;
 
-    /* for a symmetry of the result this shift is one the grid allows. The
-     * complete check in smallerRotationExists() also asks for other
-     * transformations, and there it need not be: then take the next larger
-     * one that is, or the pieces end up between the cells. Every grid repeats
-     * after at most 6 steps along each axis.
-     */
     int sx = dx - cx, sy = dy - cy, sz = dz - cz;
 
     // on a cylinder sectors are turned, not shifted, and placements stay on the axis
     const bool onAxis = gt->getType() == gridType_c::GT_CYLINDER;
     if (onAxis) sx = sy = 0;
 
-    if (!getResultShape(puz)->onGrid(sx, sy, sz)) {
+    if (!res->onGrid(sx, sy, sz)) {
       int best = INT_MAX, bx = 0, by = 0, bz = 0;
       for (int x = 0; x < 6; x++)
         for (int y = 0; y < 6; y++)
           for (int z = 0; z < 6; z++)
-            if (x + y + z < best && getResultShape(puz)->onGrid(sx + x, sy + y, sz + z)) {
+            if (x + y + z < best && res->onGrid(sx + x, sy + y, sz + z)) {
               best = x + y + z;
               bx = x; by = y; bz = z;
             }
@@ -312,19 +271,24 @@ bool assembly_c::transform(trans_t trans, const solverSpec_t & puz, const mirror
   }
 
   unsigned int p = 0;
+  bool anyMirrored = false;
+  bool hasMulti = false;
 
-  for (unsigned int i = 0; i < puz.getNumberOfParts(); i++) {
-    for (unsigned int j = 0; j < puz.getPartMaximum(i); j++) {
+  for (unsigned int i = 0; i < numParts; i++) {
+    const unsigned int pmax = puz.getPartMaximum(i);
+    if (pmax > 1)
+      hasMulti = true;
+    const voxel_c * partShape = nullptr;
+    for (unsigned int j = 0; j < pmax; j++) {
 
       // if a piece has the transformation UNPLACED_TRANS it is NOT placed so we don't need to do anything
       // we even do leave the shape loop as no more pieces of that shape will be placed..
       if (!isPlaced(p)) {
-        p += puz.getPartMaximum(i)-j;
-        j = puz.getPartMaximum(i);
-        continue;
+        p += pmax - j;
+        break;
       }
 
-      getResultShape(puz)->transformPoint(&placements[p].xpos, &placements[p].ypos, &placements[p].zpos, trans);
+      res->transformPoint(&placements[p].xpos, &placements[p].ypos, &placements[p].zpos, trans);
 
       placements[p].xpos += rx;
       placements[p].ypos += ry;
@@ -336,21 +300,18 @@ bool assembly_c::transform(trans_t trans, const solverSpec_t & puz, const mirror
       placements[p].transformation = sym->transAdd(placements[p].transformation, trans);
       if (placements[p].transformation == TND) return false;
 
-      trans_t tr = puz.getPartShape(i)->normalizeTransformation(placements[p].transformation);
+      if (!partShape)
+        partShape = puz.getPartShape(i);
+      trans_t tr = partShape->normalizeTransformation(placements[p].transformation);
 
       if (tr != placements[p].transformation) {
 
-        /* Right, the normalised orientation of the piece is different from the calculated one
-         * we now need to change the placement of the piece so, that it is at the right position with
-         * the normalised position
-         * this is the easiest solution but by far the slowest
-         */
         int ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz;
-        puz.getPartShape(i)->getHotspot(placements[p].transformation, &ax, &ay, &az);
-        puz.getPartShape(i)->getHotspot(tr, &bx, &by, &bz);
+        partShape->getHotspot(placements[p].transformation, &ax, &ay, &az);
+        partShape->getHotspot(tr, &bx, &by, &bz);
 
-        puz.getPartShape(i)->getBoundingBox(placements[p].transformation, &cx, &cy, &cz);
-        puz.getPartShape(i)->getBoundingBox(tr, &dx, &dy, &dz);
+        partShape->getBoundingBox(placements[p].transformation, &cx, &cy, &cz);
+        partShape->getBoundingBox(tr, &dx, &dy, &dz);
 
         placements[p].xpos += bx-ax + cx-dx;
         placements[p].ypos += by-ay + cy-dy;
@@ -359,6 +320,9 @@ bool assembly_c::transform(trans_t trans, const solverSpec_t & puz, const mirror
         placements[p].transformation = tr;
       }
 
+      if (placements[p].transformation >= nTrans)
+        anyMirrored = true;
+
       p++;
     }
   }
@@ -366,24 +330,39 @@ bool assembly_c::transform(trans_t trans, const solverSpec_t & puz, const mirror
   // finally we need to check, if we can exchange mirrored pieces, so that
   // they no longer require mirrored orientation
 
-  if (mir) {
+  if (mir && anyMirrored) {
+
+    unsigned int stackSlotToPart[256];
+    std::vector<unsigned int> heapSlotToPart;
+    unsigned int * slotToPart = stackSlotToPart;
+    if (placements.size() > 256) {
+      heapSlotToPart.resize(placements.size());
+      slotToPart = heapSlotToPart.data();
+    }
+    {
+      unsigned int sp = 0;
+      for (unsigned int i = 0; i < numParts; i++) {
+        const unsigned int pmax = puz.getPartMaximum(i);
+        for (unsigned int j = 0; j < pmax; j++)
+          slotToPart[sp++] = i;
+      }
+    }
 
     p = 0;
 
-    for (unsigned int i = 0; i < puz.getNumberOfParts(); i++) {
-      for (unsigned int j = 0; j < puz.getPartMaximum(i); j++) {
+    for (unsigned int i = 0; i < numParts; i++) {
+      const unsigned int pmax = puz.getPartMaximum(i);
+      for (unsigned int j = 0; j < pmax; j++) {
 
         // if a piece has the transformation UNPLACED_TRANS it is NOT placed so we don't need to do anything
         // we even do leave the shape loop as no more pieces of that shape will be placed..
         if (!isPlaced(p)) {
-          p += puz.getPartMaximum(i)-j;
-          j = puz.getPartMaximum(i);
-          continue;
+          p += pmax - j;
+          break;
         }
 
-        // if a piece is NOT placed so we don't need to do anything
         // only check, if the current piece is mirrored
-        if (placements[p].transformation >= sym->getNumTransformations()) {
+        if (placements[p].transformation >= nTrans) {
 
           unsigned int p2 = 0;
           trans_t t;
@@ -405,16 +384,7 @@ bool assembly_c::transform(trans_t trans, const solverSpec_t & puz, const mirror
 
           bt_assert(p3 == p);
 
-          unsigned int i2 = 0;
-
-          {
-            unsigned int ss = 0;
-
-            while (ss+puz.getPartMaximum(i2) <= p2) {
-              ss += puz.getPartMaximum(i2);
-              i2++;
-            }
-          }
+          const unsigned int i2 = slotToPart[p2];
 
           /* when applying the 2 found transformations to the 2 pieces we must return to the
            * original piece. I used to assume the t and t_inv are really inverse transformations
@@ -590,7 +560,8 @@ bool assembly_c::transform(trans_t trans, const solverSpec_t & puz, const mirror
     }
   }
 
-  sort(puz);
+  if (hasMulti)
+    sort(puz);
 
   return true;
 }
@@ -660,13 +631,16 @@ bool assembly_c::smallerRotationExists(const solverSpec_t & puz, unsigned int pi
    * if not we assume that the piece set contains at least one piece that has no
    * mirror symmetries and no mirror pair
    */
-  unsigned int endTrans = mir ? sym->getNumTransformationsMirror() : sym->getNumTransformations();
+  const unsigned int nTrans = sym->getNumTransformations();
+  const unsigned int endTrans = mir ? sym->getNumTransformationsMirror() : nTrans;
+  assembly_c tmp(this);
 
   if (complete)
   {
     for (unsigned int t = 0; t < endTrans; t++)
     {
-      assembly_c tmp(this);
+      if (t > 0)
+        tmp.placements = placements;
 
       // if we can not create the transformation we can continue to
       // the next orientation
@@ -677,7 +651,7 @@ bool assembly_c::smallerRotationExists(const solverSpec_t & puz, unsigned int pi
 
       // check, if the found transformation is valid, if not
       // we can continue to the next
-      if ((t >= sym->getNumTransformations()) &&
+      if ((t >= nTrans) &&
           (tmp.containsMirroredPieces() || !tmp.validSolution(puz)))
       {
         continue;
@@ -747,28 +721,18 @@ bool assembly_c::smallerRotationExists(const solverSpec_t & puz, unsigned int pi
   }
   else
   {
-    for (unsigned int t = 0; t < endTrans; t++)
+    const symmetries_t s = getResultShape(puz)->selfSymmetries();
+    bool first = true;
+    for (unsigned int t = 1; t < endTrans; t++)
     {
-      symmetries_t s = getResultShape(puz)->selfSymmetries();
-
       if (sym->symmetrieContainsTransformation(s, t))
       {
-        assembly_c tmp(this);
+        if (!first)
+          tmp.placements = placements;
+        first = false;
         bt_assert2(tmp.transform(t, puz, mir));
 
-        // if the assembly orientation requires mirrored pieces
-        // it is invalid, that should be the case for most assemblies
-        // when checking for mirrored
-        //
-        // FIXME: we should check, if we can exchange 2 shapes that are
-        // mirrors of one another to see, if we can remove the mirror
-        // problem
-        //
-        // we also need to make sure that the new found assembly uses the right amount
-        // of pieces from each shape. Because it is possible that the mirror
-        // shape is allowed with a different interval it is possible that
-        // after mirroring the number of instances for some shapes is wrong
-        if ((t >= sym->getNumTransformations()) &&
+        if ((t >= nTrans) &&
             (tmp.containsMirroredPieces() || !tmp.validSolution(puz)))
         {
           continue;

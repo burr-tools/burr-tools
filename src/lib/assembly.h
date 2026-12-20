@@ -121,6 +121,13 @@ class mirrorInfo_c {
   /** the mirror pairs */
   std::vector<entry> entries;
 
+  struct lookupEntry {
+    unsigned int pc2 = 0;
+    trans_t trans = 0;
+    bool valid = false;
+  };
+  std::vector<lookupEntry> byPiece;
+
   public:
 
     mirrorInfo_c(void) {};
@@ -136,7 +143,14 @@ class mirrorInfo_c {
      * p_out and trans contains the attached info
      * returns only true, when valid entry was found
      */
-    bool getPieceInfo(unsigned int p, unsigned int * p_out, trans_t * trans) const;
+    inline bool getPieceInfo(unsigned int p, unsigned int * p_out, trans_t * trans) const {
+      if (p < byPiece.size() && byPiece[p].valid) {
+        *p_out = byPiece[p].pc2;
+        *trans = byPiece[p].trans;
+        return true;
+      }
+      return false;
+    }
 
 private:
 
