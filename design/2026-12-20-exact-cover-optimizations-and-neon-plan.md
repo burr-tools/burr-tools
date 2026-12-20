@@ -91,6 +91,14 @@ Interleaved A/B via `BURRTOOLS_VECTOR=avx2 python3 bench/bench_solve.py --no-dis
    - Stores proven 0-solution post-UP states (`cost >= 8`, `openCount >= max(12, avgRowLen * 2)`), tracks per-frame `storeSafe` / `tainted` / `skipStore` so donated/rest tasks also populate the shared TT once their root discards are covered without any tainted CD eliminations or incomplete donated subtrees, and self-disables per worker when cost-weighted savings fall below `savedNodes * 3 < probes` (so low-duplicate puzzles like Hollow Pyramid pay ~0% overhead).
    - Results (`t=4` AVX-512): `Lomino:5` `6.28 s -> 4.11–4.30 s` (`5.19M -> 3.13M` iterations, **~1.46x** over tuned `TransposedBitCover`, **~14.5x** over `18-perf`); `Lomino:6` `18.5–19.4 s -> 14.32 s` (`15.59M -> 9.53M` iterations, **~1.33x** at `t=4`, **1.63x** at `t=1`: `60.44 s -> 37.08 s`); `HP-20` neutral (`13.37 s`, `1` assembly, `17.62M` iterations).
 
+6. **Non-Lomino / Multi-Archetype Optimizations (`SimdHuangCover` + `assembler_1_c` + `assembly_c`)**:
+   - **Voxel-only bit packing (`ebf4971b5`)**: `SimdHuangCover` now packs only voxel columns into `BitsetType` (`0..num_voxel_bits-1`, using a branchless `contiguous_voxel_bits` offset on the hot path) and selects the `SimdBitset` tier from `voxel_cols` instead of `num_columns`. Every 512-voxel 8x8x8 burr (`Second_Time_Lucky`, `Third_Times_the_Charm`) drops from `Simd1024 -> Simd512` (2x narrower), 256-voxel puzzles drop from `Simd512 -> Simd256`, and all burrs scan fewer 64-bit words in `countVoxelMrv`.
+   - **Voxel-pivot early-break (`a3202bee0`)**: stops scanning `curr_active` once all `owned` rows covering a voxel pivot have been visited.
+   - **Zero-allocation assembly construction & fast engine row precheck (`e6154c211`)**: `assembly_c::reserve()`, O(N) direct placement for unique-piece puzzles (skipping `stable_sort` and `assembly_c::sort`), zero-alloc stable insertion sort for multi-copy puzzles, and an O(num_shapes) row-count precheck before `engineColumns()` in `transposedEngineSupports()` / `canUseTransposed()` (cutting redundant 1.3M-row column-merge scans on `cube90`).
+   - **Interleaved A/B across 14 diverse non-Lomino puzzles** (`t=4`, exact assembly parity):
+     - AVX-512: `26.69 s -> 24.36 s` (**1.10x** overall; `Second_Time_Lucky` `1.58 s -> 0.84 s` **1.88x**, `Third_Times_the_Charm` `0.126 s -> 0.091 s` **1.39x**, `PackTIC_5:1` `3.95 s -> 3.28 s` **1.20x**, `Burr-Glar` `2.67 s -> 2.35 s` **1.13x**, `LogisTIC:1` `2.88 s -> 2.62 s` **1.10x**, `RhombicBox` **1.08x**, `Tipperary` **1.04x**).
+     - AVX2: `30.79 s -> 28.54 s` (**1.08x** overall, **zero regressions** across all 14 puzzles; `Second_Time_Lucky` **1.67x**, `Third_Times_the_Charm` **1.41x**, `GalacTIC:1` **1.13x**, `frog` **1.12x**, `RhombicBox` **1.10x**, `Burr-Glar` / `Alpaca` **1.09x**).
+
 ---
 
 ## 3. What Was Tried and Did NOT Help (Avoid Re-Trying)
@@ -145,6 +153,30 @@ Interleaved A/B via `BURRTOOLS_VECTOR=avx2 python3 bench/bench_solve.py --no-dis
 - **Idea:** Track exact ancestor-depth conflict bitmasks when columns hit `size == 0` in `propagateFast` and jump past irrelevant intermediate frames.
 - **Result:** **Reverted.** Cut **< 0.05%** of nodes (`HP-19`: `880,378 -> 880,328`, `HP-20`: `17.656M -> 17.647M`, `Lomino:5`: `5.194M -> 5.194M`).
 - **Why:** MRV + `tightHint` already keeps successive pivots tightly localized around the most recently placed piece, so dead ends almost always involve `frame[top - 1]`.
+
+### 3.12 Exact-Key UNSAT Transposition Table in `SimdHuangCover` (on interlocking burrs)
+- **Idea:** Cache 0-solution `(placed_voxels, shape_weights, range_weight)` states in `SimdHuangCover` for interlocking 3D burrs with holes (`Tipperary`, `JiminyJack`, `Hog Burr`, `Coburra`, `Alpaca`, `Burr-Glar`, `Second_Time_Lucky`, `TheCube`).
+- **Result:** **Reverted.** Cut only **0%–15%** of nodes across all 9 interlocking burrs (net **0.76x–0.89x** slower due to probing/hashing cost); only pure-packing `RhombicBox` saw high reconvergence (**1.97x** fewer nodes, 1.15x faster).
+- **Why:** Unlike optional-piece polyomino packing (`Lomino`), fixed-count interlocking burrs rarely reconverge on the exact same `(placed_voxels, shape_weights)` state.
+
+### 3.13 Forced multi-copy shape propagation (`count == remaining_need -> metric = 1`) + monotonic tail cutoff in `SimdHuangCover`
+- **Idea:** Prioritize multi-copy shapes whose surviving placement count equals their remaining need (`metric = 1`) and trim the last `remaining_need - 1` rows from monotonic shape-pivot slices.
+- **Result:** **Reverted — 0.00% node reduction** across all 7 multi-copy burrs (`Tipperary`, `JiminyJack`, `Coburra`, `Second_Time_Lucky`, `Third_Times_the_Charm`, `TheCube`, `SolidSixPieceBurrs`).
+- **Why:** Real multi-copy burrs almost always pivot on tight required voxels long before a multi-copy shape drops to `count == remaining_need`.
+
+### 3.14 Row-major Constructive Disjunction (scalar and AVX-512) in `SimdHuangCover`
+- **Idea:** Extract small columns (`2 <= cnt <= 4`) directly inside `countVoxelMrvAvx512Bw` and run a 100% branchless AVX-512 `cdFilterAvx512` pass eliminating active rows that conflict with all candidates of a small column.
+- **Result:** **Reverted.** Cut **20%–40%** of nodes at `K=4` (up to **5.3x** on `Coburra` with multi-round `K=8`), but wall time was still **0.55x–0.82x** slower (`17.52 s -> 21.47 s` at `K=2`, `31.92 s` at `K=4`).
+- **Why:** `SimdHuangCover`'s regular search node already costs only ~500 ns (`filterRowsAvx512` + `countVoxelMrvAvx512Bw`), so scanning `curr_active` 2–8 extra times per node inside row-major CD costs 2–3x a full search node — unlike column-major `TransposedBitCover`, where `cdColKill` processes 512 rows per single AVX-512 instruction.
+
+### 3.15 Batched simultaneous multi-unit propagation & early shape-extinction abort in `SimdHuangCover`
+- **Idea:** (a) Collect all `count == 1` shapes/voxels at a node simultaneously, check pairwise conflicts, and run one `filterRowsMultiAvx512` pass; (b) abort `filterRows` early when any required shape slice drops below `min_weight - col_weights`.
+- **Result:** **Reverted.** (a) Multi-unit batching cut only **1%–4%** of nodes on burrs (net 0.98x overall); (b) shape-extinction abort added per-slice branches while most burr dead ends fail on required voxels or hole counts, not shape extinction (net 0.84x).
+
+### 3.16 Routing holed burrs (`holes > 0`) to `TransposedBitCover` with 1-watched-row hole tracking
+- **Idea:** Extend `TransposedBitCover` with 1-watched-row hole tracking (`holeWitness[h0]` checked in 1 cycle) + forced-hole promotion when `deadHoles == maxHoles` and route `max == 1` burrs with holes to it.
+- **Result:** **Reverted from default routing.** Beat `SimdHuangCover` on `Alpaca` (**1.38x**, 17x fewer nodes), `Hog Burr` (**1.09x**, 3.13x fewer nodes), and `iceburrg` (**1.04x**), but regressed `Burr-Glar` (**0.62x**) and `RhombicBox` (**0.77x**).
+- **Why:** `perf` on `Hog Burr` showed `cdColKill` was only 3.9% of CPU, while `propagateFast` was 68% of CPU scanning 205 required columns across 9 sparse chunks even when only 15–50 active rows remained (where row-major `SimdHuangCover` is ~10x faster per node).
 
 ---
 
