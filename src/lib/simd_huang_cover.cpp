@@ -41,8 +41,10 @@ SimdHuangCover<BitsetType>::SimdHuangCover(unsigned int num_cols, unsigned int n
 #if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
   if (use_avx2 || use_avx512)
     use_popcnt = __builtin_cpu_supports("popcnt");
-  if (use_avx512)
+  if (use_avx512) {
     use_vpopcntdq = __builtin_cpu_supports("avx512vpopcntdq");
+    use_avx512bw = __builtin_cpu_supports("avx512bw");
+  }
 #endif
   fanout = settings.splitFanout;
   donate = settings.donate;
@@ -144,6 +146,13 @@ uint32_t SimdHuangCover<BitsetType>::addRow(
       shape_col != shape_id + 1 || shape_col > num_columns || !columns[shape_col].is_shape) {
     dense_shape_ids = false;
   }
+  if (!rows.empty()) {
+    if (shape_id < last_added_shape)
+      shapes_contiguous = false;
+    else if (shape_id == last_added_shape && shape_row_idx <= rows.back().shape_row_idx)
+      shapes_contiguous = false;
+  }
+  last_added_shape = shape_id;
   row_shape_id.push_back(static_cast<uint16_t>(shape_id < 65535u ? shape_id : 65535u));
 
   const size_t mask_off = row_masks.size();
@@ -230,9 +239,196 @@ unsigned int SimdHuangCover<BitsetType>::countMissingVpopcnt(
 }
 
 template <typename BitsetType>
+__attribute__((target("avx512f,avx512bw")))
+bool SimdHuangCover<BitsetType>::countVoxelMrvAvx512Bw(
+  const FastU32Vec &act,
+  const BitsetType &placed,
+  unsigned int &min_metric,
+  unsigned int &best_col,
+  unsigned int &best_count
+) const {
+  const size_t nAct = act.size();
+  if (nAct > 65535u)
+    return false;
+
+  uint64_t unp[16];
+  size_t wIdx[16];
+  size_t nW = 0;
+  for (size_t w = 0; w < BitsetType::NUM_WORDS; ++w) {
+    const uint64_t u = required_voxels.words[w] & ~placed.words[w];
+    if (u != 0) {
+      if (nW >= 16)
+        return false;
+      unp[nW] = u;
+      wIdx[nW] = w;
+      nW++;
+    }
+  }
+  if (nW == 0)
+    return true;
+
+  const uint32_t * actPtr = act.data();
+  const uint64_t * masks = row_masks.data();
+  const __m512i neg1 = _mm512_set1_epi8(-1);
+
+  if (nAct <= 255u) {
+    const __m512i v255 = _mm512_set1_epi8(static_cast<char>(255));
+    for (size_t b = 0; b < nW; b += 8) {
+      const size_t K = std::min<size_t>(8, nW - b);
+      __m512i acc[8];
+      for (size_t k = 0; k < K; ++k)
+        acc[k] = _mm512_setzero_si512();
+
+      if (K == 1) {
+        const size_t w0 = wIdx[b];
+        __m512i a0 = _mm512_setzero_si512();
+        for (size_t p = 0; p < nAct; ++p) {
+          const uint64_t * rw = masks + static_cast<size_t>(actPtr[p]) * BitsetType::NUM_WORDS;
+          a0 = _mm512_mask_sub_epi8(a0, static_cast<__mmask64>(rw[w0]), a0, neg1);
+        }
+        acc[0] = a0;
+      } else if (K == 2) {
+        const size_t w0 = wIdx[b], w1 = wIdx[b + 1];
+        __m512i a0 = _mm512_setzero_si512(), a1 = _mm512_setzero_si512();
+        for (size_t p = 0; p < nAct; ++p) {
+          const uint64_t * rw = masks + static_cast<size_t>(actPtr[p]) * BitsetType::NUM_WORDS;
+          a0 = _mm512_mask_sub_epi8(a0, static_cast<__mmask64>(rw[w0]), a0, neg1);
+          a1 = _mm512_mask_sub_epi8(a1, static_cast<__mmask64>(rw[w1]), a1, neg1);
+        }
+        acc[0] = a0; acc[1] = a1;
+      } else if (K == 3) {
+        const size_t w0 = wIdx[b], w1 = wIdx[b + 1], w2 = wIdx[b + 2];
+        __m512i a0 = _mm512_setzero_si512(), a1 = _mm512_setzero_si512(), a2 = _mm512_setzero_si512();
+        for (size_t p = 0; p < nAct; ++p) {
+          const uint64_t * rw = masks + static_cast<size_t>(actPtr[p]) * BitsetType::NUM_WORDS;
+          a0 = _mm512_mask_sub_epi8(a0, static_cast<__mmask64>(rw[w0]), a0, neg1);
+          a1 = _mm512_mask_sub_epi8(a1, static_cast<__mmask64>(rw[w1]), a1, neg1);
+          a2 = _mm512_mask_sub_epi8(a2, static_cast<__mmask64>(rw[w2]), a2, neg1);
+        }
+        acc[0] = a0; acc[1] = a1; acc[2] = a2;
+      } else if (K == 4) {
+        const size_t w0 = wIdx[b], w1 = wIdx[b + 1], w2 = wIdx[b + 2], w3 = wIdx[b + 3];
+        __m512i a0 = _mm512_setzero_si512(), a1 = _mm512_setzero_si512(),
+                a2 = _mm512_setzero_si512(), a3 = _mm512_setzero_si512();
+        for (size_t p = 0; p < nAct; ++p) {
+          const uint64_t * rw = masks + static_cast<size_t>(actPtr[p]) * BitsetType::NUM_WORDS;
+          a0 = _mm512_mask_sub_epi8(a0, static_cast<__mmask64>(rw[w0]), a0, neg1);
+          a1 = _mm512_mask_sub_epi8(a1, static_cast<__mmask64>(rw[w1]), a1, neg1);
+          a2 = _mm512_mask_sub_epi8(a2, static_cast<__mmask64>(rw[w2]), a2, neg1);
+          a3 = _mm512_mask_sub_epi8(a3, static_cast<__mmask64>(rw[w3]), a3, neg1);
+        }
+        acc[0] = a0; acc[1] = a1; acc[2] = a2; acc[3] = a3;
+      } else {
+        for (size_t p = 0; p < nAct; ++p) {
+          const uint64_t * rw = masks + static_cast<size_t>(actPtr[p]) * BitsetType::NUM_WORDS;
+          for (size_t k = 0; k < K; ++k)
+            acc[k] = _mm512_mask_sub_epi8(acc[k], static_cast<__mmask64>(rw[wIdx[b + k]]), acc[k], neg1);
+        }
+      }
+
+      __m512i vmin = v255;
+      for (size_t k = 0; k < K; ++k) {
+        __m512i m = _mm512_mask_mov_epi8(v255, static_cast<__mmask64>(unp[b + k]), acc[k]);
+        vmin = _mm512_min_epu8(vmin, m);
+      }
+      __m256i m256 = _mm256_min_epu8(_mm512_castsi512_si256(vmin), _mm512_extracti64x4_epi64(vmin, 1));
+      __m128i m128 = _mm_min_epu8(_mm256_castsi256_si128(m256), _mm256_extracti128_si256(m256, 1));
+      m128 = _mm_min_epu8(m128, _mm_srli_si128(m128, 8));
+      m128 = _mm_min_epu8(m128, _mm_srli_si128(m128, 4));
+      m128 = _mm_min_epu8(m128, _mm_srli_si128(m128, 2));
+      m128 = _mm_min_epu8(m128, _mm_srli_si128(m128, 1));
+      const unsigned int local_min = static_cast<unsigned int>(_mm_cvtsi128_si32(m128) & 0xFFu);
+      if (local_min == 0) {
+        min_metric = 0;
+        return true;
+      }
+      if (local_min < min_metric) {
+        const __m512i vtarget = _mm512_set1_epi8(static_cast<char>(local_min));
+        for (size_t k = 0; k < K; ++k) {
+          const uint64_t eq = static_cast<uint64_t>(
+            _mm512_mask_cmpeq_epu8_mask(static_cast<__mmask64>(unp[b + k]), acc[k], vtarget));
+          if (eq != 0) {
+            min_metric = local_min;
+            best_count = local_min;
+            best_col = static_cast<unsigned int>(wIdx[b + k] * 64 + std::countr_zero(eq) + 1);
+            break;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  // 255 < nAct <= 65535: accumulate 255-row blocks in uint8_t[64], widen into uint16_t[32] x 2
+  const __m512i v65535 = _mm512_set1_epi16(static_cast<short>(0xFFFF));
+  for (size_t b = 0; b < nW; b += 4) {
+    const size_t K = std::min<size_t>(4, nW - b);
+    __m512i totLo[4], totHi[4];
+    for (size_t k = 0; k < K; ++k) {
+      totLo[k] = _mm512_setzero_si512();
+      totHi[k] = _mm512_setzero_si512();
+    }
+    for (size_t blk = 0; blk < nAct; blk += 255u) {
+      const size_t blkEnd = std::min(blk + 255u, nAct);
+      __m512i acc[4];
+      for (size_t k = 0; k < K; ++k)
+        acc[k] = _mm512_setzero_si512();
+      for (size_t p = blk; p < blkEnd; ++p) {
+        const uint64_t * rw = masks + static_cast<size_t>(actPtr[p]) * BitsetType::NUM_WORDS;
+        for (size_t k = 0; k < K; ++k)
+          acc[k] = _mm512_mask_sub_epi8(acc[k], static_cast<__mmask64>(rw[wIdx[b + k]]), acc[k], neg1);
+      }
+      for (size_t k = 0; k < K; ++k) {
+        totLo[k] = _mm512_add_epi16(totLo[k], _mm512_cvtepu8_epi16(_mm512_castsi512_si256(acc[k])));
+        totHi[k] = _mm512_add_epi16(totHi[k], _mm512_cvtepu8_epi16(_mm512_extracti64x4_epi64(acc[k], 1)));
+      }
+    }
+    __m512i vmin = v65535;
+    for (size_t k = 0; k < K; ++k) {
+      const __mmask32 mLo = static_cast<__mmask32>(unp[b + k] & 0xFFFFFFFFu);
+      const __mmask32 mHi = static_cast<__mmask32>(unp[b + k] >> 32);
+      vmin = _mm512_min_epu16(vmin, _mm512_mask_mov_epi16(v65535, mLo, totLo[k]));
+      vmin = _mm512_min_epu16(vmin, _mm512_mask_mov_epi16(v65535, mHi, totHi[k]));
+    }
+    __m256i m256 = _mm256_min_epu16(_mm512_castsi512_si256(vmin), _mm512_extracti64x4_epi64(vmin, 1));
+    __m128i m128 = _mm_min_epu16(_mm256_castsi256_si128(m256), _mm256_extracti128_si256(m256, 1));
+    m128 = _mm_min_epu16(m128, _mm_srli_si128(m128, 8));
+    m128 = _mm_min_epu16(m128, _mm_srli_si128(m128, 4));
+    m128 = _mm_min_epu16(m128, _mm_srli_si128(m128, 2));
+    const unsigned int local_min = static_cast<unsigned int>(_mm_cvtsi128_si32(m128) & 0xFFFFu);
+    if (local_min == 0) {
+      min_metric = 0;
+      return true;
+    }
+    if (local_min < min_metric) {
+      const __m512i vtarget = _mm512_set1_epi16(static_cast<short>(local_min));
+      for (size_t k = 0; k < K; ++k) {
+        const __mmask32 mLo = static_cast<__mmask32>(unp[b + k] & 0xFFFFFFFFu);
+        const __mmask32 mHi = static_cast<__mmask32>(unp[b + k] >> 32);
+        const uint32_t eqLo = static_cast<uint32_t>(_mm512_mask_cmpeq_epu16_mask(mLo, totLo[k], vtarget));
+        if (eqLo != 0) {
+          min_metric = local_min;
+          best_count = local_min;
+          best_col = static_cast<unsigned int>(wIdx[b + k] * 64 + std::countr_zero(eqLo) + 1);
+          break;
+        }
+        const uint32_t eqHi = static_cast<uint32_t>(_mm512_mask_cmpeq_epu16_mask(mHi, totHi[k], vtarget));
+        if (eqHi != 0) {
+          min_metric = local_min;
+          best_count = local_min;
+          best_col = static_cast<unsigned int>(wIdx[b + k] * 64 + 32 + std::countr_zero(eqHi) + 1);
+          break;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+template <typename BitsetType>
 __attribute__((target("avx512f")))
 void SimdHuangCover<BitsetType>::filterRowsAvx512(
-  const std::vector<uint32_t> &src,
+  const FastU32Vec &src,
   uint32_t chosen_idx,
   const uint64_t *chosen_voxel_mask,
   unsigned int chosen_shape,
@@ -241,16 +437,22 @@ void SimdHuangCover<BitsetType>::filterRowsAvx512(
   unsigned int chosen_shape_row_idx,
   bool check_range,
   unsigned int max_allowed_range_weight,
-  std::vector<uint32_t> &dst,
+  FastU32Vec &dst,
   BitsetType *out_reach,
   uint32_t *out_shape_cnt,
-  uint64_t *out_range_sum
+  uint64_t *out_range_sum,
+  const uint32_t *src_shape_off,
+  uint32_t *dst_shape_off
 ) const {
   if constexpr (BitsetType::NUM_WORDS >= 8) {
     constexpr size_t N_VEC = BitsetType::NUM_WORDS / 8;
     const uint64_t * masks = row_masks.data();
     const uint16_t * sids = row_shape_id.data();
     const Row * rmeta = rows.data();
+    const uint32_t * srcPtr = src.data();
+    const size_t nSrc = src.size();
+    uint32_t * const out_base = dst.data();
+    uint32_t * out_p = out_base;
     const bool check_same_shape = shape_is_full || filter_monotonic;
     const uint16_t chosen_sid16 = chosen_shape < 65535u ? static_cast<uint16_t>(chosen_shape) : 65535u;
     uint64_t rsum = 0;
@@ -267,29 +469,61 @@ void SimdHuangCover<BitsetType>::filterRowsAvx512(
       return false;
     };
 
+    const bool sliced_fast = (src_shape_off != nullptr && dst_shape_off != nullptr &&
+                              !check_range && out_range_sum == nullptr && out_shape_cnt != nullptr);
+
     if constexpr (N_VEC == 1) {
       __m512i va0 = _mm512_load_si512(reinterpret_cast<const void *>(chosen_voxel_mask));
       __m512i vr0 = out_reach != nullptr
                       ? _mm512_load_si512(reinterpret_cast<const void *>(out_reach->words))
                       : _mm512_setzero_si512();
-      if (!check_range && out_range_sum == nullptr && out_shape_cnt != nullptr && chosen_sid16 < 65535u) {
-        for (uint32_t idx : src) {
-          if (idx == chosen_idx)
-            continue;
-          const uint16_t sid = sids[idx];
-          if (check_same_shape && sid == chosen_sid16) {
-            if (shape_is_full || rmeta[idx].shape_row_idx <= chosen_shape_row_idx)
+      if (sliced_fast) {
+        for (unsigned int s = 0; s < num_shapes; ++s) {
+          const uint32_t out_start = static_cast<uint32_t>(out_p - out_base);
+          dst_shape_off[s] = out_start;
+          const uint32_t sBeg = src_shape_off[s];
+          const uint32_t sEnd = src_shape_off[s + 1];
+          uint32_t segBeg[2], segEnd[2];
+          unsigned int nSeg = 1;
+          if (s == chosen_shape) {
+            if (shape_is_full) {
+              out_shape_cnt[s] = 0;
               continue;
+            }
+            if (filter_monotonic) {
+              const uint32_t * it = std::upper_bound(srcPtr + sBeg, srcPtr + sEnd, chosen_idx);
+              segBeg[0] = static_cast<uint32_t>(it - srcPtr);
+              segEnd[0] = sEnd;
+            } else {
+              const uint32_t * it = std::lower_bound(srcPtr + sBeg, srcPtr + sEnd, chosen_idx);
+              const uint32_t mid = static_cast<uint32_t>(it - srcPtr);
+              segBeg[0] = sBeg;
+              segEnd[0] = mid;
+              segBeg[1] = (mid < sEnd && srcPtr[mid] == chosen_idx) ? mid + 1 : mid;
+              segEnd[1] = sEnd;
+              nSeg = 2;
+            }
+          } else {
+            segBeg[0] = sBeg;
+            segEnd[0] = sEnd;
           }
-          __m512i vb0 = _mm512_load_si512(reinterpret_cast<const void *>(masks + static_cast<size_t>(idx) * 8));
-          if (_mm512_test_epi64_mask(va0, vb0) == 0) {
-            dst.push_back(idx);
-            vr0 = _mm512_or_si512(vr0, vb0);
-            out_shape_cnt[sid]++;
+          for (unsigned int sg = 0; sg < nSeg; ++sg) {
+            for (uint32_t p = segBeg[sg]; p < segEnd[sg]; ++p) {
+              const uint32_t idx = srcPtr[p];
+              __m512i vb0 = _mm512_load_si512(reinterpret_cast<const void *>(masks + static_cast<size_t>(idx) * 8));
+              const __mmask8 hit = _mm512_test_epi64_mask(va0, vb0);
+              const bool keep = (hit == 0);
+              *out_p = idx;
+              out_p += keep;
+              vr0 = _mm512_mask_or_epi64(vr0, keep ? __mmask8(0xFF) : __mmask8(0), vr0, vb0);
+            }
           }
+          out_shape_cnt[s] = static_cast<uint32_t>(out_p - out_base) - out_start;
         }
+        dst_shape_off[num_shapes] = static_cast<uint32_t>(out_p - out_base);
       } else {
-        for (uint32_t idx : src) {
+        for (size_t p = 0; p < nSrc; ++p) {
+          const uint32_t idx = srcPtr[p];
           if (idx == chosen_idx)
             continue;
           const uint16_t sid = sids[idx];
@@ -297,7 +531,7 @@ void SimdHuangCover<BitsetType>::filterRowsAvx512(
             continue;
           __m512i vb0 = _mm512_load_si512(reinterpret_cast<const void *>(masks + static_cast<size_t>(idx) * 8));
           if (_mm512_test_epi64_mask(va0, vb0) == 0) {
-            dst.push_back(idx);
+            *out_p++ = idx;
             vr0 = _mm512_or_si512(vr0, vb0);
             if (out_shape_cnt != nullptr)
               out_shape_cnt[sid]++;
@@ -317,29 +551,57 @@ void SimdHuangCover<BitsetType>::filterRowsAvx512(
       __m512i vr1 = out_reach != nullptr
                       ? _mm512_load_si512(reinterpret_cast<const void *>(out_reach->words + 8))
                       : _mm512_setzero_si512();
-      if (!check_range && out_range_sum == nullptr && out_shape_cnt != nullptr && chosen_sid16 < 65535u) {
-        for (uint32_t idx : src) {
-          if (idx == chosen_idx)
-            continue;
-          const uint16_t sid = sids[idx];
-          if (check_same_shape && sid == chosen_sid16) {
-            if (shape_is_full || rmeta[idx].shape_row_idx <= chosen_shape_row_idx)
+      if (sliced_fast) {
+        for (unsigned int s = 0; s < num_shapes; ++s) {
+          const uint32_t out_start = static_cast<uint32_t>(out_p - out_base);
+          dst_shape_off[s] = out_start;
+          const uint32_t sBeg = src_shape_off[s];
+          const uint32_t sEnd = src_shape_off[s + 1];
+          uint32_t segBeg[2], segEnd[2];
+          unsigned int nSeg = 1;
+          if (s == chosen_shape) {
+            if (shape_is_full) {
+              out_shape_cnt[s] = 0;
               continue;
+            }
+            if (filter_monotonic) {
+              const uint32_t * it = std::upper_bound(srcPtr + sBeg, srcPtr + sEnd, chosen_idx);
+              segBeg[0] = static_cast<uint32_t>(it - srcPtr);
+              segEnd[0] = sEnd;
+            } else {
+              const uint32_t * it = std::lower_bound(srcPtr + sBeg, srcPtr + sEnd, chosen_idx);
+              const uint32_t mid = static_cast<uint32_t>(it - srcPtr);
+              segBeg[0] = sBeg;
+              segEnd[0] = mid;
+              segBeg[1] = (mid < sEnd && srcPtr[mid] == chosen_idx) ? mid + 1 : mid;
+              segEnd[1] = sEnd;
+              nSeg = 2;
+            }
+          } else {
+            segBeg[0] = sBeg;
+            segEnd[0] = sEnd;
           }
-          const uint64_t * rw = masks + static_cast<size_t>(idx) * 16;
-          __m512i vb0 = _mm512_load_si512(reinterpret_cast<const void *>(rw));
-          if (_mm512_test_epi64_mask(va0, vb0) != 0)
-            continue;
-          __m512i vb1 = _mm512_load_si512(reinterpret_cast<const void *>(rw + 8));
-          if (_mm512_test_epi64_mask(va1, vb1) != 0)
-            continue;
-          dst.push_back(idx);
-          vr0 = _mm512_or_si512(vr0, vb0);
-          vr1 = _mm512_or_si512(vr1, vb1);
-          out_shape_cnt[sid]++;
+          for (unsigned int sg = 0; sg < nSeg; ++sg) {
+            for (uint32_t p = segBeg[sg]; p < segEnd[sg]; ++p) {
+              const uint32_t idx = srcPtr[p];
+              const uint64_t * rw = masks + static_cast<size_t>(idx) * 16;
+              __m512i vb0 = _mm512_load_si512(reinterpret_cast<const void *>(rw));
+              __m512i vb1 = _mm512_load_si512(reinterpret_cast<const void *>(rw + 8));
+              const __mmask8 hit = _mm512_test_epi64_mask(va0, vb0) | _mm512_test_epi64_mask(va1, vb1);
+              const bool keep = (hit == 0);
+              const __mmask8 km = keep ? __mmask8(0xFF) : __mmask8(0);
+              *out_p = idx;
+              out_p += keep;
+              vr0 = _mm512_mask_or_epi64(vr0, km, vr0, vb0);
+              vr1 = _mm512_mask_or_epi64(vr1, km, vr1, vb1);
+            }
+          }
+          out_shape_cnt[s] = static_cast<uint32_t>(out_p - out_base) - out_start;
         }
+        dst_shape_off[num_shapes] = static_cast<uint32_t>(out_p - out_base);
       } else {
-        for (uint32_t idx : src) {
+        for (size_t p = 0; p < nSrc; ++p) {
+          const uint32_t idx = srcPtr[p];
           if (idx == chosen_idx)
             continue;
           const uint16_t sid = sids[idx];
@@ -352,7 +614,7 @@ void SimdHuangCover<BitsetType>::filterRowsAvx512(
           __m512i vb1 = _mm512_load_si512(reinterpret_cast<const void *>(rw + 8));
           if (_mm512_test_epi64_mask(va1, vb1) != 0)
             continue;
-          dst.push_back(idx);
+          *out_p++ = idx;
           vr0 = _mm512_or_si512(vr0, vb0);
           vr1 = _mm512_or_si512(vr1, vb1);
           if (out_shape_cnt != nullptr)
@@ -374,7 +636,8 @@ void SimdHuangCover<BitsetType>::filterRowsAvx512(
                   ? _mm512_load_si512(reinterpret_cast<const void *>(out_reach->words + i * 8))
                   : _mm512_setzero_si512();
       }
-      for (uint32_t idx : src) {
+      for (size_t p = 0; p < nSrc; ++p) {
+        const uint32_t idx = srcPtr[p];
         if (idx == chosen_idx)
           continue;
         const uint16_t sid = sids[idx];
@@ -391,7 +654,7 @@ void SimdHuangCover<BitsetType>::filterRowsAvx512(
           }
         }
         if (disjoint) {
-          dst.push_back(idx);
+          *out_p++ = idx;
           for (size_t i = 0; i < N_VEC; ++i)
             vr[i] = _mm512_or_si512(vr[i], vb[i]);
           if (out_shape_cnt != nullptr)
@@ -405,7 +668,8 @@ void SimdHuangCover<BitsetType>::filterRowsAvx512(
           _mm512_store_si512(reinterpret_cast<void *>(out_reach->words + i * 8), vr[i]);
       }
     } else {
-      for (uint32_t idx : src) {
+      for (size_t p = 0; p < nSrc; ++p) {
+        const uint32_t idx = srcPtr[p];
         if (idx == chosen_idx)
           continue;
         const uint16_t sid = sids[idx];
@@ -422,7 +686,7 @@ void SimdHuangCover<BitsetType>::filterRowsAvx512(
           }
         }
         if (disjoint) {
-          dst.push_back(idx);
+          *out_p++ = idx;
           if (out_reach != nullptr) {
             for (size_t i = 0; i < N_VEC; ++i) {
               __m512i vr = _mm512_load_si512(reinterpret_cast<const void *>(out_reach->words + i * 8));
@@ -437,19 +701,20 @@ void SimdHuangCover<BitsetType>::filterRowsAvx512(
         }
       }
     }
+    dst.setSize(static_cast<size_t>(out_p - out_base));
     if (out_range_sum != nullptr)
       *out_range_sum = rsum;
   } else {
     filterRowsAvx2(src, chosen_idx, chosen_voxel_mask, chosen_shape, shape_is_full,
                    filter_monotonic, chosen_shape_row_idx, check_range, max_allowed_range_weight,
-                   dst, out_reach, out_shape_cnt, out_range_sum);
+                   dst, out_reach, out_shape_cnt, out_range_sum, src_shape_off, dst_shape_off);
   }
 }
 
 template <typename BitsetType>
 __attribute__((target("avx2")))
 void SimdHuangCover<BitsetType>::filterRowsAvx2(
-  const std::vector<uint32_t> &src,
+  const FastU32Vec &src,
   uint32_t chosen_idx,
   const uint64_t *chosen_voxel_mask,
   unsigned int chosen_shape,
@@ -458,15 +723,21 @@ void SimdHuangCover<BitsetType>::filterRowsAvx2(
   unsigned int chosen_shape_row_idx,
   bool check_range,
   unsigned int max_allowed_range_weight,
-  std::vector<uint32_t> &dst,
+  FastU32Vec &dst,
   BitsetType *out_reach,
   uint32_t *out_shape_cnt,
-  uint64_t *out_range_sum
+  uint64_t *out_range_sum,
+  const uint32_t *src_shape_off,
+  uint32_t *dst_shape_off
 ) const {
   constexpr size_t N_VEC = BitsetType::NUM_WORDS / 4;
   const uint64_t * masks = row_masks.data();
   const uint16_t * sids = row_shape_id.data();
   const Row * rmeta = rows.data();
+  const uint32_t * srcPtr = src.data();
+  const size_t nSrc = src.size();
+  uint32_t * const out_base = dst.data();
+  uint32_t * out_p = out_base;
   const bool check_same_shape = shape_is_full || filter_monotonic;
   const uint16_t chosen_sid16 = chosen_shape < 65535u ? static_cast<uint16_t>(chosen_shape) : 65535u;
   uint64_t rsum = 0;
@@ -483,6 +754,9 @@ void SimdHuangCover<BitsetType>::filterRowsAvx2(
     return false;
   };
 
+  const bool sliced_fast = (src_shape_off != nullptr && dst_shape_off != nullptr &&
+                            !check_range && out_range_sum == nullptr && out_shape_cnt != nullptr);
+
   if constexpr (N_VEC <= 4) {
     __m256i va[N_VEC];
     __m256i vr[N_VEC];
@@ -492,30 +766,86 @@ void SimdHuangCover<BitsetType>::filterRowsAvx2(
                 ? _mm256_load_si256(reinterpret_cast<const __m256i *>(out_reach->words + i * 4))
                 : _mm256_setzero_si256();
     }
-    for (uint32_t idx : src) {
-      if (idx == chosen_idx)
-        continue;
-      const uint16_t sid = sids[idx];
-      if (shape_filtered(idx, sid))
-        continue;
-      const uint64_t * rw = masks + static_cast<size_t>(idx) * BitsetType::NUM_WORDS;
-      __m256i vb[N_VEC];
-      bool disjoint = true;
-      for (size_t i = 0; i < N_VEC; ++i) {
-        vb[i] = _mm256_load_si256(reinterpret_cast<const __m256i *>(rw + i * 4));
-        if (!_mm256_testz_si256(va[i], vb[i])) {
-          disjoint = false;
-          break;
+    if (sliced_fast) {
+      for (unsigned int s = 0; s < num_shapes; ++s) {
+        const uint32_t out_start = static_cast<uint32_t>(out_p - out_base);
+        dst_shape_off[s] = out_start;
+        const uint32_t sBeg = src_shape_off[s];
+        const uint32_t sEnd = src_shape_off[s + 1];
+        uint32_t segBeg[2], segEnd[2];
+        unsigned int nSeg = 1;
+        if (s == chosen_shape) {
+          if (shape_is_full) {
+            out_shape_cnt[s] = 0;
+            continue;
+          }
+          if (filter_monotonic) {
+            const uint32_t * it = std::upper_bound(srcPtr + sBeg, srcPtr + sEnd, chosen_idx);
+            segBeg[0] = static_cast<uint32_t>(it - srcPtr);
+            segEnd[0] = sEnd;
+          } else {
+            const uint32_t * it = std::lower_bound(srcPtr + sBeg, srcPtr + sEnd, chosen_idx);
+            const uint32_t mid = static_cast<uint32_t>(it - srcPtr);
+            segBeg[0] = sBeg;
+            segEnd[0] = mid;
+            segBeg[1] = (mid < sEnd && srcPtr[mid] == chosen_idx) ? mid + 1 : mid;
+            segEnd[1] = sEnd;
+            nSeg = 2;
+          }
+        } else {
+          segBeg[0] = sBeg;
+          segEnd[0] = sEnd;
         }
+        for (unsigned int sg = 0; sg < nSeg; ++sg) {
+          for (uint32_t p = segBeg[sg]; p < segEnd[sg]; ++p) {
+            const uint32_t idx = srcPtr[p];
+            const uint64_t * rw = masks + static_cast<size_t>(idx) * BitsetType::NUM_WORDS;
+            __m256i vb[N_VEC];
+            bool disjoint = true;
+            for (size_t i = 0; i < N_VEC; ++i) {
+              vb[i] = _mm256_load_si256(reinterpret_cast<const __m256i *>(rw + i * 4));
+              if (!_mm256_testz_si256(va[i], vb[i])) {
+                disjoint = false;
+                break;
+              }
+            }
+            if (disjoint) {
+              *out_p++ = idx;
+              for (size_t i = 0; i < N_VEC; ++i)
+                vr[i] = _mm256_or_si256(vr[i], vb[i]);
+            }
+          }
+        }
+        out_shape_cnt[s] = static_cast<uint32_t>(out_p - out_base) - out_start;
       }
-      if (disjoint) {
-        dst.push_back(idx);
-        for (size_t i = 0; i < N_VEC; ++i)
-          vr[i] = _mm256_or_si256(vr[i], vb[i]);
-        if (out_shape_cnt != nullptr)
-          out_shape_cnt[sid]++;
-        if (out_range_sum != nullptr)
-          rsum += rmeta[idx].range_weight;
+      dst_shape_off[num_shapes] = static_cast<uint32_t>(out_p - out_base);
+    } else {
+      for (size_t p = 0; p < nSrc; ++p) {
+        const uint32_t idx = srcPtr[p];
+        if (idx == chosen_idx)
+          continue;
+        const uint16_t sid = sids[idx];
+        if (shape_filtered(idx, sid))
+          continue;
+        const uint64_t * rw = masks + static_cast<size_t>(idx) * BitsetType::NUM_WORDS;
+        __m256i vb[N_VEC];
+        bool disjoint = true;
+        for (size_t i = 0; i < N_VEC; ++i) {
+          vb[i] = _mm256_load_si256(reinterpret_cast<const __m256i *>(rw + i * 4));
+          if (!_mm256_testz_si256(va[i], vb[i])) {
+            disjoint = false;
+            break;
+          }
+        }
+        if (disjoint) {
+          *out_p++ = idx;
+          for (size_t i = 0; i < N_VEC; ++i)
+            vr[i] = _mm256_or_si256(vr[i], vb[i]);
+          if (out_shape_cnt != nullptr)
+            out_shape_cnt[sid]++;
+          if (out_range_sum != nullptr)
+            rsum += rmeta[idx].range_weight;
+        }
       }
     }
     if (out_reach != nullptr) {
@@ -523,7 +853,8 @@ void SimdHuangCover<BitsetType>::filterRowsAvx2(
         _mm256_store_si256(reinterpret_cast<__m256i *>(out_reach->words + i * 4), vr[i]);
     }
   } else {
-    for (uint32_t idx : src) {
+    for (size_t p = 0; p < nSrc; ++p) {
+      const uint32_t idx = srcPtr[p];
       if (idx == chosen_idx)
         continue;
       const uint16_t sid = sids[idx];
@@ -540,7 +871,7 @@ void SimdHuangCover<BitsetType>::filterRowsAvx2(
         }
       }
       if (disjoint) {
-        dst.push_back(idx);
+        *out_p++ = idx;
         if (out_reach != nullptr) {
           for (size_t i = 0; i < N_VEC; ++i) {
             __m256i vr = _mm256_load_si256(reinterpret_cast<const __m256i *>(out_reach->words + i * 4));
@@ -555,13 +886,14 @@ void SimdHuangCover<BitsetType>::filterRowsAvx2(
       }
     }
   }
+  dst.setSize(static_cast<size_t>(out_p - out_base));
   if (out_range_sum != nullptr)
     *out_range_sum = rsum;
 }
 #elif defined(__aarch64__) || defined(__ARM_NEON)
 template <typename BitsetType>
 void SimdHuangCover<BitsetType>::filterRowsNeon(
-  const std::vector<uint32_t> &src,
+  const FastU32Vec &src,
   uint32_t chosen_idx,
   const uint64_t *chosen_voxel_mask,
   unsigned int chosen_shape,
@@ -570,7 +902,7 @@ void SimdHuangCover<BitsetType>::filterRowsNeon(
   unsigned int chosen_shape_row_idx,
   bool check_range,
   unsigned int max_allowed_range_weight,
-  std::vector<uint32_t> &dst,
+  FastU32Vec &dst,
   BitsetType *out_reach,
   uint32_t *out_shape_cnt,
   uint64_t *out_range_sum
@@ -579,6 +911,8 @@ void SimdHuangCover<BitsetType>::filterRowsNeon(
   const uint64_t * masks = row_masks.data();
   const uint16_t * sids = row_shape_id.data();
   const Row * rmeta = rows.data();
+  uint32_t * const out_base = dst.data();
+  uint32_t * out_p = out_base;
   uint64_t rsum = 0;
 
   for (uint32_t idx : src) {
@@ -605,7 +939,7 @@ void SimdHuangCover<BitsetType>::filterRowsNeon(
       }
     }
     if (disjoint) {
-      dst.push_back(idx);
+      *out_p++ = idx;
       if (out_reach != nullptr) {
         for (size_t i = 0; i < N_VEC; ++i) {
           uint64x2_t vr = vld1q_u64(out_reach->words + i * 2);
@@ -619,6 +953,7 @@ void SimdHuangCover<BitsetType>::filterRowsNeon(
         rsum += rmeta[idx].range_weight;
     }
   }
+  dst.setSize(static_cast<size_t>(out_p - out_base));
   if (out_range_sum != nullptr)
     *out_range_sum = rsum;
 }
@@ -626,7 +961,7 @@ void SimdHuangCover<BitsetType>::filterRowsNeon(
 
 template <typename BitsetType>
 void SimdHuangCover<BitsetType>::filterRows(
-  const std::vector<uint32_t> &src,
+  const FastU32Vec &src,
   uint32_t chosen_idx,
   const uint64_t *chosen_voxel_mask,
   unsigned int chosen_shape,
@@ -635,26 +970,26 @@ void SimdHuangCover<BitsetType>::filterRows(
   unsigned int chosen_shape_row_idx,
   bool check_range,
   unsigned int max_allowed_range_weight,
-  std::vector<uint32_t> &dst,
+  FastU32Vec &dst,
   BitsetType *out_reach,
   uint32_t *out_shape_cnt,
-  uint64_t *out_range_sum
+  uint64_t *out_range_sum,
+  const uint32_t *src_shape_off,
+  uint32_t *dst_shape_off
 ) const {
-  if (dst.capacity() < src.size()) {
-    dst.reserve(src.size());
-  }
+  dst.reserve(src.size());
 
 #if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
   if (use_avx512 && BitsetType::NUM_WORDS >= 8) {
     filterRowsAvx512(src, chosen_idx, chosen_voxel_mask, chosen_shape, shape_is_full,
                      filter_monotonic, chosen_shape_row_idx, check_range, max_allowed_range_weight,
-                     dst, out_reach, out_shape_cnt, out_range_sum);
+                     dst, out_reach, out_shape_cnt, out_range_sum, src_shape_off, dst_shape_off);
     return;
   }
   if (use_avx2) {
     filterRowsAvx2(src, chosen_idx, chosen_voxel_mask, chosen_shape, shape_is_full,
                    filter_monotonic, chosen_shape_row_idx, check_range, max_allowed_range_weight,
-                   dst, out_reach, out_shape_cnt, out_range_sum);
+                   dst, out_reach, out_shape_cnt, out_range_sum, src_shape_off, dst_shape_off);
     return;
   }
 #elif defined(__aarch64__) || defined(__ARM_NEON)
@@ -669,6 +1004,8 @@ void SimdHuangCover<BitsetType>::filterRows(
   const uint64_t * masks = row_masks.data();
   const uint16_t * sids = row_shape_id.data();
   const Row * rmeta = rows.data();
+  uint32_t * const out_base = dst.data();
+  uint32_t * out_p = out_base;
   uint64_t rsum = 0;
 
   for (uint32_t idx : src) {
@@ -692,7 +1029,7 @@ void SimdHuangCover<BitsetType>::filterRows(
       }
     }
     if (disjoint) {
-      dst.push_back(idx);
+      *out_p++ = idx;
       if (out_reach != nullptr)
         out_reach->orAssignPtr(rw);
       if (out_shape_cnt != nullptr)
@@ -701,6 +1038,7 @@ void SimdHuangCover<BitsetType>::filterRows(
         rsum += rmeta[idx].range_weight;
     }
   }
+  dst.setSize(static_cast<size_t>(out_p - out_base));
   if (out_range_sum != nullptr)
     *out_range_sum = rsum;
 }
@@ -721,6 +1059,7 @@ void SimdHuangCover<BitsetType>::solve(
   for (size_t i = 0; i < rows.size(); i++) {
     ctx.scratch_active_rows[0][i] = static_cast<uint32_t>(i);
   }
+  computeShapeOffsets(ctx.scratch_active_rows[0], ctx.scratch_shape_off[0]);
 
   search(0, ctx, callback, stop, iterations);
 
@@ -753,6 +1092,7 @@ bool SimdHuangCover<BitsetType>::taskFromSeed(
     return false;
 
   task.depth = static_cast<unsigned int>(seed.prefix.size());
+  computeShapeOffsets(ctx.scratch_active_rows[task.depth], ctx.scratch_shape_off[task.depth]);
   task.ctx = std::move(ctx);
   task.pivot_shape = seed.pivotShape;
   task.pivot_shape.resize(seed.prefix.size(), 0);
@@ -851,6 +1191,8 @@ void SimdHuangCover<BitsetType>::solveSubtree(
   bool conflict = !replayPrefix(prefix_node_ids, {}, ctx);
 
   if (!conflict) {
+    computeShapeOffsets(ctx.scratch_active_rows[prefix_node_ids.size()],
+                        ctx.scratch_shape_off[prefix_node_ids.size()]);
     search(prefix_node_ids.size(), ctx, callback, stop, iterations);
   }
 
@@ -886,6 +1228,7 @@ void SimdHuangCover<BitsetType>::generateTasks(
     SubtreeTask t;
     t.depth = depth;
     t.ctx = ctx;
+    computeShapeOffsets(t.ctx.scratch_active_rows[depth], t.ctx.scratch_shape_off[depth]);
     t.pivot_shape = pivot_path;
     tasks.push_back(std::move(t));
   };
@@ -1370,33 +1713,45 @@ void SimdHuangCover<BitsetType>::search(
     // 3. Required voxels: skip counting completely when a shape/range pivot
     // already achieved metric == 1 (pre->reach already proved every required
     // voxel has count >= 1 and no hole budget violation exists).
+    unsigned int voxel_best_count = 0;
+    bool used_bw_mrv = false;
     if (min_metric > 1 && req_voxel_min_col <= req_voxel_max_col) {
-      std::fill(ctx.col_counts.begin() + req_voxel_min_col,
-                ctx.col_counts.begin() + req_voxel_max_col + 1, 0);
-      const Row * rmeta = rows.data();
-      const uint16_t * rcells = req_voxel_cells.data();
-      uint32_t * ccnt = ctx.col_counts.data();
-      for (uint32_t r_idx : curr_active) {
-        const Row & r = rmeta[r_idx];
-        const uint16_t * p = rcells + r.req_cells_begin;
-        const uint16_t * endp = p + r.req_cells_count;
-        for (; p != endp; ++p)
-          ccnt[*p]++;
+#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
+      if (use_avx512bw) {
+        used_bw_mrv = countVoxelMrvAvx512Bw(curr_active, ctx.placed_voxels,
+                                            min_metric, best_col, voxel_best_count);
+        if (used_bw_mrv && min_metric == 0)
+          return;
       }
+#endif
+      if (!used_bw_mrv) {
+        std::fill(ctx.col_counts.begin() + req_voxel_min_col,
+                  ctx.col_counts.begin() + req_voxel_max_col + 1, 0);
+        const Row * rmeta = rows.data();
+        const uint16_t * rcells = req_voxel_cells.data();
+        uint32_t * ccnt = ctx.col_counts.data();
+        for (uint32_t r_idx : curr_active) {
+          const Row & r = rmeta[r_idx];
+          const uint16_t * p = rcells + r.req_cells_begin;
+          const uint16_t * endp = p + r.req_cells_count;
+          for (; p != endp; ++p)
+            ccnt[*p]++;
+        }
 
-      for (size_t w = 0; w < BitsetType::NUM_WORDS; ++w) {
-        uint64_t unplaced = required_voxels.words[w] & ~ctx.placed_voxels.words[w];
-        while (unplaced != 0) {
-          const int bit = std::countr_zero(unplaced);
-          const unsigned int c = static_cast<unsigned int>(w * 64 + bit + 1);
-          unplaced &= (unplaced - 1);
+        for (size_t w = 0; w < BitsetType::NUM_WORDS; ++w) {
+          uint64_t unplaced = required_voxels.words[w] & ~ctx.placed_voxels.words[w];
+          while (unplaced != 0) {
+            const int bit = std::countr_zero(unplaced);
+            const unsigned int c = static_cast<unsigned int>(w * 64 + bit + 1);
+            unplaced &= (unplaced - 1);
 
-          const unsigned int count = ccnt[c];
-          if (count == 0)
-            return;
-          if (count < min_metric) {
-            min_metric = count;
-            best_col = c;
+            const unsigned int count = ccnt[c];
+            if (count == 0)
+              return;
+            if (count < min_metric) {
+              min_metric = count;
+              best_col = c;
+            }
           }
         }
       }
@@ -1408,7 +1763,7 @@ void SimdHuangCover<BitsetType>::search(
     owned = columns[best_col].is_shape
               ? pre->shape_cnt[best_col - 1]
               : (columns[best_col].is_range ? static_cast<unsigned int>(pre->range_sum)
-                                            : ctx.col_counts[best_col]);
+                                            : (used_bw_mrv ? voxel_best_count : ctx.col_counts[best_col]));
   } else {
     if (cover_precheck) {
       if (pre != nullptr) {
@@ -1548,6 +1903,16 @@ void SimdHuangCover<BitsetType>::search(
   PrecheckSummary next_pre;
   uint32_t * next_shape_cnt = dense_shape_ids ? ctx.scratch_shape_cnt[depth + 1].data() : nullptr;
 
+#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
+  const bool use_shape_slices = shapes_contiguous && dense_shape_ids && !has_range &&
+    ((use_avx512 && BitsetType::NUM_WORDS >= 8 && BitsetType::NUM_WORDS <= 16) ||
+     (use_avx2 && BitsetType::NUM_WORDS <= 16));
+#else
+  const bool use_shape_slices = false;
+#endif
+  const uint32_t * src_shape_off = use_shape_slices ? ctx.scratch_shape_off[depth].data() : nullptr;
+  uint32_t * dst_shape_off = use_shape_slices ? ctx.scratch_shape_off[depth + 1].data() : nullptr;
+
   const bool piv_is_shape = columns[best_col].is_shape;
   const bool piv_is_voxel = columns[best_col].is_voxel;
   const uint16_t piv_sid16 = (piv_is_shape && dense_shape_ids) ? static_cast<uint16_t>(best_col - 1) : 65535u;
@@ -1556,13 +1921,23 @@ void SimdHuangCover<BitsetType>::search(
   const uint64_t * masks_base = row_masks.data();
   const uint16_t * sids_base = row_shape_id.data();
 
-  for (size_t i = start; i < end; i++) {
+  size_t loop_start = start;
+  if (use_shape_slices && piv_is_shape) {
+    loop_start = std::max(loop_start, static_cast<size_t>(src_shape_off[best_col - 1]));
+    end = std::min(end, static_cast<size_t>(src_shape_off[best_col]));
+    if (ctx.donor != nullptr) {
+      ctx.frame_next[depth] = loop_start;
+      ctx.frame_end[depth] = end;
+    }
+  }
+
+  for (size_t i = loop_start; i < end; i++) {
     const uint32_t r_idx = curr_active[i];
     if (piv_is_voxel) {
       if ((masks_base[static_cast<size_t>(r_idx) * BitsetType::NUM_WORDS + piv_word] & piv_bit_mask) == 0)
         continue;
     } else if (piv_is_shape && piv_sid16 < 65535u) {
-      if (sids_base[r_idx] != piv_sid16)
+      if (!use_shape_slices && sids_base[r_idx] != piv_sid16)
         continue;
     } else if (!coversPivot(r_idx, rows[r_idx], best_col)) {
       continue;
@@ -1597,14 +1972,15 @@ void SimdHuangCover<BitsetType>::search(
     next_pre.reach = ctx.placed_voxels;
     next_pre.shape_cnt = next_shape_cnt;
     next_pre.range_sum = 0;
-    if (next_shape_cnt != nullptr)
+    if (next_shape_cnt != nullptr && !use_shape_slices)
       std::fill(next_shape_cnt, next_shape_cnt + num_shapes, 0);
 
     filterRows(curr_active, r_idx, cand_mask, cand.shape_id, shape_full,
                filter_monotonic, cand.shape_row_idx, has_range, max_allowed_range, next_active,
                cover_precheck ? &next_pre.reach : nullptr,
                next_shape_cnt,
-               has_range ? &next_pre.range_sum : nullptr);
+               has_range ? &next_pre.range_sum : nullptr,
+               src_shape_off, dst_shape_off);
 
     if (ctx.donor != nullptr)
       ctx.frame_next[depth] = i + 1;
