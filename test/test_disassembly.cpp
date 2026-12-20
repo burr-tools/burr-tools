@@ -218,6 +218,51 @@ TEST_CASE("disassemblerNodePtr: intrusive refcount survives out-of-order destruc
   REQUIRE(child == nullptr);
 }
 
+TEST_CASE("disassemblerNodePtr: self move-assignment keeps the node", "[disasm][node]") {
+  disassemblerNodePtr p = node3(1, 2, 3);
+  const disassemblerNode_c * raw = p.get();
+
+  disassemblerNodePtr & alias = p;   // an alias, as compilers warn about p = std::move(p)
+  p = std::move(alias);
+
+  REQUIRE(p == raw);
+  REQUIRE(p->getX(1) == 3);
+}
+
+/* The new target is owned by nothing but the old one, so releasing the old
+ * one before taking the new reference would free both. A sanitizer build
+ * reports that for certain, the values below only probably. */
+TEST_CASE("disassemblerNodePtr: assigning a node only the old target owns keeps it alive", "[disasm][node]") {
+  disassemblerNodePtr root = node3(1, 2, 3);
+  const disassemblerNode_c * rootRaw = root.get();
+  disassemblerNodePtr middle = makeDisassemblerNode(3, std::move(root), 0, 1, 1);
+  for (unsigned int i = 0; i < 3; i++)
+    middle->set(i, 0, 0, 0);
+  REQUIRE(root == nullptr);
+
+  SECTION("reset") {
+    middle.reset(const_cast<disassemblerNode_c *>(middle->getComefrom()));
+
+    REQUIRE(middle == rootRaw);
+    REQUIRE(middle->getX(1) == 3);
+  }
+
+  SECTION("copy assignment") {
+    /* replaceNode(n) does comefrom = n->comefrom. With n the node's own
+     * come-from node, the assigned handle itself is inside the old target. */
+    const disassemblerNode_c * middleRaw = middle.get();
+    disassemblerNodePtr leaf = makeDisassemblerNode(3, std::move(middle), 0, 1, 1);
+    for (unsigned int i = 0; i < 3; i++)
+      leaf->set(i, 0, 0, 0);
+    REQUIRE(leaf->getComefrom() == middleRaw);
+
+    leaf->replaceNode(middleRaw);
+
+    REQUIRE(leaf->getComefrom() == rootRaw);
+    REQUIRE(leaf->getComefrom()->getX(1) == 3);
+  }
+}
+
 TEST_CASE("nodeHash: an inserted node is found by contains", "[disasm][hash]") {
   disassemblerNodePtr a = node3(1, 2, 3);
   nodeHash table;
