@@ -128,7 +128,7 @@ TEST_CASE("disassembler pool: equivalence with sequential disassembly", "[disasm
   CHECK(seqData.assemblies == 12);
   CHECK(seqData.solutions == 1);
   REQUIRE(seqData.moves.size() == 1);
-  CHECK(seqData.moves[0] == "98.2.4.2");
+  CHECK(seqData.moves[0] == "98.2.4");
 
   CHECK(poolData.assemblies == seqData.assemblies);
   CHECK(poolData.solutions == seqData.solutions);

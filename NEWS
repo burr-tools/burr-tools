@@ -10,6 +10,13 @@ Compatibility Notes:
   BURRTOOLS_DISASM_POOL=0 and BURRTOOLS_NO_BUDGET is
   BURRTOOLS_THREAD_BUDGET=0. A number with a sign or blanks is refused, and
   so is a BURRTOOLS_VECTOR naming an instruction set the CPU doesn't have.
+- Some puzzles get a lower level than before, see "Solver" below.
+
+Solver:
+- Where several ways to take pieces out need equally few moves, the
+  disassembler now takes the one whose later steps are shortest. It took the
+  first it found, so the level could depend on how the pieces were turned
+  and in which order they were listed (19.4.3 instead of 19.4.1).
 
 ------------- Version 0.8.0 Oct 2026
 

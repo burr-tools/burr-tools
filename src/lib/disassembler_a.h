@@ -77,6 +77,10 @@ class disassembler_a_c : public disassembler_c {
     unsigned short subProbGroup(const disassemblerNode_c * st, const std::vector<unsigned int> & pn, bool cond);
     bool subProbGrouping(const std::vector<unsigned int> & pn);
 
+    /** the disassembly along the path to the separation st, with the disassemblies of its halves */
+    separation_c * buildSeparation(const disassemblerNode_c * st, const std::vector<unsigned int> & pieces,
+                                   separation_c * left, separation_c * remove);
+
     separation_c * checkSubproblem(int pieceCount, const std::vector<unsigned int> & pieces, const disassemblerNode_c * st, bool left, bool * ok);
 
   protected:
@@ -96,6 +100,29 @@ class disassembler_a_c : public disassembler_c {
      * it should call this function to analyse the sub-problems
      */
     separation_c * checkSubproblems(const disassemblerNode_c * st, const std::vector<unsigned int> &pieces);
+
+    /**
+     * One part of a separation as a problem of its own: the pieces that
+     * stay (removed false) or leave (true), where they were just before.
+     * The caller owns the reference to the start node returned.
+     */
+    disassemblerNode_c * subProblem(const disassemblerNode_c * st, const std::vector<unsigned int> & pieces,
+                                    bool removed, std::vector<unsigned int> & subPieces);
+
+    /** True if the part is solved as it is: one piece, or pieces of one group. */
+    bool isSolvedPart(const disassemblerNode_c * st, const std::vector<unsigned int> & pieces, bool removed);
+
+    /** The separation st with the given disassemblies of its parts (null for solved ones). */
+    std::unique_ptr<separation_c> joinParts(const disassemblerNode_c * st, const std::vector<unsigned int> & pieces,
+                                            std::unique_ptr<separation_c> stays, std::unique_ptr<separation_c> leaves);
+
+    /** Disassemble a whole assembly: disassemble_rec, and whatever a disassembler does to improve on it. */
+    virtual separation_c * disassembleAll(const std::vector<unsigned int> & pieces, disassemblerNode_c * start) {
+      return disassemble_rec(pieces, start);
+    }
+
+    /** True if pieces that do not come apart can be fine, as they belong to one group. */
+    bool hasPieceGroups(void) const;
 
     /** this function must be implemented by the real disassemblers */
     virtual separation_c * disassemble_rec(const std::vector<unsigned int> & pieces, disassemblerNode_c * start) = 0;

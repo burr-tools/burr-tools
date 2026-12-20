@@ -56,6 +56,10 @@ struct solverSettings_t {
   bool disassemblerVector = true;
   /** disassemble in a pool of worker threads; false: inline, in order */
   bool disassemblerPool = true;
+  /** Among the separations with the fewest moves, the disassembler takes the
+   *  one whose later steps compare best (disassembly_c::compare), not the
+   *  first it finds. */
+  bool disassemblerTies = true;
   /** Memory the Huang SIMD engine's matrix may take before assembler_1
    *  falls back to DLX (issue #92), 0 disables that engine. SIMD buys
    *  speed, never capability, so erring toward DLX past this is always
@@ -106,6 +110,7 @@ struct solverSettings_t {
  * | vector             | BURRTOOLS_VECTOR=auto\|scalar\|avx2\|avx512\|neon |
  * | disassemblerVector | BURRTOOLS_DISASM_VECTOR=0\|1                      |
  * | disassemblerPool   | BURRTOOLS_DISASM_POOL=0\|1                        |
+ * | disassemblerTies   | BURRTOOLS_DISASM_TIES=0\|1                        |
  * | huangMemoryMB      | BURRTOOLS_HUANG_MEM_MB=N                          |
  * | splitBreadthFirst  | BURRTOOLS_SPLIT_ORDER=depth\|breadth              |
  * | donate             | BURRTOOLS_DONATE=0\|1                             |
@@ -128,6 +133,7 @@ struct solverConfig_t {
   std::optional<vectorIsa_e> vector;
   std::optional<bool> disassemblerVector;
   std::optional<bool> disassemblerPool;
+  std::optional<bool> disassemblerTies;
   std::optional<uint64_t> huangMemoryMB;
   std::optional<unsigned int> splitFanout;
   std::optional<bool> splitBreadthFirst;

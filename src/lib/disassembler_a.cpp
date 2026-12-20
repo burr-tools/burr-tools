@@ -101,6 +101,87 @@ separation_c * disassembler_a_c::checkSubproblem(int pieceCount, const std::vect
   return res;
 }
 
+separation_c * disassembler_a_c::buildSeparation(const disassemblerNode_c * st, const std::vector<unsigned int> & pieces,
+                                                 separation_c * left, separation_c * remove) {
+
+  rotationContext_c * rotation = analyse->getRotationContext();
+
+  separation_c * erg = new separation_c(left, remove, pieces);
+
+  const disassemblerNode_c * st2 = st;
+
+  do {
+    auto s = std::make_unique<state_c>(pieces.size());
+
+    for (unsigned int i = 0; i < pieces.size(); i++) {
+
+      if (st2->is_piece_removed(i)) {
+        /* when the piece is removed in here there must be a
+         * predecessor node
+         */
+        bt_assert(st2->getComefrom());
+
+        s->set(i, st2->getComefrom()->getX(i) + 20000*st2->getX(i),
+            st2->getComefrom()->getY(i) + 20000*st2->getY(i),
+            st2->getComefrom()->getZ(i) + 20000*st2->getZ(i));
+
+      } else
+        s->set(i, st2->getX(i), st2->getY(i), st2->getZ(i));
+
+      /* with rotation moves pieces may have turned, so every state
+       * records the orientations; removed pieces keep their last one */
+      if (rotation)
+        s->setTrans(i, st2->is_piece_removed(i) ? st2->getComefrom()->getTrans(i) : st2->getTrans(i));
+    }
+
+    if (st2->isRotation()) {
+      bt_assert(rotation);
+      stateRotation_t r = { st2->getRotationAxis(), st2->getRotationPivotU(), st2->getRotationPivotV(),
+                            rotation->pathSpec(st2->getRotationPathSense(), st2->getRotationPath()),
+                            {}, st2->isRotationInverse() };
+      for (unsigned int i = 0; i < pieces.size(); i++)
+        if (st2->getRotationGroup() & (1u << i))
+          r.pieces.push_back(i);
+      s->setRotation(r);
+    }
+
+    erg->addstate(std::move(s));
+
+    st2 = st2->getComefrom();
+  } while (st2);
+
+  return erg;
+}
+
+disassemblerNode_c * disassembler_a_c::subProblem(const disassemblerNode_c * st, const std::vector<unsigned int> & pieces,
+                                                  bool removed, std::vector<unsigned int> & subPieces) {
+  int count = 0;
+  for (unsigned int i = 0; i < pieces.size(); i++)
+    if (st->is_piece_removed(i) == removed)
+      count++;
+
+  disassemblerNode_c * n;
+  subPieces.clear();
+  create_new_params(st, &n, subPieces, pieces, count, removed);
+  return n;
+}
+
+bool disassembler_a_c::isSolvedPart(const disassemblerNode_c * st, const std::vector<unsigned int> & pieces, bool removed) {
+  int count = 0;
+  for (unsigned int i = 0; i < pieces.size(); i++)
+    if (st->is_piece_removed(i) == removed)
+      count++;
+
+  return count == 1 || subProbGroup(st, pieces, removed);
+}
+
+std::unique_ptr<separation_c> disassembler_a_c::joinParts(const disassemblerNode_c * st, const std::vector<unsigned int> & pieces,
+                                                          std::unique_ptr<separation_c> stays,
+                                                          std::unique_ptr<separation_c> leaves) {
+  /* as in checkSubproblems: "remove" is the part that stays */
+  return std::unique_ptr<separation_c>(buildSeparation(st, pieces, leaves.release(), stays.release()));
+}
+
 separation_c * disassembler_a_c::checkSubproblems(const disassemblerNode_c * st, const std::vector<unsigned int> &pieces) {
 
   /* if we get here we have found a node that separated the puzzle into
@@ -108,8 +189,6 @@ separation_c * disassembler_a_c::checkSubproblems(const disassemblerNode_c * st,
    * with them that needs to be returned
    */
   separation_c * erg = 0;
-
-  rotationContext_c * rotation = analyse->getRotationContext();
 
   /* count the pieces in both parts */
   int part1 = 0, part2 = 0;
@@ -149,49 +228,7 @@ separation_c * disassembler_a_c::checkSubproblems(const disassemblerNode_c * st,
   if (remove_ok && left_ok) {
 
     /* both subproblems are solvable -> construct tree */
-    erg = new separation_c(left, remove, pieces);
-
-    const disassemblerNode_c * st2 = st;
-
-    do {
-      auto s = std::make_unique<state_c>(pieces.size());
-
-      for (unsigned int i = 0; i < pieces.size(); i++) {
-
-        if (st2->is_piece_removed(i)) {
-          /* when the piece is removed in here there must be a
-           * predecessor node
-           */
-          bt_assert(st2->getComefrom());
-
-          s->set(i, st2->getComefrom()->getX(i) + 20000*st2->getX(i),
-              st2->getComefrom()->getY(i) + 20000*st2->getY(i),
-              st2->getComefrom()->getZ(i) + 20000*st2->getZ(i));
-
-        } else
-          s->set(i, st2->getX(i), st2->getY(i), st2->getZ(i));
-
-        /* with rotation moves pieces may have turned, so every state
-         * records the orientations; removed pieces keep their last one */
-        if (rotation)
-          s->setTrans(i, st2->is_piece_removed(i) ? st2->getComefrom()->getTrans(i) : st2->getTrans(i));
-      }
-
-      if (st2->isRotation()) {
-        bt_assert(rotation);
-        stateRotation_t r = { st2->getRotationAxis(), st2->getRotationPivotU(), st2->getRotationPivotV(),
-                              rotation->pathSpec(st2->getRotationPathSense(), st2->getRotationPath()),
-                              {}, st2->isRotationInverse() };
-        for (unsigned int i = 0; i < pieces.size(); i++)
-          if (st2->getRotationGroup() & (1u << i))
-            r.pieces.push_back(i);
-        s->setRotation(r);
-      }
-
-      erg->addstate(std::move(s));
-
-      st2 = st2->getComefrom();
-    } while (st2);
+    erg = buildSeparation(st, pieces, left, remove);
 
   } else {
 
@@ -229,6 +266,13 @@ unsigned short disassembler_a_c::subProbGroup(const disassemblerNode_c * st, con
   }
 
   return group;
+}
+
+bool disassembler_a_c::hasPieceGroups(void) const {
+  for (unsigned int i = 0; i < puzzle.getNumberOfParts(); i++)
+    if (puzzle.getNumberOfPartGroups(i))
+      return true;
+  return false;
 }
 
 bool disassembler_a_c::subProbGrouping(const std::vector<unsigned int> & pn) {
@@ -270,7 +314,7 @@ std::unique_ptr<separation_c> disassembler_a_c::disassemble(const assembly_c * a
   rotationContext_c * rotation = analyse->getRotationContext();
   const bool reoriented = rotation && rotation->canonicalize(start, pieces);
 
-  std::unique_ptr<separation_c> s(disassemble_rec(pieces, start));
+  std::unique_ptr<separation_c> s(disassembleAll(pieces, start));
 
   if (start->decRefCount())
     delete start;
