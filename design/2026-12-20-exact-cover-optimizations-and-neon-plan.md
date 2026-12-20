@@ -1,0 +1,198 @@
+# Exact-Cover Solver Optimizations, Dead Ends, and ARM64 NEON Plan
+
+**Date:** 2026-12-20
+**Base:** `solver-merge/18-perf` (`3d760fe16`)
+**Branches:**
+- `feat/transposed-bit-cover` (`e6c96cf10`, `4cb29c333`) — new column-major `TransposedBitCover` engine + Constructive Disjunction (CD)
+- `feat/simd-huang-perf` (`b4eb150b6`, `f7af61eb0`) — two waves of `SimdHuangCover` optimizations stacked on top of `feat/transposed-bit-cover`
+
+---
+
+## 1. Summary of Results (x86-64, Intel i7-1185G7, 4 cores, AVX-512)
+
+All timings are release builds (`--buildtype=release -Db_ndebug=true`), interleaved A/B medians via `bench/bench_solve.py --no-disassemble --runs 2`, with 100% identical assembly counts across all runs.
+
+### Curated 19-puzzle corpus (`3d760fe16` -> `f7af61eb0`)
+
+| Puzzle | Engine | `18-perf` | Wave 1 (`b4eb150b6`) | Wave 2 (`f7af61eb0`) | Speedup vs `18-perf` |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Tipperary | `SimdHuangCover` | 15.21 s | 10.35 s | **5.17 s** | **2.94x** |
+| JiminyJack | `SimdHuangCover` | 8.29 s | 5.96 s | **2.83 s** | **2.93x** |
+| TheCube | `SimdHuangCover` | 2.69 s | 1.78 s | **0.93 s** | **2.89x** |
+| Third_Times_the_Charm | `SimdHuangCover` | 0.56 s | 0.29 s | **0.21 s** | **2.66x** |
+| CondorsPeeper:1 | `SimdHuangCover` | 0.19 s | 0.15 s | **0.09 s** | **2.12x** |
+| Burrly Sane for Professionals | `SimdHuangCover` | 0.13 s | 0.10 s | **0.06 s** | **2.11x** |
+| kangaroo | `SimdHuangCover` | 0.13 s | 0.11 s | **0.07 s** | **1.82x** |
+| SolidSixPieceBurrs *(range col)* | `SimdHuangCover` | 0.15 s | 0.13 s | **0.14 s** | 1.05x |
+| CD_Pack *(range col)* | `SimdHuangCover` | 0.12 s | 0.10 s | **0.12 s** | 0.97x |
+| Lomino:5 | `TransposedBitCover` | 62.38 s | 6.01 s | **6.05 s** | **10.32x** |
+| Lomino:4 | `TransposedBitCover` | 3.29 s | 0.41 s | **0.42 s** | **7.84x** |
+| Lomino:3 | `TransposedBitCover` | 0.98 s | 0.24 s | **0.24 s** | **4.15x** |
+| Lomino:0 / 1 / 2 | `TransposedBitCover` | 0.57 s | 0.14 s | **0.14 s** | **4.07x** |
+| Remaining 4 tiny puzzles | `SimdHuangCover` | 0.07 s | 0.06 s | **0.08 s** | ~1x |
+| **13 `SimdHuangCover` puzzles sum** | | **27.54 s** | **19.01 s** | **9.70 s** | **2.84x** |
+| **All 19 corpus puzzles sum** | | **94.76 s** | **25.44 s** | **16.53 s** | **5.73x** |
+
+### Hollow Pyramid (`arne-docs/hollowpyramid.xmpuzzle`, `TransposedBitCover`)
+- 19-piece sub-pyramid (`t=4`): `7.11 s` (9.87M nodes) -> `1.47 s` CD=0 (7.92M) / `1.59 s` CD=1 (0.87M, **4.5x**, 11.3x fewer nodes)
+- 20-piece sub-pyramid (`t=4`): `~110 s` -> `16.32 s` CD=0 (94.9M) / `15.99 s` CD=1 (17.5M, **~7x**)
+- 25-piece full pyramid (`t=4`, 10 s throughput): `1.26 M/s` -> `5.93 M/s` CD=0 / `4.25 M/s` CD=1
+
+### Cross-ISA A/B on `TheCube` (`burrTxt -N -R`, 4 threads, 9,728 assemblies)
+- `BURRTOOLS_VECTOR=scalar`: `3.30 s` -> `2.78 s` (**1.19x**)
+- `BURRTOOLS_VECTOR=avx2`: `2.58 s` -> `1.31 s` (**1.97x**)
+- `BURRTOOLS_VECTOR=avx512`: `2.58 s` -> `0.88 s` (**2.93x**)
+
+---
+
+## 2. What Worked (Summary of Commits)
+
+1. **`e6c96cf10` + `4cb29c333` (`TransposedBitCover`)**:
+   - Column-major bit-parallel engine for tall, sparse 0/1 packing matrices (`VX_VARIABLE == 0`, `max == 1`, `min in {0, 1}`, `cols <= 1024`, `512 <= rows <= 16384`, `rows >= 8 * cols`).
+   - Stack-allocated active-row bitsets across 4 row tiers (2048/4096/8192/16384), chunk activity mask skipping empty 512-bit blocks, branchless `countColCap2` (0 / 1 / >=2 without popcount when `minS == 2`), precomputed `rowKill` cache, and tiered Constructive Disjunction (CD) gated by piece conflict density (`avgRowLen`).
+   - Explicit `STEP_DISCARD` (0) / `STEP_SELECT` (1) seeds (`ptype == 4`) so donations and pause/resume are independent of CD and ISA.
+2. **`b4eb150b6` (`SimdHuangCover` Wave 1)**:
+   - SoA row layout (`row_masks[]` 64B-aligned + `uint16_t row_shape_id[]`), eliminating `alignas(64)` metadata padding.
+   - Fused `cover_precheck` (`reach` OR) + per-shape counts + range sum directly inside `filterRows()` in registers.
+   - Compact `uint16_t req_voxel_cells[]`, O(1) `col_weights` updates, in-place `SimdBitset` ops, and hardware `popcnt` / `avx512vpopcntdq` (in both `SimdHuangCover` and `TransposedBitCover`).
+3. **`f7af61eb0` (`SimdHuangCover` Wave 2)**:
+   - `FastU32Vec` with zero-init-free `reserve()` + 1 trailing slack element for branchless raw-pointer output (`*out_p = idx; out_p += keep;`).
+   - Per-shape contiguous slicing (`scratch_shape_off`) verified in `addRow()`: skips full `chosen_shape` in O(1), binary-searches monotonic slices via `upper_bound`, runs a 100% branchless AVX-512 / AVX2 filter + masked reach-OR loop on all other slices, and narrows shape-pivot loops in `search()`.
+   - AVX-512BW bit-sliced voxel MRV (`countVoxelMrvAvx512Bw`) accumulating 64 column counts per `vpaddb` (`_mm512_mask_sub_epi8`) directly in ZMM registers (`uint8_t[64]` for `<= 255` active rows, widened in 255-row blocks to `uint16_t[32] x 2` for `<= 65535` rows), with horizontal vector min + masked compare preserving exact tie-breaking order.
+
+---
+
+## 3. What Was Tried and Did NOT Help (Avoid Re-Trying)
+
+### 3.1 Forced-hole MRV promotion in `SimdHuangCover`
+- **Idea:** When `countMissingFast(pre->reach, hole_mask) == holes`, every remaining coverable variable voxel (hole) is *forced* to be filled (none can stay empty), so promoting those hole columns into MRV pivot selection could shrink the search tree.
+- **Result:** **Reverted — 8–12% slower wall time on burrs** (`Tipperary`, `JiminyJack`, `TheCube`).
+- **Why:** On real burrs, `miss_holes == holes` only reduced search nodes by **0.001%–1.1%**, while forcing the solver off the tight required-voxel-only counting path (which only touches `req_voxel_cells` / `required_voxels` words) onto counting all variable-voxel holes as well.
+
+### 3.2 Common-column-only Constructive Disjunction in `TransposedBitCover`
+- **Idea:** Instead of intersecting full `rowKill[r]` across the candidate rows of a small column `c`, only intersect columns shared by all candidates of `c`.
+- **Result:** **Reverted — slower than batched `nobreak` full `rowKill` CD.**
+- **Why:** Much weaker propagation (misses indirect row-pair kills across distinct columns) while still paying per-candidate column scanning overhead.
+
+### 3.3 Size-tier early-break CD in `TransposedBitCover`
+- **Idea:** Sort CD candidate columns by size and break out of the chunk loop early as soon as the running intersection `kill` becomes zero on a chunk, or tier CD rounds with early exits.
+- **Result:** **Reverted — slower than the batched `nobreak` full `rowKill` loop.**
+- **Why:** The early-exit branch inside the tight chunk loop mispredicts frequently and defeats vectorization / pipelining. Checking `active[ch]` once per chunk and computing the intersection across `k = 0..n-1` with minimal branches (`cdColKill` batched `nobreak`) was consistently faster.
+
+### 3.4 Eager 2-row `k01` preload in `TransposedBitCover::cdColKill`
+- **Idea:** Preload `rowKill[r0][ch] & rowKill[r1][ch]` together before checking whether `active[ch] & rowKill[r0][ch]` is already zero.
+- **Result:** **Reverted — slower on L3-bound matrices (e.g. Hollow Pyramid, Lomino:5).**
+- **Why:** When `rowKill[r0][ch]` already has zero overlap with `active[ch]` (the common case on sparse active bitsets), eagerly loading `rowKill[r1][ch]` triggers unnecessary L2/L3 cache line fetches.
+
+### 3.5 Relying on `std::popcount` without `target("popcnt")` on x86-64
+- **Finding:** Because release builds target baseline x86-64 without global `-mpopcnt` (per `llm_docs/ci_gates.md`), plain `std::popcount(uint64_t)` compiles to a **PLT call to libgcc `__popcountdi2`** in both `SimdHuangCover` and `TransposedBitCover`.
+- **Fix (already landed):** Runtime-dispatched `__attribute__((target("popcnt")))` and `__attribute__((target("avx512f,avx512vpopcntdq")))` helpers. Do not remove these in favor of bare `std::popcount` on x86-64. (On ARM64, `cnt` is part of the mandatory base ISA, so `std::popcount` is already a hardware instruction there.)
+
+### 3.6 Nested lambdas inside `__attribute__((target(...)))` SIMD functions
+- **Finding (GCC 15):** Lambdas defined inside an `__attribute__((target("avx512f")))` or `__attribute__((target("avx2")))` function do **not** inherit the enclosing target attribute, causing `-Werror=psabi` and `inlining failed in call to always_inline '_mm256_or_si256': target specific option mismatch`.
+- **Rule:** Keep SIMD inner loops inline (e.g. `segBeg[2]` / `segEnd[2]` segment loops) rather than helper lambdas.
+
+### 3.7 Routing holed or multi-copy puzzles to `TransposedBitCover`
+- **Finding:** `TransposedBitCover` assumes 0/1 exact-cover semantics (`max == 1`, `VX_VARIABLE == 0`) where picking a row kills all conflicting rows via a single `active &= ~rowKill[r]`. Burrs with variable voxels (`VX_VARIABLE > 0`, e.g. `Tipperary`, `JiminyJack`, `TheCube`) or multi-copy shapes (`max > 1`, e.g. `BigBertha`, `YamanishiCube`) do not fit that invariant and are much better served by `SimdHuangCover` (now 2.84x faster) or `CellsCover`.
+
+---
+
+## 4. ARM64 / Apple Silicon NEON Optimization TODO
+
+Currently, ARM64 builds get almost none of the x86 SIMD gains:
+- `SimdHuangCover::filterRowsNeon()` (`src/lib/simd_huang_cover.cpp`) still runs the old branchy Wave 1 loop without `scratch_shape_off`, without register-pinned `chosen_voxel_mask`/`out_reach`, and without branchless writes.
+- `SimdHuangCover::countVoxelMrv` falls back to scalar `req_voxel_cells` (`ccnt[*p]++`).
+- `TransposedBitCover` (`src/lib/transposed_bit_cover.cpp`) has `#if BT_TRANSPOSED_X86_SIMD` only and runs scalar 64-bit loops on ARM64.
+
+**Develop and tune these on actual Apple Silicon hardware (Mac)** — Apple Silicon has 32 128-bit NEON registers, 4 wide NEON pipes, fast `vcntq_u8` / `vqtbl1q_u8` / `vminvq_u8` / `vbslq_u64`, and relatively costly SIMD-to-GPR crossings (`vgetq_lane_u64` / `umov`), so unroll factors and branchless cutoffs need real M-series profiling.
+
+### Priority 1: `SimdHuangCover::filterRowsNeon()` — branchless + per-shape slicing
+**Target file:** `src/lib/simd_huang_cover.{h,cpp}`
+**Expected impact:** High (~1.7x–2.2x on burrs by itself)
+
+1. Update `filterRowsNeon()` signature and call site in `filterRows()` to accept `const uint32_t *src_shape_off` and `uint32_t *dst_shape_off`.
+2. In `search()`, enable `use_shape_slices` when `use_neon && BitsetType::NUM_WORDS <= 16` (1024-bit bitsets = 8 `uint64x2_t` registers, easily fitting in ARM64's 32 Q-registers alongside 8 `out_reach` accumulators).
+3. Inside `filterRowsNeon()`:
+   - Specialize `N_VEC = BitsetType::NUM_WORDS / 2` for `N_VEC == 2` (256-bit), `N_VEC == 4` (512-bit), `N_VEC == 8` (1024-bit).
+   - Load `chosen_voxel_mask` into `c0..c{N-1}` (`uint64x2_t`) and `out_reach` into `r0..r{N-1}` **once before the loop**; store `r0..r{N-1}` back once after the loop.
+   - Mirror the `src_shape_off` / `dst_shape_off` shape-slice loop from `filterRowsAvx2` / `filterRowsAvx512`:
+     - Skip `chosen_shape` in O(1) if `shape_is_full`.
+     - Binary search past `chosen_shape_row_idx` with `std::upper_bound` if `filter_monotonic`, or split around `chosen_idx` into 2 segments.
+     - Run a **100% branchless inner loop** on all other slices:
+       - Compute `acc = vandq_u64(c0, b0) | vandq_u64(c1, b1) | ...`
+       - Collapse to a single 128-bit all-ones / all-zeros keep mask in NEON:
+         `uint64x2_t eqz = vceqzq_u64(acc);` -> `uint64_t keep = (vgetq_lane_u64(eqz, 0) & vgetq_lane_u64(eqz, 1)) & 1ull;` (or `uint32_t keep = vmaxvq_u32(vreinterpretq_u32_u64(acc)) == 0;` — **benchmark both on Apple Silicon**!).
+       - Update `out_reach` branchlessly with `vbslq_u64` / `vandq_u64` (`r_k = vorrq_u64(r_k, vandq_u64(b_k, keepMask))`).
+       - Write output via `FastU32Vec` raw pointer: `*out_p = idx; out_p += keep;`.
+       - Record `dst_shape_off[s + 1]` and `out_shape_cnt[s] = dst_shape_off[s + 1] - dst_shape_off[s]`.
+
+### Priority 2: `SimdHuangCover::countVoxelMrvNeon()` — NEON bit-sliced voxel MRV
+**Target file:** `src/lib/simd_huang_cover.{h,cpp}`
+**Expected impact:** High (another ~1.4x–1.7x on `Tipperary`, `JiminyJack`, `TheCube`, `Third_Times_the_Charm`)
+
+1. Collect only the non-zero unplaced `required_voxels` words (`unp[nW]`, `wIdx[nW]`), identical to `countVoxelMrvAvx512Bw()`.
+2. Expand each 64-bit word `rw[w]` into four `uint8x16_t` vectors (64 lanes of `0x00` or `0xFF`, then `vsubq_u8(acc, mask)` adds `+1` per set bit):
+   - Fast expansion options to A/B on Apple Silicon:
+     - **Option A (`vtstq_u8`):** broadcast each of the 8 bytes into 8 lanes using `vqtbl1q_u8` (`{0,0,0,0,0,0,0,0, 1,1,1,1,1,1,1,1}` etc.) and `vtstq_u8(bytes, bitMask)` where `bitMask = {1,2,4,8,16,32,64,128, 1,2,4,8,16,32,64,128}` -> produces `0xFF` where bit is set, `0x00` where clear! (Only 2 instructions per 16 bits, 8 instructions per 64-bit word, zero scalar branches.)
+     - **Option B (nibble LUT via `vqtbl1q_u8`):** expand 4 bits -> 4 bytes; test whether Option A or B is faster on M-series.
+3. For `nAct <= 255`:
+   - Accumulate 1–2 words (4–8 `uint8x16_t` accumulators) per pass over `actPtr[0..nAct)` using `vsubq_u8(acc, m)`.
+   - Mask out non-unplaced lanes to `255` with `vbslq_u8(unpMask, acc, v255)`.
+   - Find minimum across all active vectors using `vminq_u8` followed by **single-instruction `vminvq_u8(vmin)`**.
+   - If `local_min < min_metric`, scan in ascending word/bit order with `vceqq_u8` + `vbslq_u8` (or extract 16-bit lane mask via `vshrn_n_u16` trick) to find the exact lowest column index and preserve identical MRV tie-breaking.
+4. For `255 < nAct <= 65535`:
+   - Accumulate in 255-row `uint8x16_t` blocks, widen via `vaddw_u8` / `vaddw_high_u8` into `uint16x8_t` totals, and reduce with `vminq_u16` + `vminvq_u16`.
+
+### Priority 3: `TransposedBitCover` NEON kernels
+**Target file:** `src/lib/transposed_bit_cover.cpp`
+**Expected impact:** Moderate-to-high (~1.5x–2.0x on `Lomino:4/5` and Hollow Pyramid)
+
+Add `#elif defined(__aarch64__) || defined(__ARM_NEON)` kernels (gated on `use_neon`, matching `solverSettings_t::neon()` so `BURRTOOLS_VECTOR=scalar` vs `neon` A/B works cleanly):
+1. **`andPopcountNeon` (`countActiveInCol`, `countActiveAfterKill`) — highest payoff:**
+   - Process 2 x 64-bit words per `uint64x2_t` (unrolled 4x = 8 words = 512 bits per chunk).
+   - Compute `vcntq_u8(vreinterpretq_u8_u64(vandq_u64(a, b)))`, accumulate into `uint8x16_t` for up to 31 vectors (`<= 248` per byte), widen periodically with `vpadalq_u8` -> `uint16x8_t`, and do a single `vaddlvq_u16` at the end. Avoids per-word SIMD-to-GPR `umov` stalls.
+2. **`andNotNeon` (`andNotActive`, `applyRowKill`):**
+   - 4x unrolled `vbicq_u64` per 512-bit chunk, simultaneously maintaining the non-zero chunk mask via `vorrq_u64` + `vmaxvq_u32` (only updating `chunkMask` when a chunk becomes empty).
+3. **`cdColKillNeon` (`batched nobreak`):**
+   - Process each active 512-bit chunk as four `uint64x2_t` vectors with `vandq_u64` across `k = 0..n-1`, then `vbicq_u64` / `vorrq_u64` to accumulate eliminated rows.
+4. **`countColCap2Neon`:**
+   - For each active chunk, `vandq_u64` across 4 vectors, test `vmaxvq_u32(vorrq_u64(...)) != 0` to skip zero chunks in bulk before extracting the first/second set bit.
+
+### Mac Benchmarking & Verification Checklist
+
+```bash
+# Release build on macOS
+meson setup build-rel --buildtype=release -Db_ndebug=true --werror -Dqt_gui=disabled -Dpython=disabled
+ninja -C build-rel burrTxt test_burrtools
+
+# Correctness (scalar vs neon must match assembly counts identically)
+./build-rel/test_burrtools "[transposed],[huang],[simd],[config],[envvars],[parallel]"
+
+# Direct scalar vs NEON A/B on the Mac
+python3 bench/bench_solve.py --no-disassemble --runs 2 \
+  --ab "BURRTOOLS_VECTOR=scalar ./build-rel/burrTxt" ... # or two wrapper scripts
+
+# Quick single-puzzle checks
+for isa in scalar neon; do
+  echo "=== $isa ==="
+  BURRTOOLS_VECTOR=$isa /usr/bin/time ./build-rel/burrTxt -N -R "puzzles/BTFiles/Jack Krijnen/Tipperary.xmpuzzle"
+  BURRTOOLS_VECTOR=$isa /usr/bin/time ./build-rel/burrTxt -N -R "puzzles/BTFiles/Jack Krijnen/TheCube.xmpuzzle"
+  BURRTOOLS_VECTOR=$isa /usr/bin/time ./build-rel/burrTxt -N -R "puzzles/BTFiles/George Bell/LominoSquareProblems9-15.xmpuzzle" 5
+done
+
+# Sanitizer checks before committing
+meson setup build-asan --buildtype=debugoptimized -Db_sanitize=address,undefined -Db_lundef=false -Dqt_gui=disabled -Dpython=disabled
+ninja -C build-asan test_burrtools
+ASAN_OPTIONS="halt_on_error=1:detect_leaks=1" UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" \
+  ./build-asan/test_burrtools "[huang],[simd],[transposed],[assembler]"
+```
+
+*(Note: on ARM64, NEON is part of the mandatory base ISA, so no `__attribute__((target(...)))` is required — just gate dispatch on `use_neon` from `settings.neon()` so `BURRTOOLS_VECTOR=scalar` exercises the portable scalar path cleanly.)*
+
+---
+
+## 5. Other Deferred Opportunities (Lower Priority)
+
+- **AVX2 bit-sliced voxel MRV (`countVoxelMrvAvx2`)**: A 32-byte `vpaddb` + `vpshufb` / `vpcmpeqb` equivalent of `countVoxelMrvAvx512Bw` could close part of the `1.31 s` vs `0.88 s` gap on `TheCube` for x86-64 CPUs without AVX-512BW.
+- **`CellsCover` incremental `emptyHoles` & early-abort `select()`**: Currently `CellsCover::hide()` does not track `emptyHoles` incrementally and `select()` finishes hiding remaining cells even after `ok == false`. Curated `CellsCover` puzzles are currently `< 0.4 s` combined, so this only matters for larger Dancing Cells fallback puzzles.
+- **`TransposedBitCover` with `max > 1` (multiplicities)**: Extending `TransposedBitCover` beyond 0/1 exact cover would let it accelerate tall packing puzzles with identical piece copies (e.g. `BigBertha`, `YamanishiCube`, `TheBox`).
