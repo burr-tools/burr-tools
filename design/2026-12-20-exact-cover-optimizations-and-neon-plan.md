@@ -4,7 +4,7 @@
 **Base:** `solver-merge/18-perf` (`3d760fe16`)
 **Branches:**
 - `feat/transposed-bit-cover` (`e6c96cf10`, `4cb29c333`) — new column-major `TransposedBitCover` engine + Constructive Disjunction (CD)
-- `feat/simd-huang-perf` (`b4eb150b6`, `f7af61eb0`) — two waves of `SimdHuangCover` optimizations stacked on top of `feat/transposed-bit-cover`
+- `feat/simd-huang-perf` (`b4eb150b6`, `f7af61eb0`, + AVX2 wave) — `SimdHuangCover` + `TransposedBitCover` optimizations stacked on top of `feat/transposed-bit-cover`
 
 ---
 
@@ -38,6 +38,26 @@ All timings are release builds (`--buildtype=release -Db_ndebug=true`), interlea
 - 20-piece sub-pyramid (`t=4`): `~110 s` -> `16.32 s` CD=0 (94.9M) / `15.99 s` CD=1 (17.5M, **~7x**)
 - 25-piece full pyramid (`t=4`, 10 s throughput): `1.26 M/s` -> `5.93 M/s` CD=0 / `4.25 M/s` CD=1
 
+### Full 19-puzzle curated corpus under `BURRTOOLS_VECTOR=avx2` (Zen 3 / Intel 12th–15th gen target)
+
+Interleaved A/B via `BURRTOOLS_VECTOR=avx2 python3 bench/bench_solve.py --no-disassemble --runs 2` (same 4-core host, 100% identical assembly counts):
+
+| Puzzle | Engine | `18-perf` (AVX2) | New HEAD (AVX2) | Speedup (AVX2) | New HEAD (AVX-512) | AVX2 / AVX-512 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Tipperary | `SimdHuangCover` | 15.33 s | **6.55 s** | **2.34x** | 5.17 s | 1.27x |
+| JiminyJack | `SimdHuangCover` | 8.40 s | **3.51 s** | **2.39x** | 2.83 s | 1.24x |
+| TheCube | `SimdHuangCover` | 2.77 s | **1.34 s** | **2.06x** | 0.93 s | 1.44x |
+| Third_Times_the_Charm | `SimdHuangCover` | 0.46 s | **0.25 s** | **1.84x** | 0.21 s | 1.19x |
+| CondorsPeeper:1 | `SimdHuangCover` | 0.19 s | **0.12 s** | **1.63x** | 0.09 s | 1.33x |
+| Burrly Sane for Professionals | `SimdHuangCover` | 0.14 s | **0.07 s** | **1.99x** | 0.06 s | 1.17x |
+| kangaroo | `SimdHuangCover` | 0.16 s | **0.08 s** | **2.06x** | 0.07 s | 1.14x |
+| CD_Pack *(range col)* | `SimdHuangCover` | 0.13 s | **0.06 s** | **2.09x** | 0.12 s | 0.50x |
+| Lomino:5 | `TransposedBitCover` | 62.91 s | **8.16 s** | **7.71x** | 6.05 s | 1.35x *(1.18x t=1)* |
+| Lomino:4 | `TransposedBitCover` | 3.65 s | **0.28 s** | **13.28x** | 0.42 s | 0.67x *(1.31x t=1)* |
+| Lomino:3 | `TransposedBitCover` | 1.08 s | **0.10 s** | **11.32x** | 0.24 s | 0.42x |
+| **13 `SimdHuangCover` puzzles sum** | | **27.81 s** | **12.20 s** | **2.28x** | **9.70 s** | **1.26x** |
+| **All 19 corpus puzzles sum** | | **96.02 s** | **21.03 s** | **4.57x** | **16.53 s** | **1.27x** |
+
 ### Cross-ISA A/B on `TheCube` (`burrTxt -N -R`, 4 threads, 9,728 assemblies)
 - `BURRTOOLS_VECTOR=scalar`: `3.30 s` -> `2.78 s` (**1.19x**)
 - `BURRTOOLS_VECTOR=avx2`: `2.58 s` -> `1.31 s` (**1.97x**)
@@ -59,6 +79,11 @@ All timings are release builds (`--buildtype=release -Db_ndebug=true`), interlea
    - `FastU32Vec` with zero-init-free `reserve()` + 1 trailing slack element for branchless raw-pointer output (`*out_p = idx; out_p += keep;`).
    - Per-shape contiguous slicing (`scratch_shape_off`) verified in `addRow()`: skips full `chosen_shape` in O(1), binary-searches monotonic slices via `upper_bound`, runs a 100% branchless AVX-512 / AVX2 filter + masked reach-OR loop on all other slices, and narrows shape-pivot loops in `search()`.
    - AVX-512BW bit-sliced voxel MRV (`countVoxelMrvAvx512Bw`) accumulating 64 column counts per `vpaddb` (`_mm512_mask_sub_epi8`) directly in ZMM registers (`uint8_t[64]` for `<= 255` active rows, widened in 255-row blocks to `uint16_t[32] x 2` for `<= 65535` rows), with horizontal vector min + masked compare preserving exact tie-breaking order.
+
+4. **AVX2 gap-closing wave (`SimdHuangCover` + `TransposedBitCover`)**:
+   - `SimdHuangCover::countVoxelMrvAvx2`: shuffle-free dword-broadcast bit expansion (`vpbroadcastd` + `vpand` + `vpcmpeqb` + `vpsubb` with permuted bit mask `0x01010101..0x80808080`, zero `vpshufb` in the inner loop, exact tie-breaking mapped back once per node via `orig = ((l & 3) << 3) | (l >> 2)`).
+   - `SimdHuangCover::filterRowsAvx2`: 100% branchless `N_VEC == 1, 2, 4` inner loops using an L1-resident `kKeepMask256[2]` table (avoiding `neg + vmovq + vpbroadcastq` domain crossings and Port-5 pressure).
+   - `TransposedBitCover`: AVX2 `vpshufb` nibble-LUT `countColAvx2`, `chunkAndMaskAvx2` for `extractColRows`, and fast-skip `vpor + vptest` in `countColCap2Avx2`.
 
 ---
 
@@ -193,6 +218,6 @@ ASAN_OPTIONS="halt_on_error=1:detect_leaks=1" UBSAN_OPTIONS="halt_on_error=1:pri
 
 ## 5. Other Deferred Opportunities (Lower Priority)
 
-- **AVX2 bit-sliced voxel MRV (`countVoxelMrvAvx2`)**: A 32-byte `vpaddb` + `vpshufb` / `vpcmpeqb` equivalent of `countVoxelMrvAvx512Bw` could close part of the `1.31 s` vs `0.88 s` gap on `TheCube` for x86-64 CPUs without AVX-512BW.
+- **Range-column shape slicing in `SimdHuangCover`**: Storing `uint16_t row_range_weight[]` in SoA so range-constrained puzzles (`has_range == true`) can also use `use_shape_slices`.
 - **`CellsCover` incremental `emptyHoles` & early-abort `select()`**: Currently `CellsCover::hide()` does not track `emptyHoles` incrementally and `select()` finishes hiding remaining cells even after `ok == false`. Curated `CellsCover` puzzles are currently `< 0.4 s` combined, so this only matters for larger Dancing Cells fallback puzzles.
 - **`TransposedBitCover` with `max > 1` (multiplicities)**: Extending `TransposedBitCover` beyond 0/1 exact cover would let it accelerate tall packing puzzles with identical piece copies (e.g. `BigBertha`, `YamanishiCube`, `TheBox`).
