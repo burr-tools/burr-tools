@@ -31,6 +31,7 @@
 #include <cstring>
 #include <exception>
 #include <mutex>
+#include <new>
 #include <thread>
 #include <vector>
 
@@ -51,14 +52,67 @@ using transposed_cover::STEP_SELECT;
 static constexpr uint32_t NONE = UINT32_MAX;
 static constexpr unsigned int kMaxColWords = kMaxColumns / 64; // 16
 
+/* 64-byte aligned contiguous uint64_t buffer for compact column/row bitsets. */
+class AlignedU64Buf {
+public:
+  AlignedU64Buf() = default;
+  ~AlignedU64Buf() { reset(); }
+  AlignedU64Buf(const AlignedU64Buf &) = delete;
+  AlignedU64Buf & operator=(const AlignedU64Buf &) = delete;
+  AlignedU64Buf(AlignedU64Buf && o) noexcept : ptr_(o.ptr_), count_(o.count_) {
+    o.ptr_ = nullptr;
+    o.count_ = 0;
+  }
+  AlignedU64Buf & operator=(AlignedU64Buf && o) noexcept {
+    if (this != &o) {
+      reset();
+      ptr_ = o.ptr_;
+      count_ = o.count_;
+      o.ptr_ = nullptr;
+      o.count_ = 0;
+    }
+    return *this;
+  }
+
+  void allocateZero(size_t numWords) {
+    reset();
+    if (numWords == 0)
+      return;
+    const size_t bytes = numWords * sizeof(uint64_t);
+    ptr_ = static_cast<uint64_t *>(::operator new(bytes, std::align_val_t{64}));
+    std::memset(ptr_, 0, bytes);
+    count_ = numWords;
+  }
+
+  void reset() noexcept {
+    if (ptr_ != nullptr) {
+      ::operator delete(ptr_, std::align_val_t{64});
+      ptr_ = nullptr;
+      count_ = 0;
+    }
+  }
+
+  bool empty() const noexcept { return ptr_ == nullptr; }
+  uint64_t * data() noexcept { return ptr_; }
+  const uint64_t * data() const noexcept { return ptr_; }
+
+private:
+  uint64_t * ptr_ = nullptr;
+  size_t count_ = 0;
+};
+
 /* Compact fixed-capacity column bitset (up to 1024 columns, iterating only
  * over 0..colWords-1). Kept on the stack with zero heap allocations. */
 struct ColMask {
-  uint64_t w[kMaxColWords] = {};
+  uint64_t w[kMaxColWords];
 
   inline void clear(unsigned int nWords) {
     for (unsigned int i = 0; i < nWords; i++)
       w[i] = 0;
+  }
+  inline void copyFrom(const ColMask & o, unsigned int nWords) {
+    for (unsigned int i = 0; i < nWords; i++)
+      w[i] = o.w[i];
   }
   inline void set(unsigned int b) {
     w[b >> 6] |= (uint64_t(1) << (b & 63));
@@ -93,16 +147,22 @@ struct ColMask {
     for (unsigned int i = 0; i < nWords; i++)
       w[i] |= o.w[i];
   }
+  inline void setAnd(const ColMask & a, const ColMask & b, unsigned int nWords) {
+    for (unsigned int i = 0; i < nWords; i++)
+      w[i] = a.w[i] & b.w[i];
+  }
+  inline void setAndNot(const ColMask & a, const ColMask & b, unsigned int nWords) {
+    for (unsigned int i = 0; i < nWords; i++)
+      w[i] = a.w[i] & ~b.w[i];
+  }
   inline ColMask bitAnd(const ColMask & o, unsigned int nWords) const {
     ColMask r;
-    for (unsigned int i = 0; i < nWords; i++)
-      r.w[i] = w[i] & o.w[i];
+    r.setAnd(*this, o, nWords);
     return r;
   }
   inline ColMask bitAndNot(const ColMask & o, unsigned int nWords) const {
     ColMask r;
-    for (unsigned int i = 0; i < nWords; i++)
-      r.w[i] = w[i] & ~o.w[i];
+    r.setAndNot(*this, o, nWords);
     return r;
   }
   template <typename Fn>
@@ -133,11 +193,13 @@ struct ColMask {
 };
 
 /* 64-byte aligned row bitset organized in 512-bit (8 x uint64_t) chunks so
- * AVX-512, AVX2 (two 256-bit halves), and scalar loops share one layout. */
+ * AVX-512, AVX2 (two 256-bit halves), and scalar loops share one layout.
+ * Uninitialized by default so Frame push avoids 1-2 KB zero-fills; every
+ * active chunk is written before being read (guarded by actMask). */
 template <unsigned int MaxVecs>
 struct alignas(64) RowBits {
   static constexpr unsigned int kMaxWords = MaxVecs * 8;
-  uint64_t w[kMaxWords] = {};
+  uint64_t w[kMaxWords];
 
   inline void clear(unsigned int nVec) {
     std::memset(w, 0, static_cast<size_t>(nVec) * 64);
@@ -202,6 +264,206 @@ inline unsigned int chunkPopcntAndScalar(const uint64_t * a, const uint64_t * b)
 }
 
 #if BT_TRANSPOSED_X86_SIMD
+
+__attribute__((target("avx2")))
+inline uint32_t applyRowKillAvx2(const uint64_t * src, uint32_t srcMask,
+                                 const uint64_t * rowKill, uint64_t * dst) {
+  uint32_t vm = srcMask;
+  uint32_t newMask = 0;
+  while (vm != 0) {
+    const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+    vm &= vm - 1;
+    const unsigned int off = vi * 8;
+    __m256i r0 = _mm256_andnot_si256(
+      _mm256_load_si256(reinterpret_cast<const __m256i *>(rowKill + off)),
+      _mm256_load_si256(reinterpret_cast<const __m256i *>(src + off)));
+    __m256i r1 = _mm256_andnot_si256(
+      _mm256_load_si256(reinterpret_cast<const __m256i *>(rowKill + off + 4)),
+      _mm256_load_si256(reinterpret_cast<const __m256i *>(src + off + 4)));
+    _mm256_store_si256(reinterpret_cast<__m256i *>(dst + off), r0);
+    _mm256_store_si256(reinterpret_cast<__m256i *>(dst + off + 4), r1);
+    __m256i o = _mm256_or_si256(r0, r1);
+    if (_mm256_testz_si256(o, o) == 0)
+      newMask |= (uint32_t(1) << vi);
+  }
+  return newMask;
+}
+
+__attribute__((target("avx512f")))
+inline uint32_t applyRowKillAvx512(const uint64_t * src, uint32_t srcMask,
+                                   const uint64_t * rowKill, uint64_t * dst) {
+  uint32_t vm = srcMask;
+  uint32_t newMask = 0;
+  while (vm != 0) {
+    const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+    vm &= vm - 1;
+    const unsigned int off = vi * 8;
+    __m512i r = _mm512_andnot_si512(
+      _mm512_load_si512(reinterpret_cast<const void *>(rowKill + off)),
+      _mm512_load_si512(reinterpret_cast<const void *>(src + off)));
+    _mm512_store_si512(reinterpret_cast<void *>(dst + off), r);
+    if (_mm512_test_epi64_mask(r, r) != 0)
+      newMask |= (uint32_t(1) << vi);
+  }
+  return newMask;
+}
+
+__attribute__((target("avx2")))
+inline bool cdColKillAvx2(uint64_t * activeW, uint32_t & actMask,
+                          uint32_t cdMask, const uint64_t * colW,
+                          const uint64_t * const * rkPtrs, size_t nr,
+                          uint64_t * killedW, uint32_t & killedVecMask) {
+  bool eliminatedAny = false;
+  uint32_t vm = cdMask;
+  while (vm != 0) {
+    const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+    vm &= vm - 1;
+    const unsigned int off = vi * 8;
+    __m256i a0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(activeW + off));
+    __m256i a1 = _mm256_load_si256(reinterpret_cast<const __m256i *>(activeW + off + 4));
+    __m256i c0 = _mm256_andnot_si256(_mm256_load_si256(reinterpret_cast<const __m256i *>(colW + off)), a0);
+    __m256i c1 = _mm256_andnot_si256(_mm256_load_si256(reinterpret_cast<const __m256i *>(colW + off + 4)), a1);
+    __m256i co = _mm256_or_si256(c0, c1);
+    if (_mm256_testz_si256(co, co))
+      continue;
+    bool hit = true;
+    for (size_t k = 0; k < nr; k++) {
+      const uint64_t * rk = rkPtrs[k] + off;
+      c0 = _mm256_and_si256(c0, _mm256_load_si256(reinterpret_cast<const __m256i *>(rk)));
+      c1 = _mm256_and_si256(c1, _mm256_load_si256(reinterpret_cast<const __m256i *>(rk + 4)));
+      co = _mm256_or_si256(c0, c1);
+      if (_mm256_testz_si256(co, co)) {
+        hit = false;
+        break;
+      }
+    }
+    if (!hit)
+      continue;
+    __m256i n0 = _mm256_andnot_si256(c0, a0);
+    __m256i n1 = _mm256_andnot_si256(c1, a1);
+    _mm256_store_si256(reinterpret_cast<__m256i *>(activeW + off), n0);
+    _mm256_store_si256(reinterpret_cast<__m256i *>(activeW + off + 4), n1);
+    __m256i no = _mm256_or_si256(n0, n1);
+    if (_mm256_testz_si256(no, no))
+      actMask &= ~(uint32_t(1) << vi);
+    if ((killedVecMask & (uint32_t(1) << vi)) == 0) {
+      _mm256_store_si256(reinterpret_cast<__m256i *>(killedW + off), c0);
+      _mm256_store_si256(reinterpret_cast<__m256i *>(killedW + off + 4), c1);
+      killedVecMask |= (uint32_t(1) << vi);
+    } else {
+      __m256i kv0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(killedW + off));
+      __m256i kv1 = _mm256_load_si256(reinterpret_cast<const __m256i *>(killedW + off + 4));
+      _mm256_store_si256(reinterpret_cast<__m256i *>(killedW + off), _mm256_or_si256(kv0, c0));
+      _mm256_store_si256(reinterpret_cast<__m256i *>(killedW + off + 4), _mm256_or_si256(kv1, c1));
+    }
+    eliminatedAny = true;
+  }
+  return eliminatedAny;
+}
+
+__attribute__((target("avx512f")))
+inline bool cdColKillAvx512(uint64_t * activeW, uint32_t & actMask,
+                            uint32_t cdMask, const uint64_t * colW,
+                            const uint64_t * const * rkPtrs, size_t nr,
+                            uint64_t * killedW, uint32_t & killedVecMask) {
+  bool eliminatedAny = false;
+  uint32_t vm = cdMask;
+  while (vm != 0) {
+    const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+    vm &= vm - 1;
+    const unsigned int off = vi * 8;
+    __m512i act = _mm512_load_si512(reinterpret_cast<const void *>(activeW + off));
+    __m512i cand = _mm512_andnot_si512(
+      _mm512_load_si512(reinterpret_cast<const void *>(colW + off)), act);
+    if (_mm512_test_epi64_mask(cand, cand) == 0)
+      continue;
+    bool hit = true;
+    for (size_t k = 0; k < nr; k++) {
+      cand = _mm512_and_si512(
+        cand, _mm512_load_si512(reinterpret_cast<const void *>(rkPtrs[k] + off)));
+      if (_mm512_test_epi64_mask(cand, cand) == 0) {
+        hit = false;
+        break;
+      }
+    }
+    if (!hit)
+      continue;
+    __m512i newAct = _mm512_andnot_si512(cand, act);
+    _mm512_store_si512(reinterpret_cast<void *>(activeW + off), newAct);
+    if (_mm512_test_epi64_mask(newAct, newAct) == 0)
+      actMask &= ~(uint32_t(1) << vi);
+    if ((killedVecMask & (uint32_t(1) << vi)) == 0) {
+      _mm512_store_si512(reinterpret_cast<void *>(killedW + off), cand);
+      killedVecMask |= (uint32_t(1) << vi);
+    } else {
+      __m512i prev = _mm512_load_si512(reinterpret_cast<const void *>(killedW + off));
+      _mm512_store_si512(reinterpret_cast<void *>(killedW + off), _mm512_or_si512(prev, cand));
+    }
+    eliminatedAny = true;
+  }
+  return eliminatedAny;
+}
+
+__attribute__((target("avx2")))
+inline unsigned int countColCap2Avx2(
+    const uint64_t * activeW, const uint64_t * colW, uint32_t vm, uint32_t & uniqueRow) {
+  const __m256i z = _mm256_setzero_si256();
+  unsigned int found = 0;
+  while (vm != 0) {
+    const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+    vm &= vm - 1;
+    const unsigned int off = vi * 8;
+    __m256i r0 = _mm256_and_si256(
+      _mm256_load_si256(reinterpret_cast<const __m256i *>(activeW + off)),
+      _mm256_load_si256(reinterpret_cast<const __m256i *>(colW + off)));
+    __m256i r1 = _mm256_and_si256(
+      _mm256_load_si256(reinterpret_cast<const __m256i *>(activeW + off + 4)),
+      _mm256_load_si256(reinterpret_cast<const __m256i *>(colW + off + 4)));
+    const uint32_t m0 = (~static_cast<uint32_t>(
+      _mm256_movemask_pd(_mm256_castsi256_pd(_mm256_cmpeq_epi64(r0, z))))) & 0xFu;
+    const uint32_t m1 = (~static_cast<uint32_t>(
+      _mm256_movemask_pd(_mm256_castsi256_pd(_mm256_cmpeq_epi64(r1, z))))) & 0xFu;
+    const uint32_t m = m0 | (m1 << 4);
+    if (m == 0)
+      continue;
+    if (found != 0 || (m & (m - 1u)) != 0)
+      return 2;
+    const unsigned int lane = static_cast<unsigned int>(std::countr_zero(m));
+    const uint64_t word = activeW[off + lane] & colW[off + lane];
+    if ((word & (word - 1u)) != 0)
+      return 2;
+    uniqueRow = vi * 512u + lane * 64u + static_cast<uint32_t>(std::countr_zero(word));
+    found = 1;
+  }
+  return found;
+}
+
+__attribute__((target("avx512f")))
+inline unsigned int countColCap2Avx512(
+    const uint64_t * activeW, const uint64_t * colW, uint32_t vm, uint32_t & uniqueRow) {
+  unsigned int found = 0;
+  while (vm != 0) {
+    const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+    vm &= vm - 1;
+    const unsigned int off = vi * 8;
+    __m512i r = _mm512_and_si512(
+      _mm512_load_si512(reinterpret_cast<const void *>(activeW + off)),
+      _mm512_load_si512(reinterpret_cast<const void *>(colW + off)));
+    const uint8_t m = static_cast<uint8_t>(_mm512_test_epi64_mask(r, r));
+    if (m == 0)
+      continue;
+    if (found != 0 || (m & (m - 1u)) != 0)
+      return 2;
+    __m512i comp = _mm512_maskz_compress_epi64(m, r);
+    const uint64_t word = static_cast<uint64_t>(_mm_cvtsi128_si64(_mm512_castsi512_si128(comp)));
+    if ((word & (word - 1u)) != 0)
+      return 2;
+    const unsigned int lane = static_cast<unsigned int>(std::countr_zero(m));
+    uniqueRow = vi * 512u + lane * 64u + static_cast<uint32_t>(std::countr_zero(word));
+    found = 1;
+  }
+  return found;
+}
 
 __attribute__((target("avx2")))
 inline bool applyRowChunkAvx2(const uint64_t * src, const uint64_t * colBase,
@@ -383,10 +645,7 @@ inline unsigned int countColAvx512Vpopcnt(
     __m512i vb = _mm512_load_si512(reinterpret_cast<const void *>(colW + vi * 8));
     acc = _mm512_add_epi64(acc, _mm512_popcnt_epi64(_mm512_and_si512(va, vb)));
   }
-  alignas(64) uint64_t tmp[8];
-  _mm512_store_si512(reinterpret_cast<void *>(tmp), acc);
-  return static_cast<unsigned int>(
-    tmp[0] + tmp[1] + tmp[2] + tmp[3] + tmp[4] + tmp[5] + tmp[6] + tmp[7]);
+  return static_cast<unsigned int>(_mm512_reduce_add_epi64(acc));
 }
 
 #endif // BT_TRANSPOSED_X86_SIMD
@@ -694,22 +953,42 @@ private:
   std::vector<uint32_t> nodeToRow;
 
   /* Read-only data populated once in build(). */
+  static constexpr uint64_t kMaxRowKillBytes = uint64_t(16) << 20;
   mutable std::once_flag builtOnce;
   mutable uint32_t nRows = 0;
   mutable unsigned int nVec = 0;
+  mutable size_t vecStrideWords = 0;        // nVec * 8 (64-byte aligned per column/row)
   mutable unsigned int totalReqCols = 0;
+  mutable unsigned int avgRowLen = 0;
   mutable ColMask initReqCols;
   mutable Bits initActive;
   mutable uint32_t initActMask = 0;
-  mutable std::vector<Bits> colBits;        // [c0]: bitset of rows covering 0-based col c0
-  mutable std::vector<uint32_t> colVecMask; // [c0]: non-zero 512-bit chunk bitmask of colBits[c0]
+  mutable AlignedU64Buf colBitsBuf;         // [c0 * vecStrideWords]: rows covering col c0
+  mutable AlignedU64Buf rowKillBuf;         // [r  * vecStrideWords]: union of colBits for row r (optional)
+  mutable std::vector<uint32_t> rowKillVecMask; // [r]: non-zero 512-bit chunk bitmask of rowKill[r]
+  mutable std::vector<uint32_t> colVecMask; // [c0]: non-zero 512-bit chunk bitmask of col c0
   mutable std::vector<ColMask> rowReqMask;  // [r]: required columns covered by row r
   mutable std::vector<ColMask> rowAllMask;  // [r]: all non-range columns covered by row r
+
+  inline const uint64_t * colWordsPtr(unsigned int c0) const {
+    return colBitsBuf.data() + static_cast<size_t>(c0) * vecStrideWords;
+  }
+  inline uint64_t * colWordsMut(unsigned int c0) const {
+    return colBitsBuf.data() + static_cast<size_t>(c0) * vecStrideWords;
+  }
+  inline const uint64_t * rowKillPtr(uint32_t r) const {
+    return rowKillBuf.data() + static_cast<size_t>(r) * vecStrideWords;
+  }
+  inline uint64_t * rowKillMut(uint32_t r) const {
+    return rowKillBuf.data() + static_cast<size_t>(r) * vecStrideWords;
+  }
 
   void build() const {
     std::call_once(builtOnce, [this] {
       nRows = static_cast<uint32_t>(rowNodeId.size());
       nVec = (nRows + 511u) / 512u;
+      vecStrideWords = static_cast<size_t>(nVec) * 8u;
+      avgRowLen = nRows > 0 ? static_cast<unsigned int>(rowCellCols.size() / nRows) : 0u;
       initReqCols.clear(colWords);
       totalReqCols = 0;
       for (unsigned int c0 = 0; c0 < numColumns; c0++) {
@@ -721,9 +1000,8 @@ private:
         }
       }
 
-      colBits.resize(numColumns);
-      for (unsigned int c0 = 0; c0 < numColumns; c0++)
-        colBits[c0].clear(nVec);
+      if (nVec > 0)
+        colBitsBuf.allocateZero(static_cast<size_t>(numColumns) * vecStrideWords);
 
       rowReqMask.resize(nRows);
       rowAllMask.resize(nRows);
@@ -736,7 +1014,7 @@ private:
           const unsigned int c0 = rowCellCols[off + j];
           if (!colDeclared[c0])
             bt_te("TransposedBitCover: row in undeclared column");
-          colBits[c0].setBit(r);
+          colWordsMut(c0)[r >> 6] |= (uint64_t(1) << (r & 63));
           rowAllMask[r].set(c0);
           if (colRequired[c0])
             rowReqMask[r].set(c0);
@@ -744,10 +1022,47 @@ private:
       }
 
       colVecMask.assign(numColumns, 0);
-      for (unsigned int c0 = 0; c0 < numColumns; c0++) {
-        for (unsigned int vi = 0; vi < nVec; vi++) {
-          if (chunkNonZeroScalar(&colBits[c0].w[vi * 8]))
-            colVecMask[c0] |= (uint32_t(1) << vi);
+      if (nVec > 0) {
+        for (unsigned int c0 = 0; c0 < numColumns; c0++) {
+          const uint64_t * cw = colWordsPtr(c0);
+          for (unsigned int vi = 0; vi < nVec; vi++) {
+            if (chunkNonZeroScalar(cw + vi * 8))
+              colVecMask[c0] |= (uint32_t(1) << vi);
+          }
+        }
+      }
+
+      rowKillVecMask.assign(nRows, 0);
+      for (uint32_t r = 0; r < nRows; r++) {
+        uint32_t m = 0;
+        const uint32_t off = rowCellOff[r];
+        const uint16_t len = rowCellLen[r];
+        for (uint16_t j = 0; j < len; j++)
+          m |= colVecMask[rowCellCols[off + j]];
+        rowKillVecMask[r] = m;
+      }
+
+      const uint64_t killBytes = static_cast<uint64_t>(nRows) * vecStrideWords * sizeof(uint64_t);
+      if (nRows > 0 && nVec > 0 && killBytes <= kMaxRowKillBytes) {
+        rowKillBuf.allocateZero(static_cast<size_t>(nRows) * vecStrideWords);
+        for (uint32_t r = 0; r < nRows; r++) {
+          uint64_t * rk = rowKillMut(r);
+          const uint32_t off = rowCellOff[r];
+          const uint16_t len = rowCellLen[r];
+          std::memcpy(rk, colWordsPtr(rowCellCols[off]), vecStrideWords * sizeof(uint64_t));
+          for (uint16_t j = 1; j < len; j++) {
+            const uint64_t * cw = colWordsPtr(rowCellCols[off + j]);
+            for (unsigned int vi = 0; vi < nVec; vi++) {
+#if BT_TRANSPOSED_X86_SIMD
+              if (kernel == KernelKind::AVX512)
+                chunkOrIntoAvx512(rk + vi * 8, cw + vi * 8);
+              else if (kernel == KernelKind::AVX2)
+                chunkOrIntoAvx2(rk + vi * 8, cw + vi * 8);
+              else
+#endif
+                chunkOrIntoScalar(rk + vi * 8, cw + vi * 8);
+            }
+          }
         }
       }
 
@@ -761,11 +1076,31 @@ private:
   /* --- Low-level bitset primitives dispatching to the selected ISA --- */
 
   inline uint32_t applyRow(const Bits & src, uint32_t srcMask, uint32_t r, Bits & dst) const {
+    if (!rowKillBuf.empty()) {
+      const uint64_t * rk = rowKillPtr(r);
+#if BT_TRANSPOSED_X86_SIMD
+      if (kernel == KernelKind::AVX512)
+        return applyRowKillAvx512(src.w, srcMask, rk, dst.w);
+      if (kernel == KernelKind::AVX2)
+        return applyRowKillAvx2(src.w, srcMask, rk, dst.w);
+#endif
+      uint32_t vm = srcMask;
+      uint32_t newMask = 0;
+      while (vm != 0) {
+        const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+        vm &= vm - 1;
+        chunkAndNotScalar(&src.w[vi * 8], rk + vi * 8, &dst.w[vi * 8]);
+        if (chunkNonZeroScalar(&dst.w[vi * 8]))
+          newMask |= (uint32_t(1) << vi);
+      }
+      return newMask;
+    }
+
     const uint32_t off = rowCellOff[r];
     const uint16_t len = rowCellLen[r];
     const uint16_t * cellCols = rowCellCols.data() + off;
-    const uint64_t * colBase = colBits[0].w;
-    constexpr size_t colStride = Bits::kMaxWords;
+    const uint64_t * colBase = colBitsBuf.data();
+    const size_t colStride = vecStrideWords;
     uint32_t vm = srcMask;
     uint32_t newMask = 0;
 
@@ -793,10 +1128,10 @@ private:
       const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
       vm &= vm - 1;
       uint64_t kill[8];
-      const uint64_t * firstCol = &colBits[cellCols[0]].w[vi * 8];
+      const uint64_t * firstCol = colWordsPtr(cellCols[0]) + vi * 8;
       std::memcpy(kill, firstCol, 64);
       for (uint16_t j = 1; j < len; j++)
-        chunkOrIntoScalar(kill, &colBits[cellCols[j]].w[vi * 8]);
+        chunkOrIntoScalar(kill, colWordsPtr(cellCols[j]) + vi * 8);
       chunkAndNotScalar(&src.w[vi * 8], kill, &dst.w[vi * 8]);
       if (chunkNonZeroScalar(&dst.w[vi * 8]))
         newMask |= (uint32_t(1) << vi);
@@ -810,35 +1145,20 @@ private:
     uint32_t vm = actMask & colVecMask[c0];
     if (vm == 0)
       return 0;
-    const Bits & cb = colBits[c0];
-    unsigned int found = 0;
+    const uint64_t * cb = colWordsPtr(c0);
 
 #if BT_TRANSPOSED_X86_SIMD
-    if (kernel == KernelKind::AVX512) {
-      alignas(64) uint64_t tmp[8];
-      while (vm != 0) {
-        const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
-        vm &= vm - 1;
-        const uint8_t m = chunkAndMaskAvx512(&active.w[vi * 8], &cb.w[vi * 8], tmp);
-        if (m == 0)
-          continue;
-        if (found != 0 || (m & (m - 1u)) != 0)
-          return 2;
-        const unsigned int lane = static_cast<unsigned int>(std::countr_zero(m));
-        const uint64_t word = tmp[lane];
-        if ((word & (word - 1u)) != 0)
-          return 2;
-        uniqueRow = vi * 512u + lane * 64u + static_cast<uint32_t>(std::countr_zero(word));
-        found = 1;
-      }
-      return found;
-    }
+    if (kernel == KernelKind::AVX512)
+      return countColCap2Avx512(active.w, cb, vm, uniqueRow);
+    if (kernel == KernelKind::AVX2)
+      return countColCap2Avx2(active.w, cb, vm, uniqueRow);
 #endif
+    unsigned int found = 0;
     while (vm != 0) {
       const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
       vm &= vm - 1;
       const uint64_t * aw = &active.w[vi * 8];
-      const uint64_t * cw = &cb.w[vi * 8];
+      const uint64_t * cw = cb + vi * 8;
       for (unsigned int k = 0; k < 8; k++) {
         const uint64_t x = aw[k] & cw[k];
         if (x == 0)
@@ -860,19 +1180,19 @@ private:
     uint32_t vm = actMask & colVecMask[c0];
     if (vm == 0)
       return 0;
-    const Bits & cb = colBits[c0];
+    const uint64_t * cb = colWordsPtr(c0);
     unsigned int cnt = 0;
 
 #if BT_TRANSPOSED_X86_SIMD
     if (kernel == KernelKind::AVX512 && hasVpopcntdq) {
-      cnt = countColAvx512Vpopcnt(active.w, cb.w, vm);
+      cnt = countColAvx512Vpopcnt(active.w, cb, vm);
     } else
 #endif
     {
       while (vm != 0) {
         const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
         vm &= vm - 1;
-        cnt += chunkPopcntAndScalar(&active.w[vi * 8], &cb.w[vi * 8]);
+        cnt += chunkPopcntAndScalar(&active.w[vi * 8], cb + vi * 8);
         if (cnt >= limit)
           return cnt;
       }
@@ -883,7 +1203,7 @@ private:
         const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm2));
         vm2 &= vm2 - 1;
         const uint64_t * aw = &active.w[vi * 8];
-        const uint64_t * cw = &cb.w[vi * 8];
+        const uint64_t * cw = cb + vi * 8;
         for (unsigned int k = 0; k < 8; k++) {
           const uint64_t x = aw[k] & cw[k];
           if (x != 0) {
@@ -899,14 +1219,14 @@ private:
   inline void extractColRows(const Bits & active, uint32_t actMask,
                              unsigned int c0, std::vector<uint32_t> & out) const {
     uint32_t vm = actMask & colVecMask[c0];
-    const Bits & cb = colBits[c0];
+    const uint64_t * cb = colWordsPtr(c0);
 #if BT_TRANSPOSED_X86_SIMD
     if (kernel == KernelKind::AVX512) {
       alignas(64) uint64_t tmp[8];
       while (vm != 0) {
         const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
         vm &= vm - 1;
-        uint8_t m = chunkAndMaskAvx512(&active.w[vi * 8], &cb.w[vi * 8], tmp);
+        uint8_t m = chunkAndMaskAvx512(&active.w[vi * 8], cb + vi * 8, tmp);
         if (m == 0)
           continue;
         const uint32_t base = vi * 512u;
@@ -927,7 +1247,7 @@ private:
       const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
       vm &= vm - 1;
       const uint64_t * aw = &active.w[vi * 8];
-      const uint64_t * cw = &cb.w[vi * 8];
+      const uint64_t * cw = cb + vi * 8;
       const uint32_t base = vi * 512u;
       for (unsigned int k = 0; k < 8; k++) {
         uint64_t x = aw[k] & cw[k];
@@ -942,21 +1262,21 @@ private:
   inline void computeRowKillChunk(uint32_t r, unsigned int vi, uint64_t * out) const {
     const uint32_t off = rowCellOff[r];
     const uint16_t len = rowCellLen[r];
-    std::memcpy(out, &colBits[rowCellCols[off]].w[vi * 8], 64);
+    std::memcpy(out, colWordsPtr(rowCellCols[off]) + vi * 8, 64);
 #if BT_TRANSPOSED_X86_SIMD
     if (kernel == KernelKind::AVX512) {
       for (uint16_t j = 1; j < len; j++)
-        chunkOrIntoAvx512(out, &colBits[rowCellCols[off + j]].w[vi * 8]);
+        chunkOrIntoAvx512(out, colWordsPtr(rowCellCols[off + j]) + vi * 8);
       return;
     }
     if (kernel == KernelKind::AVX2) {
       for (uint16_t j = 1; j < len; j++)
-        chunkOrIntoAvx2(out, &colBits[rowCellCols[off + j]].w[vi * 8]);
+        chunkOrIntoAvx2(out, colWordsPtr(rowCellCols[off + j]) + vi * 8);
       return;
     }
 #endif
     for (uint16_t j = 1; j < len; j++)
-      chunkOrIntoScalar(out, &colBits[rowCellCols[off + j]].w[vi * 8]);
+      chunkOrIntoScalar(out, colWordsPtr(rowCellCols[off + j]) + vi * 8);
   }
 
   inline bool testChunkOverlap(const uint64_t * a, const uint64_t * b) const {
@@ -970,14 +1290,22 @@ private:
   }
 
   /* Tiered Constructive Disjunction threshold based on fraction of required
-   * columns still uncovered: strong at upper levels, off near leaves. */
+   * columns still uncovered: strong at upper levels, off near leaves. Larger
+   * pieces (avgRowLen >= 8) have higher per-row conflict overlap, so wider
+   * candidate columns still yield productive cascades. */
   inline unsigned int cdMaxForOpen(unsigned int openCount) const {
     if (!useCD || totalReqCols == 0)
       return 0;
     const unsigned int pct = (openCount * 100u) / totalReqCols;
-    if (pct >= 68u) return 16u;
-    if (pct >= 52u) return 8u;
-    if (pct >= 42u) return 4u;
+    if (avgRowLen >= 8u) {
+      if (pct >= 68u) return 32u;
+      if (pct >= 52u) return 16u;
+      if (pct >= 42u) return 8u;
+      return 0u;
+    }
+    if (pct >= 68u) return 24u;
+    if (pct >= 52u) return 12u;
+    if (pct >= 42u) return 6u;
     return 0u;
   }
 
@@ -1000,7 +1328,8 @@ private:
       auto scanMask = [&](const ColMask & m) -> int {
         return m.forEachBreak(colWords, [&](unsigned int c0) -> int {
           uint32_t ur = NONE;
-          const unsigned int sz = countCol(active, actMask, c0, minS, ur);
+          const unsigned int curLim = minS;
+          const unsigned int sz = countCol(active, actMask, c0, curLim, ur);
           if (sz == 0)
             return -1;
           if (sz == 1) {
@@ -1016,43 +1345,54 @@ private:
           if (sz < minS) {
             minS = sz;
             bestC = c0;
-          }
-          if (sz <= 4u)
+            if (sz <= 4u)
+              newTight.set(c0);
+          } else if (curLim > 2u && sz <= 4u) {
             newTight.set(c0);
+          }
           return 0;
         });
       };
 
-      const ColMask first = openReq.bitAnd(tightHint, colWords);
+      ColMask first;
+      first.setAnd(openReq, tightHint, colWords);
       int st = scanMask(first);
       if (st < 0) return false;
       if (st > 0) continue;
-      st = scanMask(openReq.bitAndNot(first, colWords));
+      ColMask rest;
+      rest.setAndNot(openReq, first, colWords);
+      st = scanMask(rest);
       if (st < 0) return false;
       if (st > 0) continue;
 
-      tightHint = newTight;
+      tightHint.copyFrom(newTight, colWords);
       return true;
     }
   }
 
-  /* Dirty-tracked Unit Propagation + Constructive Disjunction. */
+  /* Fast UP/dead-end flush followed by dirty-tracked Constructive Disjunction. */
   bool propagateCD(Bits & active, uint32_t & actMask, ColMask & openReq,
                    ColMask & tightHint, uint32_t & rangeUsed,
-                   std::vector<uint32_t> & sol, unsigned int maxCD,
+                   std::vector<uint32_t> & sol,
                    unsigned int & bestC, unsigned int & minS,
                    std::vector<uint32_t> & scratchRows) const {
-    if (maxCD == 0)
-      return propagateFast(active, actMask, openReq, tightHint, rangeUsed, sol, bestC, minS);
+    if (!propagateFast(active, actMask, openReq, tightHint, rangeUsed, sol, bestC, minS))
+      return false;
+    if (!useCD || openReq.empty(colWords))
+      return true;
+    unsigned int maxCD = cdMaxForOpen(openReq.popcount(colWords));
+    if (maxCD == 0 || minS > maxCD)
+      return true;
 
-    std::array<unsigned int, kMaxColumns> colCnt{};
-    ColMask dirtyCount = openReq;
+    uint16_t colCnt[kMaxColumns];
+    ColMask dirtyCount;
+    dirtyCount.copyFrom(openReq, colWords);
     ColMask cdChecked;
     cdChecked.clear(colWords);
 
-    std::array<unsigned int, kMaxColumns> candC{};
-    std::array<unsigned int, kMaxColumns> candSz{};
-    std::array<unsigned int, kMaxColumns> order{};
+    uint16_t candC[kMaxColumns];
+    uint16_t candSz[kMaxColumns];
+    uint16_t order[kMaxColumns];
 
     while (true) {
       if (openReq.empty(colWords)) {
@@ -1062,7 +1402,8 @@ private:
       }
 
       unsigned int curMin = UINT32_MAX;
-      const ColMask clean = openReq.bitAndNot(dirtyCount, colWords);
+      ColMask clean;
+      clean.setAndNot(openReq, dirtyCount, colWords);
       clean.forEach(colWords, [&](unsigned int c0) {
         if (colCnt[c0] < curMin)
           curMin = colCnt[c0];
@@ -1083,26 +1424,50 @@ private:
             tightHint.andAssign(openReq, colWords);
             rangeUsed += rowRangeWeight[ur];
             sol.push_back(ur);
-            dirtyCount = openReq;
-            cdChecked.clear(colWords);
             return 1;
           }
-          colCnt[c0] = sz;
+          colCnt[c0] = static_cast<uint16_t>(sz);
           if (sz < curMin)
             curMin = sz;
           return 0;
         });
       };
 
-      const ColMask dOpen = dirtyCount.bitAnd(openReq, colWords);
+      ColMask dOpen;
+      dOpen.setAnd(dirtyCount, openReq, colWords);
       dirtyCount.clear(colWords);
-      const ColMask first = dOpen.bitAnd(tightHint, colWords);
+      ColMask first;
+      first.setAnd(dOpen, tightHint, colWords);
       int st = scanDirty(first);
       if (st < 0) return false;
-      if (st > 0) continue;
-      st = scanDirty(dOpen.bitAndNot(first, colWords));
+      if (st > 0) {
+        if (!propagateFast(active, actMask, openReq, tightHint, rangeUsed, sol, bestC, minS))
+          return false;
+        if (openReq.empty(colWords))
+          return true;
+        maxCD = cdMaxForOpen(openReq.popcount(colWords));
+        if (maxCD == 0 || minS > maxCD)
+          return true;
+        dirtyCount.copyFrom(openReq, colWords);
+        cdChecked.clear(colWords);
+        continue;
+      }
+      ColMask rest;
+      rest.setAndNot(dOpen, first, colWords);
+      st = scanDirty(rest);
       if (st < 0) return false;
-      if (st > 0) continue;
+      if (st > 0) {
+        if (!propagateFast(active, actMask, openReq, tightHint, rangeUsed, sol, bestC, minS))
+          return false;
+        if (openReq.empty(colWords))
+          return true;
+        maxCD = cdMaxForOpen(openReq.popcount(colWords));
+        if (maxCD == 0 || minS > maxCD)
+          return true;
+        dirtyCount.copyFrom(openReq, colWords);
+        cdChecked.clear(colWords);
+        continue;
+      }
 
       bestC = NONE;
       minS = UINT32_MAX;
@@ -1118,52 +1483,64 @@ private:
         if (sz <= 4u)
           newTight.set(c0);
         if (sz <= maxCD && !cdChecked.test(c0)) {
-          candC[nCand] = c0;
-          candSz[nCand] = sz;
+          candC[nCand] = static_cast<uint16_t>(c0);
+          candSz[nCand] = static_cast<uint16_t>(sz);
           nCand++;
         }
       });
-      tightHint = newTight;
+      tightHint.copyFrom(newTight, colWords);
 
       if (nCand == 0)
         return true;
 
       for (unsigned int i = 0; i < nCand; i++)
-        order[i] = i;
-      std::sort(order.begin(), order.begin() + nCand,
-                [&](unsigned int a, unsigned int b) { return candSz[a] < candSz[b]; });
+        order[i] = static_cast<uint16_t>(i);
+      std::sort(order, order + nCand,
+                [&](uint16_t a, uint16_t b) { return candSz[a] < candSz[b]; });
 
       bool eliminatedAny = false;
       bool unitFired = false;
       Bits killedMask;
       uint32_t killedVecMask = 0;
+      const uint64_t * rkPtrs[32];
 
       for (unsigned int oi = 0; oi < nCand; oi++) {
         const unsigned int c0 = candC[order[oi]];
         if (!openReq.test(c0))
           continue;
 
-        if ((killedVecMask & colVecMask[c0]) != 0) {
-          uint32_t ur = NONE;
-          const unsigned int nsz = countCol(active, actMask, c0, std::max(minS, maxCD + 1u), ur);
-          if (nsz == 0)
-            return false;
-          if (nsz == 1) {
-            if (hasRange && rangeUsed + rowRangeWeight[ur] > rangeMax)
-              return false;
-            actMask = applyRow(active, actMask, ur, active);
-            openReq.andNotAssign(rowReqMask[ur], colWords);
-            tightHint.andAssign(openReq, colWords);
-            rangeUsed += rowRangeWeight[ur];
-            sol.push_back(ur);
-            dirtyCount = openReq;
-            cdChecked.clear(colWords);
-            unitFired = true;
-            break;
+        uint32_t ovMask = killedVecMask & colVecMask[c0];
+        if (ovMask != 0) {
+          bool touched = false;
+          const uint64_t * cb = colWordsPtr(c0);
+          while (ovMask != 0) {
+            const unsigned int vi = static_cast<unsigned int>(std::countr_zero(ovMask));
+            ovMask &= ovMask - 1;
+            if (testChunkOverlap(&killedMask.w[vi * 8], cb + vi * 8)) {
+              touched = true;
+              break;
+            }
           }
-          colCnt[c0] = nsz;
-          if (nsz > maxCD)
-            continue;
+          if (touched) {
+            uint32_t ur = NONE;
+            const unsigned int nsz = countCol(active, actMask, c0, std::max(minS, maxCD + 1u), ur);
+            if (nsz == 0)
+              return false;
+            if (nsz == 1) {
+              if (hasRange && rangeUsed + rowRangeWeight[ur] > rangeMax)
+                return false;
+              actMask = applyRow(active, actMask, ur, active);
+              openReq.andNotAssign(rowReqMask[ur], colWords);
+              tightHint.andAssign(openReq, colWords);
+              rangeUsed += rowRangeWeight[ur];
+              sol.push_back(ur);
+              unitFired = true;
+              break;
+            }
+            colCnt[c0] = static_cast<uint16_t>(nsz);
+            if (nsz > maxCD)
+              continue;
+          }
         }
 
         cdChecked.set(c0);
@@ -1181,93 +1558,156 @@ private:
           tightHint.andAssign(openReq, colWords);
           rangeUsed += rowRangeWeight[ur];
           sol.push_back(ur);
-          dirtyCount = openReq;
-          cdChecked.clear(colWords);
           unitFired = true;
           break;
         }
         if (nr > maxCD)
           continue;
 
-        const Bits & colC = colBits[c0];
-        const uint64_t * colBase = colBits[0].w;
-        constexpr size_t colStride = Bits::kMaxWords;
-        uint32_t vm = actMask;
-        alignas(64) uint64_t cand[8];
-        alignas(64) uint64_t kill[8];
+        uint32_t cdMask = actMask;
+        for (size_t k = 0; k < nr; k++)
+          cdMask &= rowKillVecMask[scratchRows[k]];
+        if (cdMask == 0)
+          continue;
 
-        while (vm != 0) {
-          const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
-          vm &= vm - 1;
-          uint64_t * actPtr = &active.w[vi * 8];
-          const uint64_t * colPtr = &colC.w[vi * 8];
-          bool hit = false;
-          bool stillActive = true;
+        const uint64_t * colC = colWordsPtr(c0);
 
+        if (!rowKillBuf.empty() && nr <= 32) {
+          for (size_t k = 0; k < nr; k++)
+            rkPtrs[k] = rowKillPtr(scratchRows[k]);
+          bool colHit = false;
 #if BT_TRANSPOSED_X86_SIMD
           if (kernel == KernelKind::AVX512) {
-            hit = cdChunkAvx512(actPtr, colPtr, colBase, colStride,
-                                scratchRows.data(), nr,
-                                rowCellOff.data(), rowCellLen.data(), rowCellCols.data(),
-                                vi * 8, cand, stillActive);
+            colHit = cdColKillAvx512(active.w, actMask, cdMask, colC, rkPtrs, nr,
+                                     killedMask.w, killedVecMask);
           } else if (kernel == KernelKind::AVX2) {
-            hit = cdChunkAvx2(actPtr, colPtr, colBase, colStride,
-                              scratchRows.data(), nr,
-                              rowCellOff.data(), rowCellLen.data(), rowCellCols.data(),
-                              vi * 8, cand, stillActive);
+            colHit = cdColKillAvx2(active.w, actMask, cdMask, colC, rkPtrs, nr,
+                                   killedMask.w, killedVecMask);
           } else
 #endif
           {
-            chunkAndNotScalar(actPtr, colPtr, cand);
-            if (chunkNonZeroScalar(cand)) {
+            uint32_t vm = cdMask;
+            alignas(64) uint64_t cand[8];
+            while (vm != 0) {
+              const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+              vm &= vm - 1;
+              uint64_t * actPtr = &active.w[vi * 8];
+              chunkAndNotScalar(actPtr, colC + vi * 8, cand);
+              if (!chunkNonZeroScalar(cand))
+                continue;
               bool nonZero = true;
               for (size_t k = 0; k < nr; k++) {
-                computeRowKillChunk(scratchRows[k], vi, kill);
-                nonZero = chunkAndIntoScalar(cand, kill);
+                nonZero = chunkAndIntoScalar(cand, rkPtrs[k] + vi * 8);
                 if (!nonZero)
                   break;
               }
-              if (nonZero) {
-                chunkAndNotScalar(actPtr, cand, actPtr);
-                stillActive = chunkNonZeroScalar(actPtr);
-                hit = true;
+              if (!nonZero)
+                continue;
+              chunkAndNotScalar(actPtr, cand, actPtr);
+              if (!chunkNonZeroScalar(actPtr))
+                actMask &= ~(uint32_t(1) << vi);
+              if ((killedVecMask & (uint32_t(1) << vi)) == 0) {
+                std::memcpy(&killedMask.w[vi * 8], cand, 64);
+                killedVecMask |= (uint32_t(1) << vi);
+              } else {
+                chunkOrIntoScalar(&killedMask.w[vi * 8], cand);
               }
+              colHit = true;
             }
           }
-          if (!hit)
-            continue;
-          if (!stillActive)
-            actMask &= ~(uint32_t(1) << vi);
+          if (colHit)
+            eliminatedAny = true;
+        } else {
+          const uint64_t * colBase = colBitsBuf.data();
+          const size_t colStride = vecStrideWords;
+          uint32_t vm = cdMask;
+          alignas(64) uint64_t cand[8];
+          alignas(64) uint64_t kill[8];
 
-          if ((killedVecMask & (uint32_t(1) << vi)) == 0) {
-            std::memcpy(&killedMask.w[vi * 8], cand, 64);
-            killedVecMask |= (uint32_t(1) << vi);
-          } else {
+          while (vm != 0) {
+            const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+            vm &= vm - 1;
+            uint64_t * actPtr = &active.w[vi * 8];
+            const uint64_t * colPtr = colC + vi * 8;
+            bool hit = false;
+            bool stillActive = true;
+
 #if BT_TRANSPOSED_X86_SIMD
-            if (kernel == KernelKind::AVX512)
-              chunkOrIntoAvx512(&killedMask.w[vi * 8], cand);
-            else if (kernel == KernelKind::AVX2)
-              chunkOrIntoAvx2(&killedMask.w[vi * 8], cand);
-            else
+            if (kernel == KernelKind::AVX512) {
+              hit = cdChunkAvx512(actPtr, colPtr, colBase, colStride,
+                                  scratchRows.data(), nr,
+                                  rowCellOff.data(), rowCellLen.data(), rowCellCols.data(),
+                                  vi * 8, cand, stillActive);
+            } else if (kernel == KernelKind::AVX2) {
+              hit = cdChunkAvx2(actPtr, colPtr, colBase, colStride,
+                                scratchRows.data(), nr,
+                                rowCellOff.data(), rowCellLen.data(), rowCellCols.data(),
+                                vi * 8, cand, stillActive);
+            } else
 #endif
-              chunkOrIntoScalar(&killedMask.w[vi * 8], cand);
+            {
+              chunkAndNotScalar(actPtr, colPtr, cand);
+              if (chunkNonZeroScalar(cand)) {
+                bool nonZero = true;
+                for (size_t k = 0; k < nr; k++) {
+                  computeRowKillChunk(scratchRows[k], vi, kill);
+                  nonZero = chunkAndIntoScalar(cand, kill);
+                  if (!nonZero)
+                    break;
+                }
+                if (nonZero) {
+                  chunkAndNotScalar(actPtr, cand, actPtr);
+                  stillActive = chunkNonZeroScalar(actPtr);
+                  hit = true;
+                }
+              }
+            }
+            if (!hit)
+              continue;
+            if (!stillActive)
+              actMask &= ~(uint32_t(1) << vi);
+
+            if ((killedVecMask & (uint32_t(1) << vi)) == 0) {
+              std::memcpy(&killedMask.w[vi * 8], cand, 64);
+              killedVecMask |= (uint32_t(1) << vi);
+            } else {
+#if BT_TRANSPOSED_X86_SIMD
+              if (kernel == KernelKind::AVX512)
+                chunkOrIntoAvx512(&killedMask.w[vi * 8], cand);
+              else if (kernel == KernelKind::AVX2)
+                chunkOrIntoAvx2(&killedMask.w[vi * 8], cand);
+              else
+#endif
+                chunkOrIntoScalar(&killedMask.w[vi * 8], cand);
+            }
+            eliminatedAny = true;
           }
-          eliminatedAny = true;
         }
       }
 
-      if (unitFired)
+      if (unitFired) {
+        if (!propagateFast(active, actMask, openReq, tightHint, rangeUsed, sol, bestC, minS))
+          return false;
+        if (openReq.empty(colWords))
+          return true;
+        maxCD = cdMaxForOpen(openReq.popcount(colWords));
+        if (maxCD == 0 || minS > maxCD)
+          return true;
+        dirtyCount.copyFrom(openReq, colWords);
+        cdChecked.clear(colWords);
         continue;
+      }
       if (!eliminatedAny)
         return true;
 
       // Mark only columns whose rows overlap killedMask as dirty
       openReq.forEach(colWords, [&](unsigned int c0) {
         uint32_t vm = killedVecMask & colVecMask[c0];
+        const uint64_t * cb = colWordsPtr(c0);
         while (vm != 0) {
           const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
           vm &= vm - 1;
-          if (testChunkOverlap(&killedMask.w[vi * 8], &colBits[c0].w[vi * 8])) {
+          if (testChunkOverlap(&killedMask.w[vi * 8], cb + vi * 8)) {
             dirtyCount.set(c0);
             cdChecked.clr(c0);
             break;
@@ -1332,18 +1772,23 @@ private:
       return REPLAY_INVALID;
 
     st.frames.clear();
+    if (st.frames.capacity() < numColumns + 8)
+      st.frames.reserve(numColumns + 8);
     st.frameRows.clear();
     st.sol.clear();
     st.rootDiscards.clear();
     st.done = 0.0;
     st.given = 0.0;
 
-    Frame root;
+    st.frames.emplace_back();
+    Frame & root = st.frames.back();
     root.active.copyFrom(initActive, nVec);
     root.actMask = initActMask;
-    root.openReq = initReqCols;
+    root.openReq.copyFrom(initReqCols, colWords);
     root.tightHint.clear(colWords);
     root.rangeUsed = 0;
+    root.started = false;
+    root.unconsumedLeaf = false;
     root.w = 1.0;
 
     // Track columns already covered by STEP_SELECT so conflicting selects are REPLAY_INVALID
@@ -1385,7 +1830,6 @@ private:
 
     root.solMark = static_cast<uint32_t>(st.sol.size());
     root.upSolMark = root.solMark;
-    st.frames.push_back(std::move(root));
     return REPLAY_OK;
   }
 
@@ -1514,11 +1958,9 @@ private:
           next.push_back(std::move(cur));
           continue;
         }
-        const unsigned int openCnt = cur.openReq.popcount(colWords);
         unsigned int bestC = NONE, minS = 0;
         const bool ok = propagateCD(cur.active, cur.actMask, cur.openReq, cur.tightHint,
-                                    cur.rangeUsed, cur.sol, cdMaxForOpen(openCnt),
-                                    bestC, minS, scratch);
+                                    cur.rangeUsed, cur.sol, bestC, minS, scratch);
         if (!ok)
           continue;
         if (cur.openReq.empty(colWords)) {
@@ -1542,8 +1984,8 @@ private:
             continue;
           Pending child;
           child.actMask = applyRow(cur.active, cur.actMask, r, child.active);
-          child.openReq = cur.openReq.bitAndNot(rowReqMask[r], colWords);
-          child.tightHint = cur.tightHint.bitAnd(child.openReq, colWords);
+          child.openReq.setAndNot(cur.openReq, rowReqMask[r], colWords);
+          child.tightHint.setAnd(cur.tightHint, child.openReq, colWords);
           child.rangeUsed = cur.rangeUsed + rowRangeWeight[r];
           child.sol = cur.sol;
           child.sol.push_back(r);
@@ -1624,11 +2066,9 @@ private:
         }
 
         f.solMark = static_cast<uint32_t>(st.sol.size());
-        const unsigned int openCnt = f.openReq.popcount(colWords);
-        const unsigned int maxCD = cdMaxForOpen(openCnt);
         unsigned int bestC = NONE, minS = 0;
         const bool ok = propagateCD(f.active, f.actMask, f.openReq, f.tightHint,
-                                    f.rangeUsed, st.sol, maxCD, bestC, minS, st.scratchRows);
+                                    f.rangeUsed, st.sol, bestC, minS, st.scratchRows);
         if (!ok) {
           st.sol.resize(f.solMark);
           st.done += f.w;
@@ -1691,8 +2131,8 @@ private:
       Frame & parent = st.frames[top];
       Frame & child = st.frames[top + 1];
       child.actMask = applyRow(parent.active, parent.actMask, r, child.active);
-      child.openReq = parent.openReq.bitAndNot(rowReqMask[r], colWords);
-      child.tightHint = parent.tightHint.bitAnd(child.openReq, colWords);
+      child.openReq.setAndNot(parent.openReq, rowReqMask[r], colWords);
+      child.tightHint.setAnd(parent.tightHint, child.openReq, colWords);
       child.rangeUsed = parent.rangeUsed + rowRangeWeight[r];
       child.w = childW;
       child.started = false;

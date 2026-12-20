@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <filesystem>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -175,19 +176,11 @@ TEST_CASE("TransposedBitCover: seedReplays validates valid and invalid seeds", "
 }
 
 TEST_CASE("TransposedBitCover: matches SimdHuangCover on exact 0/1 and optional-shape puzzles", "[transposed][huang]") {
-  auto p = puzzle_c::load("puzzles/BTFiles/George Bell/LominoSquareProblems9-15.xmpuzzle");
-  if (!p)
-    SKIP("puzzles/BTFiles/George Bell/LominoSquareProblems9-15.xmpuzzle not present");
-
-  // Problem 0: exact 0/1 (91 cols x 1679 rows); Problem 3: optional shapes + range (135 cols x 3164 rows)
-  for (unsigned int prIdx : { 0u, 3u }) {
-    INFO("Lomino problem " << prIdx);
-    const problem_c * prob = p->getProblem(prIdx);
-    REQUIRE(prob != nullptr);
-
+  auto verifyProblem = [](const problem_c & prob, const std::string & label) {
+    INFO(label);
     solverSettings_t huangSettings = bttest::settings();
     huangSettings.transposedCover = false;
-    const auto baseline = solveAll(*prob, huangSettings, 2, /*reduce=*/true);
+    const auto baseline = solveAll(prob, huangSettings, 2, /*reduce=*/true);
     REQUIRE(!baseline.empty());
 
     // Transposed with CD=1 and CD=0
@@ -195,29 +188,53 @@ TEST_CASE("TransposedBitCover: matches SimdHuangCover on exact 0/1 and optional-
       solverSettings_t s = bttest::settings();
       s.transposedCover = true;
       s.constructiveDisjunction = cd;
-      CHECK(solveAll(*prob, s, 1, true) == baseline);
-      CHECK(solveAll(*prob, s, 4, true) == baseline);
+      CHECK(solveAll(prob, s, 1, true) == baseline);
+      CHECK(solveAll(prob, s, 4, true) == baseline);
     }
 
     // Scalar vs AVX2 vs AVX-512 equivalence
     solverSettings_t sScalar = bttest::settings();
     sScalar.transposedCover = true;
     sScalar.vector = VECTOR_SCALAR;
-    CHECK(solveAll(*prob, sScalar, 2, true) == baseline);
+    CHECK(solveAll(prob, sScalar, 2, true) == baseline);
 
     if (bttest::settings().avx2()) {
       solverSettings_t sAvx2 = bttest::settings();
       sAvx2.transposedCover = true;
       sAvx2.vector = VECTOR_AVX2;
-      CHECK(solveAll(*prob, sAvx2, 2, true) == baseline);
+      CHECK(solveAll(prob, sAvx2, 2, true) == baseline);
+    }
+  };
+
+  // Tracked example puzzle (always runs in CI): Bermuda qualifies for TransposedBitCover
+  {
+    auto p = puzzle_c::load("examples/Bermuda.xmpuzzle");
+    REQUIRE(p != nullptr);
+    const problem_c * prob = p->getProblem(0);
+    REQUIRE(prob != nullptr);
+    verifyProblem(*prob, "examples/Bermuda.xmpuzzle:0");
+  }
+
+  // Optional local corpus puzzle: Lomino Problem 0 (exact 0/1) and Problem 3 (optional shapes + range)
+  const char * lominoPath = "puzzles/BTFiles/George Bell/LominoSquareProblems9-15.xmpuzzle";
+  if (std::filesystem::exists(lominoPath)) {
+    auto p = puzzle_c::load(lominoPath);
+    REQUIRE(p != nullptr);
+    for (unsigned int prIdx : { 0u, 3u }) {
+      const problem_c * prob = p->getProblem(prIdx);
+      REQUIRE(prob != nullptr);
+      verifyProblem(*prob, "Lomino:" + std::to_string(prIdx));
     }
   }
 }
 
 TEST_CASE("TransposedBitCover: parallel donations and save/resume (ptype 4) preserve exact multiset", "[transposed][parallel][resume][save]") {
-  auto p = puzzle_c::load("puzzles/BTFiles/George Bell/LominoSquareProblems9-15.xmpuzzle");
-  if (!p)
-    SKIP("puzzles/BTFiles/George Bell/LominoSquareProblems9-15.xmpuzzle not present");
+  const char * lominoPath = "puzzles/BTFiles/George Bell/LominoSquareProblems9-15.xmpuzzle";
+  const char * puzzlePath = std::filesystem::exists(lominoPath)
+                              ? lominoPath
+                              : "examples/Bermuda.xmpuzzle";
+  auto p = puzzle_c::load(puzzlePath);
+  REQUIRE(p != nullptr);
 
   const problem_c * prob = p->getProblem(0);
   REQUIRE(prob != nullptr);
@@ -225,7 +242,7 @@ TEST_CASE("TransposedBitCover: parallel donations and save/resume (ptype 4) pres
   solverSettings_t huangSettings = bttest::settings();
   huangSettings.transposedCover = false;
   const auto baseline = solveAll(*prob, huangSettings, 2, false);
-  REQUIRE(baseline.size() > 1);
+  REQUIRE(!baseline.empty());
 
   // Forced donations on 4 threads
   {
