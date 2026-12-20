@@ -20,6 +20,7 @@
  */
 #include "assembler_1.h"
 #include "cells_cover.h"
+#include "transposed_bit_cover.h"
 #include "assembler_pool.h"
 #include "simd_huang_cover.h"
 #include "thread_budget.h"
@@ -1184,14 +1185,14 @@ void assembler_1_c::search(unsigned int workers) {
 
   // Seeds are only valid for the engine that left them, so a remainder
   // keeps its engine whatever the settings say now.
-  const bool useCells = !pendingHuangPrefixes.empty() ? pendingSeedsCells : !canUseSimd();
+  const EngineKind engine = !pendingHuangPrefixes.empty() ? pendingSeedEngine : chooseEngine();
   buildNodePositions();
   std::unique_ptr<ISimdHuangCover> solver = std::move(restoredSimdSolver);
   // A bit-parallel remainder may come from a run with column merging on
   // that only fit the engine merged: build it merged whatever the setting
   // says now (merging changes neither the results nor the search tree).
   if (!solver)
-    solver = createSimdSolver(useCells, /*forceMerge=*/!pendingHuangPrefixes.empty() && !useCells);
+    solver = createSimdSolver(engine, /*forceMerge=*/!pendingHuangPrefixes.empty() && engine != ENGINE_CELLS);
 
   // Incremental in-session resume (issue #111): consume previously
   // salvaged prefixes as seeds; collect fresh salvage for a possible next
@@ -1324,7 +1325,7 @@ void assembler_1_c::search(unsigned int workers) {
   const bool huangStopped = runTok.stop_requested();
   if (huangStopped) {
     pendingHuangPrefixes = std::move(huangSalvaged);
-    pendingSeedsCells = useCells;
+    pendingSeedEngine = engine;
   }
   if (!huangStopped || drainedPoolComplete(huangStopped, pendingHuangPrefixes.size(),
         totalTasks.load(std::memory_order_relaxed),
@@ -1497,7 +1498,58 @@ unsigned int assembler_1_c::engineColumns(std::vector<unsigned int> & map, uint6
   return count;
 }
 
-std::unique_ptr<ISimdHuangCover> assembler_1_c::createSimdSolver(bool cells, bool forceMerge) const {
+bool assembler_1_c::transposedEngineSupports(bool forceMerge) const {
+  if (!holeColumns.empty())
+    return false;
+  const voxel_c * result = getResultShape(problem);
+  if (!result || result->countState(voxel_c::VX_VARIABLE) > 0)
+    return false;
+
+  const unsigned int num_shapes = problem.getNumberOfParts();
+  const unsigned int res_filled = result->countState(voxel_c::VX_FILLED);
+  const bool hasRange = (headerNodes - 1 == (num_shapes + res_filled + 1));
+  const unsigned int rangeMatrixColumn = hasRange ? headerNodes - 1 : 0;
+
+  for (unsigned int c = right[0]; c != 0; c = right[c]) {
+    if (hasRange && c == rangeMatrixColumn)
+      continue;
+    if (max[c] != 1 || min[c] > 1)
+      return false;
+  }
+
+  std::vector<unsigned int> map;
+  uint64_t estRows = 0;
+  const unsigned int cols = engineColumns(map, &estRows, nullptr, forceMerge);
+  if (cols == 0 || cols > transposed_cover::kMaxColumns)
+    return false;
+  if (estRows == 0 || estRows > transposed_cover::kMaxRows)
+    return false;
+
+  return true;
+}
+
+bool assembler_1_c::canUseTransposed(void) const {
+  if (!settings.bitParallel || !settings.transposedCover || settings.huangMemoryBytes == 0)
+    return false;
+  if (!transposedEngineSupports())
+    return false;
+
+  std::vector<unsigned int> map;
+  uint64_t estRows = 0;
+  const unsigned int cols = engineColumns(map, &estRows, nullptr);
+  return estRows >= transposed_cover::kMinRows &&
+         estRows >= uint64_t(transposed_cover::kMinRatio) * cols;
+}
+
+assembler_1_c::EngineKind assembler_1_c::chooseEngine(void) const {
+  if (canUseTransposed())
+    return ENGINE_TRANSPOSED;
+  if (canUseSimd())
+    return ENGINE_HUANG;
+  return ENGINE_CELLS;
+}
+
+std::unique_ptr<ISimdHuangCover> assembler_1_c::createSimdSolver(EngineKind engine, bool forceMerge) const {
   const voxel_c * result = getResultShape(problem);
   unsigned int num_shapes = problem.getNumberOfParts();
   unsigned int res_filled = result->countState(voxel_c::VX_FILLED);
@@ -1506,11 +1558,14 @@ std::unique_ptr<ISimdHuangCover> assembler_1_c::createSimdSolver(bool cells, boo
   unsigned int rangeMatrixColumn = hasRange ? headerNodes - 1 : 0;
 
   std::vector<unsigned int> map;
-  unsigned int num_cols = engineColumns(map, nullptr, nullptr, forceMerge);
+  uint64_t estRows = 0;
+  unsigned int num_cols = engineColumns(map, &estRows, nullptr, forceMerge);
 
   std::unique_ptr<ISimdHuangCover> solver;
-  if (cells) {
+  if (engine == ENGINE_CELLS) {
     solver = std::make_unique<CellsCover>(num_cols, num_shapes, settings);
+  } else if (engine == ENGINE_TRANSPOSED) {
+    solver = createTransposedBitCover(num_cols, num_shapes, estRows, settings);
   } else if (num_cols <= 256) {
     solver = std::make_unique<SimdHuangCover256>(num_cols, num_shapes, settings);
   } else if (num_cols <= 512) {
@@ -1725,12 +1780,12 @@ assembler_c::errState assembler_1_c::setPosition(const char * string, const char
     return ERR_NONE;
   }
 
-  /* the engine of the seeds (2 the bit-parallel engine, 3 Dancing Cells),
-   * then the seeds: prefix, a step kind per step (a pivot bit for 2, a
-   * kind from 0 to 2 for 3, see HuangSeed and CellsCover), rest start */
+  /* the engine of the seeds (2 row-major bit-parallel, 3 Dancing Cells,
+   * 4 column-major bit-parallel), then the seeds: prefix, a step kind per
+   * step (a pivot bit for 2, 0..2 for 3, 0..1 for 4), rest start */
   if (pos >= len) return ERR_CAN_NOT_RESTORE_INTERRUPTED;
   unsigned int ptype = 0;
-  if (!getInt(string, pos, &ptype) || (ptype != 2 && ptype != 3)) return ERR_CAN_NOT_RESTORE_SYNTAX;
+  if (!getInt(string, pos, &ptype) || (ptype != 2 && ptype != 3 && ptype != 4)) return ERR_CAN_NOT_RESTORE_SYNTAX;
   if (pos >= len) return ERR_CAN_NOT_RESTORE_SYNTAX;
 
   // Parse into locals first: a syntax failure must not leave partial seeds
@@ -1773,13 +1828,16 @@ assembler_c::errState assembler_1_c::setPosition(const char * string, const char
   // the widest tier unmerged but within it merged still continues.
   if (ptype == 2 && !simdEngineSupports(/*forceMerge=*/true))
     return ERR_CAN_NOT_RESTORE_SYNTAX;
-  std::unique_ptr<ISimdHuangCover> seedSolver = createSimdSolver(ptype == 3, /*forceMerge=*/ptype == 2);
+  if (ptype == 4 && !transposedEngineSupports(/*forceMerge=*/true))
+    return ERR_CAN_NOT_RESTORE_SYNTAX;
+  const EngineKind restoredEngine = static_cast<EngineKind>(ptype);
+  std::unique_ptr<ISimdHuangCover> seedSolver = createSimdSolver(restoredEngine, /*forceMerge=*/ptype != 3);
   for (const auto & seed : newPrefixes)
     if (!seedSolver->seedReplays(seed))
       return ERR_CAN_NOT_RESTORE_SYNTAX;
 
   pendingHuangPrefixes = std::move(newPrefixes);
-  pendingSeedsCells = ptype == 3;
+  pendingSeedEngine = restoredEngine;
   restoredSimdSolver = std::move(seedSolver);
   // completed first, then the total with release (see getFinished())
   completedTasks.store(0, std::memory_order_relaxed);
@@ -1813,7 +1871,7 @@ std::pair<std::string, std::string> assembler_1_c::saveState(void) const
   } else if (pendingHuangPrefixes.empty()) {
     str << "0 ";
   } else {
-    str << "1 " << (pendingSeedsCells ? 3 : 2) << " " << pendingHuangPrefixes.size() << " ";
+    str << "1 " << static_cast<unsigned int>(pendingSeedEngine) << " " << pendingHuangPrefixes.size() << " ";
     for (const auto &seed : pendingHuangPrefixes) {
       vectorToStream(seed.prefix, str);
       // setPosition() requires one step kind per step: a seed without them

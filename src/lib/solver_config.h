@@ -86,6 +86,12 @@ struct solverSettings_t {
   /** the bit-parallel assembler tests nodes for dead ends on the union of
    *  their rows before counting columns */
   bool coverPrecheck = true;
+  /** use the column-major bit-parallel engine (TransposedBitCover) on tall,
+   *  sparse 0/1 exact-cover matrices where rows >> cols */
+  bool transposedCover = true;
+  /** constructive disjunction in TransposedBitCover: eliminate active rows
+   *  that conflict with every remaining choice of a small required column */
+  bool constructiveDisjunction = true;
   /** disassemble in a pool of worker threads; false: inline, in order */
   bool disassemblerPool = true;
   /** Memory the Huang SIMD engine's matrix may take before assembler_1
@@ -143,6 +149,8 @@ struct solverSettings_t {
  * | skipKnownStates    | BURRTOOLS_SKIP_KNOWN_STATES=0\|1                  |
  * | sharedMovementCache | BURRTOOLS_SHARED_MOVEMENT_CACHE=0\|1             |
  * | coverPrecheck      | BURRTOOLS_COVER_PRECHECK=0\|1                     |
+ * | transposedCover    | BURRTOOLS_TRANSPOSED_COVER=0\|1                   |
+ * | constructiveDisjunction | BURRTOOLS_CONSTRUCTIVE_DISJUNCTION=0\|1      |
  * | disassemblerPool   | BURRTOOLS_DISASM_POOL=0\|1                        |
  * | huangMemoryMB      | BURRTOOLS_HUANG_MEM_MB=N                          |
  * | donate             | BURRTOOLS_DONATE=0\|1                             |
@@ -169,6 +177,8 @@ struct solverConfig_t {
   std::optional<bool> skipKnownStates;
   std::optional<bool> sharedMovementCache;
   std::optional<bool> coverPrecheck;
+  std::optional<bool> transposedCover;
+  std::optional<bool> constructiveDisjunction;
   std::optional<bool> disassemblerPool;
   std::optional<uint64_t> huangMemoryMB;
   std::optional<unsigned int> splitFanout;

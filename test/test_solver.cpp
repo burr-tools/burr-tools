@@ -1590,9 +1590,9 @@ TEST_CASE("SIMD assembler_1: an interrupted single-threaded search restores as r
 
   std::string payload = extractAssemblerContent(state);
 
-  /* The run must have taken the bit-parallel engine (Huang prefixes, type
-   * 2), not Dancing Cells (type 3). Without this, a puzzle falling out of
-   * canUseSimd() would silently test the other engine here.
+  /* The run must have taken a bit-parallel engine (row-major type 2 or
+   * column-major type 4), not Dancing Cells (type 3). Without this, a puzzle
+   * falling out of the bit-parallel path would silently test Dancing Cells here.
    */
   {
     std::istringstream in(payload);
@@ -1601,7 +1601,7 @@ TEST_CASE("SIMD assembler_1: an interrupted single-threaded search restores as r
     unsigned int ptype = 0;
     REQUIRE(in >> ptype);
     CHECK(interrupted == 1);
-    CHECK(ptype == 2);
+    CHECK((ptype == 2 || ptype == 4));
   }
 
   CHECK(restored.setPosition(payload.c_str(), assemblerVersionOf(state).c_str())

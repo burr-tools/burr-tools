@@ -217,6 +217,8 @@ solverSettings_t solverConfig_t::resolve(void) const {
   s.skipKnownStates = flag("BURRTOOLS_SKIP_KNOWN_STATES", skipKnownStates, s.skipKnownStates);
   s.sharedMovementCache = flag("BURRTOOLS_SHARED_MOVEMENT_CACHE", sharedMovementCache, s.sharedMovementCache);
   s.coverPrecheck = flag("BURRTOOLS_COVER_PRECHECK", coverPrecheck, s.coverPrecheck);
+  s.transposedCover = flag("BURRTOOLS_TRANSPOSED_COVER", transposedCover, s.transposedCover);
+  s.constructiveDisjunction = flag("BURRTOOLS_CONSTRUCTIVE_DISJUNCTION", constructiveDisjunction, s.constructiveDisjunction);
   s.disassemblerPool = flag("BURRTOOLS_DISASM_POOL", disassemblerPool, s.disassemblerPool);
   s.huangMemoryBytes = number("BURRTOOLS_HUANG_MEM_MB", "the Huang memory budget", widen(huangMemoryMB), s.huangMemoryBytes >> 20, 0, uint64_t(1) << 40) << 20;
   /* fan-out and donation interval are for tests: no variable */

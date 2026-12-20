@@ -99,19 +99,31 @@ private:
   /* true when the next assemble() call has work to do */
   bool willRunParallel(unsigned int threads) const;
 
+  enum EngineKind : uint8_t {
+    ENGINE_HUANG      = 2,
+    ENGINE_CELLS      = 3,
+    ENGINE_TRANSPOSED = 4,
+  };
+
   /** whether the bit-parallel engine takes this matrix; Dancing Cells
    *  takes it otherwise */
   bool canUseSimd(void) const;
+  /** whether the column-major bit-parallel engine takes this matrix */
+  bool canUseTransposed(void) const;
+  /** whether the column-major bit-parallel engine can represent this matrix at all */
+  bool transposedEngineSupports(bool forceMerge = false) const;
+  /** pick the engine for a fresh run */
+  EngineKind chooseEngine(void) const;
   /** whether the bit-parallel engine can represent this matrix at all,
    *  whatever the settings and the memory budget say: part of canUseSimd(),
    *  and what a restored remainder of that engine must meet. forceMerge:
    *  judge the columns merged whatever settings.mergeColumns says (a
    *  bit-parallel remainder, which may only fit merged) */
   bool simdEngineSupports(bool forceMerge = false) const;
-  /** the solver for this matrix: the Dancing Cells engine, else the
-   *  bit-parallel one in the tier the matrix needs; forceMerge as for
+  /** the solver for this matrix: Dancing Cells, transposed bit-parallel, or
+   *  row-major bit-parallel in the tier the matrix needs; forceMerge as for
    *  simdEngineSupports() */
-  std::unique_ptr<ISimdHuangCover> createSimdSolver(bool cells, bool forceMerge = false) const;
+  std::unique_ptr<ISimdHuangCover> createSimdSolver(EngineKind engine, bool forceMerge = false) const;
   /** The columns the engines get: the matrix's live columns in ring order,
    *  less, with settings.mergeColumns, every voxel column covered by exactly
    *  the same rows as an earlier one. map[c] is column c's number in the
@@ -143,9 +155,9 @@ private:
   /* the workers' progress within the tasks they hold, while a search runs
    * (see getFinished()) */
   workerProgressSlots_c progressSlots;
-  /* the seeds above are those of the Dancing Cells engine (CellsCover),
-   * which only that engine can read; set whenever they are */
-  bool pendingSeedsCells = false;
+  /* which engine produced pendingHuangPrefixes (2: SimdHuangCover,
+   * 3: CellsCover, 4: TransposedBitCover); resumed runs keep that engine */
+  EngineKind pendingSeedEngine = ENGINE_HUANG;
   /* The solver setPosition() built to check that the restored seeds
    * replay; the resumed run takes it instead of building a second one.
    * Set only together with restored seeds, and dropped with them.
