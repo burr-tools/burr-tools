@@ -634,6 +634,31 @@ inline uint8_t chunkAndMaskAvx512(const uint64_t * a, const uint64_t * b, uint64
   return m;
 }
 
+__attribute__((target("popcnt")))
+inline unsigned int popcntWordsPopcnt(const uint64_t * w, unsigned int nWords) {
+  unsigned int cnt = 0;
+  for (unsigned int i = 0; i < nWords; i++)
+    cnt += static_cast<unsigned int>(__builtin_popcountll(w[i]));
+  return cnt;
+}
+
+__attribute__((target("popcnt")))
+inline unsigned int countColPopcnt(
+    const uint64_t * activeW, const uint64_t * colW, uint32_t vm, unsigned int limit) {
+  unsigned int cnt = 0;
+  while (vm != 0) {
+    const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+    vm &= vm - 1;
+    const uint64_t * a = activeW + vi * 8;
+    const uint64_t * b = colW + vi * 8;
+    for (int i = 0; i < 8; i++)
+      cnt += static_cast<unsigned int>(__builtin_popcountll(a[i] & b[i]));
+    if (cnt >= limit)
+      return cnt;
+  }
+  return cnt;
+}
+
 __attribute__((target("avx512f,avx512vpopcntdq")))
 inline unsigned int countColAvx512Vpopcnt(
     const uint64_t * activeW, const uint64_t * colW, uint32_t vm) {
@@ -673,8 +698,10 @@ public:
     if (settings.avx512()) {
       kernel = KernelKind::AVX512;
       hasVpopcntdq = __builtin_cpu_supports("avx512vpopcntdq");
+      hasPopcnt = __builtin_cpu_supports("popcnt");
     } else if (settings.avx2()) {
       kernel = KernelKind::AVX2;
+      hasPopcnt = __builtin_cpu_supports("popcnt");
     }
 #endif
     colDeclared.assign(numColumns, false);
@@ -932,6 +959,7 @@ private:
   KernelKind kernel = KernelKind::Scalar;
 #if BT_TRANSPOSED_X86_SIMD
   bool hasVpopcntdq = false;
+  bool hasPopcnt = false;
 #endif
   bool useCD = true;
   bool donate = true;
@@ -1186,6 +1214,8 @@ private:
 #if BT_TRANSPOSED_X86_SIMD
     if (kernel == KernelKind::AVX512 && hasVpopcntdq) {
       cnt = countColAvx512Vpopcnt(active.w, cb, vm);
+    } else if (hasPopcnt) {
+      cnt = countColPopcnt(active.w, cb, vm, limit);
     } else
 #endif
     {
@@ -1289,6 +1319,14 @@ private:
     return chunkTestOverlapScalar(a, b);
   }
 
+  inline unsigned int openColCount(const ColMask & m) const {
+#if BT_TRANSPOSED_X86_SIMD
+    if (hasPopcnt)
+      return popcntWordsPopcnt(m.w, colWords);
+#endif
+    return m.popcount(colWords);
+  }
+
   /* Tiered Constructive Disjunction threshold based on fraction of required
    * columns still uncovered: strong at upper levels, off near leaves. Larger
    * pieces (avgRowLen >= 8) have higher per-row conflict overlap, so wider
@@ -1380,7 +1418,7 @@ private:
       return false;
     if (!useCD || openReq.empty(colWords))
       return true;
-    unsigned int maxCD = cdMaxForOpen(openReq.popcount(colWords));
+    unsigned int maxCD = cdMaxForOpen(openColCount(openReq));
     if (maxCD == 0 || minS > maxCD)
       return true;
 
@@ -1445,7 +1483,7 @@ private:
           return false;
         if (openReq.empty(colWords))
           return true;
-        maxCD = cdMaxForOpen(openReq.popcount(colWords));
+        maxCD = cdMaxForOpen(openColCount(openReq));
         if (maxCD == 0 || minS > maxCD)
           return true;
         dirtyCount.copyFrom(openReq, colWords);
@@ -1461,7 +1499,7 @@ private:
           return false;
         if (openReq.empty(colWords))
           return true;
-        maxCD = cdMaxForOpen(openReq.popcount(colWords));
+        maxCD = cdMaxForOpen(openColCount(openReq));
         if (maxCD == 0 || minS > maxCD)
           return true;
         dirtyCount.copyFrom(openReq, colWords);
@@ -1690,7 +1728,7 @@ private:
           return false;
         if (openReq.empty(colWords))
           return true;
-        maxCD = cdMaxForOpen(openReq.popcount(colWords));
+        maxCD = cdMaxForOpen(openColCount(openReq));
         if (maxCD == 0 || minS > maxCD)
           return true;
         dirtyCount.copyFrom(openReq, colWords);

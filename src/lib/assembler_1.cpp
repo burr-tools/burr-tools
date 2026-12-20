@@ -55,14 +55,14 @@ using BurrTools::Maths::Vector;
  * (tierMaskBytes() itself has no production caller left -- it exists so
  * the unit test pins the ladder -- but its thresholds must still match). */
 size_t huang_memory::tierRowBytes(unsigned int num_cols) {
-  if (num_cols <= 256) return sizeof(SimdHuangCover256::Row);
-  if (num_cols <= 512) return sizeof(SimdHuangCover512::Row);
-  if (num_cols <= 1024) return sizeof(SimdHuangCover1024::Row);
-  if (num_cols <= 2048) return sizeof(SimdHuangCover2048::Row);
-  if (num_cols <= 4096) return sizeof(SimdHuangCover4096::Row);
-  if (num_cols <= 8192) return sizeof(SimdHuangCover8192::Row);
-  if (num_cols <= 16384) return sizeof(SimdHuangCover16384::Row);
-  return sizeof(SimdHuangCover32768::Row);
+  if (num_cols <= 256) return SimdHuangCover256::kRowBytes;
+  if (num_cols <= 512) return SimdHuangCover512::kRowBytes;
+  if (num_cols <= 1024) return SimdHuangCover1024::kRowBytes;
+  if (num_cols <= 2048) return SimdHuangCover2048::kRowBytes;
+  if (num_cols <= 4096) return SimdHuangCover4096::kRowBytes;
+  if (num_cols <= 8192) return SimdHuangCover8192::kRowBytes;
+  if (num_cols <= 16384) return SimdHuangCover16384::kRowBytes;
+  return SimdHuangCover32768::kRowBytes;
 }
 
 bool huang_memory::fitsMemoryBudget(unsigned int num_cols, uint64_t num_rows, uint64_t num_nodes, uint64_t budget) {
