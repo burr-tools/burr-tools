@@ -177,7 +177,25 @@ private:
   std::vector<uint32_t> cellOpt;     // by cell
   std::vector<uint32_t> optRange;    // by row: weight in the range column
   std::vector<unsigned int> optNode; // by row: the matrix node it is reported as
-  std::unordered_map<unsigned int, uint32_t> nodeToOpt;
+  static constexpr unsigned int kMaxDenseNodeId = 1u << 26;
+  std::vector<uint32_t> nodeToOpt;
+  std::unordered_map<unsigned int, uint32_t> nodeToOptOverflow;
+
+  void setNodeOpt(unsigned int node_id, uint32_t row_idx) {
+    if (node_id < kMaxDenseNodeId) {
+      if (node_id >= nodeToOpt.size())
+        nodeToOpt.resize(static_cast<size_t>(node_id) + 1, NONE);
+      nodeToOpt[node_id] = row_idx;
+    } else {
+      nodeToOptOverflow[node_id] = row_idx;
+    }
+  }
+  uint32_t lookupNodeOpt(unsigned int node_id) const {
+    if (node_id < nodeToOpt.size())
+      return nodeToOpt[node_id];
+    auto it = nodeToOptOverflow.find(node_id);
+    return it != nodeToOptOverflow.end() ? it->second : NONE;
+  }
 
   /* derived from the rows on the first search (the interface has no "matrix
    * complete" call); read-only afterwards */
@@ -197,6 +215,7 @@ private:
     return rangeItem == NONE || st.cnt[rangeItem] + optRange[o] <= items[rangeItem].max;
   }
   bool hide(State & st, uint32_t o) const;
+  bool hideExcept(State & st, uint32_t o, uint32_t skipCell) const;
   bool select(State & st, uint32_t o) const;
   void unselect(State & st, uint32_t o) const;
   /* Backtracking: a row taken out of a list sits right behind the list's

@@ -98,12 +98,12 @@ uint32_t CellsCover::addRow(unsigned int node_id, unsigned int, unsigned int, un
   optStart.push_back(static_cast<uint32_t>(cellItem.size()));
   optRange.push_back(rangeItem == NONE ? 0 : range_weight);
   optNode.push_back(node_id);
-  nodeToOpt[node_id] = o;
+  setNodeOpt(node_id, o);
   return o;
 }
 
 void CellsCover::registerNodeAlias(unsigned int node_id, uint32_t row_idx) {
-  nodeToOpt[node_id] = row_idx;
+  setNodeOpt(node_id, row_idx);
 }
 
 void CellsCover::build(void) const {
@@ -179,16 +179,53 @@ void CellsCover::build(void) const {
  */
 inline bool CellsCover::hide(State & st, uint32_t o) const {
   bool ok = true;
-  for (uint32_t c = optStart[o]; c < optStart[o + 1]; c++) {
-    const uint32_t j = cellItem[c];
-    const uint32_t p = st.pos[c];
-    const uint32_t last = itemBase[j] + --st.size[j];
-    const uint32_t other = st.set[last];
-    st.set[p] = other;
-    st.pos[other] = p;
-    st.set[last] = c;
-    st.pos[c] = last;
-    if (static_cast<int32_t>(st.size[j]) < st.need[j])
+  const uint32_t beg = optStart[o];
+  const uint32_t end = optStart[o + 1];
+  const uint32_t * ci = cellItem.data();
+  const uint32_t * ib = itemBase.data();
+  uint32_t * set = st.set.data();
+  uint32_t * pos = st.pos.data();
+  uint32_t * sz = st.size.data();
+  const int32_t * need = st.need.data();
+  for (uint32_t c = beg; c < end; c++) {
+    const uint32_t j = ci[c];
+    const uint32_t p = pos[c];
+    const uint32_t nj = --sz[j];
+    const uint32_t last = ib[j] + nj;
+    const uint32_t other = set[last];
+    set[p] = other;
+    pos[other] = p;
+    set[last] = c;
+    pos[c] = last;
+    if (static_cast<int32_t>(nj) < need[j])
+      ok = false;
+  }
+  return ok;
+}
+
+inline bool CellsCover::hideExcept(State & st, uint32_t o, uint32_t skipCell) const {
+  bool ok = true;
+  const uint32_t beg = optStart[o];
+  const uint32_t end = optStart[o + 1];
+  const uint32_t * ci = cellItem.data();
+  const uint32_t * ib = itemBase.data();
+  uint32_t * set = st.set.data();
+  uint32_t * pos = st.pos.data();
+  uint32_t * sz = st.size.data();
+  const int32_t * need = st.need.data();
+  for (uint32_t c = beg; c < end; c++) {
+    if (c == skipCell)
+      continue;
+    const uint32_t j = ci[c];
+    const uint32_t p = pos[c];
+    const uint32_t nj = --sz[j];
+    const uint32_t last = ib[j] + nj;
+    const uint32_t other = set[last];
+    set[p] = other;
+    pos[other] = p;
+    set[last] = c;
+    pos[c] = last;
+    if (static_cast<int32_t>(nj) < need[j])
       ok = false;
   }
   return ok;
@@ -204,14 +241,30 @@ bool CellsCover::select(State & st, uint32_t o) const {
   st.sol.push_back(o);
   if (rangeItem != NONE)
     st.cnt[rangeItem] += optRange[o];
+  const uint32_t oBeg = optStart[o];
+  const uint32_t oEnd = optStart[o + 1];
   // counted before the row is hidden, or its own columns would look short
-  for (uint32_t c = optStart[o]; c < optStart[o + 1]; c++) {
-    st.cnt[cellItem[c]]++;
-    st.need[cellItem[c]]--;
+  for (uint32_t c = oBeg; c < oEnd; c++) {
+    const uint32_t j = cellItem[c];
+    st.cnt[j]++;
+    st.need[j]--;
   }
   if (!hide(st, o))
     return false;
-  for (uint32_t c = optStart[o]; c < optStart[o + 1]; c++) {
+
+  // Remove full columns from st.act in original column order (preserving
+  // exact MRV tie-breaking), then hide their rows smallest-column-first so
+  // dead ends are detected after touching the fewest rows.
+  uint32_t stackFull[64];
+  std::vector<uint32_t> heapFull;
+  uint32_t * fullCols = stackFull;
+  uint32_t nFull = 0;
+  const uint32_t rowLen = oEnd - oBeg;
+  if (rowLen > 64) {
+    heapFull.resize(rowLen);
+    fullCols = heapFull.data();
+  }
+  for (uint32_t c = oBeg; c < oEnd; c++) {
     const uint32_t j = cellItem[c];
     if (st.cnt[j] < itemMax[j])
       continue;
@@ -221,9 +274,60 @@ bool CellsCover::select(State & st, uint32_t o) const {
     st.actPos[other] = p;
     st.act[last] = j;
     st.actPos[j] = last;
-    while (st.size[j] > 0)
-      if (!hide(st, cellOpt[st.set[itemBase[j] + st.size[j] - 1]]))
-        return false;
+    if (st.size[j] > 0)
+      fullCols[nFull++] = j;
+  }
+
+  // Insertion sort small fullCols list by ascending st.size[j]
+  for (uint32_t i = 1; i < nFull; i++) {
+    const uint32_t j = fullCols[i];
+    const uint32_t s = st.size[j];
+    uint32_t k = i;
+    while (k > 0 && st.size[fullCols[k - 1]] > s) {
+      fullCols[k] = fullCols[k - 1];
+      k--;
+    }
+    fullCols[k] = j;
+  }
+
+  const uint32_t * co = cellOpt.data();
+  const uint32_t * os = optStart.data();
+  const uint32_t * ci = cellItem.data();
+  const uint32_t * set = st.set.data();
+  const uint32_t * pos = st.pos.data();
+  const bool doPrefetch = (cellItem.size() >= 262144u);
+  for (uint32_t fi = 0; fi < nFull; fi++) {
+    const uint32_t j = fullCols[fi];
+    const uint32_t base = itemBase[j];
+    uint32_t & szj = st.size[j];
+    if (doPrefetch) {
+      while (szj > 0) {
+        const uint32_t k = --szj;
+#if defined(__GNUC__) || defined(__clang__)
+        if (k >= 8)
+          __builtin_prefetch(&co[set[base + k - 8]], 0, 1);
+        if (k >= 4) {
+          const uint32_t o4 = co[set[base + k - 4]];
+          __builtin_prefetch(&os[o4], 0, 1);
+        }
+        if (k >= 2) {
+          const uint32_t o2 = co[set[base + k - 2]];
+          const uint32_t b2 = os[o2];
+          __builtin_prefetch(&ci[b2], 0, 1);
+          __builtin_prefetch(&pos[b2], 1, 1);
+        }
+#endif
+        const uint32_t c_self = set[base + k];
+        if (!hideExcept(st, co[c_self], c_self))
+          return false;
+      }
+    } else {
+      while (szj > 0) {
+        const uint32_t c_self = set[base + --szj];
+        if (!hideExcept(st, co[c_self], c_self))
+          return false;
+      }
+    }
   }
   return true;
 }
@@ -307,11 +411,11 @@ CellsCover::Replay CellsCover::replay(const HuangSeed & seed, State & st) const 
   st.frames.clear();
   st.snap.clear();
   for (size_t i = 0; i < seed.prefix.size(); i++) {
-    auto it = nodeToOpt.find(seed.prefix[i]);
-    if (it == nodeToOpt.end() || !present(st, it->second))
+    const uint32_t opt = lookupNodeOpt(seed.prefix[i]);
+    if (opt == NONE || !present(st, opt))
       return REPLAY_INVALID;
     Frame f;
-    f.x = it->second;
+    f.x = opt;
     switch (seed.pivotShape[i]) {
       case STEP_DISCARD:
         f.state = 2;
