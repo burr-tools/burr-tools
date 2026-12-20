@@ -94,7 +94,14 @@ bool countingNodeHash::insert(const disassemblerNodePtr & n) {
   if (!inserted)
     return true;
 
-  order.push_back(n);
+  // tab only borrows the node: if order cannot take the reference, the entry
+  // must go again, or it would dangle once the caller drops the node
+  try {
+    order.push_back(n);
+  } catch (...) {
+    tab.erase(it);
+    throw;
+  }
 
   return false;
 }
