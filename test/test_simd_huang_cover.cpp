@@ -570,11 +570,10 @@ TEST_CASE("SimdHuangCover: memory budget predicate follows the tier ladder", "[s
   CHECK(huang_memory::tierMaskBytes(32768) == 4096);
   CHECK(huang_memory::tierMaskBytes(100000) == 4096);
 
-  // Row sizes grow with the tier (measured: 192 / 384 / 4224 bytes at the
-  // 256 / 2048 / 32768 tiers).
-  CHECK(huang_memory::tierRowBytes(256) == sizeof(SimdHuangCover256::Row));
-  CHECK(huang_memory::tierRowBytes(300) == sizeof(SimdHuangCover512::Row));
-  CHECK(huang_memory::tierRowBytes(32768) == sizeof(SimdHuangCover32768::Row));
+  // Row footprints grow with the tier across the SoA arrays (row_masks + Row + row_shape_id).
+  CHECK(huang_memory::tierRowBytes(256) == SimdHuangCover256::kRowBytes);
+  CHECK(huang_memory::tierRowBytes(300) == SimdHuangCover512::kRowBytes);
+  CHECK(huang_memory::tierRowBytes(32768) == SimdHuangCover32768::kRowBytes);
 
   // The motivating case from issue #92: 1e6 rows x 8 nodes at the 2048
   // tier costs ~1e6 x 384 + 8e6 x 48 = ~768 MB of rows plus alias payload,

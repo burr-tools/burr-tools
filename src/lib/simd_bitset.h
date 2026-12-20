@@ -90,6 +90,22 @@ struct alignas(64) SimdBitset {
     return n;
   }
 
+  void orAssign(const SimdBitset &other) {
+    for (size_t i = 0; i < N_WORDS; ++i) words[i] |= other.words[i];
+  }
+
+  void orAssignPtr(const uint64_t *other) {
+    for (size_t i = 0; i < N_WORDS; ++i) words[i] |= other[i];
+  }
+
+  void xorAssign(const SimdBitset &other) {
+    for (size_t i = 0; i < N_WORDS; ++i) words[i] ^= other.words[i];
+  }
+
+  void xorAssignPtr(const uint64_t *other) {
+    for (size_t i = 0; i < N_WORDS; ++i) words[i] ^= other[i];
+  }
+
   SimdBitset operator|(const SimdBitset &other) const {
     SimdBitset res;
     for (size_t i = 0; i < N_WORDS; ++i) res.words[i] = words[i] | other.words[i];
@@ -136,6 +152,14 @@ template <size_t N_WORDS>
 inline bool is_disjoint_scalar(const SimdBitset<N_WORDS> &a, const SimdBitset<N_WORDS> &b) {
   for (size_t i = 0; i < N_WORDS; ++i) {
     if ((a.words[i] & b.words[i]) != 0) return false;
+  }
+  return true;
+}
+
+template <size_t N_WORDS>
+inline bool is_disjoint_ptr_scalar(const SimdBitset<N_WORDS> &a, const uint64_t *b) {
+  for (size_t i = 0; i < N_WORDS; ++i) {
+    if ((a.words[i] & b[i]) != 0) return false;
   }
   return true;
 }

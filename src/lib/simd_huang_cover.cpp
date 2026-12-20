@@ -38,6 +38,12 @@ SimdHuangCover<BitsetType>::SimdHuangCover(unsigned int num_cols, unsigned int n
   use_avx2 = settings.avx2();
   use_avx512 = settings.avx512();
   use_neon = settings.neon();
+#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
+  if (use_avx2 || use_avx512)
+    use_popcnt = __builtin_cpu_supports("popcnt");
+  if (use_avx512)
+    use_vpopcntdq = __builtin_cpu_supports("avx512vpopcntdq");
+#endif
   fanout = settings.splitFanout;
   donate = settings.donate;
   cover_precheck = settings.coverPrecheck;
@@ -106,6 +112,8 @@ void SimdHuangCover<BitsetType>::setColumnBounds(
   if (is_voxel && min_w > 0 && col > 0 && (col - 1) < BitsetType::NUM_WORDS * 64) {
     required_voxels.set(col - 1);
   }
+  if (!rows.empty())
+    req_voxel_cells_valid = false;
   active_column_list.push_back(col);
 }
 
@@ -132,16 +140,51 @@ uint32_t SimdHuangCover<BitsetType>::addRow(
   for (size_t i = 0; i < cols.size(); i++)
     cells.push_back({cols[i], weights[i]});
 
+  if (shape_id >= num_shapes || shape_id >= 65535u ||
+      shape_col != shape_id + 1 || shape_col > num_columns || !columns[shape_col].is_shape) {
+    dense_shape_ids = false;
+  }
+  row_shape_id.push_back(static_cast<uint16_t>(shape_id < 65535u ? shape_id : 65535u));
+
+  const size_t mask_off = row_masks.size();
+  row_masks.resize(mask_off + BitsetType::NUM_WORDS, 0);
+  uint64_t * mask_ptr = row_masks.data() + mask_off;
+
+  r.req_cells_begin = static_cast<uint32_t>(req_voxel_cells.size());
+  unsigned int shape_col_seen = 0;
   for (size_t i = 0; i < cols.size(); i++) {
     unsigned int c = cols[i];
     bt_assert(c <= num_columns);
     bt_assert(c <= BitsetType::NUM_WORDS * 64);
+    if (c == shape_col) {
+      shape_col_seen++;
+      if (weights[i] != 1)
+        unit_cell_weights = false;
+    } else if (has_range && c == range_column) {
+      if (weights[i] != range_weight)
+        unit_cell_weights = false;
+    } else if (weights[i] != 1) {
+      unit_cell_weights = false;
+    }
     if (c > 0 && c <= num_columns && (c - 1) < BitsetType::NUM_WORDS * 64 && columns[c].is_voxel) {
-      r.voxel_mask.set(c - 1);
+      const unsigned int bit = c - 1;
+      mask_ptr[bit >> 6] |= (uint64_t(1) << (bit & 63));
       if (weights[i] == 0)
         cover_precheck = false;
+      if (columns[c].min_weight > 0) {
+        if (c <= 65535u) {
+          req_voxel_cells.push_back(static_cast<uint16_t>(c));
+          if (c < req_voxel_min_col) req_voxel_min_col = c;
+          if (c > req_voxel_max_col) req_voxel_max_col = c;
+        } else {
+          req_voxel_cells_valid = false;
+        }
+      }
     }
   }
+  if (shape_col_seen != 1)
+    unit_cell_weights = false;
+  r.req_cells_count = static_cast<uint32_t>(req_voxel_cells.size()) - r.req_cells_begin;
 
   setNodeRow(node_id, idx);
   rows.push_back(std::move(r));
@@ -155,136 +198,407 @@ void SimdHuangCover<BitsetType>::registerNodeAlias(unsigned int node_id, uint32_
 
 #if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
 template <typename BitsetType>
+__attribute__((target("popcnt")))
+unsigned int SimdHuangCover<BitsetType>::countMissingPopcnt(
+  const BitsetType &bits,
+  const BitsetType &mask
+) const {
+  unsigned int n = 0;
+  for (size_t i = 0; i < BitsetType::NUM_WORDS; ++i)
+    n += static_cast<unsigned int>(__builtin_popcountll(mask.words[i] & ~bits.words[i]));
+  return n;
+}
+
+template <typename BitsetType>
+__attribute__((target("avx512f,avx512vpopcntdq")))
+unsigned int SimdHuangCover<BitsetType>::countMissingVpopcnt(
+  const BitsetType &bits,
+  const BitsetType &mask
+) const {
+  if constexpr (BitsetType::NUM_WORDS >= 8) {
+    constexpr size_t N_VEC = BitsetType::NUM_WORDS / 8;
+    __m512i acc = _mm512_setzero_si512();
+    for (size_t i = 0; i < N_VEC; ++i) {
+      __m512i vb = _mm512_load_si512(reinterpret_cast<const void *>(&bits.words[i * 8]));
+      __m512i vm = _mm512_load_si512(reinterpret_cast<const void *>(&mask.words[i * 8]));
+      acc = _mm512_add_epi64(acc, _mm512_popcnt_epi64(_mm512_andnot_si512(vb, vm)));
+    }
+    return static_cast<unsigned int>(_mm512_reduce_add_epi64(acc));
+  } else {
+    return countMissingPopcnt(bits, mask);
+  }
+}
+
+template <typename BitsetType>
 __attribute__((target("avx512f")))
 void SimdHuangCover<BitsetType>::filterRowsAvx512(
   const std::vector<uint32_t> &src,
   uint32_t chosen_idx,
-  const BitsetType &chosen_voxel_mask,
+  const uint64_t *chosen_voxel_mask,
   unsigned int chosen_shape,
   bool shape_is_full,
   bool filter_monotonic,
   unsigned int chosen_shape_row_idx,
   bool check_range,
   unsigned int max_allowed_range_weight,
-  std::vector<uint32_t> &dst
+  std::vector<uint32_t> &dst,
+  BitsetType *out_reach,
+  uint32_t *out_shape_cnt,
+  uint64_t *out_range_sum
 ) const {
   if constexpr (BitsetType::NUM_WORDS >= 8) {
     constexpr size_t N_VEC = BitsetType::NUM_WORDS / 8;
-    __m512i va[N_VEC];
-    for (size_t i = 0; i < N_VEC; ++i) {
-      va[i] = _mm512_load_si512(reinterpret_cast<const void*>(&chosen_voxel_mask.words[i * 8]));
-    }
+    const uint64_t * masks = row_masks.data();
+    const uint16_t * sids = row_shape_id.data();
+    const Row * rmeta = rows.data();
+    const bool check_same_shape = shape_is_full || filter_monotonic;
+    const uint16_t chosen_sid16 = chosen_shape < 65535u ? static_cast<uint16_t>(chosen_shape) : 65535u;
+    uint64_t rsum = 0;
 
+    auto shape_filtered = [&](uint32_t idx, uint16_t sid) -> bool {
+      if (check_same_shape && sid == chosen_sid16) {
+        if (sid < 65535u || rmeta[idx].shape_id == chosen_shape) {
+          if (shape_is_full || rmeta[idx].shape_row_idx <= chosen_shape_row_idx)
+            return true;
+        }
+      }
+      if (check_range && rmeta[idx].range_weight > max_allowed_range_weight)
+        return true;
+      return false;
+    };
+
+    if constexpr (N_VEC == 1) {
+      __m512i va0 = _mm512_load_si512(reinterpret_cast<const void *>(chosen_voxel_mask));
+      __m512i vr0 = out_reach != nullptr
+                      ? _mm512_load_si512(reinterpret_cast<const void *>(out_reach->words))
+                      : _mm512_setzero_si512();
+      if (!check_range && out_range_sum == nullptr && out_shape_cnt != nullptr && chosen_sid16 < 65535u) {
+        for (uint32_t idx : src) {
+          if (idx == chosen_idx)
+            continue;
+          const uint16_t sid = sids[idx];
+          if (check_same_shape && sid == chosen_sid16) {
+            if (shape_is_full || rmeta[idx].shape_row_idx <= chosen_shape_row_idx)
+              continue;
+          }
+          __m512i vb0 = _mm512_load_si512(reinterpret_cast<const void *>(masks + static_cast<size_t>(idx) * 8));
+          if (_mm512_test_epi64_mask(va0, vb0) == 0) {
+            dst.push_back(idx);
+            vr0 = _mm512_or_si512(vr0, vb0);
+            out_shape_cnt[sid]++;
+          }
+        }
+      } else {
+        for (uint32_t idx : src) {
+          if (idx == chosen_idx)
+            continue;
+          const uint16_t sid = sids[idx];
+          if (shape_filtered(idx, sid))
+            continue;
+          __m512i vb0 = _mm512_load_si512(reinterpret_cast<const void *>(masks + static_cast<size_t>(idx) * 8));
+          if (_mm512_test_epi64_mask(va0, vb0) == 0) {
+            dst.push_back(idx);
+            vr0 = _mm512_or_si512(vr0, vb0);
+            if (out_shape_cnt != nullptr)
+              out_shape_cnt[sid]++;
+            if (out_range_sum != nullptr)
+              rsum += rmeta[idx].range_weight;
+          }
+        }
+      }
+      if (out_reach != nullptr)
+        _mm512_store_si512(reinterpret_cast<void *>(out_reach->words), vr0);
+    } else if constexpr (N_VEC == 2) {
+      __m512i va0 = _mm512_load_si512(reinterpret_cast<const void *>(chosen_voxel_mask));
+      __m512i va1 = _mm512_load_si512(reinterpret_cast<const void *>(chosen_voxel_mask + 8));
+      __m512i vr0 = out_reach != nullptr
+                      ? _mm512_load_si512(reinterpret_cast<const void *>(out_reach->words))
+                      : _mm512_setzero_si512();
+      __m512i vr1 = out_reach != nullptr
+                      ? _mm512_load_si512(reinterpret_cast<const void *>(out_reach->words + 8))
+                      : _mm512_setzero_si512();
+      if (!check_range && out_range_sum == nullptr && out_shape_cnt != nullptr && chosen_sid16 < 65535u) {
+        for (uint32_t idx : src) {
+          if (idx == chosen_idx)
+            continue;
+          const uint16_t sid = sids[idx];
+          if (check_same_shape && sid == chosen_sid16) {
+            if (shape_is_full || rmeta[idx].shape_row_idx <= chosen_shape_row_idx)
+              continue;
+          }
+          const uint64_t * rw = masks + static_cast<size_t>(idx) * 16;
+          __m512i vb0 = _mm512_load_si512(reinterpret_cast<const void *>(rw));
+          if (_mm512_test_epi64_mask(va0, vb0) != 0)
+            continue;
+          __m512i vb1 = _mm512_load_si512(reinterpret_cast<const void *>(rw + 8));
+          if (_mm512_test_epi64_mask(va1, vb1) != 0)
+            continue;
+          dst.push_back(idx);
+          vr0 = _mm512_or_si512(vr0, vb0);
+          vr1 = _mm512_or_si512(vr1, vb1);
+          out_shape_cnt[sid]++;
+        }
+      } else {
+        for (uint32_t idx : src) {
+          if (idx == chosen_idx)
+            continue;
+          const uint16_t sid = sids[idx];
+          if (shape_filtered(idx, sid))
+            continue;
+          const uint64_t * rw = masks + static_cast<size_t>(idx) * 16;
+          __m512i vb0 = _mm512_load_si512(reinterpret_cast<const void *>(rw));
+          if (_mm512_test_epi64_mask(va0, vb0) != 0)
+            continue;
+          __m512i vb1 = _mm512_load_si512(reinterpret_cast<const void *>(rw + 8));
+          if (_mm512_test_epi64_mask(va1, vb1) != 0)
+            continue;
+          dst.push_back(idx);
+          vr0 = _mm512_or_si512(vr0, vb0);
+          vr1 = _mm512_or_si512(vr1, vb1);
+          if (out_shape_cnt != nullptr)
+            out_shape_cnt[sid]++;
+          if (out_range_sum != nullptr)
+            rsum += rmeta[idx].range_weight;
+        }
+      }
+      if (out_reach != nullptr) {
+        _mm512_store_si512(reinterpret_cast<void *>(out_reach->words), vr0);
+        _mm512_store_si512(reinterpret_cast<void *>(out_reach->words + 8), vr1);
+      }
+    } else if constexpr (N_VEC <= 8) {
+      __m512i va[N_VEC];
+      __m512i vr[N_VEC];
+      for (size_t i = 0; i < N_VEC; ++i) {
+        va[i] = _mm512_load_si512(reinterpret_cast<const void *>(chosen_voxel_mask + i * 8));
+        vr[i] = out_reach != nullptr
+                  ? _mm512_load_si512(reinterpret_cast<const void *>(out_reach->words + i * 8))
+                  : _mm512_setzero_si512();
+      }
+      for (uint32_t idx : src) {
+        if (idx == chosen_idx)
+          continue;
+        const uint16_t sid = sids[idx];
+        if (shape_filtered(idx, sid))
+          continue;
+        const uint64_t * rw = masks + static_cast<size_t>(idx) * BitsetType::NUM_WORDS;
+        __m512i vb[N_VEC];
+        bool disjoint = true;
+        for (size_t i = 0; i < N_VEC; ++i) {
+          vb[i] = _mm512_load_si512(reinterpret_cast<const void *>(rw + i * 8));
+          if (_mm512_test_epi64_mask(va[i], vb[i]) != 0) {
+            disjoint = false;
+            break;
+          }
+        }
+        if (disjoint) {
+          dst.push_back(idx);
+          for (size_t i = 0; i < N_VEC; ++i)
+            vr[i] = _mm512_or_si512(vr[i], vb[i]);
+          if (out_shape_cnt != nullptr)
+            out_shape_cnt[sid]++;
+          if (out_range_sum != nullptr)
+            rsum += rmeta[idx].range_weight;
+        }
+      }
+      if (out_reach != nullptr) {
+        for (size_t i = 0; i < N_VEC; ++i)
+          _mm512_store_si512(reinterpret_cast<void *>(out_reach->words + i * 8), vr[i]);
+      }
+    } else {
+      for (uint32_t idx : src) {
+        if (idx == chosen_idx)
+          continue;
+        const uint16_t sid = sids[idx];
+        if (shape_filtered(idx, sid))
+          continue;
+        const uint64_t * rw = masks + static_cast<size_t>(idx) * BitsetType::NUM_WORDS;
+        bool disjoint = true;
+        for (size_t i = 0; i < N_VEC; ++i) {
+          __m512i va = _mm512_load_si512(reinterpret_cast<const void *>(chosen_voxel_mask + i * 8));
+          __m512i vb = _mm512_load_si512(reinterpret_cast<const void *>(rw + i * 8));
+          if (_mm512_test_epi64_mask(va, vb) != 0) {
+            disjoint = false;
+            break;
+          }
+        }
+        if (disjoint) {
+          dst.push_back(idx);
+          if (out_reach != nullptr) {
+            for (size_t i = 0; i < N_VEC; ++i) {
+              __m512i vr = _mm512_load_si512(reinterpret_cast<const void *>(out_reach->words + i * 8));
+              __m512i vb = _mm512_load_si512(reinterpret_cast<const void *>(rw + i * 8));
+              _mm512_store_si512(reinterpret_cast<void *>(out_reach->words + i * 8), _mm512_or_si512(vr, vb));
+            }
+          }
+          if (out_shape_cnt != nullptr)
+            out_shape_cnt[sid]++;
+          if (out_range_sum != nullptr)
+            rsum += rmeta[idx].range_weight;
+        }
+      }
+    }
+    if (out_range_sum != nullptr)
+      *out_range_sum = rsum;
+  } else {
+    filterRowsAvx2(src, chosen_idx, chosen_voxel_mask, chosen_shape, shape_is_full,
+                   filter_monotonic, chosen_shape_row_idx, check_range, max_allowed_range_weight,
+                   dst, out_reach, out_shape_cnt, out_range_sum);
+  }
+}
+
+template <typename BitsetType>
+__attribute__((target("avx2")))
+void SimdHuangCover<BitsetType>::filterRowsAvx2(
+  const std::vector<uint32_t> &src,
+  uint32_t chosen_idx,
+  const uint64_t *chosen_voxel_mask,
+  unsigned int chosen_shape,
+  bool shape_is_full,
+  bool filter_monotonic,
+  unsigned int chosen_shape_row_idx,
+  bool check_range,
+  unsigned int max_allowed_range_weight,
+  std::vector<uint32_t> &dst,
+  BitsetType *out_reach,
+  uint32_t *out_shape_cnt,
+  uint64_t *out_range_sum
+) const {
+  constexpr size_t N_VEC = BitsetType::NUM_WORDS / 4;
+  const uint64_t * masks = row_masks.data();
+  const uint16_t * sids = row_shape_id.data();
+  const Row * rmeta = rows.data();
+  const bool check_same_shape = shape_is_full || filter_monotonic;
+  const uint16_t chosen_sid16 = chosen_shape < 65535u ? static_cast<uint16_t>(chosen_shape) : 65535u;
+  uint64_t rsum = 0;
+
+  auto shape_filtered = [&](uint32_t idx, uint16_t sid) -> bool {
+    if (check_same_shape && sid == chosen_sid16) {
+      if (sid < 65535u || rmeta[idx].shape_id == chosen_shape) {
+        if (shape_is_full || rmeta[idx].shape_row_idx <= chosen_shape_row_idx)
+          return true;
+      }
+    }
+    if (check_range && rmeta[idx].range_weight > max_allowed_range_weight)
+      return true;
+    return false;
+  };
+
+  if constexpr (N_VEC <= 4) {
+    __m256i va[N_VEC];
+    __m256i vr[N_VEC];
+    for (size_t i = 0; i < N_VEC; ++i) {
+      va[i] = _mm256_load_si256(reinterpret_cast<const __m256i *>(chosen_voxel_mask + i * 4));
+      vr[i] = out_reach != nullptr
+                ? _mm256_load_si256(reinterpret_cast<const __m256i *>(out_reach->words + i * 4))
+                : _mm256_setzero_si256();
+    }
     for (uint32_t idx : src) {
       if (idx == chosen_idx)
         continue;
-      const auto &cand = rows[idx];
-      if (cand.shape_id == chosen_shape) {
-        if (shape_is_full || (filter_monotonic && cand.shape_row_idx <= chosen_shape_row_idx))
-          continue;
-      }
-      if (check_range && cand.range_weight > max_allowed_range_weight)
+      const uint16_t sid = sids[idx];
+      if (shape_filtered(idx, sid))
         continue;
-
-      const uint64_t *rw = cand.voxel_mask.words;
+      const uint64_t * rw = masks + static_cast<size_t>(idx) * BitsetType::NUM_WORDS;
+      __m256i vb[N_VEC];
       bool disjoint = true;
       for (size_t i = 0; i < N_VEC; ++i) {
-        __m512i vb = _mm512_load_si512(reinterpret_cast<const void*>(&rw[i * 8]));
-        if (_mm512_test_epi64_mask(va[i], vb) != 0) {
+        vb[i] = _mm256_load_si256(reinterpret_cast<const __m256i *>(rw + i * 4));
+        if (!_mm256_testz_si256(va[i], vb[i])) {
           disjoint = false;
           break;
         }
       }
       if (disjoint) {
         dst.push_back(idx);
+        for (size_t i = 0; i < N_VEC; ++i)
+          vr[i] = _mm256_or_si256(vr[i], vb[i]);
+        if (out_shape_cnt != nullptr)
+          out_shape_cnt[sid]++;
+        if (out_range_sum != nullptr)
+          rsum += rmeta[idx].range_weight;
       }
+    }
+    if (out_reach != nullptr) {
+      for (size_t i = 0; i < N_VEC; ++i)
+        _mm256_store_si256(reinterpret_cast<__m256i *>(out_reach->words + i * 4), vr[i]);
     }
   } else {
-    filterRowsAvx2(src, chosen_idx, chosen_voxel_mask, chosen_shape, shape_is_full,
-                   filter_monotonic, chosen_shape_row_idx, check_range, max_allowed_range_weight, dst);
-  }
-}
-template <typename BitsetType>
-__attribute__((target("avx2")))
-void SimdHuangCover<BitsetType>::filterRowsAvx2(
-  const std::vector<uint32_t> &src,
-  uint32_t chosen_idx,
-  const BitsetType &chosen_voxel_mask,
-  unsigned int chosen_shape,
-  bool shape_is_full,
-  bool filter_monotonic,
-  unsigned int chosen_shape_row_idx,
-  bool check_range,
-  unsigned int max_allowed_range_weight,
-  std::vector<uint32_t> &dst
-) const {
-  constexpr size_t N_VEC = BitsetType::NUM_WORDS / 4;
-  __m256i va[N_VEC];
-  for (size_t i = 0; i < N_VEC; ++i) {
-    va[i] = _mm256_load_si256(reinterpret_cast<const __m256i*>(&chosen_voxel_mask.words[i * 4]));
-  }
-
-  for (uint32_t idx : src) {
-    if (idx == chosen_idx)
-      continue;
-    const auto &cand = rows[idx];
-    if (cand.shape_id == chosen_shape) {
-      if (shape_is_full || (filter_monotonic && cand.shape_row_idx <= chosen_shape_row_idx))
+    for (uint32_t idx : src) {
+      if (idx == chosen_idx)
         continue;
-    }
-    if (check_range && cand.range_weight > max_allowed_range_weight)
-      continue;
-
-    const uint64_t *rw = cand.voxel_mask.words;
-    bool disjoint = true;
-    for (size_t i = 0; i < N_VEC; ++i) {
-      __m256i vb = _mm256_load_si256(reinterpret_cast<const __m256i*>(&rw[i * 4]));
-      if (!_mm256_testz_si256(va[i], vb)) {
-        disjoint = false;
-        break;
+      const uint16_t sid = sids[idx];
+      if (shape_filtered(idx, sid))
+        continue;
+      const uint64_t * rw = masks + static_cast<size_t>(idx) * BitsetType::NUM_WORDS;
+      bool disjoint = true;
+      for (size_t i = 0; i < N_VEC; ++i) {
+        __m256i va = _mm256_load_si256(reinterpret_cast<const __m256i *>(chosen_voxel_mask + i * 4));
+        __m256i vb = _mm256_load_si256(reinterpret_cast<const __m256i *>(rw + i * 4));
+        if (!_mm256_testz_si256(va, vb)) {
+          disjoint = false;
+          break;
+        }
+      }
+      if (disjoint) {
+        dst.push_back(idx);
+        if (out_reach != nullptr) {
+          for (size_t i = 0; i < N_VEC; ++i) {
+            __m256i vr = _mm256_load_si256(reinterpret_cast<const __m256i *>(out_reach->words + i * 4));
+            __m256i vb = _mm256_load_si256(reinterpret_cast<const __m256i *>(rw + i * 4));
+            _mm256_store_si256(reinterpret_cast<__m256i *>(out_reach->words + i * 4), _mm256_or_si256(vr, vb));
+          }
+        }
+        if (out_shape_cnt != nullptr)
+          out_shape_cnt[sid]++;
+        if (out_range_sum != nullptr)
+          rsum += rmeta[idx].range_weight;
       }
     }
-    if (disjoint) {
-      dst.push_back(idx);
-    }
   }
+  if (out_range_sum != nullptr)
+    *out_range_sum = rsum;
 }
 #elif defined(__aarch64__) || defined(__ARM_NEON)
 template <typename BitsetType>
 void SimdHuangCover<BitsetType>::filterRowsNeon(
   const std::vector<uint32_t> &src,
   uint32_t chosen_idx,
-  const BitsetType &chosen_voxel_mask,
+  const uint64_t *chosen_voxel_mask,
   unsigned int chosen_shape,
   bool shape_is_full,
   bool filter_monotonic,
   unsigned int chosen_shape_row_idx,
   bool check_range,
   unsigned int max_allowed_range_weight,
-  std::vector<uint32_t> &dst
+  std::vector<uint32_t> &dst,
+  BitsetType *out_reach,
+  uint32_t *out_shape_cnt,
+  uint64_t *out_range_sum
 ) const {
   constexpr size_t N_VEC = BitsetType::NUM_WORDS / 2;
-  uint64x2_t va[N_VEC];
-  for (size_t i = 0; i < N_VEC; ++i) {
-    va[i] = vld1q_u64(&chosen_voxel_mask.words[i * 2]);
-  }
+  const uint64_t * masks = row_masks.data();
+  const uint16_t * sids = row_shape_id.data();
+  const Row * rmeta = rows.data();
+  uint64_t rsum = 0;
 
   for (uint32_t idx : src) {
     if (idx == chosen_idx)
       continue;
-    const auto &cand = rows[idx];
-    if (cand.shape_id == chosen_shape) {
-      if (shape_is_full || (filter_monotonic && cand.shape_row_idx <= chosen_shape_row_idx))
+    const uint16_t sid = sids[idx];
+    if ((shape_is_full || filter_monotonic) && sid == chosen_shape &&
+        (sid < 65535u || rmeta[idx].shape_id == chosen_shape)) {
+      if (shape_is_full || rmeta[idx].shape_row_idx <= chosen_shape_row_idx)
         continue;
     }
-    if (check_range && cand.range_weight > max_allowed_range_weight)
+    if (check_range && rmeta[idx].range_weight > max_allowed_range_weight)
       continue;
 
-    const uint64_t *rw = cand.voxel_mask.words;
+    const uint64_t * rw = masks + static_cast<size_t>(idx) * BitsetType::NUM_WORDS;
     bool disjoint = true;
     for (size_t i = 0; i < N_VEC; ++i) {
-      uint64x2_t vb = vld1q_u64(&rw[i * 2]);
-      uint64x2_t c = vandq_u64(va[i], vb);
+      uint64x2_t va = vld1q_u64(chosen_voxel_mask + i * 2);
+      uint64x2_t vb = vld1q_u64(rw + i * 2);
+      uint64x2_t c = vandq_u64(va, vb);
       if ((vgetq_lane_u64(c, 0) | vgetq_lane_u64(c, 1)) != 0) {
         disjoint = false;
         break;
@@ -292,8 +606,21 @@ void SimdHuangCover<BitsetType>::filterRowsNeon(
     }
     if (disjoint) {
       dst.push_back(idx);
+      if (out_reach != nullptr) {
+        for (size_t i = 0; i < N_VEC; ++i) {
+          uint64x2_t vr = vld1q_u64(out_reach->words + i * 2);
+          uint64x2_t vb = vld1q_u64(rw + i * 2);
+          vst1q_u64(out_reach->words + i * 2, vorrq_u64(vr, vb));
+        }
+      }
+      if (out_shape_cnt != nullptr)
+        out_shape_cnt[sid]++;
+      if (out_range_sum != nullptr)
+        rsum += rmeta[idx].range_weight;
     }
   }
+  if (out_range_sum != nullptr)
+    *out_range_sum = rsum;
 }
 #endif
 
@@ -301,14 +628,17 @@ template <typename BitsetType>
 void SimdHuangCover<BitsetType>::filterRows(
   const std::vector<uint32_t> &src,
   uint32_t chosen_idx,
-  const BitsetType &chosen_voxel_mask,
+  const uint64_t *chosen_voxel_mask,
   unsigned int chosen_shape,
   bool shape_is_full,
   bool filter_monotonic,
   unsigned int chosen_shape_row_idx,
   bool check_range,
   unsigned int max_allowed_range_weight,
-  std::vector<uint32_t> &dst
+  std::vector<uint32_t> &dst,
+  BitsetType *out_reach,
+  uint32_t *out_shape_cnt,
+  uint64_t *out_range_sum
 ) const {
   if (dst.capacity() < src.size()) {
     dst.reserve(src.size());
@@ -317,37 +647,62 @@ void SimdHuangCover<BitsetType>::filterRows(
 #if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
   if (use_avx512 && BitsetType::NUM_WORDS >= 8) {
     filterRowsAvx512(src, chosen_idx, chosen_voxel_mask, chosen_shape, shape_is_full,
-                     filter_monotonic, chosen_shape_row_idx, check_range, max_allowed_range_weight, dst);
+                     filter_monotonic, chosen_shape_row_idx, check_range, max_allowed_range_weight,
+                     dst, out_reach, out_shape_cnt, out_range_sum);
     return;
   }
   if (use_avx2) {
     filterRowsAvx2(src, chosen_idx, chosen_voxel_mask, chosen_shape, shape_is_full,
-                   filter_monotonic, chosen_shape_row_idx, check_range, max_allowed_range_weight, dst);
+                   filter_monotonic, chosen_shape_row_idx, check_range, max_allowed_range_weight,
+                   dst, out_reach, out_shape_cnt, out_range_sum);
     return;
   }
 #elif defined(__aarch64__) || defined(__ARM_NEON)
   if (use_neon) {
     filterRowsNeon(src, chosen_idx, chosen_voxel_mask, chosen_shape, shape_is_full,
-                   filter_monotonic, chosen_shape_row_idx, check_range, max_allowed_range_weight, dst);
+                   filter_monotonic, chosen_shape_row_idx, check_range, max_allowed_range_weight,
+                   dst, out_reach, out_shape_cnt, out_range_sum);
     return;
   }
 #endif
 
+  const uint64_t * masks = row_masks.data();
+  const uint16_t * sids = row_shape_id.data();
+  const Row * rmeta = rows.data();
+  uint64_t rsum = 0;
+
   for (uint32_t idx : src) {
     if (idx == chosen_idx)
       continue;
-    const auto &cand = rows[idx];
-    if (cand.shape_id == chosen_shape) {
-      if (shape_is_full || (filter_monotonic && cand.shape_row_idx <= chosen_shape_row_idx))
+    const uint16_t sid = sids[idx];
+    if ((shape_is_full || filter_monotonic) && sid == chosen_shape &&
+        (sid < 65535u || rmeta[idx].shape_id == chosen_shape)) {
+      if (shape_is_full || rmeta[idx].shape_row_idx <= chosen_shape_row_idx)
         continue;
     }
-    if (check_range && cand.range_weight > max_allowed_range_weight)
+    if (check_range && rmeta[idx].range_weight > max_allowed_range_weight)
       continue;
 
-    if (is_disjoint_scalar(chosen_voxel_mask, cand.voxel_mask)) {
+    const uint64_t * rw = masks + static_cast<size_t>(idx) * BitsetType::NUM_WORDS;
+    bool disjoint = true;
+    for (size_t i = 0; i < BitsetType::NUM_WORDS; ++i) {
+      if ((chosen_voxel_mask[i] & rw[i]) != 0) {
+        disjoint = false;
+        break;
+      }
+    }
+    if (disjoint) {
       dst.push_back(idx);
+      if (out_reach != nullptr)
+        out_reach->orAssignPtr(rw);
+      if (out_shape_cnt != nullptr)
+        out_shape_cnt[sid]++;
+      if (out_range_sum != nullptr)
+        rsum += rmeta[idx].range_weight;
     }
   }
+  if (out_range_sum != nullptr)
+    *out_range_sum = rsum;
 }
 
 template <typename BitsetType>
@@ -426,8 +781,10 @@ bool SimdHuangCover<BitsetType>::replayPrefix(
     }
     const auto &cand = rows[r_idx];
 
+    const uint64_t * cand_mask = rowMaskPtr(r_idx);
+
     // Check voxel conflict
-    if (!is_disjoint_scalar(ctx.placed_voxels, cand.voxel_mask)) {
+    if (!is_disjoint_ptr_scalar(ctx.placed_voxels, cand_mask)) {
       return false;
     }
     // Check shape bound
@@ -440,7 +797,7 @@ bool SimdHuangCover<BitsetType>::replayPrefix(
     }
 
     // Place candidate
-    ctx.placed_voxels = ctx.placed_voxels | cand.voxel_mask;
+    ctx.placed_voxels.orAssignPtr(cand_mask);
     for (const Cell & cell : cellsOf(cand)) {
       ctx.col_weights[cell.col] += cell.weight;
     }
@@ -455,7 +812,7 @@ bool SimdHuangCover<BitsetType>::replayPrefix(
 
     auto &next_active = ctx.scratch_active_rows[d + 1];
     next_active.clear();
-    filterRows(ctx.scratch_active_rows[d], r_idx, cand.voxel_mask, cand.shape_id, shape_full,
+    filterRows(ctx.scratch_active_rows[d], r_idx, cand_mask, cand.shape_id, shape_full,
                filter_monotonic, cand.shape_row_idx, has_range, max_allowed_range, next_active);
   }
   return true;
@@ -620,9 +977,7 @@ void SimdHuangCover<BitsetType>::generateTasks(
     for (uint32_t r_idx : curr_active) {
       const auto &cand = rows[r_idx];
 
-      bool covers_best = columns[best_col].is_shape ? (cand.shape_col == best_col)
-                       : columns[best_col].is_voxel ? cand.voxel_mask.test(best_col - 1)
-                       : (cand.range_weight > 0);
+      bool covers_best = coversPivot(r_idx, cand, best_col);
       if (!covers_best)
         continue;
 
@@ -631,7 +986,8 @@ void SimdHuangCover<BitsetType>::generateTasks(
       if (has_range && ctx.col_weights[range_column] + cand.range_weight > columns[range_column].max_weight)
         continue;
 
-      ctx.placed_voxels = ctx.placed_voxels | cand.voxel_mask;
+      const uint64_t * cand_mask = rowMaskPtr(r_idx);
+      ctx.placed_voxels.orAssignPtr(cand_mask);
       for (const Cell & cell : cellsOf(cand)) {
         ctx.col_weights[cell.col] += cell.weight;
       }
@@ -644,7 +1000,7 @@ void SimdHuangCover<BitsetType>::generateTasks(
       auto &next_active = ctx.scratch_active_rows[depth + 1];
       next_active.clear();
 
-      filterRows(curr_active, r_idx, cand.voxel_mask, cand.shape_id, shape_full,
+      filterRows(curr_active, r_idx, cand_mask, cand.shape_id, shape_full,
                  filter_monotonic, cand.shape_row_idx, has_range, max_allowed_range, next_active);
 
       pivot_path.push_back(columns[best_col].is_shape ? 1 : 0);
@@ -655,7 +1011,7 @@ void SimdHuangCover<BitsetType>::generateTasks(
       for (const Cell & cell : cellsOf(cand)) {
         ctx.col_weights[cell.col] -= cell.weight;
       }
-      ctx.placed_voxels = ctx.placed_voxels ^ cand.voxel_mask;
+      ctx.placed_voxels.xorAssignPtr(cand_mask);
     }
   };
 
@@ -882,7 +1238,8 @@ void SimdHuangCover<BitsetType>::search(
   SolutionCallback &callback,
   const std::stop_token &stop,
   std::atomic<uint64_t> &iterations,
-  size_t start
+  size_t start,
+  const PrecheckSummary *pre
 ) const {
   if (stop.stop_requested()) {
     // Never explored: the whole node is remainder (see StopTrace). At the
@@ -934,7 +1291,7 @@ void SimdHuangCover<BitsetType>::search(
        * than the puzzle allows.
        */
       if (all_fulfilled && holes < hole_columns.size() && holes_are_voxels) {
-        if (ctx.placed_voxels.countMissing(hole_mask) > holes)
+        if (countMissingFast(ctx.placed_voxels, hole_mask) > holes)
           all_fulfilled = false;
       } else if (all_fulfilled && holes < hole_columns.size()) {
         unsigned int empty_holes = 0;
@@ -964,117 +1321,201 @@ void SimdHuangCover<BitsetType>::search(
 
   /* Dead ends first, on what the active rows can still fill: a required
    * voxel none of them covers, or more holes than allowed (an empty hole
-   * no active row can fill stays empty below). The same tests as the
-   * zero counts below, at two or so vector ORs per row instead of an
-   * add per cell, and most nodes end here. */
-  if (cover_precheck) {
-    BitsetType reach = ctx.placed_voxels;
-    for (uint32_t r_idx : curr_active)
-      reach = reach | rows[r_idx].voxel_mask;
-    if (!reach.containsAll(required_voxels))
-      return;
-    if (holes < hole_columns.size() && holes_are_voxels && reach.countMissing(hole_mask) > holes)
-      return;
-  }
+   * no active row can fill stays empty below). For recursive child nodes,
+   * filterRows() already accumulated reach, shape_cnt, and range_sum in
+   * SIMD registers with zero extra memory loads. */
+  const bool fast_pre = (pre != nullptr && cover_precheck && holes_are_voxels &&
+                         dense_shape_ids && unit_cell_weights && req_voxel_cells_valid);
 
-  // Calculate col_counts for active rows
-  std::fill(ctx.col_counts.begin(), ctx.col_counts.end(), 0);
-  for (uint32_t r_idx : curr_active) {
-    const auto &r = rows[r_idx];
-    for (const Cell & cell : cellsOf(r))
-      ctx.col_counts[cell.col] += cell.weight;
-  }
+  unsigned int min_metric = UINT32_MAX;
+  unsigned int best_col = UINT32_MAX;
+  unsigned int owned = 0;
 
-  // Hole pruning: an empty hole no active row can fill stays empty below
-  // (with cover_precheck done above)
-  if (cover_precheck && holes_are_voxels) {
-  } else if (holes < hole_columns.size() && holes_are_voxels) {
-    if (ctx.placed_voxels.countMissing(hole_mask) > holes) {
-      unsigned int empty_holes = 0;
+  if (fast_pre) {
+    if (!pre->reach.containsAll(required_voxels))
+      return;
+    if (holes < hole_columns.size() && countMissingFast(pre->reach, hole_mask) > holes)
+      return;
+
+    // 1. Shape columns (1..num_shapes) from fused filterRows() counts
+    for (unsigned int c = 1; c <= num_shapes; c++) {
+      if (ctx.col_weights[c] >= columns[c].min_weight)
+        continue;
+      const unsigned int count = pre->shape_cnt[c - 1];
+      if (ctx.col_weights[c] + count < columns[c].min_weight)
+        return;
+      const unsigned int remaining_need = columns[c].min_weight - ctx.col_weights[c];
+      const unsigned int metric = count * remaining_need;
+      if (metric < min_metric) {
+        min_metric = metric;
+        best_col = c;
+      }
+    }
+
+    // 2. Range column from fused filterRows() sum
+    if (has_range && ctx.col_weights[range_column] < columns[range_column].min_weight) {
+      const uint64_t count = pre->range_sum;
+      if (ctx.col_weights[range_column] + count < columns[range_column].min_weight)
+        return;
+      if (!hole_columns.empty()) {
+        const unsigned int remaining_need = columns[range_column].min_weight - ctx.col_weights[range_column];
+        const uint64_t metric = count * remaining_need;
+        if (metric < min_metric) {
+          min_metric = static_cast<unsigned int>(metric);
+          best_col = range_column;
+        }
+      }
+    }
+
+    // 3. Required voxels: skip counting completely when a shape/range pivot
+    // already achieved metric == 1 (pre->reach already proved every required
+    // voxel has count >= 1 and no hole budget violation exists).
+    if (min_metric > 1 && req_voxel_min_col <= req_voxel_max_col) {
+      std::fill(ctx.col_counts.begin() + req_voxel_min_col,
+                ctx.col_counts.begin() + req_voxel_max_col + 1, 0);
+      const Row * rmeta = rows.data();
+      const uint16_t * rcells = req_voxel_cells.data();
+      uint32_t * ccnt = ctx.col_counts.data();
+      for (uint32_t r_idx : curr_active) {
+        const Row & r = rmeta[r_idx];
+        const uint16_t * p = rcells + r.req_cells_begin;
+        const uint16_t * endp = p + r.req_cells_count;
+        for (; p != endp; ++p)
+          ccnt[*p]++;
+      }
+
       for (size_t w = 0; w < BitsetType::NUM_WORDS; ++w) {
-        uint64_t open = hole_mask.words[w] & ~ctx.placed_voxels.words[w];
-        while (open != 0) {
-          unsigned int c = static_cast<unsigned int>(w * 64 + std::countr_zero(open) + 1);
-          open &= open - 1;
-          if (ctx.col_counts[c] == 0 && ++empty_holes > holes)
+        uint64_t unplaced = required_voxels.words[w] & ~ctx.placed_voxels.words[w];
+        while (unplaced != 0) {
+          const int bit = std::countr_zero(unplaced);
+          const unsigned int c = static_cast<unsigned int>(w * 64 + bit + 1);
+          unplaced &= (unplaced - 1);
+
+          const unsigned int count = ccnt[c];
+          if (count == 0)
+            return;
+          if (count < min_metric) {
+            min_metric = count;
+            best_col = c;
+          }
+        }
+      }
+    }
+
+    if (best_col == UINT32_MAX)
+      return;
+
+    owned = columns[best_col].is_shape
+              ? pre->shape_cnt[best_col - 1]
+              : (columns[best_col].is_range ? static_cast<unsigned int>(pre->range_sum)
+                                            : ctx.col_counts[best_col]);
+  } else {
+    if (cover_precheck) {
+      if (pre != nullptr) {
+        if (!pre->reach.containsAll(required_voxels))
+          return;
+        if (holes < hole_columns.size() && holes_are_voxels && countMissingFast(pre->reach, hole_mask) > holes)
+          return;
+      } else {
+        BitsetType reach = ctx.placed_voxels;
+        for (uint32_t r_idx : curr_active)
+          reach.orAssignPtr(rowMaskPtr(r_idx));
+        if (!reach.containsAll(required_voxels))
+          return;
+        if (holes < hole_columns.size() && holes_are_voxels && countMissingFast(reach, hole_mask) > holes)
+          return;
+      }
+    }
+
+    // Calculate col_counts for active rows
+    std::fill(ctx.col_counts.begin(), ctx.col_counts.end(), 0);
+    for (uint32_t r_idx : curr_active) {
+      const auto &r = rows[r_idx];
+      for (const Cell & cell : cellsOf(r))
+        ctx.col_counts[cell.col] += cell.weight;
+    }
+
+    // Hole pruning: an empty hole no active row can fill stays empty below
+    // (with cover_precheck done above)
+    if (cover_precheck && holes_are_voxels) {
+    } else if (holes < hole_columns.size() && holes_are_voxels) {
+      if (countMissingFast(ctx.placed_voxels, hole_mask) > holes) {
+        unsigned int empty_holes = 0;
+        for (size_t w = 0; w < BitsetType::NUM_WORDS; ++w) {
+          uint64_t open = hole_mask.words[w] & ~ctx.placed_voxels.words[w];
+          while (open != 0) {
+            unsigned int c = static_cast<unsigned int>(w * 64 + std::countr_zero(open) + 1);
+            open &= open - 1;
+            if (ctx.col_counts[c] == 0 && ++empty_holes > holes)
+              return;
+          }
+        }
+      }
+    } else if (holes < hole_columns.size()) {
+      unsigned int empty_holes = 0;
+      for (unsigned int hc : hole_columns) {
+        if (ctx.col_counts[hc] == 0 && ctx.col_weights[hc] == 0) {
+          empty_holes++;
+          if (empty_holes > holes)
             return;
         }
       }
     }
-  } else if (holes < hole_columns.size()) {
-    unsigned int empty_holes = 0;
-    for (unsigned int hc : hole_columns) {
-      if (ctx.col_counts[hc] == 0 && ctx.col_weights[hc] == 0) {
-        empty_holes++;
-        if (empty_holes > holes)
-          return;
-      }
-    }
-  }
 
-  // Combined dead-end pruning and MRV pivot column selection
-  unsigned int min_metric = UINT32_MAX;
-  unsigned int best_col = UINT32_MAX;
-
-  // 1. Check shape columns (1..num_shapes)
-  for (unsigned int c = 1; c <= num_shapes; c++) {
-    if (ctx.col_weights[c] >= columns[c].min_weight)
-      continue;
-    unsigned int count = ctx.col_counts[c];
-    if (ctx.col_weights[c] + count < columns[c].min_weight)
-      return; // Dead end: cannot satisfy shape piece requirement
-    unsigned int remaining_need = columns[c].min_weight - ctx.col_weights[c];
-    unsigned int metric = count * remaining_need;
-    if (metric < min_metric) {
-      min_metric = metric;
-      best_col = c;
-    }
-  }
-
-  // 2. Check range column if present, for pruning only -- never as a pivot
-  // when there are no variable voxels. With exact voxel cover the range
-  // weight of every complete solution is forced (each placed voxel is
-  // covered exactly once), so the range column only validates: over-max
-  // rows are filtered, under-min prunes here, min/max is checked at the
-  // goal. Pivoting on it would report compatible range-row pairs once per
-  // order ({r1,r2} and {r2,r1}): unlike shape pivots no monotonic filter
-  // applies to it. With variable voxels the pivot stays, since filling
-  // holes may be the only way to reach the minimum.
-  if (has_range && ctx.col_weights[range_column] < columns[range_column].min_weight) {
-    unsigned int count = ctx.col_counts[range_column];
-    if (ctx.col_weights[range_column] + count < columns[range_column].min_weight)
-      return; // Dead end: cannot satisfy range minimum
-    if (!hole_columns.empty()) {
-      unsigned int remaining_need = columns[range_column].min_weight - ctx.col_weights[range_column];
+    // 1. Check shape columns (1..num_shapes)
+    for (unsigned int c = 1; c <= num_shapes; c++) {
+      if (ctx.col_weights[c] >= columns[c].min_weight)
+        continue;
+      unsigned int count = ctx.col_counts[c];
+      if (ctx.col_weights[c] + count < columns[c].min_weight)
+        return; // Dead end: cannot satisfy shape piece requirement
+      unsigned int remaining_need = columns[c].min_weight - ctx.col_weights[c];
       unsigned int metric = count * remaining_need;
       if (metric < min_metric) {
         min_metric = metric;
-        best_col = range_column;
-      }
-    }
-  }
-
-  // 3. Check unplaced voxels using bitset scanning (skips placed voxels entirely)
-  for (size_t w = 0; w < BitsetType::NUM_WORDS; ++w) {
-    uint64_t unplaced = required_voxels.words[w] & ~ctx.placed_voxels.words[w];
-    while (unplaced != 0) {
-      int bit = std::countr_zero(unplaced);
-      unsigned int c = static_cast<unsigned int>(w * 64 + bit + 1);
-      unplaced &= (unplaced - 1);
-
-      unsigned int count = ctx.col_counts[c];
-      if (count == 0)
-        return; // Dead end: required voxel has 0 remaining placements!
-
-      if (count < min_metric) {
-        min_metric = count;
         best_col = c;
       }
     }
-  }
 
-  if (best_col == UINT32_MAX)
-    return;
+    // 2. Check range column if present
+    if (has_range && ctx.col_weights[range_column] < columns[range_column].min_weight) {
+      unsigned int count = ctx.col_counts[range_column];
+      if (ctx.col_weights[range_column] + count < columns[range_column].min_weight)
+        return; // Dead end: cannot satisfy range minimum
+      if (!hole_columns.empty()) {
+        unsigned int remaining_need = columns[range_column].min_weight - ctx.col_weights[range_column];
+        unsigned int metric = count * remaining_need;
+        if (metric < min_metric) {
+          min_metric = metric;
+          best_col = range_column;
+        }
+      }
+    }
+
+    // 3. Check unplaced voxels using bitset scanning (skips placed voxels entirely)
+    for (size_t w = 0; w < BitsetType::NUM_WORDS; ++w) {
+      uint64_t unplaced = required_voxels.words[w] & ~ctx.placed_voxels.words[w];
+      while (unplaced != 0) {
+        int bit = std::countr_zero(unplaced);
+        unsigned int c = static_cast<unsigned int>(w * 64 + bit + 1);
+        unplaced &= (unplaced - 1);
+
+        unsigned int count = ctx.col_counts[c];
+        if (count == 0)
+          return; // Dead end: required voxel has 0 remaining placements!
+
+        if (count < min_metric) {
+          min_metric = count;
+          best_col = c;
+        }
+      }
+    }
+
+    if (best_col == UINT32_MAX)
+      return;
+
+    owned = ctx.col_counts[best_col];
+  }
 
   /* Branch on candidate rows covering best_col.
    *
@@ -1090,14 +1531,8 @@ void SimdHuangCover<BitsetType>::search(
   // With a donor the frame registers itself, and the loop end lives in ctx
   // so a donation from a deeper node can cut it (see donateFrame).
   size_t end = curr_active.size();
-  // The branching is the pivot's candidate count, col_counts (a weight
-  // sum for the range column, an estimate either way); min_metric weighs
-  // shape pivots by their remaining need, so it is no count. A rest (start > 0, root frame only)
-  // owns only the candidates from start on, and its units stand for
-  // those: count them, once per task.
-  unsigned int owned = ctx.col_counts[best_col];
   for (size_t j = 0; j < start && owned > 0; j++)
-    if (coversPivot(rows[curr_active[j]], best_col))
+    if (coversPivot(curr_active[j], rows[curr_active[j]], best_col))
       owned--;
   ctx.progress.setChildren(owned);
   if (ctx.donor != nullptr) {
@@ -1108,12 +1543,31 @@ void SimdHuangCover<BitsetType>::search(
     if (depth < ctx.donate_scan_from)
       ctx.donate_scan_from = depth;
   }
+
+  const bool fast_weights = unit_cell_weights && holes_are_voxels;
+  PrecheckSummary next_pre;
+  uint32_t * next_shape_cnt = dense_shape_ids ? ctx.scratch_shape_cnt[depth + 1].data() : nullptr;
+
+  const bool piv_is_shape = columns[best_col].is_shape;
+  const bool piv_is_voxel = columns[best_col].is_voxel;
+  const uint16_t piv_sid16 = (piv_is_shape && dense_shape_ids) ? static_cast<uint16_t>(best_col - 1) : 65535u;
+  const size_t piv_word = piv_is_voxel ? static_cast<size_t>((best_col - 1) >> 6) : 0;
+  const uint64_t piv_bit_mask = piv_is_voxel ? (uint64_t(1) << ((best_col - 1) & 63)) : 0;
+  const uint64_t * masks_base = row_masks.data();
+  const uint16_t * sids_base = row_shape_id.data();
+
   for (size_t i = start; i < end; i++) {
     const uint32_t r_idx = curr_active[i];
-    const auto &cand = rows[r_idx];
-
-    if (!coversPivot(cand, best_col))
+    if (piv_is_voxel) {
+      if ((masks_base[static_cast<size_t>(r_idx) * BitsetType::NUM_WORDS + piv_word] & piv_bit_mask) == 0)
+        continue;
+    } else if (piv_is_shape && piv_sid16 < 65535u) {
+      if (sids_base[r_idx] != piv_sid16)
+        continue;
+    } else if (!coversPivot(r_idx, rows[r_idx], best_col)) {
       continue;
+    }
+    const auto &cand = rows[r_idx];
     ctx.progress.beginSlot();
     if (!fitsBounds(cand, ctx)) {
       ctx.progress.endSlot();
@@ -1121,9 +1575,16 @@ void SimdHuangCover<BitsetType>::search(
     }
 
     // Place candidate row
-    ctx.placed_voxels = ctx.placed_voxels | cand.voxel_mask;
-    for (const Cell & cell : cellsOf(cand)) {
-      ctx.col_weights[cell.col] += cell.weight;
+    const uint64_t * cand_mask = rowMaskPtr(r_idx);
+    ctx.placed_voxels.orAssignPtr(cand_mask);
+    if (fast_weights) {
+      ctx.col_weights[cand.shape_col] += 1;
+      if (has_range)
+        ctx.col_weights[range_column] += cand.range_weight;
+    } else {
+      for (const Cell & cell : cellsOf(cand)) {
+        ctx.col_weights[cell.col] += cell.weight;
+      }
     }
     ctx.current_solution.push_back(cand.node_id);
 
@@ -1133,24 +1594,38 @@ void SimdHuangCover<BitsetType>::search(
 
     auto &next_active = ctx.scratch_active_rows[depth + 1];
     next_active.clear();
+    next_pre.reach = ctx.placed_voxels;
+    next_pre.shape_cnt = next_shape_cnt;
+    next_pre.range_sum = 0;
+    if (next_shape_cnt != nullptr)
+      std::fill(next_shape_cnt, next_shape_cnt + num_shapes, 0);
 
-    filterRows(curr_active, r_idx, cand.voxel_mask, cand.shape_id, shape_full,
-               filter_monotonic, cand.shape_row_idx, has_range, max_allowed_range, next_active);
+    filterRows(curr_active, r_idx, cand_mask, cand.shape_id, shape_full,
+               filter_monotonic, cand.shape_row_idx, has_range, max_allowed_range, next_active,
+               cover_precheck ? &next_pre.reach : nullptr,
+               next_shape_cnt,
+               has_range ? &next_pre.range_sum : nullptr);
 
     if (ctx.donor != nullptr)
       ctx.frame_next[depth] = i + 1;
     ctx.progress.push();
-    search(depth + 1, ctx, callback, stop, iterations);
+    search(depth + 1, ctx, callback, stop, iterations, 0, &next_pre);
     ctx.progress.pop();
     if (ctx.donor != nullptr)
       end = ctx.frame_end[depth];
 
     // Backtrack (zero heap allocation, zero pointer re-linking)
     ctx.current_solution.pop_back();
-    for (const Cell & cell : cellsOf(cand)) {
-      ctx.col_weights[cell.col] -= cell.weight;
+    if (fast_weights) {
+      ctx.col_weights[cand.shape_col] -= 1;
+      if (has_range)
+        ctx.col_weights[range_column] -= cand.range_weight;
+    } else {
+      for (const Cell & cell : cellsOf(cand)) {
+        ctx.col_weights[cell.col] -= cell.weight;
+      }
     }
-    ctx.placed_voxels = ctx.placed_voxels ^ cand.voxel_mask;
+    ctx.placed_voxels.xorAssignPtr(cand_mask);
 
     if (stop.stop_requested()) {
       // This branch is done (the child returned); the ones after it are
@@ -1207,7 +1682,7 @@ void SimdHuangCover<BitsetType>::donateFrame(unsigned int depth,
     // so overcounting costs at most an empty rest.
     unsigned int remaining = 0;
     for (size_t j = next; j < end; j++)
-      if (coversPivot(rows[active[j]], col))
+      if (coversPivot(active[j], rows[active[j]], col))
         remaining++;
     if (remaining > 0) {
       // the frame stays open unless the donation below goes through
@@ -1271,7 +1746,7 @@ void SimdHuangCover<BitsetType>::recordFrame(
   // frames only write deeper levels.
   const auto &curr_active = ctx.scratch_active_rows[depth];
   SplitFanout::emitFrame(curr_active, next, end, trace.fanout,
-    [&](uint32_t r) { return coversPivot(rows[r], best_col) && fitsBounds(rows[r], ctx); },
+    [&](uint32_t r) { return coversPivot(r, rows[r], best_col) && fitsBounds(rows[r], ctx); },
     [&](size_t j, bool rest) {
       if (rest) {
         trace.addPiece(ctx.current_solution, static_cast<uint32_t>(j));

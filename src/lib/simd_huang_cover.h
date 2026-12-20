@@ -37,6 +37,7 @@ class ThreadBudget;
 #include <algorithm>
 #include <unordered_map>
 #include <bit>
+#include <new>
 
 /**
  * One unit of saved Huang remainder: the subtree under a placed-node
@@ -190,14 +191,34 @@ protected:
   workerProgressSlots_c * progressSlots = nullptr;
 };
 
+/** 64-byte aligned stateless allocator for packed SIMD row bitset arrays. */
+template <typename T>
+struct Aligned64Alloc {
+  using value_type = T;
+  Aligned64Alloc() noexcept = default;
+  template <typename U>
+  constexpr Aligned64Alloc(const Aligned64Alloc<U> &) noexcept {}
+  [[nodiscard]] T * allocate(size_t n) {
+    return static_cast<T *>(::operator new(n * sizeof(T), std::align_val_t{64}));
+  }
+  void deallocate(T * p, size_t) noexcept {
+    ::operator delete(p, std::align_val_t{64});
+  }
+  template <typename U>
+  bool operator==(const Aligned64Alloc<U> &) const noexcept { return true; }
+  template <typename U>
+  bool operator!=(const Aligned64Alloc<U> &) const noexcept { return false; }
+};
+
 /**
  * Templated hardware-vectorized exact cover solver for Huang's algorithm.
  */
 template <typename BitsetType>
 class SimdHuangCover : public ISimdHuangCover {
 public:
+  /* Cold per-row metadata; hot filterRows() reads only packed row_masks[]
+   * and row_shape_id[] (SoA layout avoids 64-byte alignas padding waste). */
   struct Row {
-    BitsetType voxel_mask;            // bitmask of voxels covered
     unsigned int node_id = 0;         // the matrix node (assembler_1_c's node id)
     unsigned int shape_id = 0;        // piece shape index (0 .. num_shapes-1)
     unsigned int shape_col = 0;       // column index for piece shape
@@ -205,7 +226,13 @@ public:
     unsigned int range_weight = 0;    // weight in range column (if hasRange)
     uint32_t cells_begin = 0;         // the columns touched: cells[cells_begin ..
     uint32_t cells_count = 0;         //   + cells_count)
+    uint32_t req_cells_begin = 0;     // required-voxel weight-1 columns: req_voxel_cells[...]
+    uint32_t req_cells_count = 0;
   };
+
+  /** Total per-row byte footprint across the SoA arrays (for huang_memory). */
+  static constexpr size_t kRowBytes =
+    BitsetType::NUM_WORDS * sizeof(uint64_t) + sizeof(Row) + sizeof(uint16_t);
 
   /** a column a row touches, and its weight there */
   struct Cell {
@@ -303,11 +330,33 @@ private:
   BitsetType required_voxels;
   std::vector<Column> columns;
   std::vector<Row> rows;
+  /* Packed 64-byte-aligned voxel bitmasks (stride = BitsetType::NUM_WORDS)
+   * and 16-bit shape ids for cache-dense filterRows() scans. */
+  std::vector<uint64_t, Aligned64Alloc<uint64_t>> row_masks;
+  std::vector<uint16_t> row_shape_id;
+  const uint64_t * rowMaskPtr(uint32_t r_idx) const {
+    return row_masks.data() + static_cast<size_t>(r_idx) * BitsetType::NUM_WORDS;
+  }
+  bool rowMaskTest(uint32_t r_idx, unsigned int bit) const {
+    return (rowMaskPtr(r_idx)[bit >> 6] & (uint64_t(1) << (bit & 63))) != 0;
+  }
   /* all rows' cells, each row's together (Row::cells_begin): one array
    * rather than two vectors per row, which made a row 64 bytes larger and
    * cost two allocations */
   std::vector<Cell> cells;
   std::span<const Cell> cellsOf(const Row & r) const { return { cells.data() + r.cells_begin, r.cells_count }; }
+  /* Compact 16-bit list of required-voxel columns per row (weight == 1),
+   * skipping hole/shape/range columns during col_counts when cover_precheck
+   * and dense_shape_ids handle them in filterRows(). */
+  std::vector<uint16_t> req_voxel_cells;
+  std::span<const uint16_t> reqVoxelCellsOf(const Row & r) const {
+    return { req_voxel_cells.data() + r.req_cells_begin, r.req_cells_count };
+  }
+  bool unit_cell_weights = true;
+  bool dense_shape_ids = true;
+  bool req_voxel_cells_valid = true;
+  unsigned int req_voxel_min_col = UINT32_MAX;
+  unsigned int req_voxel_max_col = 0;
   std::vector<unsigned int> active_column_list;
   std::vector<unsigned int> hole_columns;
   /* The hole columns as voxel bits. assembler_1_c's hole columns are voxel
@@ -332,6 +381,8 @@ private:
   }
   [[maybe_unused]] bool use_avx2 = false;
   [[maybe_unused]] bool use_avx512 = false;
+  [[maybe_unused]] bool use_popcnt = false;
+  [[maybe_unused]] bool use_vpopcntdq = false;
 
   /* Gate use_neon on the settings like the other kernels, so the vector
    * setting selects the scalar loop instead of silently benchmarking one
@@ -351,10 +402,17 @@ private:
   struct StopTrace;
   struct Donor;
 
+  struct PrecheckSummary {
+    BitsetType reach;
+    const uint32_t * shape_cnt = nullptr;
+    uint64_t range_sum = 0;
+  };
+
   struct SearchContext {
     BitsetType placed_voxels;
     std::vector<uint32_t> col_weights;
     std::vector<std::vector<uint32_t>> scratch_active_rows;
+    std::vector<std::vector<uint32_t>> scratch_shape_cnt;
     std::vector<unsigned int> current_solution;
     std::vector<uint32_t> col_counts;
     uint64_t local_iterations = 0;
@@ -484,7 +542,11 @@ private:
 
   /** Fresh search context with scratch sized from the depth bound. */
   void initContext(SearchContext &ctx) const {
-    ctx.scratch_active_rows.resize(std::min(searchDepthBound(), num_columns) + 16);
+    const size_t maxDepth = std::min(searchDepthBound(), num_columns) + 16;
+    ctx.scratch_active_rows.resize(maxDepth);
+    ctx.scratch_shape_cnt.resize(maxDepth);
+    for (auto & sc : ctx.scratch_shape_cnt)
+      sc.assign(num_shapes, 0);
     ctx.current_solution.reserve(num_columns);
     ctx.col_weights.assign(num_columns + 1, 0);
     ctx.col_counts.assign(num_columns + 1, 0);
@@ -541,9 +603,9 @@ private:
   /* Whether a candidate row branches on the pivot column at all, and
    * whether the current weights still admit it; shared by search()'s
    * branch loop and the stop-path remainder enumeration. */
-  bool coversPivot(const Row &cand, unsigned int best_col) const {
+  bool coversPivot(uint32_t r_idx, const Row &cand, unsigned int best_col) const {
     return columns[best_col].is_shape ? (cand.shape_col == best_col)
-         : columns[best_col].is_voxel ? cand.voxel_mask.test(best_col - 1)
+         : columns[best_col].is_voxel ? rowMaskTest(r_idx, best_col - 1)
          : (cand.range_weight > 0);
   }
   bool fitsBounds(const Row &cand, const SearchContext &ctx) const {
@@ -570,60 +632,87 @@ private:
     SolutionCallback &callback,
     const std::stop_token &stop,
     std::atomic<uint64_t> &iterations,
-    size_t start = 0
+    size_t start = 0,
+    const PrecheckSummary *pre = nullptr
   ) const;
+
+#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
+  unsigned int countMissingPopcnt(const BitsetType &bits, const BitsetType &mask) const;
+  unsigned int countMissingVpopcnt(const BitsetType &bits, const BitsetType &mask) const;
+#endif
+  inline unsigned int countMissingFast(const BitsetType &bits, const BitsetType &mask) const {
+#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
+    if (use_vpopcntdq && BitsetType::NUM_WORDS >= 8)
+      return countMissingVpopcnt(bits, mask);
+    if (use_popcnt)
+      return countMissingPopcnt(bits, mask);
+#endif
+    return bits.countMissing(mask);
+  }
 
   void filterRows(
     const std::vector<uint32_t> &src,
     uint32_t chosen_idx,
-    const BitsetType &chosen_voxel_mask,
+    const uint64_t *chosen_voxel_mask,
     unsigned int chosen_shape,
     bool shape_is_full,
     bool filter_monotonic,
     unsigned int chosen_shape_row_idx,
     bool check_range,
     unsigned int max_allowed_range_weight,
-    std::vector<uint32_t> &dst
+    std::vector<uint32_t> &dst,
+    BitsetType *out_reach = nullptr,
+    uint32_t *out_shape_cnt = nullptr,
+    uint64_t *out_range_sum = nullptr
   ) const;
 
 #if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
   void filterRowsAvx512(
     const std::vector<uint32_t> &src,
     uint32_t chosen_idx,
-    const BitsetType &chosen_voxel_mask,
+    const uint64_t *chosen_voxel_mask,
     unsigned int chosen_shape,
     bool shape_is_full,
     bool filter_monotonic,
     unsigned int chosen_shape_row_idx,
     bool check_range,
     unsigned int max_allowed_range_weight,
-    std::vector<uint32_t> &dst
+    std::vector<uint32_t> &dst,
+    BitsetType *out_reach,
+    uint32_t *out_shape_cnt,
+    uint64_t *out_range_sum
   ) const;
 
   void filterRowsAvx2(
     const std::vector<uint32_t> &src,
     uint32_t chosen_idx,
-    const BitsetType &chosen_voxel_mask,
+    const uint64_t *chosen_voxel_mask,
     unsigned int chosen_shape,
     bool shape_is_full,
     bool filter_monotonic,
     unsigned int chosen_shape_row_idx,
     bool check_range,
     unsigned int max_allowed_range_weight,
-    std::vector<uint32_t> &dst
+    std::vector<uint32_t> &dst,
+    BitsetType *out_reach,
+    uint32_t *out_shape_cnt,
+    uint64_t *out_range_sum
   ) const;
 #elif defined(__aarch64__) || defined(__ARM_NEON)
   void filterRowsNeon(
     const std::vector<uint32_t> &src,
     uint32_t chosen_idx,
-    const BitsetType &chosen_voxel_mask,
+    const uint64_t *chosen_voxel_mask,
     unsigned int chosen_shape,
     bool shape_is_full,
     bool filter_monotonic,
     unsigned int chosen_shape_row_idx,
     bool check_range,
     unsigned int max_allowed_range_weight,
-    std::vector<uint32_t> &dst
+    std::vector<uint32_t> &dst,
+    BitsetType *out_reach,
+    uint32_t *out_shape_cnt,
+    uint64_t *out_range_sum
   ) const;
 #endif
 };
