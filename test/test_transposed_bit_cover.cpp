@@ -317,3 +317,85 @@ TEST_CASE("TransposedBitCover: parallel donations and save/resume (ptype 4) pres
     CHECK(combined == baseline);
   }
 }
+
+TEST_CASE("TransposedBitCover: holed and multi-copy shape matrices match SimdHuangCover", "[transposed][huang][parallel]") {
+  // Hand-built matrix: 1 multi-copy shape (col 1: min=2, max=2), 2 required voxels (cols 2, 3),
+  // 2 variable/hole voxels (cols 4, 5) with maxHoles=1 (so at least one of {4, 5} must be covered).
+  // Rows:
+  //   10: {1, 2}          (covers req 2, no holes)
+  //   11: {1, 3}          (covers req 3, no holes) -> {10, 11} leaves 2 holes > maxHoles(1): INVALID
+  //   12: {1, 2, 4}       (covers req 2 + hole 4)  -> {11, 12} leaves 1 hole: VALID
+  //   13: {1, 3, 5}       (covers req 3 + hole 5)  -> {10, 13} leaves 1 hole: VALID; {12, 13} leaves 0 holes: VALID
+  auto runHandBuilt = [](const solverSettings_t & settings, unsigned int threads) {
+    auto solver = createTransposedBitCover(5, 1, 4, settings);
+    solver->setHoles(1);
+    solver->setColumnBounds(1, 2, 2, false, true, false, false);
+    solver->setColumnBounds(2, 1, 1, true, false, false, false);
+    solver->setColumnBounds(3, 1, 1, true, false, false, false);
+    solver->setColumnBounds(4, 0, 1, true, false, false, true);
+    solver->setColumnBounds(5, 0, 1, true, false, false, true);
+    solver->addRow(10, 0, 1, 0, 0, {1, 2}, {1, 1});
+    solver->addRow(11, 0, 1, 1, 0, {1, 3}, {1, 1});
+    solver->addRow(12, 0, 1, 2, 0, {1, 2, 4}, {1, 1, 1});
+    solver->addRow(13, 0, 1, 3, 0, {1, 3, 5}, {1, 1, 1});
+
+    std::multiset<std::vector<unsigned int>> sols;
+    std::mutex mu;
+    std::stop_source stop;
+    std::atomic<unsigned long> iters{0};
+    std::atomic<size_t> total{0}, done{0};
+    solver->parallelSolve(
+      threads,
+      [&](const std::vector<unsigned int> & nodes, bool & consumed) -> bool {
+        consumed = true;
+        auto sorted = nodes;
+        std::sort(sorted.begin(), sorted.end());
+        std::lock_guard<std::mutex> lk(mu);
+        sols.insert(std::move(sorted));
+        return true;
+      },
+      stop, iters, total, done);
+    return sols;
+  };
+
+  const std::multiset<std::vector<unsigned int>> expected = {
+    {10, 13},
+    {11, 12},
+    {12, 13},
+  };
+  for (auto vk : { VECTOR_SCALAR, VECTOR_AVX2, VECTOR_AUTO }) {
+    solverSettings_t s = bttest::settings();
+    s.vector = vk;
+    s.donate = true;
+    s.donateEvery = 1;
+    CHECK(runHandBuilt(s, 1) == expected);
+    CHECK(runHandBuilt(s, 4) == expected);
+  }
+
+  // Real multi-copy & range example puzzle: SolidSixPieceBurrs
+  {
+    auto p = puzzle_c::load("examples/SolidSixPieceBurrs.xmpuzzle");
+    REQUIRE(p != nullptr);
+    const problem_c * prob = p->getProblem(0);
+    REQUIRE(prob != nullptr);
+
+    solverSettings_t huangSettings = bttest::settings();
+    huangSettings.transposedCover = false;
+    const auto baseline = solveAll(*prob, huangSettings, 2, false);
+    REQUIRE(baseline.size() == 588);
+
+    solverSettings_t transpSettings = bttest::settings();
+    transpSettings.transposedCover = true;
+    transpSettings.donate = true;
+    transpSettings.donateEvery = 1;
+    CHECK(solveAll(*prob, transpSettings, 1, false) == baseline);
+    CHECK(solveAll(*prob, transpSettings, 4, false) == baseline);
+
+    transpSettings.vector = VECTOR_SCALAR;
+    CHECK(solveAll(*prob, transpSettings, 2, false) == baseline);
+    if (bttest::settings().avx2()) {
+      transpSettings.vector = VECTOR_AVX2;
+      CHECK(solveAll(*prob, transpSettings, 2, false) == baseline);
+    }
+  }
+}

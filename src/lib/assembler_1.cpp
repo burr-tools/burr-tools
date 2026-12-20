@@ -1547,20 +1547,33 @@ unsigned int assembler_1_c::engineColumns(std::vector<unsigned int> & map, uint6
 }
 
 bool assembler_1_c::transposedEngineSupports(bool forceMerge) const {
-  if (!holeColumns.empty())
-    return false;
   const voxel_c * result = getResultShape(problem);
-  if (!result || result->countState(voxel_c::VX_VARIABLE) > 0)
+  if (!result)
     return false;
+  const unsigned int res_vari = result->countState(voxel_c::VX_VARIABLE);
 
   const unsigned int num_shapes = problem.getNumberOfParts();
+  if (res_vari > 0) {
+    for (unsigned int s = 0; s < num_shapes; s++) {
+      if (problem.getPartMinimum(s) != problem.getPartMaximum(s))
+        return false;
+    }
+  }
   const unsigned int res_filled = result->countState(voxel_c::VX_FILLED);
-  const bool hasRange = (headerNodes - 1 == (num_shapes + res_filled + 1));
+  const bool hasRange = (headerNodes - 1 == (num_shapes + res_filled + res_vari + 1));
   const unsigned int rangeMatrixColumn = hasRange ? headerNodes - 1 : 0;
 
+  unsigned int multiCount = 0;
   for (unsigned int c = right[0]; c != 0; c = right[c]) {
     if (hasRange && c == rangeMatrixColumn)
       continue;
+    if (c <= num_shapes) {
+      if (max[c] == 0 || min[c] > max[c] || max[c] > 255u)
+        return false;
+      if (max[c] > 1 && ++multiCount > 64u)
+        return false;
+      continue;
+    }
     if (max[c] != 1 || min[c] > 1)
       return false;
   }
@@ -1588,13 +1601,18 @@ bool assembler_1_c::transposedEngineSupports(bool forceMerge) const {
 bool assembler_1_c::canUseTransposed(void) const {
   if (!settings.bitParallel || !settings.transposedCover || settings.huangMemoryBytes == 0)
     return false;
-  if (!holeColumns.empty())
-    return false;
   const voxel_c * result = getResultShape(problem);
-  if (!result || result->countState(voxel_c::VX_VARIABLE) > 0)
+  if (!result)
     return false;
+  const unsigned int res_vari = result->countState(voxel_c::VX_VARIABLE);
 
   const unsigned int num_shapes = problem.getNumberOfParts();
+  if (res_vari > 0) {
+    for (unsigned int s = 0; s < num_shapes; s++) {
+      if (problem.getPartMinimum(s) != problem.getPartMaximum(s))
+        return false;
+    }
+  }
   uint64_t rawRows = 0;
   for (unsigned int pc = 1; pc <= num_shapes; pc++)
     rawRows += colCount[pc];
@@ -1602,11 +1620,19 @@ bool assembler_1_c::canUseTransposed(void) const {
     return false;
 
   const unsigned int res_filled = result->countState(voxel_c::VX_FILLED);
-  const bool hasRange = (headerNodes - 1 == (num_shapes + res_filled + 1));
+  const bool hasRange = (headerNodes - 1 == (num_shapes + res_filled + res_vari + 1));
   const unsigned int rangeMatrixColumn = hasRange ? headerNodes - 1 : 0;
+  unsigned int multiCount = 0;
   for (unsigned int c = right[0]; c != 0; c = right[c]) {
     if (hasRange && c == rangeMatrixColumn)
       continue;
+    if (c <= num_shapes) {
+      if (max[c] == 0 || min[c] > max[c] || max[c] > 255u)
+        return false;
+      if (max[c] > 1 && ++multiCount > 64u)
+        return false;
+      continue;
+    }
     if (max[c] != 1 || min[c] > 1)
       return false;
   }
@@ -1615,6 +1641,11 @@ bool assembler_1_c::canUseTransposed(void) const {
   uint64_t estRows = 0;
   const unsigned int cols = engineColumns(map, &estRows, nullptr);
   if (cols == 0 || cols > transposed_cover::kMaxColumns)
+    return false;
+  // Wide holed matrices (> 640 effective columns, e.g. 12-word / 128B-per-row
+  // 8x8x8 cubes) pay high column-scan cost in column-major mode; keep them on
+  // SimdHuangCover while routing <= 640-column holed burrs to the hybrid engine.
+  if (res_vari > 0 && cols > 640u)
     return false;
   return estRows >= transposed_cover::kMinRows &&
          estRows <= transposed_cover::kMaxRows &&
