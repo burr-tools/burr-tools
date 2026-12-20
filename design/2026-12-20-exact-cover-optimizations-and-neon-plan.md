@@ -4,7 +4,8 @@
 **Base:** `solver-merge/18-perf` (`3d760fe16`)
 **Branches:**
 - `feat/transposed-bit-cover` (`e6c96cf10`, `4cb29c333`) — new column-major `TransposedBitCover` engine + Constructive Disjunction (CD)
-- `feat/simd-huang-perf` (`b4eb150b6`, `f7af61eb0`, + AVX2 wave) — `SimdHuangCover` + `TransposedBitCover` optimizations stacked on top of `feat/transposed-bit-cover`
+- `feat/simd-huang-perf` (`b4eb150b6`, `f7af61eb0`, `b8d19c0c8`) — `SimdHuangCover` + `TransposedBitCover` SIMD optimizations stacked on top of `feat/transposed-bit-cover`
+- `feat/exact-cover-algo` — algorithmic pruning study + Shared Adaptive Lock-Free Exact-Key UNSAT Transposition Table in `TransposedBitCover`
 
 ---
 
@@ -85,6 +86,11 @@ Interleaved A/B via `BURRTOOLS_VECTOR=avx2 python3 bench/bench_solve.py --no-dis
    - `SimdHuangCover::filterRowsAvx2`: 100% branchless `N_VEC == 1, 2, 4` inner loops using an L1-resident `kKeepMask256[2]` table (avoiding `neg + vmovq + vpbroadcastq` domain crossings and Port-5 pressure).
    - `TransposedBitCover`: AVX2 `vpshufb` nibble-LUT `countColAvx2`, `chunkAndMaskAvx2` for `extractColRows`, and fast-skip `vpor + vptest` in `countColCap2Avx2`.
 
+5. **Shared Adaptive Exact-Key UNSAT Transposition Table (`TransposedBitCover`)**:
+   - Lazily allocated (after 16,384 nodes per worker, so small puzzles allocate 0 bytes; `Lomino:4` stays at 12.2 MB RSS), 5.2 MB L3-resident (`64K` sets x 2 ways, 1024 cache-line-aligned `std::atomic_flag` try-lock shards, zero blocking, 100% TSan + ASan/UBSan-clean, exact open-column + `rangeUsed` key verification).
+   - Stores proven 0-solution post-UP states (`cost >= 8`, `openCount >= max(12, avgRowLen * 2)`), tracks per-frame `storeSafe` / `tainted` / `skipStore` so donated/rest tasks also populate the shared TT once their root discards are covered without any tainted CD eliminations or incomplete donated subtrees, and self-disables per worker when cost-weighted savings fall below `savedNodes * 3 < probes` (so low-duplicate puzzles like Hollow Pyramid pay ~0% overhead).
+   - Results (`t=4` AVX-512): `Lomino:5` `6.28 s -> 4.11–4.30 s` (`5.19M -> 3.13M` iterations, **~1.46x** over tuned `TransposedBitCover`, **~14.5x** over `18-perf`); `Lomino:6` `18.5–19.4 s -> 14.32 s` (`15.59M -> 9.53M` iterations, **~1.33x** at `t=4`, **1.63x** at `t=1`: `60.44 s -> 37.08 s`); `HP-20` neutral (`13.37 s`, `1` assembly, `17.62M` iterations).
+
 ---
 
 ## 3. What Was Tried and Did NOT Help (Avoid Re-Trying)
@@ -119,6 +125,26 @@ Interleaved A/B via `BURRTOOLS_VECTOR=avx2 python3 bench/bench_solve.py --no-dis
 
 ### 3.7 Routing holed or multi-copy puzzles to `TransposedBitCover`
 - **Finding:** `TransposedBitCover` assumes 0/1 exact-cover semantics (`max == 1`, `VX_VARIABLE == 0`) where picking a row kills all conflicting rows via a single `active &= ~rowKill[r]`. Burrs with variable voxels (`VX_VARIABLE > 0`, e.g. `Tipperary`, `JiminyJack`, `TheCube`) or multi-copy shapes (`max > 1`, e.g. `BigBertha`, `YamanishiCube`) do not fit that invariant and are much better served by `SimdHuangCover` (now 2.84x faster) or `CellsCover`.
+
+### 3.8 Conflict-directed `dom/wdeg` pivoting in `TransposedBitCover`
+- **Idea:** Track per-column dead-end counts `colFail[c]` and choose the pivot minimizing `size / colFail[c]` (full `dom/wdeg`) or breaking `minS` ties by `colFail[c]`.
+- **Result:** **Reverted.** Full `dom/wdeg` increased nodes **~5x** (`Lomino:5`: `5.19M -> 24.85M`, `5.22 s -> 14.55 s`; `Lomino:6`: `15.59M -> 80.17M`, `18.45 s -> 57.22 s`); tie-breaking only was neutral (`5.22 s` vs `5.26 s`).
+- **Why:** Unlike CDCL SAT (where clauses are learned from conflicts), relaxing strict MRV on exact cover exponentially increases branching factor without learning clauses.
+
+### 3.9 Connected-component cavity subset-sum pruning in `TransposedBitCover`
+- **Idea:** Build the exact voxel neighbor graph from `voxel_c::getNeighbor(idx, 0, ...)`, self-verify every row is connected, and prune whenever an isolated component of unfilled voxels has size unreachable by a 128-bit subset-sum of unused piece sizes (or `C % uniformSize != 0` on Hollow Pyramid).
+- **Result:** **Reverted.** Cut only **0.1%** of nodes on `Lomino:5/6` (`+0.4 s`) and **3.8%–4.7%** on `HP-19` / `HP-20` (`HP-20`: `13.45 s -> 14.16 s`).
+- **Why:** Exact cover's `sz == 0` check + CD already catches almost every dead pocket via an uncoverable tip/corner voxel inside the pocket, so paying a bitset BFS on every surviving node costs more than the 0.1%–4.7% extra pruning.
+
+### 3.10 Strong Constructive Disjunction / Failed-Literal Probing (1-step SAC) in `TransposedBitCover`
+- **Idea:** At upper tree levels (`pct >= 50%..80%`), tentatively run `propagateFast()` on each candidate row `r_k` of small columns (`size <= 4..24`) and intersect `active &= union_k(bAct_k U bSol_k)`.
+- **Result:** **Reverted.** Only cut **1.7%–5%** of nodes at upper levels (`HP-20`: `13.66 s -> 17.23 s`, `17.66M -> 17.35M`) and **14%** at `pct >= 50%` (`HP-19`: `1.30 s -> 1.61 s`).
+- **Why:** At shallow depths, placing a single row rarely drops other columns to size 1, so `propagateFast` triggers almost zero unit propagation and `Strong CD` degenerates to the 0-step CD we already run.
+
+### 3.11 Conflict-Directed Backjumping (CBJ) in `TransposedBitCover`
+- **Idea:** Track exact ancestor-depth conflict bitmasks when columns hit `size == 0` in `propagateFast` and jump past irrelevant intermediate frames.
+- **Result:** **Reverted.** Cut **< 0.05%** of nodes (`HP-19`: `880,378 -> 880,328`, `HP-20`: `17.656M -> 17.647M`, `Lomino:5`: `5.194M -> 5.194M`).
+- **Why:** MRV + `tightHint` already keeps successive pivots tightly localized around the most recently placed piece, so dead ends almost always involve `frame[top - 1]`.
 
 ---
 
