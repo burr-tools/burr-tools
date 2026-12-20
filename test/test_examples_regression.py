@@ -130,7 +130,10 @@ def run_burrtxt(binary: str, puzzle_path: str, disassemble: bool = False, timeou
 
     t0 = time.time()
     try:
-        proc = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        # 0.7.1 took the first of several equally short separations, so its
+        # levels can only be compared with that (0.7.1 ignores the variable)
+        env = {**os.environ, "BURRTOOLS_DISASM_TIES": "0"}
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env)
         elapsed = time.time() - t0
         parsed = parse_burrtxt_output(proc.stdout, proc.returncode)
         parsed["elapsed_sec"] = round(elapsed, 3)

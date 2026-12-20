@@ -822,8 +822,8 @@ TEST_CASE("a solved problem's solutions read with their disassembly state", "[ui
     const auto all = solutionFacts(prob);
     REQUIRE(all.size() == 1);
     CHECK(all[0].da == DaState::Stored);
-    CHECK(all[0].levelText == "98.2.4.2");
-    CHECK(all[0].level == std::vector<unsigned>{ 98, 2, 4, 2 });
+    CHECK(all[0].levelText == "98.2.4");
+    CHECK(all[0].level == std::vector<unsigned>{ 98, 2, 4 });
     CHECK(all[0].moves > 0);
   }
 
@@ -835,7 +835,7 @@ TEST_CASE("a solved problem's solutions read with their disassembly state", "[ui
     const auto all = solutionFacts(prob);
     REQUIRE(all.size() == 1);
     CHECK(all[0].da == DaState::LevelOnly);
-    CHECK(all[0].levelText == "98.2.4.2");
+    CHECK(all[0].levelText == "98.2.4");
   }
 }
 

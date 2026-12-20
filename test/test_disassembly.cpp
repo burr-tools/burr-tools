@@ -1,5 +1,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "test_helpers.h"
 #include "lib/disassemblernode.h"
@@ -1799,4 +1800,98 @@ TEST_CASE("A disassembler told to stop gives up, says so, and then disassembles 
       CHECK(again->compare(expected.get()) == 0);
   }
   CHECK(someComeApart);
+}
+
+/* ---------------------------------------------------------------------------
+ * Equally short separations (solverSettings_t::disassemblerTies)
+ * ------------------------------------------------------------------------ */
+
+namespace {
+
+/* every step starts where the pieces were just before the step above took
+ * them apart */
+void checkContinuous(const separation_c & s) {
+  REQUIRE(s.getMoves() >= 1);
+  const state_c * before = s.getState(s.getMoves() - 1);
+  for (const separation_c * part : { s.getLeft(), s.getRemoved() }) {
+    if (!part)
+      continue;
+    for (unsigned int i = 0; i < part->getPieceNumber(); i++)
+      for (unsigned int j = 0; j < s.getPieceNumber(); j++)
+        if (s.getPieceName(j) == part->getPieceName(i)) {
+          CHECK(part->getState(0)->getX(i) == before->getX(j));
+          CHECK(part->getState(0)->getY(i) == before->getY(j));
+          CHECK(part->getState(0)->getZ(i) == before->getZ(j));
+        }
+    checkContinuous(*part);
+  }
+}
+
+}
+
+TEST_CASE("disassembler: the level does not depend on how the assembly is turned", "[disasm][ties]") {
+
+  /* The first separation found among equally short ones depends on the
+   * orientation, and in these puzzles what it leads to does as well. */
+  const char * const file = GENERATE("examples/PelikanBurr.xmpuzzle", "examples/Prisgon.xmpuzzle",
+                                     "examples/Dereks_Dozen.xmpuzzle");
+  INFO(file);
+  std::unique_ptr<std::istream> str(openGzFile(file));
+  REQUIRE(str != nullptr);
+  xmlParser_c pars(*str);
+  puzzle_c p(pars);
+  problem_c & problem = *p.getProblem(0);
+
+  solverSettings_t first = bttest::settings(), best = bttest::settings();
+  first.disassemblerTies = false;
+  best.disassemblerTies = true;
+  disassembler_0_c takesFirst(problem, first), takesBest(problem, best);
+
+  std::unique_ptr<assembler_c> assm(p.getGridType()->findAssembler(problem, bttest::settings()));
+  REQUIRE(assm != nullptr);
+  REQUIRE(assm->createMatrix(false, false, false) == assembler_c::ERR_NONE);
+
+  struct FirstSolution : public assembler_cb {
+    disassembler_0_c & dis;
+    std::unique_ptr<assembly_c> found;
+    explicit FirstSolution(disassembler_0_c & d) : dis(d) {}
+    bool assembly(std::unique_ptr<assembly_c> a) override {
+      if (!dis.disassemble(a.get()))
+        return true;
+      found = std::move(a);
+      return false;
+    }
+  } cb(takesFirst);
+  assm->assemble(&cb);
+  REQUIRE(cb.found != nullptr);
+
+  std::unique_ptr<separation_c> expected;
+  bool someFirstIsWorse = false;
+  unsigned int orientations = 0;
+
+  for (unsigned int t = 0; t < p.getGridType()->getSymmetries()->getNumTransformations(); t++) {
+    assembly_c turned(cb.found.get());
+    if (!turned.transform(t, problem, nullptr))
+      continue;
+    INFO("orientation " << t);
+    orientations++;
+
+    const std::unique_ptr<separation_c> a = takesFirst.disassemble(&turned);
+    const std::unique_ptr<separation_c> b = takesBest.disassemble(&turned);
+    REQUIRE(a != nullptr);
+    REQUIRE(b != nullptr);
+    checkContinuous(*b);
+
+    const disassembly_c & da = *a, & db = *b;
+    CHECK(db.compare(&da) <= 0);
+    someFirstIsWorse |= da.compare(&db) > 0;
+
+    if (!expected)
+      expected = std::make_unique<separation_c>(b.get());
+    else
+      CHECK(db.compare(expected.get()) == 0);
+  }
+
+  CHECK(orientations > 1);
+  CHECK(someFirstIsWorse);
 }
