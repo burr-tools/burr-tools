@@ -3230,19 +3230,16 @@ private:
       Frame & f = st.frames[k];
       if (!f.started || f.rowNext >= f.rowEnd)
         continue;
+      const uint32_t rem = f.rowEnd - f.rowNext;
+      const double share = f.w / static_cast<double>(rem);
+      const size_t units = TaskUnits::give(*donor.units, donor.rootUnits, share);
+      if (units == 0)
+        return;
       if (!donor.forced && !donor.pool->claim_work())
         return;
 
-      const uint32_t rem = f.rowEnd - f.rowNext;
-      const double share = f.w / static_cast<double>(rem);
       f.w -= share;
       st.given += share;
-
-      if (*donor.units < 2) {
-        donor.total->fetch_add(1, std::memory_order_relaxed);
-        ++(*donor.units);
-      }
-      const size_t units = TaskUnits::give(*donor.units, donor.rootUnits, share);
       *donor.units -= units;
 
       const uint32_t donatedIdx = --f.rowEnd;
@@ -3492,9 +3489,7 @@ private:
           flushedIter += 256;
         }
         if (published != nullptr && (localIter & 0xFFFu) == 0) {
-          const double denom = 1.0 - st.given;
-          const double share = denom > 0.0 ? std::clamp(st.done / denom, 0.0, 1.0) : 1.0;
-          published->slot->store(taskProgressUnits(share, published->rootUnits, *published->units),
+          published->slot->store(taskProgressUnits(st.done, published->rootUnits, *published->units),
                                  std::memory_order_relaxed);
         }
         if (donor != nullptr && localIter >= donor->nextPoll) {
