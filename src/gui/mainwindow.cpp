@@ -2287,7 +2287,7 @@ void mainWindow_c::cb_About(void) {
              "or see www.fsf.org\n"
              "\n"
              "The program uses\n"
-             "- Fltk, libZ, libpng, gzstream, gl2ps, Lua\n"
+             "- Fltk, libZ, zlib-ng, libpng, gzstream, gl2ps, Lua\n"
              "- Manifold (https://github.com/elalish/manifold)\n"
              "- nlohmann/json (https://github.com/nlohmann/json)\n"
              "- libcurl on Linux (https://curl.se)\n"
@@ -2400,10 +2400,8 @@ bool mainWindow_c::tryToLoad(const char * f, bool * reportedError) {
   if (!fileExists(f)) return false;
 
   auto str = openGzFile(std::filesystem::path(f));   // UTF-8, as FLTK's names are
-  // openGzFile() can still return nullptr here even though fileExists()
-  // just passed: TOCTOU (the file was removed/renamed between the two
-  // calls) or a gzopen() allocation failure. Match the fileExists() early
-  // return above rather than dereferencing a null stream.
+  // openGzFile() can still fail after fileExists() passed: the file may have
+  // gone in between, or may not be readable
   if (!str) return false;
 
   return loadPuzzle(*str, f, reportedError);

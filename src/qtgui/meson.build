@@ -197,7 +197,7 @@ libburr_qtgui = static_library('burr_qtgui', [
   include_directories: [inc, include_directories('.')],
   cpp_args: ['-DBURRTOOLS_VERSION="' + meson.project_version() + '"'] + qt_cpp_args,
   link_with: [libburr_uicore, libburr_core],
-  dependencies: [qt6_dep, thread_dep, zlib_dep, manifold_dep, qtgui_platform_deps, json_dep, httpget_dep],
+  dependencies: [qt6_dep, thread_dep, manifold_dep, qtgui_platform_deps, json_dep, httpget_dep],
 )
 
 # A static Qt (-Dqt_static=true): the plugins have to be linked and named

@@ -51,7 +51,7 @@ private:
     std::vector<char> buffer;             // data buffer
     char              opened;             // open/close state of stream
     int               mode;               // I/O mode
-    bool              failed;             // a gzread() returned an error
+    bool              failed;             // a zng_gzread() returned an error
 
     int flush_buffer();
     template<typename F>
@@ -101,8 +101,8 @@ public:
 
 // ----------------------------------------------------------------------------
 // User classes. Use igzstream and ogzstream analogously to ifstream and
-// ofstream respectively. They read and write files based on the gz*
-// function interface of the zlib. Files are compatible with gzip compression.
+// ofstream respectively. They read and write files based on the zng_gz*
+// function interface of zlib-ng. Files are compatible with gzip compression.
 // ----------------------------------------------------------------------------
 
 class igzstream : public gzstreambase, public std::istream {
@@ -144,7 +144,7 @@ public:
 };
 
 
-// this function opens the named file through zlib's gzopen(), which also
+// this function opens the named file through zlib-ng's zng_gzopen(), which also
 // transparently reads plain, uncompressed files; a plain std::ifstream is
 // tried as a fallback if that fails.
 // Returns nullptr if the file could not be opened at all (e.g. it does not
