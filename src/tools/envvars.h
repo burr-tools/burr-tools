@@ -61,6 +61,8 @@ namespace btenv {
     { "BURRTOOLS_VECTOR", Scope::Solver, "auto|scalar|avx2|avx512|neon", "the most of the vector instructions a run may use (default auto: what the CPU has); scalar is the portable word loop, avx2 keeps AVX2 but not AVX-512; naming one the CPU lacks is an error (benchmarking)" },
     { "BURRTOOLS_DISASM_VECTOR", Scope::Solver, "0|1", "0: the disassembler's movement analysis without vector kernels (benchmarking)" },
     { "BURRTOOLS_COVER_PRECHECK", Scope::Solver, "0|1", "0: the bit-parallel assembler finds dead ends only from its column counts, not first on the union of the rows (benchmarking)" },
+    { "BURRTOOLS_TRANSPOSED_COVER", Scope::Solver, "0|1", "0: disable the column-major bit-parallel engine for tall sparse 0/1 exact-cover matrices, keeping SimdHuangCover (benchmarking)" },
+    { "BURRTOOLS_CONSTRUCTIVE_DISJUNCTION", Scope::Solver, "0|1", "0: disable constructive disjunction pruning in the column-major bit-parallel engine (benchmarking)" },
     { "BURRTOOLS_SHARED_MOVEMENT_CACHE", Scope::Solver, "0|1", "0: each disassembly worker keeps its own movement cache instead of one for all (benchmarking)" },
     { "BURRTOOLS_CLOSURE16", Scope::Solver, "0|1", "0: the disassembler's vector closure in 32-bit lanes instead of 16-bit ones (benchmarking)" },
     { "BURRTOOLS_DISASM_POOL", Scope::Solver, "0|1", "0: disassemble on the solving thread instead of a pool of workers (benchmarking)" },

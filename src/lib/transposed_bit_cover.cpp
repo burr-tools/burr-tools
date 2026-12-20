@@ -1,0 +1,1723 @@
+/* BurrTools
+ *
+ * BurrTools is the legal property of its developers, whose
+ * names are listed in the COPYRIGHT file, which is included
+ * within the source distribution.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ */
+#include "transposed_bit_cover.h"
+
+#include "assembler_pool.h"
+#include "bt_assert.h"
+#include "thread_budget.h"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstdint>
+#include <cstring>
+#include <exception>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#define BT_TRANSPOSED_X86_SIMD 1
+#else
+#define BT_TRANSPOSED_X86_SIMD 0
+#endif
+
+namespace {
+
+using transposed_cover::kMaxColumns;
+using transposed_cover::kMaxRows;
+using transposed_cover::STEP_DISCARD;
+using transposed_cover::STEP_SELECT;
+
+static constexpr uint32_t NONE = UINT32_MAX;
+static constexpr unsigned int kMaxColWords = kMaxColumns / 64; // 16
+
+/* Compact fixed-capacity column bitset (up to 1024 columns, iterating only
+ * over 0..colWords-1). Kept on the stack with zero heap allocations. */
+struct ColMask {
+  uint64_t w[kMaxColWords] = {};
+
+  inline void clear(unsigned int nWords) {
+    for (unsigned int i = 0; i < nWords; i++)
+      w[i] = 0;
+  }
+  inline void set(unsigned int b) {
+    w[b >> 6] |= (uint64_t(1) << (b & 63));
+  }
+  inline void clr(unsigned int b) {
+    w[b >> 6] &= ~(uint64_t(1) << (b & 63));
+  }
+  inline bool test(unsigned int b) const {
+    return (w[b >> 6] >> (b & 63)) & 1u;
+  }
+  inline bool empty(unsigned int nWords) const {
+    uint64_t acc = 0;
+    for (unsigned int i = 0; i < nWords; i++)
+      acc |= w[i];
+    return acc == 0;
+  }
+  inline unsigned int popcount(unsigned int nWords) const {
+    unsigned int cnt = 0;
+    for (unsigned int i = 0; i < nWords; i++)
+      cnt += static_cast<unsigned int>(std::popcount(w[i]));
+    return cnt;
+  }
+  inline void andNotAssign(const ColMask & o, unsigned int nWords) {
+    for (unsigned int i = 0; i < nWords; i++)
+      w[i] &= ~o.w[i];
+  }
+  inline void andAssign(const ColMask & o, unsigned int nWords) {
+    for (unsigned int i = 0; i < nWords; i++)
+      w[i] &= o.w[i];
+  }
+  inline void orAssign(const ColMask & o, unsigned int nWords) {
+    for (unsigned int i = 0; i < nWords; i++)
+      w[i] |= o.w[i];
+  }
+  inline ColMask bitAnd(const ColMask & o, unsigned int nWords) const {
+    ColMask r;
+    for (unsigned int i = 0; i < nWords; i++)
+      r.w[i] = w[i] & o.w[i];
+    return r;
+  }
+  inline ColMask bitAndNot(const ColMask & o, unsigned int nWords) const {
+    ColMask r;
+    for (unsigned int i = 0; i < nWords; i++)
+      r.w[i] = w[i] & ~o.w[i];
+    return r;
+  }
+  template <typename Fn>
+  inline void forEach(unsigned int nWords, Fn && fn) const {
+    for (unsigned int i = 0; i < nWords; i++) {
+      uint64_t x = w[i];
+      const unsigned int base = i * 64;
+      while (x != 0) {
+        fn(base + static_cast<unsigned int>(std::countr_zero(x)));
+        x &= x - 1;
+      }
+    }
+  }
+  template <typename Fn>
+  inline int forEachBreak(unsigned int nWords, Fn && fn) const {
+    for (unsigned int i = 0; i < nWords; i++) {
+      uint64_t x = w[i];
+      const unsigned int base = i * 64;
+      while (x != 0) {
+        const int rc = fn(base + static_cast<unsigned int>(std::countr_zero(x)));
+        if (rc != 0)
+          return rc;
+        x &= x - 1;
+      }
+    }
+    return 0;
+  }
+};
+
+/* 64-byte aligned row bitset organized in 512-bit (8 x uint64_t) chunks so
+ * AVX-512, AVX2 (two 256-bit halves), and scalar loops share one layout. */
+template <unsigned int MaxVecs>
+struct alignas(64) RowBits {
+  static constexpr unsigned int kMaxWords = MaxVecs * 8;
+  uint64_t w[kMaxWords] = {};
+
+  inline void clear(unsigned int nVec) {
+    std::memset(w, 0, static_cast<size_t>(nVec) * 64);
+  }
+  inline void copyFrom(const RowBits & o, unsigned int nVec) {
+    std::memcpy(w, o.w, static_cast<size_t>(nVec) * 64);
+  }
+  inline void setBit(uint32_t r) {
+    w[r >> 6] |= (uint64_t(1) << (r & 63));
+  }
+  inline void clrBit(uint32_t r) {
+    w[r >> 6] &= ~(uint64_t(1) << (r & 63));
+  }
+  inline bool testBit(uint32_t r) const {
+    return (w[r >> 6] >> (r & 63)) & 1u;
+  }
+};
+
+enum class KernelKind : uint8_t {
+  Scalar,
+  AVX2,
+  AVX512,
+};
+
+/* --- Per-chunk (512-bit = 8 x uint64_t) ISA kernels --- */
+
+inline bool chunkNonZeroScalar(const uint64_t * a) {
+  return (a[0] | a[1] | a[2] | a[3] | a[4] | a[5] | a[6] | a[7]) != 0;
+}
+
+inline void chunkAndNotScalar(const uint64_t * src, const uint64_t * kill, uint64_t * dst) {
+  for (int i = 0; i < 8; i++)
+    dst[i] = src[i] & ~kill[i];
+}
+
+inline void chunkOrIntoScalar(uint64_t * dst, const uint64_t * src) {
+  for (int i = 0; i < 8; i++)
+    dst[i] |= src[i];
+}
+
+inline bool chunkAndIntoScalar(uint64_t * dst, const uint64_t * src) {
+  uint64_t any = 0;
+  for (int i = 0; i < 8; i++) {
+    dst[i] &= src[i];
+    any |= dst[i];
+  }
+  return any != 0;
+}
+
+inline bool chunkTestOverlapScalar(const uint64_t * a, const uint64_t * b) {
+  uint64_t any = 0;
+  for (int i = 0; i < 8; i++)
+    any |= (a[i] & b[i]);
+  return any != 0;
+}
+
+inline unsigned int chunkPopcntAndScalar(const uint64_t * a, const uint64_t * b) {
+  unsigned int cnt = 0;
+  for (int i = 0; i < 8; i++)
+    cnt += static_cast<unsigned int>(std::popcount(a[i] & b[i]));
+  return cnt;
+}
+
+#if BT_TRANSPOSED_X86_SIMD
+
+__attribute__((target("avx2")))
+inline bool applyRowChunkAvx2(const uint64_t * src, const uint64_t * colBase,
+                              size_t colStrideWords, const uint16_t * cellCols,
+                              uint16_t len, unsigned int chunkWordOff, uint64_t * dst) {
+  const uint64_t * c0 = colBase + static_cast<size_t>(cellCols[0]) * colStrideWords + chunkWordOff;
+  __m256i k0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(c0));
+  __m256i k1 = _mm256_load_si256(reinterpret_cast<const __m256i *>(c0 + 4));
+  for (uint16_t j = 1; j < len; j++) {
+    const uint64_t * cj = colBase + static_cast<size_t>(cellCols[j]) * colStrideWords + chunkWordOff;
+    k0 = _mm256_or_si256(k0, _mm256_load_si256(reinterpret_cast<const __m256i *>(cj)));
+    k1 = _mm256_or_si256(k1, _mm256_load_si256(reinterpret_cast<const __m256i *>(cj + 4)));
+  }
+  __m256i r0 = _mm256_andnot_si256(k0, _mm256_load_si256(reinterpret_cast<const __m256i *>(src)));
+  __m256i r1 = _mm256_andnot_si256(k1, _mm256_load_si256(reinterpret_cast<const __m256i *>(src + 4)));
+  _mm256_store_si256(reinterpret_cast<__m256i *>(dst), r0);
+  _mm256_store_si256(reinterpret_cast<__m256i *>(dst + 4), r1);
+  __m256i o = _mm256_or_si256(r0, r1);
+  return _mm256_testz_si256(o, o) == 0;
+}
+
+__attribute__((target("avx2")))
+inline bool cdChunkAvx2(uint64_t * actPtr, const uint64_t * colPtr,
+                        const uint64_t * colBase, size_t colStrideWords,
+                        const uint32_t * rids, size_t nr,
+                        const uint32_t * rowOff, const uint16_t * rowLen,
+                        const uint16_t * rowCols, unsigned int chunkWordOff,
+                        uint64_t * killedOut, bool & stillActive) {
+  __m256i a0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(actPtr));
+  __m256i a1 = _mm256_load_si256(reinterpret_cast<const __m256i *>(actPtr + 4));
+  __m256i c0 = _mm256_andnot_si256(_mm256_load_si256(reinterpret_cast<const __m256i *>(colPtr)), a0);
+  __m256i c1 = _mm256_andnot_si256(_mm256_load_si256(reinterpret_cast<const __m256i *>(colPtr + 4)), a1);
+  __m256i co = _mm256_or_si256(c0, c1);
+  if (_mm256_testz_si256(co, co))
+    return false;
+  for (size_t k = 0; k < nr; k++) {
+    const uint32_t r = rids[k];
+    const uint16_t * rc = rowCols + rowOff[r];
+    const uint16_t len = rowLen[r];
+    const uint64_t * p0 = colBase + static_cast<size_t>(rc[0]) * colStrideWords + chunkWordOff;
+    __m256i k0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(p0));
+    __m256i k1 = _mm256_load_si256(reinterpret_cast<const __m256i *>(p0 + 4));
+    for (uint16_t j = 1; j < len; j++) {
+      const uint64_t * pj = colBase + static_cast<size_t>(rc[j]) * colStrideWords + chunkWordOff;
+      k0 = _mm256_or_si256(k0, _mm256_load_si256(reinterpret_cast<const __m256i *>(pj)));
+      k1 = _mm256_or_si256(k1, _mm256_load_si256(reinterpret_cast<const __m256i *>(pj + 4)));
+    }
+    c0 = _mm256_and_si256(c0, k0);
+    c1 = _mm256_and_si256(c1, k1);
+    co = _mm256_or_si256(c0, c1);
+    if (_mm256_testz_si256(co, co))
+      return false;
+  }
+  __m256i n0 = _mm256_andnot_si256(c0, a0);
+  __m256i n1 = _mm256_andnot_si256(c1, a1);
+  _mm256_store_si256(reinterpret_cast<__m256i *>(actPtr), n0);
+  _mm256_store_si256(reinterpret_cast<__m256i *>(actPtr + 4), n1);
+  _mm256_store_si256(reinterpret_cast<__m256i *>(killedOut), c0);
+  _mm256_store_si256(reinterpret_cast<__m256i *>(killedOut + 4), c1);
+  __m256i no = _mm256_or_si256(n0, n1);
+  stillActive = (_mm256_testz_si256(no, no) == 0);
+  return true;
+}
+
+__attribute__((target("avx512f")))
+inline bool applyRowChunkAvx512(const uint64_t * src, const uint64_t * colBase,
+                                size_t colStrideWords, const uint16_t * cellCols,
+                                uint16_t len, unsigned int chunkWordOff, uint64_t * dst) {
+  const uint64_t * c0 = colBase + static_cast<size_t>(cellCols[0]) * colStrideWords + chunkWordOff;
+  __m512i k = _mm512_load_si512(reinterpret_cast<const void *>(c0));
+  for (uint16_t j = 1; j < len; j++) {
+    const uint64_t * cj = colBase + static_cast<size_t>(cellCols[j]) * colStrideWords + chunkWordOff;
+    k = _mm512_or_si512(k, _mm512_load_si512(reinterpret_cast<const void *>(cj)));
+  }
+  __m512i r = _mm512_andnot_si512(k, _mm512_load_si512(reinterpret_cast<const void *>(src)));
+  _mm512_store_si512(reinterpret_cast<void *>(dst), r);
+  return _mm512_test_epi64_mask(r, r) != 0;
+}
+
+__attribute__((target("avx512f")))
+inline bool cdChunkAvx512(uint64_t * actPtr, const uint64_t * colPtr,
+                          const uint64_t * colBase, size_t colStrideWords,
+                          const uint32_t * rids, size_t nr,
+                          const uint32_t * rowOff, const uint16_t * rowLen,
+                          const uint16_t * rowCols, unsigned int chunkWordOff,
+                          uint64_t * killedOut, bool & stillActive) {
+  __m512i act = _mm512_load_si512(reinterpret_cast<const void *>(actPtr));
+  __m512i cand = _mm512_andnot_si512(_mm512_load_si512(reinterpret_cast<const void *>(colPtr)), act);
+  if (_mm512_test_epi64_mask(cand, cand) == 0)
+    return false;
+  for (size_t k = 0; k < nr; k++) {
+    const uint32_t r = rids[k];
+    const uint16_t * rc = rowCols + rowOff[r];
+    const uint16_t len = rowLen[r];
+    const uint64_t * p0 = colBase + static_cast<size_t>(rc[0]) * colStrideWords + chunkWordOff;
+    __m512i kill = _mm512_load_si512(reinterpret_cast<const void *>(p0));
+    for (uint16_t j = 1; j < len; j++) {
+      const uint64_t * pj = colBase + static_cast<size_t>(rc[j]) * colStrideWords + chunkWordOff;
+      kill = _mm512_or_si512(kill, _mm512_load_si512(reinterpret_cast<const void *>(pj)));
+    }
+    cand = _mm512_and_si512(cand, kill);
+    if (_mm512_test_epi64_mask(cand, cand) == 0)
+      return false;
+  }
+  __m512i newAct = _mm512_andnot_si512(cand, act);
+  _mm512_store_si512(reinterpret_cast<void *>(actPtr), newAct);
+  _mm512_store_si512(reinterpret_cast<void *>(killedOut), cand);
+  stillActive = (_mm512_test_epi64_mask(newAct, newAct) != 0);
+  return true;
+}
+
+__attribute__((target("avx2")))
+inline void chunkOrIntoAvx2(uint64_t * dst, const uint64_t * src) {
+  __m256i d0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(dst));
+  __m256i d1 = _mm256_load_si256(reinterpret_cast<const __m256i *>(dst + 4));
+  __m256i s0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(src));
+  __m256i s1 = _mm256_load_si256(reinterpret_cast<const __m256i *>(src + 4));
+  _mm256_store_si256(reinterpret_cast<__m256i *>(dst), _mm256_or_si256(d0, s0));
+  _mm256_store_si256(reinterpret_cast<__m256i *>(dst + 4), _mm256_or_si256(d1, s1));
+}
+
+__attribute__((target("avx2")))
+inline bool chunkAndIntoAvx2(uint64_t * dst, const uint64_t * src) {
+  __m256i d0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(dst));
+  __m256i d1 = _mm256_load_si256(reinterpret_cast<const __m256i *>(dst + 4));
+  __m256i s0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(src));
+  __m256i s1 = _mm256_load_si256(reinterpret_cast<const __m256i *>(src + 4));
+  __m256i r0 = _mm256_and_si256(d0, s0);
+  __m256i r1 = _mm256_and_si256(d1, s1);
+  _mm256_store_si256(reinterpret_cast<__m256i *>(dst), r0);
+  _mm256_store_si256(reinterpret_cast<__m256i *>(dst + 4), r1);
+  __m256i o = _mm256_or_si256(r0, r1);
+  return _mm256_testz_si256(o, o) == 0;
+}
+
+__attribute__((target("avx2")))
+inline bool chunkTestOverlapAvx2(const uint64_t * a, const uint64_t * b) {
+  __m256i a0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(a));
+  __m256i a1 = _mm256_load_si256(reinterpret_cast<const __m256i *>(a + 4));
+  __m256i b0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(b));
+  __m256i b1 = _mm256_load_si256(reinterpret_cast<const __m256i *>(b + 4));
+  __m256i o = _mm256_or_si256(_mm256_and_si256(a0, b0), _mm256_and_si256(a1, b1));
+  return _mm256_testz_si256(o, o) == 0;
+}
+
+__attribute__((target("avx512f")))
+inline void chunkOrIntoAvx512(uint64_t * dst, const uint64_t * src) {
+  __m512i d = _mm512_load_si512(reinterpret_cast<const void *>(dst));
+  __m512i s = _mm512_load_si512(reinterpret_cast<const void *>(src));
+  _mm512_store_si512(reinterpret_cast<void *>(dst), _mm512_or_si512(d, s));
+}
+
+__attribute__((target("avx512f")))
+inline bool chunkTestOverlapAvx512(const uint64_t * a, const uint64_t * b) {
+  __m512i va = _mm512_load_si512(reinterpret_cast<const void *>(a));
+  __m512i vb = _mm512_load_si512(reinterpret_cast<const void *>(b));
+  return _mm512_test_epi64_mask(va, vb) != 0;
+}
+
+__attribute__((target("avx512f")))
+inline uint8_t chunkAndMaskAvx512(const uint64_t * a, const uint64_t * b, uint64_t * out) {
+  __m512i va = _mm512_load_si512(reinterpret_cast<const void *>(a));
+  __m512i vb = _mm512_load_si512(reinterpret_cast<const void *>(b));
+  __m512i r = _mm512_and_si512(va, vb);
+  uint8_t m = static_cast<uint8_t>(_mm512_test_epi64_mask(r, r));
+  if (m != 0)
+    _mm512_store_si512(reinterpret_cast<void *>(out), r);
+  return m;
+}
+
+__attribute__((target("avx512f,avx512vpopcntdq")))
+inline unsigned int countColAvx512Vpopcnt(
+    const uint64_t * activeW, const uint64_t * colW, uint32_t vm) {
+  __m512i acc = _mm512_setzero_si512();
+  while (vm != 0) {
+    const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+    vm &= vm - 1;
+    __m512i va = _mm512_load_si512(reinterpret_cast<const void *>(activeW + vi * 8));
+    __m512i vb = _mm512_load_si512(reinterpret_cast<const void *>(colW + vi * 8));
+    acc = _mm512_add_epi64(acc, _mm512_popcnt_epi64(_mm512_and_si512(va, vb)));
+  }
+  alignas(64) uint64_t tmp[8];
+  _mm512_store_si512(reinterpret_cast<void *>(tmp), acc);
+  return static_cast<unsigned int>(
+    tmp[0] + tmp[1] + tmp[2] + tmp[3] + tmp[4] + tmp[5] + tmp[6] + tmp[7]);
+}
+
+#endif // BT_TRANSPOSED_X86_SIMD
+
+template <unsigned int MaxVecs>
+class TransposedBitCover final : public ISimdHuangCover {
+public:
+  static constexpr unsigned int kTierMaxRows = MaxVecs * 512;
+  using Bits = RowBits<MaxVecs>;
+
+  TransposedBitCover(unsigned int num_columns_, unsigned int num_shapes_,
+                     const solverSettings_t & settings)
+    : numColumns(num_columns_), numShapes(num_shapes_),
+      colWords((num_columns_ + 63) / 64),
+      useCD(settings.constructiveDisjunction),
+      donate(settings.donate),
+      donateEvery(settings.donateEvery),
+      fanout(settings.splitFanout)
+  {
+    if (num_columns_ == 0 || num_columns_ > kMaxColumns)
+      bt_te("TransposedBitCover: column count out of range");
+
+    kernel = KernelKind::Scalar;
+#if BT_TRANSPOSED_X86_SIMD
+    if (settings.avx512()) {
+      kernel = KernelKind::AVX512;
+      hasVpopcntdq = __builtin_cpu_supports("avx512vpopcntdq");
+    } else if (settings.avx2()) {
+      kernel = KernelKind::AVX2;
+    }
+#endif
+    colDeclared.assign(numColumns, false);
+    colRequired.assign(numColumns, false);
+  }
+
+  void setColumnBounds(unsigned int col, unsigned int min_w, unsigned int max_w,
+                       bool /*is_voxel*/, bool /*is_shape*/, bool is_range, bool is_hole) override {
+    if (col == 0 || col > numColumns)
+      bt_te("TransposedBitCover::setColumnBounds: column out of range");
+    if (is_hole)
+      bt_te("TransposedBitCover::setColumnBounds: hole columns not supported");
+    if (is_range) {
+      if (!rowNodeId.empty())
+        bt_te("TransposedBitCover::setColumnBounds: range column declared after rows");
+      if (hasRange && rangeCol != col)
+        bt_te("TransposedBitCover::setColumnBounds: a second range column");
+      hasRange = true;
+      rangeCol = col;
+      rangeMin = min_w;
+      rangeMax = max_w;
+      colDeclared[col - 1] = true;
+      return;
+    }
+    if (max_w != 1 || min_w > 1)
+      bt_te("TransposedBitCover::setColumnBounds: non-0/1 column bounds not supported");
+    colDeclared[col - 1] = true;
+    colRequired[col - 1] = (min_w == 1);
+  }
+
+  void setHoles(unsigned int /*h*/) override {
+    /* Hole columns are rejected in setColumnBounds(); assembler_1_c passes
+     * holes = UINT_MAX when there are no variable voxels at all. */
+  }
+
+  uint32_t addRow(unsigned int node_id, unsigned int /*shape_id*/, unsigned int /*shape_col*/,
+                  unsigned int /*shape_row_idx*/, unsigned int range_weight,
+                  const std::vector<unsigned int> & cols,
+                  const std::vector<unsigned int> & weights) override {
+    if (weights.size() != cols.size())
+      bt_te("TransposedBitCover::addRow: weights and columns differ in number");
+    if (rowNodeId.size() >= kTierMaxRows)
+      bt_te("TransposedBitCover::addRow: row count exceeds tier capacity");
+
+    const uint32_t r = static_cast<uint32_t>(rowNodeId.size());
+    const uint32_t off = static_cast<uint32_t>(rowCellCols.size());
+    uint32_t len = 0;
+
+    for (size_t i = 0; i < cols.size(); i++) {
+      const unsigned int c = cols[i];
+      if (c == 0 || c > numColumns)
+        bt_te("TransposedBitCover::addRow: column out of range");
+      if (hasRange && c == rangeCol)
+        continue;
+      if (weights[i] != 1)
+        bt_te("TransposedBitCover::addRow: weight other than 1 outside range column");
+      rowCellCols.push_back(static_cast<uint16_t>(c - 1));
+      len++;
+    }
+    if (len == 0)
+      bt_te("TransposedBitCover::addRow: row without columns");
+
+    rowCellOff.push_back(off);
+    rowCellLen.push_back(static_cast<uint16_t>(len));
+    rowNodeId.push_back(node_id);
+    rowRangeWeight.push_back(hasRange ? range_weight : 0u);
+    registerNodeAlias(node_id, r);
+    return r;
+  }
+
+  void registerNodeAlias(unsigned int node_id, uint32_t row_idx) override {
+    if (node_id >= nodeToRow.size())
+      nodeToRow.resize(static_cast<size_t>(node_id) + 1, NONE);
+    nodeToRow[node_id] = row_idx;
+  }
+
+  void solve(SolutionCallback callback, std::stop_token stop,
+             std::atomic<uint64_t> & iterations) const override {
+    solveSubtree({}, {}, std::move(callback), stop, iterations);
+  }
+
+  void solveSubtree(const std::vector<unsigned int> & prefix_node_ids,
+                    const std::vector<unsigned int> & hidden_node_ids,
+                    SolutionCallback callback, std::stop_token stop,
+                    std::atomic<uint64_t> & iterations) const override {
+    build();
+    HuangSeed seed;
+    for (unsigned int n : hidden_node_ids) {
+      seed.prefix.push_back(n);
+      seed.pivotShape.push_back(STEP_DISCARD);
+    }
+    for (unsigned int n : prefix_node_ids) {
+      seed.prefix.push_back(n);
+      seed.pivotShape.push_back(STEP_SELECT);
+    }
+    State st;
+    const Replay rep = replay(seed, st);
+    if (rep == REPLAY_INVALID)
+      bt_te("TransposedBitCover::solveSubtree: rows do not fit together");
+    if (rep == REPLAY_DEAD)
+      return;
+    ConsumeCallback cb = [&](const std::vector<unsigned int> & s, bool & consumed) {
+      consumed = true;
+      return callback(s);
+    };
+    run(st, cb, stop, iterations, nullptr, nullptr);
+  }
+
+  using ISimdHuangCover::parallelSolve;
+  void parallelSolve(unsigned int num_workers, ConsumeCallback callback,
+                     std::stop_source & runStop,
+                     std::atomic<unsigned long> & iterations,
+                     std::atomic<size_t> & total_tasks,
+                     std::atomic<size_t> & completed_tasks,
+                     ThreadBudget * budget = nullptr,
+                     const std::vector<HuangSeed> * resume_seeds = nullptr,
+                     std::vector<HuangSeed> * salvaged_seeds = nullptr,
+                     std::atomic<unsigned long> * donations = nullptr) const override {
+    build();
+    std::stop_token stop = runStop.get_token();
+
+    std::vector<HuangSeed> tasks;
+    const bool resumed = resume_seeds != nullptr && !resume_seeds->empty();
+    if (resumed) {
+      tasks = *resume_seeds;
+    } else {
+      tasks = generateTasks(num_workers > 1 ? std::max<size_t>(32, num_workers * 8) : 1);
+      completed_tasks.store(0, std::memory_order_relaxed);
+      total_tasks.store(tasks.size() * TaskUnits::kWhole, std::memory_order_release);
+    }
+
+    if (tasks.empty())
+      return;
+
+    if (stop.stop_requested()) {
+      if (salvaged_seeds != nullptr)
+        for (auto & t : tasks)
+          salvaged_seeds->push_back(std::move(t));
+      return;
+    }
+
+    AssemblyTaskPool<HuangSeed> pool;
+    pool.seed(std::move(tasks));
+    pool.setBudget(budget);
+
+    std::stop_callback wakeParkedOnStop(stop, [&] {
+      pool.notify();
+      if (budget != nullptr)
+        budget->notify();
+    });
+
+    std::exception_ptr worker_exception = nullptr;
+    std::mutex exception_mutex;
+    std::mutex salvage_mutex;
+
+    auto worker_fn = [&](std::stop_token st, unsigned int workerIdx) {
+      std::atomic<double> * slot = progressSlots != nullptr ? progressSlots->slot(workerIdx) : nullptr;
+      try {
+        State state;
+        HuangSeed t;
+        while (pool.pop_task(t, stop, st)) {
+          try {
+            const Replay rep = replay(t, state);
+            if (rep == REPLAY_INVALID)
+              bt_te("TransposedBitCover::parallelSolve: seed does not replay");
+            size_t units = t.units;
+            Donor donor{&pool, &units, donateEvery > 0 ? donateEvery : 256, donateEvery > 0,
+                        donations, 0, &total_tasks, t.units};
+            donor.nextPoll = donor.interval;
+            const Published published{slot, &units, t.units};
+            std::atomic<uint64_t> taskIter{0};
+            const bool done = (rep == REPLAY_DEAD) ||
+                              run(state, callback, stop, taskIter, donate ? &donor : nullptr,
+                                  slot != nullptr ? &published : nullptr);
+            iterations.fetch_add(taskIter.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            const double reached = slot != nullptr ? slot->exchange(0.0, std::memory_order_relaxed) : 0.0;
+            if (done) {
+              completed_tasks.fetch_add(units, std::memory_order_release);
+            } else if (salvaged_seeds != nullptr) {
+              std::vector<HuangSeed> remSeeds;
+              salvageState(state, remSeeds);
+              if (!remSeeds.empty()) {
+                const size_t counted = unitsDoneAtStop(reached, units, remSeeds.size());
+                completed_tasks.fetch_add(counted, std::memory_order_release);
+                const size_t remUnits = units - counted;
+                const size_t baseU = remUnits / remSeeds.size();
+                size_t extraU = remUnits % remSeeds.size();
+                for (auto & rs : remSeeds) {
+                  rs.units = baseU + (extraU > 0 ? 1 : 0);
+                  if (extraU > 0) extraU--;
+                }
+                std::lock_guard<std::mutex> lock(salvage_mutex);
+                for (auto & rs : remSeeds)
+                  salvaged_seeds->push_back(std::move(rs));
+              } else {
+                completed_tasks.fetch_add(units, std::memory_order_release);
+              }
+            }
+          } catch (...) {
+            pool.finishTask();
+            throw;
+          }
+          pool.finishTask();
+        }
+      } catch (...) {
+        std::lock_guard<std::mutex> lock(exception_mutex);
+        if (!worker_exception)
+          worker_exception = std::current_exception();
+        runStop.request_stop();
+      }
+    };
+
+    std::vector<std::jthread> threads;
+    threads.reserve(num_workers > 0 ? num_workers - 1 : 0);
+    for (unsigned int i = 1; i < num_workers; i++)
+      threads.emplace_back([&worker_fn, i](std::stop_token st) { worker_fn(st, i); });
+
+    worker_fn({}, 0);
+
+    for (auto & th : threads)
+      if (th.joinable())
+        th.join();
+
+    if (worker_exception)
+      std::rethrow_exception(worker_exception);
+
+    if (salvaged_seeds != nullptr)
+      for (auto & t : pool.drain())
+        salvaged_seeds->push_back(std::move(t));
+  }
+
+  bool seedReplays(const HuangSeed & seed) const override {
+    build();
+    State st;
+    return replay(seed, st) != REPLAY_INVALID;
+  }
+
+  unsigned int getNumRows() const override { return static_cast<unsigned int>(rowNodeId.size()); }
+  unsigned int getNumColumns() const override { return numColumns; }
+  unsigned int getNumShapes() const override { return numShapes; }
+
+  const char * activeKernel() const override {
+    switch (kernel) {
+      case KernelKind::AVX512: return "avx512";
+      case KernelKind::AVX2:   return "avx2";
+      case KernelKind::Scalar: return "scalar";
+    }
+    return "scalar";
+  }
+
+private:
+  unsigned int numColumns = 0;
+  unsigned int numShapes = 0;
+  unsigned int colWords = 0;
+  KernelKind kernel = KernelKind::Scalar;
+#if BT_TRANSPOSED_X86_SIMD
+  bool hasVpopcntdq = false;
+#endif
+  bool useCD = true;
+  bool donate = true;
+  unsigned long donateEvery = 0;
+  unsigned int fanout = SplitFanout::kDefault;
+
+  bool hasRange = false;
+  unsigned int rangeCol = 0;
+  unsigned int rangeMin = 0;
+  unsigned int rangeMax = 0;
+
+  std::vector<bool> colDeclared;
+  std::vector<bool> colRequired;
+  std::vector<uint16_t> rowCellCols;
+  std::vector<uint32_t> rowCellOff;
+  std::vector<uint16_t> rowCellLen;
+  std::vector<unsigned int> rowNodeId;
+  std::vector<unsigned int> rowRangeWeight;
+  std::vector<uint32_t> nodeToRow;
+
+  /* Read-only data populated once in build(). */
+  mutable std::once_flag builtOnce;
+  mutable uint32_t nRows = 0;
+  mutable unsigned int nVec = 0;
+  mutable unsigned int totalReqCols = 0;
+  mutable ColMask initReqCols;
+  mutable Bits initActive;
+  mutable uint32_t initActMask = 0;
+  mutable std::vector<Bits> colBits;        // [c0]: bitset of rows covering 0-based col c0
+  mutable std::vector<uint32_t> colVecMask; // [c0]: non-zero 512-bit chunk bitmask of colBits[c0]
+  mutable std::vector<ColMask> rowReqMask;  // [r]: required columns covered by row r
+  mutable std::vector<ColMask> rowAllMask;  // [r]: all non-range columns covered by row r
+
+  void build() const {
+    std::call_once(builtOnce, [this] {
+      nRows = static_cast<uint32_t>(rowNodeId.size());
+      nVec = (nRows + 511u) / 512u;
+      initReqCols.clear(colWords);
+      totalReqCols = 0;
+      for (unsigned int c0 = 0; c0 < numColumns; c0++) {
+        if (hasRange && c0 + 1 == rangeCol)
+          continue;
+        if (colDeclared[c0] && colRequired[c0]) {
+          initReqCols.set(c0);
+          totalReqCols++;
+        }
+      }
+
+      colBits.resize(numColumns);
+      for (unsigned int c0 = 0; c0 < numColumns; c0++)
+        colBits[c0].clear(nVec);
+
+      rowReqMask.resize(nRows);
+      rowAllMask.resize(nRows);
+      for (uint32_t r = 0; r < nRows; r++) {
+        rowReqMask[r].clear(colWords);
+        rowAllMask[r].clear(colWords);
+        const uint32_t off = rowCellOff[r];
+        const uint16_t len = rowCellLen[r];
+        for (uint16_t j = 0; j < len; j++) {
+          const unsigned int c0 = rowCellCols[off + j];
+          if (!colDeclared[c0])
+            bt_te("TransposedBitCover: row in undeclared column");
+          colBits[c0].setBit(r);
+          rowAllMask[r].set(c0);
+          if (colRequired[c0])
+            rowReqMask[r].set(c0);
+        }
+      }
+
+      colVecMask.assign(numColumns, 0);
+      for (unsigned int c0 = 0; c0 < numColumns; c0++) {
+        for (unsigned int vi = 0; vi < nVec; vi++) {
+          if (chunkNonZeroScalar(&colBits[c0].w[vi * 8]))
+            colVecMask[c0] |= (uint32_t(1) << vi);
+        }
+      }
+
+      initActive.clear(nVec);
+      for (uint32_t r = 0; r < nRows; r++)
+        initActive.setBit(r);
+      initActMask = (nVec == 32) ? UINT32_MAX : ((uint32_t(1) << nVec) - 1u);
+    });
+  }
+
+  /* --- Low-level bitset primitives dispatching to the selected ISA --- */
+
+  inline uint32_t applyRow(const Bits & src, uint32_t srcMask, uint32_t r, Bits & dst) const {
+    const uint32_t off = rowCellOff[r];
+    const uint16_t len = rowCellLen[r];
+    const uint16_t * cellCols = rowCellCols.data() + off;
+    const uint64_t * colBase = colBits[0].w;
+    constexpr size_t colStride = Bits::kMaxWords;
+    uint32_t vm = srcMask;
+    uint32_t newMask = 0;
+
+#if BT_TRANSPOSED_X86_SIMD
+    if (kernel == KernelKind::AVX512) {
+      while (vm != 0) {
+        const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+        vm &= vm - 1;
+        if (applyRowChunkAvx512(&src.w[vi * 8], colBase, colStride, cellCols, len, vi * 8, &dst.w[vi * 8]))
+          newMask |= (uint32_t(1) << vi);
+      }
+      return newMask;
+    }
+    if (kernel == KernelKind::AVX2) {
+      while (vm != 0) {
+        const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+        vm &= vm - 1;
+        if (applyRowChunkAvx2(&src.w[vi * 8], colBase, colStride, cellCols, len, vi * 8, &dst.w[vi * 8]))
+          newMask |= (uint32_t(1) << vi);
+      }
+      return newMask;
+    }
+#endif
+    while (vm != 0) {
+      const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+      vm &= vm - 1;
+      uint64_t kill[8];
+      const uint64_t * firstCol = &colBits[cellCols[0]].w[vi * 8];
+      std::memcpy(kill, firstCol, 64);
+      for (uint16_t j = 1; j < len; j++)
+        chunkOrIntoScalar(kill, &colBits[cellCols[j]].w[vi * 8]);
+      chunkAndNotScalar(&src.w[vi * 8], kill, &dst.w[vi * 8]);
+      if (chunkNonZeroScalar(&dst.w[vi * 8]))
+        newMask |= (uint32_t(1) << vi);
+    }
+    return newMask;
+  }
+
+  /* Fast check returning 0, 1 (with uniqueRow), or 2 (>= 2) without popcnt. */
+  inline unsigned int countColCap2(const Bits & active, uint32_t actMask,
+                                   unsigned int c0, uint32_t & uniqueRow) const {
+    uint32_t vm = actMask & colVecMask[c0];
+    if (vm == 0)
+      return 0;
+    const Bits & cb = colBits[c0];
+    unsigned int found = 0;
+
+#if BT_TRANSPOSED_X86_SIMD
+    if (kernel == KernelKind::AVX512) {
+      alignas(64) uint64_t tmp[8];
+      while (vm != 0) {
+        const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+        vm &= vm - 1;
+        const uint8_t m = chunkAndMaskAvx512(&active.w[vi * 8], &cb.w[vi * 8], tmp);
+        if (m == 0)
+          continue;
+        if (found != 0 || (m & (m - 1u)) != 0)
+          return 2;
+        const unsigned int lane = static_cast<unsigned int>(std::countr_zero(m));
+        const uint64_t word = tmp[lane];
+        if ((word & (word - 1u)) != 0)
+          return 2;
+        uniqueRow = vi * 512u + lane * 64u + static_cast<uint32_t>(std::countr_zero(word));
+        found = 1;
+      }
+      return found;
+    }
+#endif
+    while (vm != 0) {
+      const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+      vm &= vm - 1;
+      const uint64_t * aw = &active.w[vi * 8];
+      const uint64_t * cw = &cb.w[vi * 8];
+      for (unsigned int k = 0; k < 8; k++) {
+        const uint64_t x = aw[k] & cw[k];
+        if (x == 0)
+          continue;
+        if (found != 0 || (x & (x - 1u)) != 0)
+          return 2;
+        uniqueRow = vi * 512u + k * 64u + static_cast<uint32_t>(std::countr_zero(x));
+        found = 1;
+      }
+    }
+    return found;
+  }
+
+  /* Count active rows in c0; when limit <= 2 dispatches to branchless countColCap2. */
+  inline unsigned int countCol(const Bits & active, uint32_t actMask,
+                               unsigned int c0, unsigned int limit, uint32_t & uniqueRow) const {
+    if (limit <= 2)
+      return countColCap2(active, actMask, c0, uniqueRow);
+    uint32_t vm = actMask & colVecMask[c0];
+    if (vm == 0)
+      return 0;
+    const Bits & cb = colBits[c0];
+    unsigned int cnt = 0;
+
+#if BT_TRANSPOSED_X86_SIMD
+    if (kernel == KernelKind::AVX512 && hasVpopcntdq) {
+      cnt = countColAvx512Vpopcnt(active.w, cb.w, vm);
+    } else
+#endif
+    {
+      while (vm != 0) {
+        const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+        vm &= vm - 1;
+        cnt += chunkPopcntAndScalar(&active.w[vi * 8], &cb.w[vi * 8]);
+        if (cnt >= limit)
+          return cnt;
+      }
+    }
+    if (cnt == 1) {
+      uint32_t vm2 = actMask & colVecMask[c0];
+      while (vm2 != 0) {
+        const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm2));
+        vm2 &= vm2 - 1;
+        const uint64_t * aw = &active.w[vi * 8];
+        const uint64_t * cw = &cb.w[vi * 8];
+        for (unsigned int k = 0; k < 8; k++) {
+          const uint64_t x = aw[k] & cw[k];
+          if (x != 0) {
+            uniqueRow = vi * 512u + k * 64u + static_cast<uint32_t>(std::countr_zero(x));
+            return 1;
+          }
+        }
+      }
+    }
+    return cnt;
+  }
+
+  inline void extractColRows(const Bits & active, uint32_t actMask,
+                             unsigned int c0, std::vector<uint32_t> & out) const {
+    uint32_t vm = actMask & colVecMask[c0];
+    const Bits & cb = colBits[c0];
+#if BT_TRANSPOSED_X86_SIMD
+    if (kernel == KernelKind::AVX512) {
+      alignas(64) uint64_t tmp[8];
+      while (vm != 0) {
+        const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+        vm &= vm - 1;
+        uint8_t m = chunkAndMaskAvx512(&active.w[vi * 8], &cb.w[vi * 8], tmp);
+        if (m == 0)
+          continue;
+        const uint32_t base = vi * 512u;
+        while (m != 0) {
+          const unsigned int k = static_cast<unsigned int>(std::countr_zero(m));
+          m = static_cast<uint8_t>(m & (m - 1u));
+          uint64_t x = tmp[k];
+          while (x != 0) {
+            out.push_back(base + k * 64u + static_cast<uint32_t>(std::countr_zero(x)));
+            x &= x - 1;
+          }
+        }
+      }
+      return;
+    }
+#endif
+    while (vm != 0) {
+      const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+      vm &= vm - 1;
+      const uint64_t * aw = &active.w[vi * 8];
+      const uint64_t * cw = &cb.w[vi * 8];
+      const uint32_t base = vi * 512u;
+      for (unsigned int k = 0; k < 8; k++) {
+        uint64_t x = aw[k] & cw[k];
+        while (x != 0) {
+          out.push_back(base + k * 64u + static_cast<uint32_t>(std::countr_zero(x)));
+          x &= x - 1;
+        }
+      }
+    }
+  }
+
+  inline void computeRowKillChunk(uint32_t r, unsigned int vi, uint64_t * out) const {
+    const uint32_t off = rowCellOff[r];
+    const uint16_t len = rowCellLen[r];
+    std::memcpy(out, &colBits[rowCellCols[off]].w[vi * 8], 64);
+#if BT_TRANSPOSED_X86_SIMD
+    if (kernel == KernelKind::AVX512) {
+      for (uint16_t j = 1; j < len; j++)
+        chunkOrIntoAvx512(out, &colBits[rowCellCols[off + j]].w[vi * 8]);
+      return;
+    }
+    if (kernel == KernelKind::AVX2) {
+      for (uint16_t j = 1; j < len; j++)
+        chunkOrIntoAvx2(out, &colBits[rowCellCols[off + j]].w[vi * 8]);
+      return;
+    }
+#endif
+    for (uint16_t j = 1; j < len; j++)
+      chunkOrIntoScalar(out, &colBits[rowCellCols[off + j]].w[vi * 8]);
+  }
+
+  inline bool testChunkOverlap(const uint64_t * a, const uint64_t * b) const {
+#if BT_TRANSPOSED_X86_SIMD
+    if (kernel == KernelKind::AVX512)
+      return chunkTestOverlapAvx512(a, b);
+    if (kernel == KernelKind::AVX2)
+      return chunkTestOverlapAvx2(a, b);
+#endif
+    return chunkTestOverlapScalar(a, b);
+  }
+
+  /* Tiered Constructive Disjunction threshold based on fraction of required
+   * columns still uncovered: strong at upper levels, off near leaves. */
+  inline unsigned int cdMaxForOpen(unsigned int openCount) const {
+    if (!useCD || totalReqCols == 0)
+      return 0;
+    const unsigned int pct = (openCount * 100u) / totalReqCols;
+    if (pct >= 68u) return 16u;
+    if (pct >= 52u) return 8u;
+    if (pct >= 42u) return 4u;
+    return 0u;
+  }
+
+  /* Fast pure MRV + Unit Propagation with tight-first column ordering. */
+  inline bool propagateFast(Bits & active, uint32_t & actMask, ColMask & openReq,
+                            ColMask & tightHint, uint32_t & rangeUsed,
+                            std::vector<uint32_t> & sol,
+                            unsigned int & bestC, unsigned int & minS) const {
+    while (true) {
+      if (openReq.empty(colWords)) {
+        bestC = NONE;
+        minS = 0;
+        return !hasRange || (rangeUsed >= rangeMin && rangeUsed <= rangeMax);
+      }
+      bestC = NONE;
+      minS = UINT32_MAX;
+      ColMask newTight;
+      newTight.clear(colWords);
+
+      auto scanMask = [&](const ColMask & m) -> int {
+        return m.forEachBreak(colWords, [&](unsigned int c0) -> int {
+          uint32_t ur = NONE;
+          const unsigned int sz = countCol(active, actMask, c0, minS, ur);
+          if (sz == 0)
+            return -1;
+          if (sz == 1) {
+            if (hasRange && rangeUsed + rowRangeWeight[ur] > rangeMax)
+              return -1;
+            actMask = applyRow(active, actMask, ur, active);
+            openReq.andNotAssign(rowReqMask[ur], colWords);
+            tightHint.andAssign(openReq, colWords);
+            rangeUsed += rowRangeWeight[ur];
+            sol.push_back(ur);
+            return 1;
+          }
+          if (sz < minS) {
+            minS = sz;
+            bestC = c0;
+          }
+          if (sz <= 4u)
+            newTight.set(c0);
+          return 0;
+        });
+      };
+
+      const ColMask first = openReq.bitAnd(tightHint, colWords);
+      int st = scanMask(first);
+      if (st < 0) return false;
+      if (st > 0) continue;
+      st = scanMask(openReq.bitAndNot(first, colWords));
+      if (st < 0) return false;
+      if (st > 0) continue;
+
+      tightHint = newTight;
+      return true;
+    }
+  }
+
+  /* Dirty-tracked Unit Propagation + Constructive Disjunction. */
+  bool propagateCD(Bits & active, uint32_t & actMask, ColMask & openReq,
+                   ColMask & tightHint, uint32_t & rangeUsed,
+                   std::vector<uint32_t> & sol, unsigned int maxCD,
+                   unsigned int & bestC, unsigned int & minS,
+                   std::vector<uint32_t> & scratchRows) const {
+    if (maxCD == 0)
+      return propagateFast(active, actMask, openReq, tightHint, rangeUsed, sol, bestC, minS);
+
+    std::array<unsigned int, kMaxColumns> colCnt{};
+    ColMask dirtyCount = openReq;
+    ColMask cdChecked;
+    cdChecked.clear(colWords);
+
+    std::array<unsigned int, kMaxColumns> candC{};
+    std::array<unsigned int, kMaxColumns> candSz{};
+    std::array<unsigned int, kMaxColumns> order{};
+
+    while (true) {
+      if (openReq.empty(colWords)) {
+        bestC = NONE;
+        minS = 0;
+        return !hasRange || (rangeUsed >= rangeMin && rangeUsed <= rangeMax);
+      }
+
+      unsigned int curMin = UINT32_MAX;
+      const ColMask clean = openReq.bitAndNot(dirtyCount, colWords);
+      clean.forEach(colWords, [&](unsigned int c0) {
+        if (colCnt[c0] < curMin)
+          curMin = colCnt[c0];
+      });
+
+      auto scanDirty = [&](const ColMask & m) -> int {
+        return m.forEachBreak(colWords, [&](unsigned int c0) -> int {
+          uint32_t ur = NONE;
+          const unsigned int lim = std::max(curMin, maxCD + 1u);
+          const unsigned int sz = countCol(active, actMask, c0, lim, ur);
+          if (sz == 0)
+            return -1;
+          if (sz == 1) {
+            if (hasRange && rangeUsed + rowRangeWeight[ur] > rangeMax)
+              return -1;
+            actMask = applyRow(active, actMask, ur, active);
+            openReq.andNotAssign(rowReqMask[ur], colWords);
+            tightHint.andAssign(openReq, colWords);
+            rangeUsed += rowRangeWeight[ur];
+            sol.push_back(ur);
+            dirtyCount = openReq;
+            cdChecked.clear(colWords);
+            return 1;
+          }
+          colCnt[c0] = sz;
+          if (sz < curMin)
+            curMin = sz;
+          return 0;
+        });
+      };
+
+      const ColMask dOpen = dirtyCount.bitAnd(openReq, colWords);
+      dirtyCount.clear(colWords);
+      const ColMask first = dOpen.bitAnd(tightHint, colWords);
+      int st = scanDirty(first);
+      if (st < 0) return false;
+      if (st > 0) continue;
+      st = scanDirty(dOpen.bitAndNot(first, colWords));
+      if (st < 0) return false;
+      if (st > 0) continue;
+
+      bestC = NONE;
+      minS = UINT32_MAX;
+      ColMask newTight;
+      newTight.clear(colWords);
+      unsigned int nCand = 0;
+      openReq.forEach(colWords, [&](unsigned int c0) {
+        const unsigned int sz = colCnt[c0];
+        if (sz < minS) {
+          minS = sz;
+          bestC = c0;
+        }
+        if (sz <= 4u)
+          newTight.set(c0);
+        if (sz <= maxCD && !cdChecked.test(c0)) {
+          candC[nCand] = c0;
+          candSz[nCand] = sz;
+          nCand++;
+        }
+      });
+      tightHint = newTight;
+
+      if (nCand == 0)
+        return true;
+
+      for (unsigned int i = 0; i < nCand; i++)
+        order[i] = i;
+      std::sort(order.begin(), order.begin() + nCand,
+                [&](unsigned int a, unsigned int b) { return candSz[a] < candSz[b]; });
+
+      bool eliminatedAny = false;
+      bool unitFired = false;
+      Bits killedMask;
+      uint32_t killedVecMask = 0;
+
+      for (unsigned int oi = 0; oi < nCand; oi++) {
+        const unsigned int c0 = candC[order[oi]];
+        if (!openReq.test(c0))
+          continue;
+
+        if ((killedVecMask & colVecMask[c0]) != 0) {
+          uint32_t ur = NONE;
+          const unsigned int nsz = countCol(active, actMask, c0, std::max(minS, maxCD + 1u), ur);
+          if (nsz == 0)
+            return false;
+          if (nsz == 1) {
+            if (hasRange && rangeUsed + rowRangeWeight[ur] > rangeMax)
+              return false;
+            actMask = applyRow(active, actMask, ur, active);
+            openReq.andNotAssign(rowReqMask[ur], colWords);
+            tightHint.andAssign(openReq, colWords);
+            rangeUsed += rowRangeWeight[ur];
+            sol.push_back(ur);
+            dirtyCount = openReq;
+            cdChecked.clear(colWords);
+            unitFired = true;
+            break;
+          }
+          colCnt[c0] = nsz;
+          if (nsz > maxCD)
+            continue;
+        }
+
+        cdChecked.set(c0);
+        scratchRows.clear();
+        extractColRows(active, actMask, c0, scratchRows);
+        const size_t nr = scratchRows.size();
+        if (nr == 0)
+          return false;
+        if (nr == 1) {
+          const uint32_t ur = scratchRows[0];
+          if (hasRange && rangeUsed + rowRangeWeight[ur] > rangeMax)
+            return false;
+          actMask = applyRow(active, actMask, ur, active);
+          openReq.andNotAssign(rowReqMask[ur], colWords);
+          tightHint.andAssign(openReq, colWords);
+          rangeUsed += rowRangeWeight[ur];
+          sol.push_back(ur);
+          dirtyCount = openReq;
+          cdChecked.clear(colWords);
+          unitFired = true;
+          break;
+        }
+        if (nr > maxCD)
+          continue;
+
+        const Bits & colC = colBits[c0];
+        const uint64_t * colBase = colBits[0].w;
+        constexpr size_t colStride = Bits::kMaxWords;
+        uint32_t vm = actMask;
+        alignas(64) uint64_t cand[8];
+        alignas(64) uint64_t kill[8];
+
+        while (vm != 0) {
+          const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+          vm &= vm - 1;
+          uint64_t * actPtr = &active.w[vi * 8];
+          const uint64_t * colPtr = &colC.w[vi * 8];
+          bool hit = false;
+          bool stillActive = true;
+
+#if BT_TRANSPOSED_X86_SIMD
+          if (kernel == KernelKind::AVX512) {
+            hit = cdChunkAvx512(actPtr, colPtr, colBase, colStride,
+                                scratchRows.data(), nr,
+                                rowCellOff.data(), rowCellLen.data(), rowCellCols.data(),
+                                vi * 8, cand, stillActive);
+          } else if (kernel == KernelKind::AVX2) {
+            hit = cdChunkAvx2(actPtr, colPtr, colBase, colStride,
+                              scratchRows.data(), nr,
+                              rowCellOff.data(), rowCellLen.data(), rowCellCols.data(),
+                              vi * 8, cand, stillActive);
+          } else
+#endif
+          {
+            chunkAndNotScalar(actPtr, colPtr, cand);
+            if (chunkNonZeroScalar(cand)) {
+              bool nonZero = true;
+              for (size_t k = 0; k < nr; k++) {
+                computeRowKillChunk(scratchRows[k], vi, kill);
+                nonZero = chunkAndIntoScalar(cand, kill);
+                if (!nonZero)
+                  break;
+              }
+              if (nonZero) {
+                chunkAndNotScalar(actPtr, cand, actPtr);
+                stillActive = chunkNonZeroScalar(actPtr);
+                hit = true;
+              }
+            }
+          }
+          if (!hit)
+            continue;
+          if (!stillActive)
+            actMask &= ~(uint32_t(1) << vi);
+
+          if ((killedVecMask & (uint32_t(1) << vi)) == 0) {
+            std::memcpy(&killedMask.w[vi * 8], cand, 64);
+            killedVecMask |= (uint32_t(1) << vi);
+          } else {
+#if BT_TRANSPOSED_X86_SIMD
+            if (kernel == KernelKind::AVX512)
+              chunkOrIntoAvx512(&killedMask.w[vi * 8], cand);
+            else if (kernel == KernelKind::AVX2)
+              chunkOrIntoAvx2(&killedMask.w[vi * 8], cand);
+            else
+#endif
+              chunkOrIntoScalar(&killedMask.w[vi * 8], cand);
+          }
+          eliminatedAny = true;
+        }
+      }
+
+      if (unitFired)
+        continue;
+      if (!eliminatedAny)
+        return true;
+
+      // Mark only columns whose rows overlap killedMask as dirty
+      openReq.forEach(colWords, [&](unsigned int c0) {
+        uint32_t vm = killedVecMask & colVecMask[c0];
+        while (vm != 0) {
+          const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+          vm &= vm - 1;
+          if (testChunkOverlap(&killedMask.w[vi * 8], &colBits[c0].w[vi * 8])) {
+            dirtyCount.set(c0);
+            cdChecked.clr(c0);
+            break;
+          }
+        }
+      });
+    }
+  }
+
+  /* --- Explicit-stack search state, seeds, donation and salvage --- */
+
+  struct Frame {
+    Bits active;
+    uint32_t actMask = 0;
+    ColMask openReq;
+    ColMask tightHint;
+    uint32_t rangeUsed = 0;
+    uint32_t rowStart = 0;
+    uint32_t rowNext = 0;
+    uint32_t rowEnd = 0;
+    uint32_t rowOrigEnd = 0;
+    uint32_t solMark = 0;     // sol.size() before frame's UP
+    uint32_t upSolMark = 0;   // sol.size() after frame's UP (before branch choice)
+    bool started = false;
+    bool unconsumedLeaf = false;
+    double w = 0.0;
+  };
+
+  struct State {
+    std::vector<Frame> frames;
+    std::vector<uint32_t> frameRows;
+    std::vector<uint32_t> sol;          // selected rows (root seed + UP + choices)
+    std::vector<uint32_t> rootDiscards; // discarded rows from the task's starting seed
+    std::vector<uint32_t> scratchRows;
+    double done = 0.0;
+    double given = 0.0;
+  };
+
+  struct Donor {
+    AssemblyTaskPool<HuangSeed> * pool;
+    size_t * units;
+    unsigned long interval;
+    bool forced;
+    std::atomic<unsigned long> * count;
+    uint64_t nextPoll;
+    std::atomic<size_t> * total;
+    size_t rootUnits;
+  };
+
+  struct Published {
+    std::atomic<double> * slot;
+    const size_t * units;
+    size_t rootUnits;
+  };
+
+  enum Replay { REPLAY_OK, REPLAY_DEAD, REPLAY_INVALID };
+
+  Replay replay(const HuangSeed & seed, State & st) const {
+    if (!seed.pivotShape.empty() && seed.pivotShape.size() != seed.prefix.size())
+      return REPLAY_INVALID;
+    if (seed.restSkip != 0)
+      return REPLAY_INVALID;
+
+    st.frames.clear();
+    st.frameRows.clear();
+    st.sol.clear();
+    st.rootDiscards.clear();
+    st.done = 0.0;
+    st.given = 0.0;
+
+    Frame root;
+    root.active.copyFrom(initActive, nVec);
+    root.actMask = initActMask;
+    root.openReq = initReqCols;
+    root.tightHint.clear(colWords);
+    root.rangeUsed = 0;
+    root.w = 1.0;
+
+    // Track columns already covered by STEP_SELECT so conflicting selects are REPLAY_INVALID
+    ColMask coveredCols;
+    coveredCols.clear(colWords);
+
+    for (size_t i = 0; i < seed.prefix.size(); i++) {
+      const unsigned int nid = seed.prefix[i];
+      if (nid >= nodeToRow.size())
+        return REPLAY_INVALID;
+      const uint32_t r = nodeToRow[nid];
+      if (r == NONE || r >= nRows)
+        return REPLAY_INVALID;
+      const uint8_t kind = seed.pivotShape.empty() ? STEP_SELECT : seed.pivotShape[i];
+      if (kind == STEP_DISCARD) {
+        if (root.active.testBit(r)) {
+          root.active.clrBit(r);
+          const unsigned int vi = r >> 9;
+          if (!chunkNonZeroScalar(&root.active.w[vi * 8]))
+            root.actMask &= ~(uint32_t(1) << vi);
+        }
+        st.rootDiscards.push_back(r);
+      } else if (kind == STEP_SELECT) {
+        if (!root.active.testBit(r))
+          return REPLAY_INVALID;
+        if (!coveredCols.bitAnd(rowAllMask[r], colWords).empty(colWords))
+          return REPLAY_INVALID;
+        if (hasRange && root.rangeUsed + rowRangeWeight[r] > rangeMax)
+          return REPLAY_DEAD;
+        coveredCols.orAssign(rowAllMask[r], colWords);
+        root.actMask = applyRow(root.active, root.actMask, r, root.active);
+        root.openReq.andNotAssign(rowReqMask[r], colWords);
+        root.rangeUsed += rowRangeWeight[r];
+        st.sol.push_back(r);
+      } else {
+        return REPLAY_INVALID;
+      }
+    }
+
+    root.solMark = static_cast<uint32_t>(st.sol.size());
+    root.upSolMark = root.solMark;
+    st.frames.push_back(std::move(root));
+    return REPLAY_OK;
+  }
+
+  HuangSeed makeSelectSeed(const State & st, uint32_t upSolMark, uint32_t extraRow) const {
+    HuangSeed seed;
+    seed.prefix.reserve(st.rootDiscards.size() + upSolMark + (extraRow != NONE ? 1u : 0u));
+    seed.pivotShape.reserve(seed.prefix.capacity());
+    for (uint32_t d : st.rootDiscards) {
+      seed.prefix.push_back(rowNodeId[d]);
+      seed.pivotShape.push_back(STEP_DISCARD);
+    }
+    for (uint32_t i = 0; i < upSolMark; i++) {
+      seed.prefix.push_back(rowNodeId[st.sol[i]]);
+      seed.pivotShape.push_back(STEP_SELECT);
+    }
+    if (extraRow != NONE) {
+      seed.prefix.push_back(rowNodeId[extraRow]);
+      seed.pivotShape.push_back(STEP_SELECT);
+    }
+    return seed;
+  }
+
+  void donateFrame(State & st, Donor & donor) const {
+    for (size_t k = 0; k < st.frames.size(); k++) {
+      Frame & f = st.frames[k];
+      if (!f.started || f.rowNext >= f.rowEnd)
+        continue;
+      if (!donor.forced && !donor.pool->claim_work())
+        return;
+
+      const uint32_t rem = f.rowEnd - f.rowNext;
+      const double share = f.w / static_cast<double>(rem);
+      f.w -= share;
+      st.given += share;
+
+      if (*donor.units < 2) {
+        donor.total->fetch_add(1, std::memory_order_relaxed);
+        ++(*donor.units);
+      }
+      const size_t units = TaskUnits::give(*donor.units, donor.rootUnits, share);
+      *donor.units -= units;
+
+      const uint32_t donatedRow = st.frameRows[--f.rowEnd];
+      HuangSeed seed = makeSelectSeed(st, f.upSolMark, donatedRow);
+      seed.units = units;
+
+      if (donor.count != nullptr)
+        donor.count->fetch_add(1, std::memory_order_relaxed);
+      std::vector<HuangSeed> one;
+      one.push_back(std::move(seed));
+      donor.pool->push_tasks(std::move(one));
+      return;
+    }
+  }
+
+  void salvageState(const State & st, std::vector<HuangSeed> & out) const {
+    for (size_t k = 0; k < st.frames.size(); k++) {
+      const Frame & f = st.frames[k];
+      if (f.unconsumedLeaf) {
+        out.push_back(makeSelectSeed(st, static_cast<uint32_t>(st.sol.size()), NONE));
+        continue;
+      }
+      if (!f.started) {
+        out.push_back(makeSelectSeed(st, f.solMark, NONE));
+        continue;
+      }
+      if (f.rowNext >= f.rowEnd)
+        continue;
+
+      const uint32_t rem = f.rowEnd - f.rowNext;
+      const uint32_t excl = (f.rowNext - f.rowStart) + (f.rowOrigEnd - f.rowEnd);
+      if (rem <= 8u || rem <= excl) {
+        for (uint32_t idx = f.rowNext; idx < f.rowEnd; idx++)
+          out.push_back(makeSelectSeed(st, f.upSolMark, st.frameRows[idx]));
+      } else {
+        HuangSeed seed = makeSelectSeed(st, f.upSolMark, NONE);
+        for (uint32_t idx = f.rowStart; idx < f.rowNext; idx++) {
+          seed.prefix.push_back(rowNodeId[st.frameRows[idx]]);
+          seed.pivotShape.push_back(STEP_DISCARD);
+        }
+        for (uint32_t idx = f.rowEnd; idx < f.rowOrigEnd; idx++) {
+          seed.prefix.push_back(rowNodeId[st.frameRows[idx]]);
+          seed.pivotShape.push_back(STEP_DISCARD);
+        }
+        out.push_back(std::move(seed));
+      }
+    }
+  }
+
+  std::vector<HuangSeed> generateTasks(size_t target) const {
+    std::vector<HuangSeed> seeds;
+    State rootSt;
+    HuangSeed emptySeed;
+    if (replay(emptySeed, rootSt) != REPLAY_OK)
+      return seeds;
+
+    if (target <= 1) {
+      seeds.push_back(std::move(emptySeed));
+      return seeds;
+    }
+
+    // BFS-style expansion up to target tasks (bounded by fanout per frame)
+    struct Pending {
+      Bits active;
+      uint32_t actMask;
+      ColMask openReq;
+      ColMask tightHint;
+      uint32_t rangeUsed;
+      std::vector<uint32_t> sol;
+    };
+
+    std::vector<Pending> frontier;
+    {
+      Frame & rf = rootSt.frames[0];
+      frontier.push_back({rf.active, rf.actMask, rf.openReq, rf.tightHint, rf.rangeUsed, {}});
+    }
+
+    std::vector<uint32_t> scratch;
+    std::vector<uint32_t> candRows;
+    while (!frontier.empty() && frontier.size() + seeds.size() < target) {
+      std::vector<Pending> next;
+      bool expandedAny = false;
+      for (size_t i = 0; i < frontier.size(); i++) {
+        Pending & cur = frontier[i];
+        if (frontier.size() - i + next.size() + seeds.size() >= target) {
+          next.push_back(std::move(cur));
+          continue;
+        }
+        const unsigned int openCnt = cur.openReq.popcount(colWords);
+        unsigned int bestC = NONE, minS = 0;
+        const bool ok = propagateCD(cur.active, cur.actMask, cur.openReq, cur.tightHint,
+                                    cur.rangeUsed, cur.sol, cdMaxForOpen(openCnt),
+                                    bestC, minS, scratch);
+        if (!ok)
+          continue;
+        if (cur.openReq.empty(colWords)) {
+          HuangSeed s;
+          for (uint32_t r : cur.sol) {
+            s.prefix.push_back(rowNodeId[r]);
+            s.pivotShape.push_back(STEP_SELECT);
+          }
+          seeds.push_back(std::move(s));
+          continue;
+        }
+        candRows.clear();
+        extractColRows(cur.active, cur.actMask, bestC, candRows);
+        if (candRows.empty())
+          continue;
+
+        const size_t limit = std::min<size_t>(candRows.size(), fanout);
+        for (size_t k = 0; k < limit; k++) {
+          const uint32_t r = candRows[k];
+          if (hasRange && cur.rangeUsed + rowRangeWeight[r] > rangeMax)
+            continue;
+          Pending child;
+          child.actMask = applyRow(cur.active, cur.actMask, r, child.active);
+          child.openReq = cur.openReq.bitAndNot(rowReqMask[r], colWords);
+          child.tightHint = cur.tightHint.bitAnd(child.openReq, colWords);
+          child.rangeUsed = cur.rangeUsed + rowRangeWeight[r];
+          child.sol = cur.sol;
+          child.sol.push_back(r);
+          next.push_back(std::move(child));
+        }
+        if (limit < candRows.size()) {
+          // Remainder beyond fanout as one DISCARD seed
+          HuangSeed s;
+          for (uint32_t r : cur.sol) {
+            s.prefix.push_back(rowNodeId[r]);
+            s.pivotShape.push_back(STEP_SELECT);
+          }
+          for (size_t k = 0; k < limit; k++) {
+            s.prefix.push_back(rowNodeId[candRows[k]]);
+            s.pivotShape.push_back(STEP_DISCARD);
+          }
+          seeds.push_back(std::move(s));
+        }
+        expandedAny = true;
+      }
+      frontier = std::move(next);
+      if (!expandedAny)
+        break;
+    }
+
+    for (const auto & p : frontier) {
+      HuangSeed s;
+      for (uint32_t r : p.sol) {
+        s.prefix.push_back(rowNodeId[r]);
+        s.pivotShape.push_back(STEP_SELECT);
+      }
+      seeds.push_back(std::move(s));
+    }
+    return seeds;
+  }
+
+  /* Run the explicit stack until completion (returns true) or stop (returns false). */
+  bool run(State & st, const ConsumeCallback & callback, std::stop_token stop,
+           std::atomic<uint64_t> & iterations, Donor * donor,
+           const Published * published) const {
+    uint64_t localIter = 0;
+    uint64_t flushedIter = 0;
+    auto flush = [&]() {
+      if (localIter > flushedIter) {
+        iterations.fetch_add(localIter - flushedIter, std::memory_order_relaxed);
+        flushedIter = localIter;
+      }
+    };
+
+    std::vector<unsigned int> solNodes;
+    bool halt = false;
+
+    while (!st.frames.empty()) {
+      if (halt || stop.stop_requested()) {
+        flush();
+        return false;
+      }
+
+      const size_t top = st.frames.size() - 1;
+      Frame & f = st.frames[top];
+
+      if (!f.started) {
+        localIter++;
+        if (localIter - flushedIter >= 256) {
+          iterations.fetch_add(256, std::memory_order_relaxed);
+          flushedIter += 256;
+        }
+        if (published != nullptr && (localIter & 0xFFFu) == 0) {
+          const double denom = 1.0 - st.given;
+          const double share = denom > 0.0 ? std::clamp(st.done / denom, 0.0, 1.0) : 1.0;
+          published->slot->store(taskProgressUnits(share, published->rootUnits, *published->units),
+                                 std::memory_order_relaxed);
+        }
+        if (donor != nullptr && localIter >= donor->nextPoll) {
+          donor->nextPoll = localIter + donor->interval;
+          if (donor->forced || donor->pool->wants_work())
+            donateFrame(st, *donor);
+        }
+
+        f.solMark = static_cast<uint32_t>(st.sol.size());
+        const unsigned int openCnt = f.openReq.popcount(colWords);
+        const unsigned int maxCD = cdMaxForOpen(openCnt);
+        unsigned int bestC = NONE, minS = 0;
+        const bool ok = propagateCD(f.active, f.actMask, f.openReq, f.tightHint,
+                                    f.rangeUsed, st.sol, maxCD, bestC, minS, st.scratchRows);
+        if (!ok) {
+          st.sol.resize(f.solMark);
+          st.done += f.w;
+          st.frames.pop_back();
+          continue;
+        }
+        if (f.openReq.empty(colWords)) {
+          solNodes.clear();
+          solNodes.reserve(st.sol.size());
+          for (uint32_t r : st.sol)
+            solNodes.push_back(rowNodeId[r]);
+          flush();
+          bool consumed = false;
+          const bool cont = callback(solNodes, consumed);
+          if (!consumed) {
+            f.unconsumedLeaf = true;
+            return false;
+          }
+          if (!cont)
+            halt = true;
+          st.sol.resize(f.solMark);
+          st.done += f.w;
+          st.frames.pop_back();
+          continue;
+        }
+
+        f.upSolMark = static_cast<uint32_t>(st.sol.size());
+        f.rowStart = static_cast<uint32_t>(st.frameRows.size());
+        extractColRows(f.active, f.actMask, bestC, st.frameRows);
+        f.rowNext = f.rowStart;
+        f.rowEnd = static_cast<uint32_t>(st.frameRows.size());
+        f.rowOrigEnd = f.rowEnd;
+        f.started = true;
+      }
+
+      // Restore sol to after this frame's UP (undoing previous branch)
+      st.sol.resize(f.upSolMark);
+
+      if (f.rowNext >= f.rowEnd) {
+        st.frameRows.resize(f.rowStart);
+        st.sol.resize(f.solMark);
+        st.done += f.w;
+        st.frames.pop_back();
+        continue;
+      }
+
+      const uint32_t r = st.frameRows[f.rowNext++];
+      const uint32_t rem = f.rowEnd - (f.rowNext - 1);
+      const double childW = f.w / static_cast<double>(rem);
+      f.w -= childW;
+
+      if (hasRange && f.rangeUsed + rowRangeWeight[r] > rangeMax) {
+        st.done += childW;
+        continue;
+      }
+
+      // Push child frame (note: emplace_back may reallocate st.frames, so copy parent refs carefully)
+      st.sol.push_back(r);
+      st.frames.emplace_back();
+      Frame & parent = st.frames[top];
+      Frame & child = st.frames[top + 1];
+      child.actMask = applyRow(parent.active, parent.actMask, r, child.active);
+      child.openReq = parent.openReq.bitAndNot(rowReqMask[r], colWords);
+      child.tightHint = parent.tightHint.bitAnd(child.openReq, colWords);
+      child.rangeUsed = parent.rangeUsed + rowRangeWeight[r];
+      child.w = childW;
+      child.started = false;
+      child.unconsumedLeaf = false;
+    }
+
+    flush();
+    return true;
+  }
+};
+
+} // namespace
+
+std::unique_ptr<ISimdHuangCover> createTransposedBitCover(
+    unsigned int num_columns,
+    unsigned int num_shapes,
+    uint64_t estimated_rows,
+    const solverSettings_t & settings) {
+  if (estimated_rows <= 2048)
+    return std::make_unique<TransposedBitCover<4>>(num_columns, num_shapes, settings);
+  if (estimated_rows <= 4096)
+    return std::make_unique<TransposedBitCover<8>>(num_columns, num_shapes, settings);
+  if (estimated_rows <= 8192)
+    return std::make_unique<TransposedBitCover<16>>(num_columns, num_shapes, settings);
+  if (estimated_rows <= kMaxRows)
+    return std::make_unique<TransposedBitCover<32>>(num_columns, num_shapes, settings);
+  bt_te("createTransposedBitCover: row count exceeds maximum tier");
+}
