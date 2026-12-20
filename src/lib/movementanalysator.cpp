@@ -677,7 +677,7 @@ disassemblerNodePtr movementAnalysator_c::newNodeMerge(const disassemblerNode_c 
 
   // both nodes need to have the same movement amount, if not return 0
   int amount = n0->getAmount();
-  if (amount != n1->getAmount()) return 0;
+  if (amount != n1->getAmount()) return nullptr;
 
   /* we need to make sure the new node is different from n0 and n1
    */
@@ -712,10 +712,10 @@ disassemblerNodePtr movementAnalysator_c::newNodeMerge(const disassemblerNode_c 
   }
 
   // if no or all pieces are moved, exit, this created degenerated nodes
-  if (moved == 0 || moved == next_pn) return 0;
+  if (moved == 0 || moved == next_pn) return nullptr;
 
   // if the new node is equal to n0 or n1, exit
-  if (!different0 || !different1) return 0;
+  if (!different0 || !different1) return nullptr;
 
   return newNode(amount);
 }
@@ -870,7 +870,7 @@ disassemblerNodePtr movementAnalysator_c::find(void) {
         // rotation moves, only when rotation tables were given; without
         // them this is the end of the search as it always was
         if (!rotation)
-          return 0;
+          return nullptr;
 
         if (!rotationsListed) {
           listRotations();
@@ -886,7 +886,7 @@ disassemblerNodePtr movementAnalysator_c::find(void) {
 
       default:
         // endstate, do nothing
-        return 0;
+        return nullptr;
     }
   }
 
@@ -926,7 +926,7 @@ disassemblerNodePtr movementAnalysator_c::findMatching(const disassemblerNodePtr
 
     // if there's no matching direction, we can't find any moves
     // note that presently, this may actually happen with odd grid types
-    if (!(dirIdx < numDirs)) return 0;  // failed to find a matching direction
+    if (!(dirIdx < numDirs)) return nullptr;  // failed to find a matching direction
   }
 
   // use the piece id mapping array to determine the correct piece id to use in the disassembler

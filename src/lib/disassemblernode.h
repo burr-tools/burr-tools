@@ -415,6 +415,10 @@ public:
   void operator=(const disassemblerNode_c&) = delete;
 };
 
+/* the search tree can hold millions of nodes, so a node must not grow
+ * unnoticed (48 bytes with 64 bit pointers, less with 32 bit ones) */
+static_assert(sizeof(disassemblerNode_c) <= 48, "disassemblerNode_c must not grow");
+
 inline disassemblerNodePtr::disassemblerNodePtr(disassemblerNode_c * p) noexcept : ptr(p) {
   if (ptr)
     ptr->incRefCount();

@@ -947,6 +947,50 @@ TEST_CASE("a hotspot far outside its shape is refused, not written out of bounds
   CHECK_THROWS_AS(analysator.completeFind(node, { 0, 1 }, &found), assert_exception);
 }
 
+/* completeFind looks for single steps only; a find() after one that threw
+ * must look for longer moves again */
+TEST_CASE("the step limit of completeFind is lifted when it throws", "[rotations][disasm]") {
+  /* a cube between the raised ends of a bar, free to slide by two. Its
+   * hotspot makes the search for turns throw, as in the case above. */
+  auto puzzle = std::make_unique<puzzle_c>(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  const unsigned int result = puzzle->addShape(5, 2, 1);
+  const unsigned int bar = puzzle->addShape(5, 2, 1);
+  const unsigned int cube = puzzle->addShape(1, 1, 1);
+  for (unsigned int x = 0; x < 5; x++) {
+    puzzle->getShape(result)->set(x, 0, 0, voxel_c::VX_FILLED);
+    puzzle->getShape(result)->set(x, 1, 0, voxel_c::VX_FILLED);
+    puzzle->getShape(bar)->set(x, 0, 0, voxel_c::VX_FILLED);
+  }
+  puzzle->getShape(bar)->set(0, 1, 0, voxel_c::VX_FILLED);
+  puzzle->getShape(bar)->set(4, 1, 0, voxel_c::VX_FILLED);
+  puzzle->getShape(cube)->set(0, 0, 0, voxel_c::VX_FILLED);
+  puzzle->getShape(cube)->setHotspot(20000, 0, 0);
+  problem_c & problem = *puzzle->getProblem(puzzle->addProblem());
+  problem.setResultId(result);
+  problem.setShapeMaximum(bar, 1);
+  problem.setShapeMaximum(cube, 1);
+
+  auto context = rotationContextFor(problem, rotationSettings_t{});
+  REQUIRE(context != nullptr);
+  movementAnalysator_c analysator(problem, bttest::settings(), context);
+
+  disassemblerNodePtr node = makeDisassemblerNode(2);
+  node->set(0, 0, 0, 0, 0);
+  node->set(1, 20001, 1, 0, 0);
+  const std::vector<unsigned int> pieces = { 0, 1 };
+  std::vector<disassemblerNodePtr> found;
+  REQUIRE_THROWS_AS(analysator.completeFind(node, pieces, &found), assert_exception);
+
+  analysator.init_find(node, pieces);
+  bool longMove = false;
+  while (!longMove) {
+    disassemblerNodePtr n = analysator.find();
+    REQUIRE(n);
+    longMove = !n->is_separation() && n->getAmount() == 2;
+  }
+  CHECK(longMove);
+}
+
 /* with the planner the groups come from the relaxed tables' relation, and
  * a turn no family path makes can be planned: still exactly the moves an
  * exhaustive search asking the same question finds */
