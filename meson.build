@@ -33,7 +33,7 @@ endif
 # targets a later one, qt_macos_deployment_target (below, beside Qt).
 #
 # These are global rather than project arguments deliberately: meson subprojects
-# (catch2, libpng on macOS/Windows, and zlib on Windows) do not inherit add_project_arguments, so
+# (catch2, zlib-ng, libpng on macOS/Windows, and zlib on Windows) do not inherit add_project_arguments, so
 # with those their objects get built for the host's macOS version and linked into
 # a binary declaring an older minimum. The CMake subproject (fltk) inherits
 # neither and is handled separately, where it is configured below.
@@ -238,13 +238,15 @@ pugixml_dep = dependency('pugixml', include_type: 'system',
 # Always build the vendored subproject statically in native zng_* mode
 # (zlib-compat=false) so release binaries never pick up an unshipped system
 # shared libz-ng and symbols never collide with system zlib, libpng, Qt6, or
-# FLTK's bundled zlib.
+# FLTK's bundled zlib. b_lto=false: its meson.build refuses LTO (it picks SIMD
+# code at run time), which would fail the whole configure under -Db_lto=true.
 zlib_ng_dep = subproject('zlib-ng',
   default_options: [
     'default_library=static',
     'zlib-compat=false',
     'gzfileop=true',
     'tests=disabled',
+    'b_lto=false',
     'werror=false',
     'warning_level=0',
   ]).get_variable('zlib_ng_dep').as_system()
@@ -435,7 +437,7 @@ vendored_gui_lib = static_library('vendored_gui', vendored_gui_src,
             '-Wno-implicit-fallthrough',
             '-Wno-maybe-uninitialized',
           ),
-          dependencies: [zlib_dep, gl_dep, glu_dep, libpng_dep],
+          dependencies: [gl_dep, glu_dep, libpng_dep],
 	  )
 
 vendored_lua_lib = static_library('vendored_lua', lua_src,

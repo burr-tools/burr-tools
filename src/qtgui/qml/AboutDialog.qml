@@ -10,7 +10,7 @@ import BurrTools.Ui
 //   │ ① This is the GUI for BurrTools 0.8       │
 //   │   BurrTools (c) 2003-2025 by ...          │
 //   │   ...                                     │
-//   │   - Qt 6, libZ, gzstream, Manifold        │
+//   │   - Qt 6, zlib-ng, gzstream, Manifold     │
 //   ├───────────────────────────────────────────┤
 //   │ ②                                [Close]  │
 //   └───────────────────────────────────────────┘
@@ -37,7 +37,7 @@ BtDialog {
               "Foundation, 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA " +
               "or see www.fsf.org\n\n" +
               "The program uses\n" +
-              "- Qt " + root.qtVersion + ", libZ, gzstream, Manifold"
+              "- Qt " + root.qtVersion + ", zlib-ng, gzstream, Manifold"
     }
 
     readonly property string qtVersion: "6"

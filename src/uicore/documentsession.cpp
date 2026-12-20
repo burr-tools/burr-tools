@@ -67,7 +67,7 @@ namespace btui {
     }
 
     // openGzFile() can still fail after fileExists() passed: the file may
-    // have gone in between, or gzopen() may fail to allocate
+    // have gone in between, or may not be readable
     auto str = openGzFile(file);
     if (!str) {
       r.error = "The file could not be opened.";

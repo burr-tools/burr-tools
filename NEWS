@@ -11,6 +11,13 @@ Compatibility Notes:
   BURRTOOLS_THREAD_BUDGET=0. A number with a sign or blanks is refused, and
   so is a BURRTOOLS_VECTOR naming an instruction set the CPU doesn't have.
 
+Files:
+- Puzzle files are compressed and decompressed with zlib-ng, which is
+  several times faster than zlib; this shows on files with many solutions.
+  They are saved at compression level 6 instead of 9, which can make them
+  about 5% larger. The format is unchanged: older versions read the files.
+  (Arne Köhn)
+
 ------------- Version 0.8.0 Oct 2026
 
 BurrTools 0.8 is the largest release in over a decade. The editor gains undo

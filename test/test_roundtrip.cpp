@@ -502,7 +502,7 @@ TEST_CASE("gzstream: an output stream opened in a mode gzstreambuf refuses stays
   const std::string name = dir.file("modes.gz");
 
   /* gzstreambuf::open rejects append, at-end, and simultaneous read/write:
-     zlib's file handle supports none of them, and quietly downgrading would
+     zlib-ng's file handle supports none of them, and quietly downgrading would
      truncate a file the caller meant to extend. The rejection has to be
      observable as "not open" rather than as a stream that silently writes
      nowhere. */

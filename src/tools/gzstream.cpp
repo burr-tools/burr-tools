@@ -81,7 +81,6 @@ gzstreambuf* gzstreambuf::openWith( int open_mode, F && openFile) {
     file = openFile( fmode);
     if (file == 0)
         return (gzstreambuf*)0;
-    zng_gzbuffer(file, 65536);
     opened = 1;
     failed = false;
     return this;
@@ -123,7 +122,6 @@ gzstreambuf* gzstreambuf::open( int fd) {
     file = zng_gzdopen( fd, "rb");
     if (file == 0)
         return (gzstreambuf*)0;
-    zng_gzbuffer(file, 65536);
     mode = std::ios::in;
     opened = 1;
     failed = false;
@@ -259,7 +257,7 @@ static std::unique_ptr<std::istream> openGzFileAs(const T & name)
     if (file->is_open())
       return file;
 
-    // Neither zlib nor a plain read could open the file. Returning gz here
+    // Neither zlib-ng nor a plain read could open the file. Returning gz here
     // would hand back a non-null stream that reads zero bytes, which a
     // caller cannot tell apart from a file that is genuinely empty.
     return nullptr;
@@ -284,7 +282,7 @@ std::unique_ptr<igzstream> openGzDescriptor(int fd)
   if (fd < 0)
     return nullptr;
 
-  // gzclose() closes the descriptor gzdopen() was given, so it gets a
+  // zng_gzclose() closes the descriptor zng_gzdopen() was given, so it gets a
   // duplicate. On Windows that one reads in binary mode: text mode turns CR LF
   // into LF and ends at the first ^Z, which corrupts compressed data. The mode
   // belongs to the descriptor, so the caller's stays as it was.
