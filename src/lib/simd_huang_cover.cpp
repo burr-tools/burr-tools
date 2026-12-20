@@ -354,6 +354,8 @@ bool SimdHuangCover<BitsetType>::countVoxelMrvAvx512Bw(
             break;
           }
         }
+        if (min_metric <= 1)
+          return true;
       }
     }
     return true;
@@ -420,9 +422,347 @@ bool SimdHuangCover<BitsetType>::countVoxelMrvAvx512Bw(
           break;
         }
       }
+      if (min_metric <= 1)
+        return true;
     }
   }
   return true;
+}
+
+template <typename BitsetType>
+__attribute__((target("avx2")))
+bool SimdHuangCover<BitsetType>::countVoxelMrvAvx2(
+  const FastU32Vec &act,
+  const BitsetType &placed,
+  unsigned int &min_metric,
+  unsigned int &best_col,
+  unsigned int &best_count
+) const {
+  const size_t nAct = act.size();
+  if (nAct > 65535u)
+    return false;
+
+  uint32_t unp32[32];
+  size_t hIdx[32];
+  size_t nH = 0;
+  for (size_t w = 0; w < BitsetType::NUM_WORDS; ++w) {
+    const uint64_t u = required_voxels.words[w] & ~placed.words[w];
+    if (u == 0)
+      continue;
+    const uint32_t lo = static_cast<uint32_t>(u);
+    const uint32_t hi = static_cast<uint32_t>(u >> 32);
+    if (lo != 0) {
+      if (nH >= 32)
+        return false;
+      unp32[nH] = lo;
+      hIdx[nH] = w * 2;
+      nH++;
+    }
+    if (hi != 0) {
+      if (nH >= 32)
+        return false;
+      unp32[nH] = hi;
+      hIdx[nH] = w * 2 + 1;
+      nH++;
+    }
+  }
+  if (nH == 0)
+    return true;
+
+  const uint32_t * actPtr = act.data();
+  const char * masksBytes = reinterpret_cast<const char *>(row_masks.data());
+  constexpr size_t rowStrideBytes = BitsetType::NUM_WORDS * sizeof(uint64_t);
+
+  // Shuffle-free bit expansion: vpbroadcastd puts [b0,b1,b2,b3] in every dword 0..7.
+  // Dword d tests bit d of each of the 4 bytes -> lane l = (bit<<2) | byte,
+  // orig_bit = ((l & 3) << 3) | (l >> 2). Zero vpshufb in the inner loop!
+  const __m256i bitMask = _mm256_setr_epi32(
+    0x01010101, 0x02020202, 0x04040404, 0x08080808,
+    0x10101010, 0x20202020, 0x40404040, static_cast<int>(0x80808080u));
+
+#define BT_AVX2_ACC_HALF(accVar, ptrExpr, byteOff) \
+  do { \
+    int w32_; \
+    std::memcpy(&w32_, (ptrExpr) + (byteOff), 4); \
+    __m256i v_ = _mm256_set1_epi32(w32_); \
+    __m256i m_ = _mm256_cmpeq_epi8(_mm256_and_si256(v_, bitMask), bitMask); \
+    (accVar) = _mm256_sub_epi8((accVar), m_); \
+  } while (0)
+
+  if (nAct <= 255u) {
+    const __m256i v255 = _mm256_set1_epi8(static_cast<char>(255));
+    for (size_t b = 0; b < nH; b += 8) {
+      const size_t K = std::min<size_t>(8, nH - b);
+      __m256i acc[8];
+
+      if (K == 1) {
+        const size_t o0 = hIdx[b] * 4;
+        __m256i a0 = _mm256_setzero_si256();
+        for (size_t p = 0; p < nAct; ++p) {
+          const char * rb = masksBytes + static_cast<size_t>(actPtr[p]) * rowStrideBytes;
+          BT_AVX2_ACC_HALF(a0, rb, o0);
+        }
+        acc[0] = a0;
+      } else if (K == 2) {
+        const size_t o0 = hIdx[b] * 4, o1 = hIdx[b + 1] * 4;
+        __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256();
+        for (size_t p = 0; p < nAct; ++p) {
+          const char * rb = masksBytes + static_cast<size_t>(actPtr[p]) * rowStrideBytes;
+          BT_AVX2_ACC_HALF(a0, rb, o0);
+          BT_AVX2_ACC_HALF(a1, rb, o1);
+        }
+        acc[0] = a0; acc[1] = a1;
+      } else if (K == 3) {
+        const size_t o0 = hIdx[b] * 4, o1 = hIdx[b + 1] * 4, o2 = hIdx[b + 2] * 4;
+        __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256(), a2 = _mm256_setzero_si256();
+        for (size_t p = 0; p < nAct; ++p) {
+          const char * rb = masksBytes + static_cast<size_t>(actPtr[p]) * rowStrideBytes;
+          BT_AVX2_ACC_HALF(a0, rb, o0);
+          BT_AVX2_ACC_HALF(a1, rb, o1);
+          BT_AVX2_ACC_HALF(a2, rb, o2);
+        }
+        acc[0] = a0; acc[1] = a1; acc[2] = a2;
+      } else if (K == 4) {
+        const size_t o0 = hIdx[b] * 4, o1 = hIdx[b + 1] * 4, o2 = hIdx[b + 2] * 4, o3 = hIdx[b + 3] * 4;
+        __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256(),
+                a2 = _mm256_setzero_si256(), a3 = _mm256_setzero_si256();
+        for (size_t p = 0; p < nAct; ++p) {
+          const char * rb = masksBytes + static_cast<size_t>(actPtr[p]) * rowStrideBytes;
+          BT_AVX2_ACC_HALF(a0, rb, o0);
+          BT_AVX2_ACC_HALF(a1, rb, o1);
+          BT_AVX2_ACC_HALF(a2, rb, o2);
+          BT_AVX2_ACC_HALF(a3, rb, o3);
+        }
+        acc[0] = a0; acc[1] = a1; acc[2] = a2; acc[3] = a3;
+      } else if (K == 5) {
+        const size_t o0 = hIdx[b] * 4, o1 = hIdx[b + 1] * 4, o2 = hIdx[b + 2] * 4,
+                     o3 = hIdx[b + 3] * 4, o4 = hIdx[b + 4] * 4;
+        __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256(),
+                a2 = _mm256_setzero_si256(), a3 = _mm256_setzero_si256(),
+                a4 = _mm256_setzero_si256();
+        for (size_t p = 0; p < nAct; ++p) {
+          const char * rb = masksBytes + static_cast<size_t>(actPtr[p]) * rowStrideBytes;
+          BT_AVX2_ACC_HALF(a0, rb, o0);
+          BT_AVX2_ACC_HALF(a1, rb, o1);
+          BT_AVX2_ACC_HALF(a2, rb, o2);
+          BT_AVX2_ACC_HALF(a3, rb, o3);
+          BT_AVX2_ACC_HALF(a4, rb, o4);
+        }
+        acc[0] = a0; acc[1] = a1; acc[2] = a2; acc[3] = a3; acc[4] = a4;
+      } else if (K == 6) {
+        const size_t o0 = hIdx[b] * 4, o1 = hIdx[b + 1] * 4, o2 = hIdx[b + 2] * 4,
+                     o3 = hIdx[b + 3] * 4, o4 = hIdx[b + 4] * 4, o5 = hIdx[b + 5] * 4;
+        __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256(),
+                a2 = _mm256_setzero_si256(), a3 = _mm256_setzero_si256(),
+                a4 = _mm256_setzero_si256(), a5 = _mm256_setzero_si256();
+        for (size_t p = 0; p < nAct; ++p) {
+          const char * rb = masksBytes + static_cast<size_t>(actPtr[p]) * rowStrideBytes;
+          BT_AVX2_ACC_HALF(a0, rb, o0);
+          BT_AVX2_ACC_HALF(a1, rb, o1);
+          BT_AVX2_ACC_HALF(a2, rb, o2);
+          BT_AVX2_ACC_HALF(a3, rb, o3);
+          BT_AVX2_ACC_HALF(a4, rb, o4);
+          BT_AVX2_ACC_HALF(a5, rb, o5);
+        }
+        acc[0] = a0; acc[1] = a1; acc[2] = a2; acc[3] = a3; acc[4] = a4; acc[5] = a5;
+      } else if (K == 7) {
+        const size_t o0 = hIdx[b] * 4, o1 = hIdx[b + 1] * 4, o2 = hIdx[b + 2] * 4,
+                     o3 = hIdx[b + 3] * 4, o4 = hIdx[b + 4] * 4, o5 = hIdx[b + 5] * 4,
+                     o6 = hIdx[b + 6] * 4;
+        __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256(),
+                a2 = _mm256_setzero_si256(), a3 = _mm256_setzero_si256(),
+                a4 = _mm256_setzero_si256(), a5 = _mm256_setzero_si256(),
+                a6 = _mm256_setzero_si256();
+        for (size_t p = 0; p < nAct; ++p) {
+          const char * rb = masksBytes + static_cast<size_t>(actPtr[p]) * rowStrideBytes;
+          BT_AVX2_ACC_HALF(a0, rb, o0);
+          BT_AVX2_ACC_HALF(a1, rb, o1);
+          BT_AVX2_ACC_HALF(a2, rb, o2);
+          BT_AVX2_ACC_HALF(a3, rb, o3);
+          BT_AVX2_ACC_HALF(a4, rb, o4);
+          BT_AVX2_ACC_HALF(a5, rb, o5);
+          BT_AVX2_ACC_HALF(a6, rb, o6);
+        }
+        acc[0] = a0; acc[1] = a1; acc[2] = a2; acc[3] = a3; acc[4] = a4; acc[5] = a5; acc[6] = a6;
+      } else {
+        const size_t o0 = hIdx[b] * 4, o1 = hIdx[b + 1] * 4, o2 = hIdx[b + 2] * 4,
+                     o3 = hIdx[b + 3] * 4, o4 = hIdx[b + 4] * 4, o5 = hIdx[b + 5] * 4,
+                     o6 = hIdx[b + 6] * 4, o7 = hIdx[b + 7] * 4;
+        __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256(),
+                a2 = _mm256_setzero_si256(), a3 = _mm256_setzero_si256(),
+                a4 = _mm256_setzero_si256(), a5 = _mm256_setzero_si256(),
+                a6 = _mm256_setzero_si256(), a7 = _mm256_setzero_si256();
+        for (size_t p = 0; p < nAct; ++p) {
+          const char * rb = masksBytes + static_cast<size_t>(actPtr[p]) * rowStrideBytes;
+          BT_AVX2_ACC_HALF(a0, rb, o0);
+          BT_AVX2_ACC_HALF(a1, rb, o1);
+          BT_AVX2_ACC_HALF(a2, rb, o2);
+          BT_AVX2_ACC_HALF(a3, rb, o3);
+          BT_AVX2_ACC_HALF(a4, rb, o4);
+          BT_AVX2_ACC_HALF(a5, rb, o5);
+          BT_AVX2_ACC_HALF(a6, rb, o6);
+          BT_AVX2_ACC_HALF(a7, rb, o7);
+        }
+        acc[0] = a0; acc[1] = a1; acc[2] = a2; acc[3] = a3;
+        acc[4] = a4; acc[5] = a5; acc[6] = a6; acc[7] = a7;
+      }
+
+      __m256i unpMask[8];
+      __m256i vmin = v255;
+      for (size_t k = 0; k < K; ++k) {
+        __m256i u = _mm256_set1_epi32(static_cast<int>(unp32[b + k]));
+        unpMask[k] = _mm256_cmpeq_epi8(_mm256_and_si256(u, bitMask), bitMask);
+        __m256i m = _mm256_blendv_epi8(v255, acc[k], unpMask[k]);
+        vmin = _mm256_min_epu8(vmin, m);
+      }
+      __m128i m128 = _mm_min_epu8(_mm256_castsi256_si128(vmin), _mm256_extracti128_si256(vmin, 1));
+      m128 = _mm_min_epu8(m128, _mm_srli_si128(m128, 8));
+      m128 = _mm_min_epu8(m128, _mm_srli_si128(m128, 4));
+      m128 = _mm_min_epu8(m128, _mm_srli_si128(m128, 2));
+      m128 = _mm_min_epu8(m128, _mm_srli_si128(m128, 1));
+      const unsigned int local_min = static_cast<unsigned int>(_mm_cvtsi128_si32(m128) & 0xFFu);
+      if (local_min == 0) {
+        min_metric = 0;
+        return true;
+      }
+      if (local_min < min_metric) {
+        const __m256i vtarget = _mm256_set1_epi8(static_cast<char>(local_min));
+        for (size_t k = 0; k < K; ++k) {
+          uint32_t eq = static_cast<uint32_t>(
+            _mm256_movemask_epi8(_mm256_and_si256(unpMask[k], _mm256_cmpeq_epi8(acc[k], vtarget))));
+          if (eq != 0) {
+            unsigned int bestBit = 32;
+            while (eq != 0) {
+              const unsigned int l = static_cast<unsigned int>(std::countr_zero(eq));
+              eq &= eq - 1;
+              const unsigned int orig = ((l & 3u) << 3) | (l >> 2);
+              if (orig < bestBit)
+                bestBit = orig;
+            }
+            min_metric = local_min;
+            best_count = local_min;
+            best_col = static_cast<unsigned int>(hIdx[b + k] * 32 + bestBit + 1);
+            break;
+          }
+        }
+        if (min_metric <= 1)
+          return true;
+      }
+    }
+    return true;
+  }
+
+  // 255 < nAct <= 65535: accumulate 255-row blocks in uint8_t[32], widen into uint16_t[16] x 2
+  const __m256i v65535 = _mm256_set1_epi16(static_cast<short>(0xFFFF));
+  for (size_t b = 0; b < nH; b += 4) {
+    const size_t K = std::min<size_t>(4, nH - b);
+    __m256i totLo[4], totHi[4];
+    for (size_t k = 0; k < K; ++k) {
+      totLo[k] = _mm256_setzero_si256();
+      totHi[k] = _mm256_setzero_si256();
+    }
+    for (size_t blk = 0; blk < nAct; blk += 255u) {
+      const size_t blkEnd = std::min(blk + 255u, nAct);
+      __m256i acc[4];
+      if (K == 1) {
+        const size_t o0 = hIdx[b] * 4;
+        __m256i a0 = _mm256_setzero_si256();
+        for (size_t p = blk; p < blkEnd; ++p) {
+          const char * rb = masksBytes + static_cast<size_t>(actPtr[p]) * rowStrideBytes;
+          BT_AVX2_ACC_HALF(a0, rb, o0);
+        }
+        acc[0] = a0;
+      } else if (K == 2) {
+        const size_t o0 = hIdx[b] * 4, o1 = hIdx[b + 1] * 4;
+        __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256();
+        for (size_t p = blk; p < blkEnd; ++p) {
+          const char * rb = masksBytes + static_cast<size_t>(actPtr[p]) * rowStrideBytes;
+          BT_AVX2_ACC_HALF(a0, rb, o0);
+          BT_AVX2_ACC_HALF(a1, rb, o1);
+        }
+        acc[0] = a0; acc[1] = a1;
+      } else if (K == 3) {
+        const size_t o0 = hIdx[b] * 4, o1 = hIdx[b + 1] * 4, o2 = hIdx[b + 2] * 4;
+        __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256(), a2 = _mm256_setzero_si256();
+        for (size_t p = blk; p < blkEnd; ++p) {
+          const char * rb = masksBytes + static_cast<size_t>(actPtr[p]) * rowStrideBytes;
+          BT_AVX2_ACC_HALF(a0, rb, o0);
+          BT_AVX2_ACC_HALF(a1, rb, o1);
+          BT_AVX2_ACC_HALF(a2, rb, o2);
+        }
+        acc[0] = a0; acc[1] = a1; acc[2] = a2;
+      } else {
+        const size_t o0 = hIdx[b] * 4, o1 = hIdx[b + 1] * 4, o2 = hIdx[b + 2] * 4, o3 = hIdx[b + 3] * 4;
+        __m256i a0 = _mm256_setzero_si256(), a1 = _mm256_setzero_si256(),
+                a2 = _mm256_setzero_si256(), a3 = _mm256_setzero_si256();
+        for (size_t p = blk; p < blkEnd; ++p) {
+          const char * rb = masksBytes + static_cast<size_t>(actPtr[p]) * rowStrideBytes;
+          BT_AVX2_ACC_HALF(a0, rb, o0);
+          BT_AVX2_ACC_HALF(a1, rb, o1);
+          BT_AVX2_ACC_HALF(a2, rb, o2);
+          BT_AVX2_ACC_HALF(a3, rb, o3);
+        }
+        acc[0] = a0; acc[1] = a1; acc[2] = a2; acc[3] = a3;
+      }
+      for (size_t k = 0; k < K; ++k) {
+        totLo[k] = _mm256_add_epi16(totLo[k], _mm256_cvtepu8_epi16(_mm256_castsi256_si128(acc[k])));
+        totHi[k] = _mm256_add_epi16(totHi[k], _mm256_cvtepu8_epi16(_mm256_extracti128_si256(acc[k], 1)));
+      }
+    }
+    __m256i uLo[4], uHi[4];
+    __m256i vmin = v65535;
+    for (size_t k = 0; k < K; ++k) {
+      __m256i u = _mm256_set1_epi32(static_cast<int>(unp32[b + k]));
+      __m256i um = _mm256_cmpeq_epi8(_mm256_and_si256(u, bitMask), bitMask);
+      uLo[k] = _mm256_cvtepi8_epi16(_mm256_castsi256_si128(um));
+      uHi[k] = _mm256_cvtepi8_epi16(_mm256_extracti128_si256(um, 1));
+      vmin = _mm256_min_epu16(vmin, _mm256_blendv_epi8(v65535, totLo[k], uLo[k]));
+      vmin = _mm256_min_epu16(vmin, _mm256_blendv_epi8(v65535, totHi[k], uHi[k]));
+    }
+    __m128i m128 = _mm_min_epu16(_mm256_castsi256_si128(vmin), _mm256_extracti128_si256(vmin, 1));
+    m128 = _mm_min_epu16(m128, _mm_srli_si128(m128, 8));
+    m128 = _mm_min_epu16(m128, _mm_srli_si128(m128, 4));
+    m128 = _mm_min_epu16(m128, _mm_srli_si128(m128, 2));
+    const unsigned int local_min = static_cast<unsigned int>(_mm_cvtsi128_si32(m128) & 0xFFFFu);
+    if (local_min == 0) {
+      min_metric = 0;
+      return true;
+    }
+    if (local_min < min_metric) {
+      const __m256i vtarget = _mm256_set1_epi16(static_cast<short>(local_min));
+      for (size_t k = 0; k < K; ++k) {
+        uint32_t eqLo = static_cast<uint32_t>(
+          _mm256_movemask_epi8(_mm256_and_si256(uLo[k], _mm256_cmpeq_epi16(totLo[k], vtarget))));
+        uint32_t eqHi = static_cast<uint32_t>(
+          _mm256_movemask_epi8(_mm256_and_si256(uHi[k], _mm256_cmpeq_epi16(totHi[k], vtarget))));
+        if ((eqLo | eqHi) != 0) {
+          unsigned int bestBit = 32;
+          while (eqLo != 0) {
+            const unsigned int l = static_cast<unsigned int>(std::countr_zero(eqLo)) >> 1;
+            eqLo &= ~(3u << (l * 2));
+            const unsigned int orig = ((l & 3u) << 3) | (l >> 2);
+            if (orig < bestBit)
+              bestBit = orig;
+          }
+          while (eqHi != 0) {
+            const unsigned int l = 16u + (static_cast<unsigned int>(std::countr_zero(eqHi)) >> 1);
+            eqHi &= ~(3u << ((l - 16u) * 2));
+            const unsigned int orig = ((l & 3u) << 3) | (l >> 2);
+            if (orig < bestBit)
+              bestBit = orig;
+          }
+          min_metric = local_min;
+          best_count = local_min;
+          best_col = static_cast<unsigned int>(hIdx[b + k] * 32 + bestBit + 1);
+          break;
+        }
+      }
+      if (min_metric <= 1)
+        return true;
+    }
+  }
+  return true;
+#undef BT_AVX2_ACC_HALF
 }
 
 template <typename BitsetType>
@@ -796,23 +1136,90 @@ void SimdHuangCover<BitsetType>::filterRowsAvx2(
           segBeg[0] = sBeg;
           segEnd[0] = sEnd;
         }
-        for (unsigned int sg = 0; sg < nSeg; ++sg) {
-          for (uint32_t p = segBeg[sg]; p < segEnd[sg]; ++p) {
-            const uint32_t idx = srcPtr[p];
-            const uint64_t * rw = masks + static_cast<size_t>(idx) * BitsetType::NUM_WORDS;
-            __m256i vb[N_VEC];
-            bool disjoint = true;
-            for (size_t i = 0; i < N_VEC; ++i) {
-              vb[i] = _mm256_load_si256(reinterpret_cast<const __m256i *>(rw + i * 4));
-              if (!_mm256_testz_si256(va[i], vb[i])) {
-                disjoint = false;
-                break;
-              }
+        alignas(64) static constexpr uint64_t kKeepMask256[2][4] = {
+          {0ull, 0ull, 0ull, 0ull},
+          {~0ull, ~0ull, ~0ull, ~0ull}
+        };
+        if constexpr (N_VEC == 1) {
+          const __m256i va0 = va[0];
+          __m256i vr0 = vr[0];
+          for (unsigned int sg = 0; sg < nSeg; ++sg) {
+            for (uint32_t p = segBeg[sg]; p < segEnd[sg]; ++p) {
+              const uint32_t idx = srcPtr[p];
+              const uint64_t * rw = masks + static_cast<size_t>(idx) * BitsetType::NUM_WORDS;
+              const __m256i b0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(rw));
+              const int keep = _mm256_testz_si256(va0, b0);
+              *out_p = idx;
+              out_p += keep;
+              const __m256i km = _mm256_load_si256(reinterpret_cast<const __m256i *>(kKeepMask256[keep]));
+              vr0 = _mm256_or_si256(vr0, _mm256_and_si256(b0, km));
             }
-            if (disjoint) {
-              *out_p++ = idx;
-              for (size_t i = 0; i < N_VEC; ++i)
-                vr[i] = _mm256_or_si256(vr[i], vb[i]);
+          }
+          vr[0] = vr0;
+        } else if constexpr (N_VEC == 2) {
+          const __m256i va0 = va[0], va1 = va[1];
+          __m256i vr0 = vr[0], vr1 = vr[1];
+          for (unsigned int sg = 0; sg < nSeg; ++sg) {
+            for (uint32_t p = segBeg[sg]; p < segEnd[sg]; ++p) {
+              const uint32_t idx = srcPtr[p];
+              const uint64_t * rw = masks + static_cast<size_t>(idx) * BitsetType::NUM_WORDS;
+              const __m256i b0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(rw));
+              const __m256i b1 = _mm256_load_si256(reinterpret_cast<const __m256i *>(rw + 4));
+              const __m256i ov = _mm256_or_si256(_mm256_and_si256(va0, b0),
+                                                 _mm256_and_si256(va1, b1));
+              const int keep = _mm256_testz_si256(ov, ov);
+              *out_p = idx;
+              out_p += keep;
+              const __m256i km = _mm256_load_si256(reinterpret_cast<const __m256i *>(kKeepMask256[keep]));
+              vr0 = _mm256_or_si256(vr0, _mm256_and_si256(b0, km));
+              vr1 = _mm256_or_si256(vr1, _mm256_and_si256(b1, km));
+            }
+          }
+          vr[0] = vr0; vr[1] = vr1;
+        } else if constexpr (N_VEC == 4) {
+          const __m256i va0 = va[0], va1 = va[1], va2 = va[2], va3 = va[3];
+          __m256i vr0 = vr[0], vr1 = vr[1], vr2 = vr[2], vr3 = vr[3];
+          for (unsigned int sg = 0; sg < nSeg; ++sg) {
+            for (uint32_t p = segBeg[sg]; p < segEnd[sg]; ++p) {
+              const uint32_t idx = srcPtr[p];
+              const uint64_t * rw = masks + static_cast<size_t>(idx) * BitsetType::NUM_WORDS;
+              const __m256i b0 = _mm256_load_si256(reinterpret_cast<const __m256i *>(rw));
+              const __m256i b1 = _mm256_load_si256(reinterpret_cast<const __m256i *>(rw + 4));
+              const __m256i b2 = _mm256_load_si256(reinterpret_cast<const __m256i *>(rw + 8));
+              const __m256i b3 = _mm256_load_si256(reinterpret_cast<const __m256i *>(rw + 12));
+              const __m256i ov = _mm256_or_si256(
+                _mm256_or_si256(_mm256_and_si256(va0, b0), _mm256_and_si256(va1, b1)),
+                _mm256_or_si256(_mm256_and_si256(va2, b2), _mm256_and_si256(va3, b3)));
+              const int keep = _mm256_testz_si256(ov, ov);
+              *out_p = idx;
+              out_p += keep;
+              const __m256i km = _mm256_load_si256(reinterpret_cast<const __m256i *>(kKeepMask256[keep]));
+              vr0 = _mm256_or_si256(vr0, _mm256_and_si256(b0, km));
+              vr1 = _mm256_or_si256(vr1, _mm256_and_si256(b1, km));
+              vr2 = _mm256_or_si256(vr2, _mm256_and_si256(b2, km));
+              vr3 = _mm256_or_si256(vr3, _mm256_and_si256(b3, km));
+            }
+          }
+          vr[0] = vr0; vr[1] = vr1; vr[2] = vr2; vr[3] = vr3;
+        } else {
+          for (unsigned int sg = 0; sg < nSeg; ++sg) {
+            for (uint32_t p = segBeg[sg]; p < segEnd[sg]; ++p) {
+              const uint32_t idx = srcPtr[p];
+              const uint64_t * rw = masks + static_cast<size_t>(idx) * BitsetType::NUM_WORDS;
+              __m256i vb[N_VEC];
+              bool disjoint = true;
+              for (size_t i = 0; i < N_VEC; ++i) {
+                vb[i] = _mm256_load_si256(reinterpret_cast<const __m256i *>(rw + i * 4));
+                if (!_mm256_testz_si256(va[i], vb[i])) {
+                  disjoint = false;
+                  break;
+                }
+              }
+              if (disjoint) {
+                *out_p++ = idx;
+                for (size_t i = 0; i < N_VEC; ++i)
+                  vr[i] = _mm256_or_si256(vr[i], vb[i]);
+              }
             }
           }
         }
@@ -1720,6 +2127,11 @@ void SimdHuangCover<BitsetType>::search(
       if (use_avx512bw) {
         used_bw_mrv = countVoxelMrvAvx512Bw(curr_active, ctx.placed_voxels,
                                             min_metric, best_col, voxel_best_count);
+        if (used_bw_mrv && min_metric == 0)
+          return;
+      } else if (use_avx2) {
+        used_bw_mrv = countVoxelMrvAvx2(curr_active, ctx.placed_voxels,
+                                        min_metric, best_col, voxel_best_count);
         if (used_bw_mrv && min_metric == 0)
           return;
       }

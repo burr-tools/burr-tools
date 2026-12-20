@@ -419,14 +419,17 @@ inline unsigned int countColCap2Avx2(
     __m256i r1 = _mm256_and_si256(
       _mm256_load_si256(reinterpret_cast<const __m256i *>(activeW + off + 4)),
       _mm256_load_si256(reinterpret_cast<const __m256i *>(colW + off + 4)));
+    __m256i r01 = _mm256_or_si256(r0, r1);
+    if (_mm256_testz_si256(r01, r01))
+      continue;
+    if (found != 0)
+      return 2;
     const uint32_t m0 = (~static_cast<uint32_t>(
       _mm256_movemask_pd(_mm256_castsi256_pd(_mm256_cmpeq_epi64(r0, z))))) & 0xFu;
     const uint32_t m1 = (~static_cast<uint32_t>(
       _mm256_movemask_pd(_mm256_castsi256_pd(_mm256_cmpeq_epi64(r1, z))))) & 0xFu;
     const uint32_t m = m0 | (m1 << 4);
-    if (m == 0)
-      continue;
-    if (found != 0 || (m & (m - 1u)) != 0)
+    if ((m & (m - 1u)) != 0)
       return 2;
     const unsigned int lane = static_cast<unsigned int>(std::countr_zero(m));
     const uint64_t word = activeW[off + lane] & colW[off + lane];
@@ -621,6 +624,70 @@ inline bool chunkTestOverlapAvx512(const uint64_t * a, const uint64_t * b) {
   __m512i va = _mm512_load_si512(reinterpret_cast<const void *>(a));
   __m512i vb = _mm512_load_si512(reinterpret_cast<const void *>(b));
   return _mm512_test_epi64_mask(va, vb) != 0;
+}
+
+__attribute__((target("avx2")))
+inline uint8_t chunkAndMaskAvx2(const uint64_t * a, const uint64_t * b, uint64_t * out) {
+  __m256i r0 = _mm256_and_si256(
+    _mm256_load_si256(reinterpret_cast<const __m256i *>(a)),
+    _mm256_load_si256(reinterpret_cast<const __m256i *>(b)));
+  __m256i r1 = _mm256_and_si256(
+    _mm256_load_si256(reinterpret_cast<const __m256i *>(a + 4)),
+    _mm256_load_si256(reinterpret_cast<const __m256i *>(b + 4)));
+  __m256i r01 = _mm256_or_si256(r0, r1);
+  if (_mm256_testz_si256(r01, r01))
+    return 0;
+  _mm256_store_si256(reinterpret_cast<__m256i *>(out), r0);
+  _mm256_store_si256(reinterpret_cast<__m256i *>(out + 4), r1);
+  const __m256i z = _mm256_setzero_si256();
+  const uint32_t m0 = (~static_cast<uint32_t>(
+    _mm256_movemask_pd(_mm256_castsi256_pd(_mm256_cmpeq_epi64(r0, z))))) & 0xFu;
+  const uint32_t m1 = (~static_cast<uint32_t>(
+    _mm256_movemask_pd(_mm256_castsi256_pd(_mm256_cmpeq_epi64(r1, z))))) & 0xFu;
+  return static_cast<uint8_t>(m0 | (m1 << 4));
+}
+
+__attribute__((target("avx2")))
+inline unsigned int countColAvx2(
+    const uint64_t * activeW, const uint64_t * colW, uint32_t vm) {
+  const __m256i lowMask = _mm256_set1_epi8(0x0F);
+  const __m256i lut = _mm256_setr_epi8(
+    0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4,
+    0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4);
+  const __m256i zero = _mm256_setzero_si256();
+  __m256i total = zero;
+  __m256i acc = zero;
+  unsigned int pending = 0;
+  while (vm != 0) {
+    const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
+    vm &= vm - 1;
+    const unsigned int off = vi * 8;
+    __m256i x0 = _mm256_and_si256(
+      _mm256_load_si256(reinterpret_cast<const __m256i *>(activeW + off)),
+      _mm256_load_si256(reinterpret_cast<const __m256i *>(colW + off)));
+    __m256i x1 = _mm256_and_si256(
+      _mm256_load_si256(reinterpret_cast<const __m256i *>(activeW + off + 4)),
+      _mm256_load_si256(reinterpret_cast<const __m256i *>(colW + off + 4)));
+    __m256i p0 = _mm256_add_epi8(
+      _mm256_shuffle_epi8(lut, _mm256_and_si256(x0, lowMask)),
+      _mm256_shuffle_epi8(lut, _mm256_and_si256(_mm256_srli_epi16(x0, 4), lowMask)));
+    __m256i p1 = _mm256_add_epi8(
+      _mm256_shuffle_epi8(lut, _mm256_and_si256(x1, lowMask)),
+      _mm256_shuffle_epi8(lut, _mm256_and_si256(_mm256_srli_epi16(x1, 4), lowMask)));
+    acc = _mm256_add_epi8(acc, _mm256_add_epi8(p0, p1));
+    if (++pending == 15u) {
+      total = _mm256_add_epi64(total, _mm256_sad_epu8(acc, zero));
+      acc = zero;
+      pending = 0;
+    }
+  }
+  if (pending != 0)
+    total = _mm256_add_epi64(total, _mm256_sad_epu8(acc, zero));
+  const __m128i lo = _mm256_castsi256_si128(total);
+  const __m128i hi = _mm256_extracti128_si256(total, 1);
+  const __m128i sum2 = _mm_add_epi64(lo, hi);
+  const __m128i sum1 = _mm_add_epi64(sum2, _mm_unpackhi_epi64(sum2, sum2));
+  return static_cast<unsigned int>(_mm_cvtsi128_si64(sum1));
 }
 
 __attribute__((target("avx512f")))
@@ -1214,6 +1281,8 @@ private:
 #if BT_TRANSPOSED_X86_SIMD
     if (kernel == KernelKind::AVX512 && hasVpopcntdq) {
       cnt = countColAvx512Vpopcnt(active.w, cb, vm);
+    } else if (kernel == KernelKind::AVX2 || kernel == KernelKind::AVX512) {
+      cnt = countColAvx2(active.w, cb, vm);
     } else if (hasPopcnt) {
       cnt = countColPopcnt(active.w, cb, vm, limit);
     } else
@@ -1251,12 +1320,14 @@ private:
     uint32_t vm = actMask & colVecMask[c0];
     const uint64_t * cb = colWordsPtr(c0);
 #if BT_TRANSPOSED_X86_SIMD
-    if (kernel == KernelKind::AVX512) {
+    if (kernel == KernelKind::AVX512 || kernel == KernelKind::AVX2) {
       alignas(64) uint64_t tmp[8];
       while (vm != 0) {
         const unsigned int vi = static_cast<unsigned int>(std::countr_zero(vm));
         vm &= vm - 1;
-        uint8_t m = chunkAndMaskAvx512(&active.w[vi * 8], cb + vi * 8, tmp);
+        uint8_t m = (kernel == KernelKind::AVX512)
+                      ? chunkAndMaskAvx512(&active.w[vi * 8], cb + vi * 8, tmp)
+                      : chunkAndMaskAvx2(&active.w[vi * 8], cb + vi * 8, tmp);
         if (m == 0)
           continue;
         const uint32_t base = vi * 512u;
