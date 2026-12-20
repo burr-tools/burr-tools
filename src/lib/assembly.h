@@ -221,6 +221,11 @@ public:
   /** used to save to XML */
   void save(xmlWriter_c & xml) const;
 
+  /** pre-allocate capacity for piece placements */
+  void reserve(unsigned int n) {
+    placements.reserve(n);
+  }
+
   /** add placement for the next piece.
    * Pieces are added one after another with this function
    */

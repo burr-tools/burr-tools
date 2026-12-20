@@ -1217,45 +1217,85 @@ void assembler_1_c::search(unsigned int workers) {
       slots->clear();
     }
   } slotsGuard{solver.get(), &progressSlots};
+  const unsigned int parts = problem.getNumberOfParts();
+  std::vector<unsigned int> partMax(parts);
+  unsigned int totalSlots = 0;
+  bool hasMultiPart = false;
+  for (unsigned int pc = 0; pc < parts; pc++) {
+    partMax[pc] = problem.getPartMaximum(pc);
+    totalSlots += partMax[pc];
+    if (partMax[pc] > 1)
+      hasMultiPart = true;
+  }
+
   solver->parallelSolve(
     workers,
     // consumed: done with this solution (delivered, filtered, or nobody
     // to deliver to); false only when the stop
     // declined it, which the solver then keeps as a remainder piece (see
     // SimdHuangCover::StopTrace).
-    [this, runTok](const std::vector<unsigned int> &solution_nodes, bool &consumed) -> bool {
+    [this, runTok, parts, totalSlots, hasMultiPart, &partMax](const std::vector<unsigned int> &solution_nodes, bool &consumed) -> bool {
       consumed = (getCallback() == nullptr);
       if (getCallback()) {
         auto assembly = std::make_unique<assembly_c>(problem.getGridType());
+        assembly->reserve(totalSlots);
 
         /* The placements by shape, in the order found within a shape.
          * Problems with millions of assemblies spend their time here, so
-         * one pass and one small sort, no allocation per assembly.
+         * avoid heap-allocating sort buffers and vector growth per assembly.
          */
         struct placed_t {
           unsigned int piece;
           trans_t tran;
           int x, y, z;
         };
-        static thread_local std::vector<placed_t> placed;
-        placed.resize(solution_nodes.size());
-        for (unsigned int i = 0; i < solution_nodes.size(); i++)
-          getPieceInformation(solution_nodes[i], &placed[i].piece, &placed[i].tran,
-                              &placed[i].x, &placed[i].y, &placed[i].z);
-        std::stable_sort(placed.begin(), placed.end(),
-                         [](const placed_t & a, const placed_t & b) { return a.piece < b.piece; });
+        if (!hasMultiPart) {
+          static thread_local std::vector<placed_t> byPart;
+          byPart.resize(parts);
+          for (unsigned int pc = 0; pc < parts; pc++)
+            byPart[pc].tran = UNPLACED_TRANS;
+          for (unsigned int i = 0; i < solution_nodes.size(); i++) {
+            unsigned int pc = 0;
+            trans_t tr = UNPLACED_TRANS;
+            int x = 0, y = 0, z = 0;
+            getPieceInformation(solution_nodes[i], &pc, &tr, &x, &y, &z);
+            byPart[pc] = {pc, tr, x, y, z};
+          }
+          for (unsigned int pc = 0; pc < parts; pc++) {
+            if (byPart[pc].tran != UNPLACED_TRANS)
+              assembly->addPlacement(byPart[pc].tran, byPart[pc].x, byPart[pc].y, byPart[pc].z);
+            else if (partMax[pc] > 0)
+              assembly->addNonPlacement();
+          }
+        } else {
+          static thread_local std::vector<placed_t> placed;
+          const size_t nNodes = solution_nodes.size();
+          placed.resize(nNodes);
+          for (size_t i = 0; i < nNodes; i++)
+            getPieceInformation(solution_nodes[i], &placed[i].piece, &placed[i].tran,
+                                &placed[i].x, &placed[i].y, &placed[i].z);
+          // Stable insertion sort (zero heap allocation, fast on tiny nNodes)
+          for (size_t i = 1; i < nNodes; i++) {
+            placed_t key = placed[i];
+            size_t j = i;
+            while (j > 0 && placed[j - 1].piece > key.piece) {
+              placed[j] = placed[j - 1];
+              j--;
+            }
+            placed[j] = key;
+          }
 
-        size_t at = 0;
-        const unsigned int parts = problem.getNumberOfParts();
-        for (unsigned int pc = 0; pc < parts; pc++) {
-          unsigned int count = 0;
-          for (; at < placed.size() && placed[at].piece == pc; at++, count++)
-            assembly->addPlacement(placed[at].tran, placed[at].x, placed[at].y, placed[at].z);
-          for (const unsigned int max = problem.getPartMaximum(pc); count < max; count++)
-            assembly->addNonPlacement();
+          size_t at = 0;
+          for (unsigned int pc = 0; pc < parts; pc++) {
+            unsigned int count = 0;
+            for (; at < nNodes && placed[at].piece == pc; at++, count++)
+              assembly->addPlacement(placed[at].tran, placed[at].x, placed[at].y, placed[at].z);
+            for (const unsigned int max = partMax[pc]; count < max; count++)
+              assembly->addNonPlacement();
+          }
+
+          assembly->sort(problem);
         }
-
-        assembly->sort(problem);
 
         if (sphereProblem) {
           if (sphereProblem->isDuplicate(*assembly, complete)) {
@@ -1525,6 +1565,15 @@ bool assembler_1_c::transposedEngineSupports(bool forceMerge) const {
       return false;
   }
 
+  // Quick row-count bound before running the full column-merge scan
+  // (merging columns never reduces row count; avoids scanning 1M+ rows
+  // on giant matrices like cube90).
+  uint64_t rawRows = 0;
+  for (unsigned int pc = 1; pc <= num_shapes; pc++)
+    rawRows += colCount[pc];
+  if (rawRows == 0 || rawRows > transposed_cover::kMaxRows)
+    return false;
+
   std::vector<unsigned int> map;
   uint64_t estRows = 0;
   const unsigned int cols = engineColumns(map, &estRows, nullptr, forceMerge);
@@ -1539,13 +1588,36 @@ bool assembler_1_c::transposedEngineSupports(bool forceMerge) const {
 bool assembler_1_c::canUseTransposed(void) const {
   if (!settings.bitParallel || !settings.transposedCover || settings.huangMemoryBytes == 0)
     return false;
-  if (!transposedEngineSupports())
+  if (!holeColumns.empty())
     return false;
+  const voxel_c * result = getResultShape(problem);
+  if (!result || result->countState(voxel_c::VX_VARIABLE) > 0)
+    return false;
+
+  const unsigned int num_shapes = problem.getNumberOfParts();
+  uint64_t rawRows = 0;
+  for (unsigned int pc = 1; pc <= num_shapes; pc++)
+    rawRows += colCount[pc];
+  if (rawRows < transposed_cover::kMinRows || rawRows > transposed_cover::kMaxRows)
+    return false;
+
+  const unsigned int res_filled = result->countState(voxel_c::VX_FILLED);
+  const bool hasRange = (headerNodes - 1 == (num_shapes + res_filled + 1));
+  const unsigned int rangeMatrixColumn = hasRange ? headerNodes - 1 : 0;
+  for (unsigned int c = right[0]; c != 0; c = right[c]) {
+    if (hasRange && c == rangeMatrixColumn)
+      continue;
+    if (max[c] != 1 || min[c] > 1)
+      return false;
+  }
 
   std::vector<unsigned int> map;
   uint64_t estRows = 0;
   const unsigned int cols = engineColumns(map, &estRows, nullptr);
+  if (cols == 0 || cols > transposed_cover::kMaxColumns)
+    return false;
   return estRows >= transposed_cover::kMinRows &&
+         estRows <= transposed_cover::kMaxRows &&
          estRows >= uint64_t(transposed_cover::kMinRatio) * cols;
 }
 
