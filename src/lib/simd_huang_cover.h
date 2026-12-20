@@ -757,6 +757,13 @@ private:
     unsigned int &best_col,
     unsigned int &best_count
   ) const;
+  bool countVoxelMrvAvx2(
+    const FastU32Vec &act,
+    const BitsetType &placed,
+    unsigned int &min_metric,
+    unsigned int &best_col,
+    unsigned int &best_count
+  ) const;
 #endif
   inline unsigned int countMissingFast(const BitsetType &bits, const BitsetType &mask) const {
 #if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
