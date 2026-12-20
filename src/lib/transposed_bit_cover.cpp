@@ -874,7 +874,10 @@ public:
       consumed = true;
       return callback(s);
     };
-    run(st, cb, stop, iterations, nullptr, nullptr);
+    SharedUnsatTT sharedTT;
+    sharedTT.configure(colWords, true, 16u, 8u);
+    WorkerTT wtt{&sharedTT, 0, 0, 0, sharedTT.allowed};
+    run(st, cb, stop, iterations, nullptr, nullptr, &wtt);
   }
 
   using ISimdHuangCover::parallelSolve;
@@ -924,8 +927,12 @@ public:
     std::mutex exception_mutex;
     std::mutex salvage_mutex;
 
+    SharedUnsatTT sharedTT;
+    sharedTT.configure(colWords, true, 16u, 8u);
+
     auto worker_fn = [&](std::stop_token st, unsigned int workerIdx) {
       std::atomic<double> * slot = progressSlots != nullptr ? progressSlots->slot(workerIdx) : nullptr;
+      WorkerTT wtt{&sharedTT, 0, 0, 0, sharedTT.allowed};
       try {
         State state;
         HuangSeed t;
@@ -942,7 +949,7 @@ public:
             std::atomic<uint64_t> taskIter{0};
             const bool done = (rep == REPLAY_DEAD) ||
                               run(state, callback, stop, taskIter, donate ? &donor : nullptr,
-                                  slot != nullptr ? &published : nullptr);
+                                  slot != nullptr ? &published : nullptr, &wtt);
             iterations.fetch_add(taskIter.load(std::memory_order_relaxed), std::memory_order_relaxed);
             const double reached = slot != nullptr ? slot->exchange(0.0, std::memory_order_relaxed) : 0.0;
             if (done) {
@@ -1055,7 +1062,10 @@ private:
   mutable size_t vecStrideWords = 0;        // nVec * 8 (64-byte aligned per column/row)
   mutable unsigned int totalReqCols = 0;
   mutable unsigned int avgRowLen = 0;
+  mutable unsigned int minOpenForTT = 0;
+  mutable bool allColsRequired = true;
   mutable ColMask initReqCols;
+  mutable std::array<uint64_t, 4> initAllCols4 = {};
   mutable Bits initActive;
   mutable uint32_t initActMask = 0;
   mutable AlignedU64Buf colBitsBuf;         // [c0 * vecStrideWords]: rows covering col c0
@@ -1084,14 +1094,23 @@ private:
       nVec = (nRows + 511u) / 512u;
       vecStrideWords = static_cast<size_t>(nVec) * 8u;
       avgRowLen = nRows > 0 ? static_cast<unsigned int>(rowCellCols.size() / nRows) : 0u;
+      minOpenForTT = std::max(12u, avgRowLen * 2u);
       initReqCols.clear(colWords);
+      initAllCols4.fill(0);
+      allColsRequired = true;
       totalReqCols = 0;
       for (unsigned int c0 = 0; c0 < numColumns; c0++) {
         if (hasRange && c0 + 1 == rangeCol)
           continue;
-        if (colDeclared[c0] && colRequired[c0]) {
-          initReqCols.set(c0);
-          totalReqCols++;
+        if (colDeclared[c0]) {
+          if (c0 < 256u)
+            initAllCols4[c0 >> 6] |= (uint64_t(1) << (c0 & 63));
+          if (colRequired[c0]) {
+            initReqCols.set(c0);
+            totalReqCols++;
+          } else {
+            allColsRequired = false;
+          }
         }
       }
 
@@ -1418,8 +1437,152 @@ private:
     return 0u;
   }
 
+  inline uint64_t hashState(const uint64_t * openKey, uint32_t rangeUsed) const {
+    uint64_t h = uint64_t(rangeUsed) * 0x9e3779b97f4a7c15ull;
+    for (unsigned int k = 0; k < colWords; k++) {
+      uint64_t x = openKey[k] ^ (uint64_t(k + 1) * 0x517cc1b727220a95ull);
+      x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+      x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+      h ^= x ^ (x >> 31);
+      h *= 0x9e3779b97f4a7c15ull;
+    }
+    return h;
+  }
+
+  /* Shared lock-free (try-lock sharded) exact-key UNSAT Transposition Table.
+   * Zero hash collision risk (verifies exact open column bitset + rangeUsed),
+   * zero blocking (contended shards are skipped), 100% TSan-clean via
+   * acquire/release flags, and lazily allocated only once a solve exceeds the
+   * warmup node threshold. */
+  struct SharedUnsatTT {
+    static constexpr size_t kShards = 1024;
+    static constexpr size_t kShardMask = kShards - 1u;
+    struct alignas(64) ShardLock {
+      std::atomic_flag flag = ATOMIC_FLAG_INIT;
+    };
+    struct Entry {
+      uint64_t key[4] = {};
+      uint32_t rangeUsed = 0;
+      uint32_t cost = 0;
+      bool valid = false;
+    };
+
+    size_t numSets = 0;
+    size_t setMask = 0;
+    unsigned int minCost = 8;
+    bool allowed = false;
+    std::atomic<bool> ready{false};
+    std::once_flag allocOnce;
+    std::unique_ptr<ShardLock[]> locks;
+    std::vector<Entry> slots;
+
+    void configure(unsigned int colWords_, bool en, size_t log2Sets, unsigned int mc) {
+      allowed = en && (colWords_ <= 4u) && (log2Sets >= 10u && log2Sets <= 21u);
+      numSets = allowed ? (size_t(1) << log2Sets) : 0u;
+      setMask = numSets ? (numSets - 1u) : 0u;
+      minCost = mc;
+    }
+
+    void ensureAllocated() {
+      if (!allowed || ready.load(std::memory_order_acquire))
+        return;
+      std::call_once(allocOnce, [this] {
+        locks = std::make_unique<ShardLock[]>(kShards);
+        slots.assign(numSets * 2u, Entry{});
+        ready.store(true, std::memory_order_release);
+      });
+    }
+
+    inline uint32_t lookup(uint64_t h, const uint64_t * openKey, unsigned int nw, uint32_t rangeUsed) {
+      if (!ready.load(std::memory_order_acquire))
+        return 0u;
+      const size_t setIdx = static_cast<size_t>(h) & setMask;
+      ShardLock & lk = locks[setIdx & kShardMask];
+      if (lk.flag.test_and_set(std::memory_order_acquire))
+        return 0u;
+      const size_t base = setIdx * 2u;
+      uint32_t saved = 0u;
+      for (size_t w = 0; w < 2u; w++) {
+        const Entry & e = slots[base + w];
+        if (!e.valid || e.rangeUsed != rangeUsed)
+          continue;
+        bool eq = true;
+        for (unsigned int k = 0; k < nw; k++) {
+          if (e.key[k] != openKey[k]) {
+            eq = false;
+            break;
+          }
+        }
+        if (eq) {
+          saved = e.cost;
+          break;
+        }
+      }
+      lk.flag.clear(std::memory_order_release);
+      return saved;
+    }
+
+    inline void store(uint64_t h, const uint64_t * openKey, unsigned int nw,
+                      uint32_t rangeUsed, uint32_t cost) {
+      if (!ready.load(std::memory_order_acquire) || cost < minCost)
+        return;
+      const size_t setIdx = static_cast<size_t>(h) & setMask;
+      ShardLock & lk = locks[setIdx & kShardMask];
+      if (lk.flag.test_and_set(std::memory_order_acquire))
+        return;
+      const size_t base = setIdx * 2u;
+      size_t victim = 0;
+      if (!slots[base].valid) {
+        victim = 0;
+      } else if (!slots[base + 1].valid) {
+        victim = 1;
+      } else {
+        victim = (slots[base].cost <= slots[base + 1].cost) ? 0u : 1u;
+      }
+      Entry & e = slots[base + victim];
+      for (unsigned int k = 0; k < nw; k++)
+        e.key[k] = openKey[k];
+      e.rangeUsed = rangeUsed;
+      e.cost = cost;
+      e.valid = true;
+      lk.flag.clear(std::memory_order_release);
+    }
+  };
+
+  struct WorkerTT {
+    SharedUnsatTT * shared = nullptr;
+    uint64_t workerIter = 0;
+    uint64_t probes = 0;
+    uint64_t savedNodes = 0;
+    bool active = true;
+
+    inline void tickAlloc() {
+      if (!active || shared == nullptr)
+        return;
+      if (++workerIter == 16384u)
+        shared->ensureAllocated();
+    }
+
+    inline bool lookup(uint64_t h, const uint64_t * openKey, unsigned int nw, uint32_t rangeUsed) {
+      if (!active || shared == nullptr || !shared->ready.load(std::memory_order_acquire))
+        return false;
+      probes++;
+      const uint32_t saved = shared->lookup(h, openKey, nw, rangeUsed);
+      if (saved != 0u)
+        savedNodes += saved;
+      // Adaptive self-disable: require >= 33% nominal cost-weighted savings
+      // after warmup so low-duplicate puzzles (e.g. Hollow Pyramid) turn off TT
+      // with near-zero overhead while high-duplicate packing puzzles (e.g. Lomino)
+      // keep full pruning.
+      if ((probes == 65536u || probes == 262144u) && savedNodes * 3u < probes)
+        active = false;
+      return saved != 0u;
+    }
+  };
+
   /* Fast pure MRV + Unit Propagation with tight-first column ordering. */
   inline bool propagateFast(Bits & active, uint32_t & actMask, ColMask & openReq,
+                            uint64_t * openAll4,
                             ColMask & tightHint, uint32_t & rangeUsed,
                             std::vector<uint32_t> & sol,
                             unsigned int & bestC, unsigned int & minS) const {
@@ -1446,6 +1609,10 @@ private:
               return -1;
             actMask = applyRow(active, actMask, ur, active);
             openReq.andNotAssign(rowReqMask[ur], colWords);
+            if (openAll4 != nullptr) {
+              for (unsigned int k = 0; k < colWords; k++)
+                openAll4[k] &= ~rowAllMask[ur].w[k];
+            }
             tightHint.andAssign(openReq, colWords);
             rangeUsed += rowRangeWeight[ur];
             sol.push_back(ur);
@@ -1479,17 +1646,60 @@ private:
     }
   }
 
+  inline bool areDiscardsDead(const std::vector<uint32_t> & rootDiscards,
+                              const uint64_t * openKey) const {
+    for (uint32_t r : rootDiscards) {
+      bool fits = true;
+      for (unsigned int k = 0; k < colWords; k++) {
+        if ((rowAllMask[r].w[k] & ~openKey[k]) != 0) {
+          fits = false;
+          break;
+        }
+      }
+      if (fits)
+        return false;
+    }
+    return true;
+  }
+
   /* Fast UP/dead-end flush followed by dirty-tracked Constructive Disjunction. */
   bool propagateCD(Bits & active, uint32_t & actMask, ColMask & openReq,
+                   uint64_t * openAll4,
                    ColMask & tightHint, uint32_t & rangeUsed,
                    std::vector<uint32_t> & sol,
                    unsigned int & bestC, unsigned int & minS,
-                   std::vector<uint32_t> & scratchRows) const {
-    if (!propagateFast(active, actMask, openReq, tightHint, rangeUsed, sol, bestC, minS))
+                   std::vector<uint32_t> & scratchRows,
+                   WorkerTT * wtt = nullptr,
+                   bool * storeSafe = nullptr,
+                   bool * tainted = nullptr,
+                   const std::vector<uint32_t> * rootDiscards = nullptr) const {
+    uint64_t * trackAll = (!allColsRequired && colWords <= 4u && wtt != nullptr && wtt->active)
+                              ? openAll4
+                              : nullptr;
+    auto refreshStoreSafe = [&]() {
+      if (storeSafe != nullptr && !(*storeSafe) && tainted != nullptr && !(*tainted) &&
+          rootDiscards != nullptr && colWords <= 4u && wtt != nullptr && wtt->active) {
+        const uint64_t * keyPtr = allColsRequired ? openReq.w : openAll4;
+        if (areDiscardsDead(*rootDiscards, keyPtr))
+          *storeSafe = true;
+      }
+    };
+    if (!propagateFast(active, actMask, openReq, trackAll, tightHint, rangeUsed, sol, bestC, minS))
       return false;
-    if (!useCD || openReq.empty(colWords))
+    if (openReq.empty(colWords))
       return true;
-    unsigned int maxCD = cdMaxForOpen(openColCount(openReq));
+    refreshStoreSafe();
+    const bool checkTT = (wtt != nullptr && wtt->active && wtt->shared != nullptr &&
+                          wtt->shared->ready.load(std::memory_order_acquire));
+    const unsigned int openCnt = (checkTT || useCD) ? openColCount(openReq) : 0u;
+    if (checkTT && openCnt >= minOpenForTT) {
+      const uint64_t * keyPtr = allColsRequired ? openReq.w : openAll4;
+      if (wtt->lookup(hashState(keyPtr, rangeUsed), keyPtr, colWords, rangeUsed))
+        return false;
+    }
+    if (!useCD)
+      return true;
+    unsigned int maxCD = cdMaxForOpen(openCnt);
     if (maxCD == 0 || minS > maxCD)
       return true;
 
@@ -1530,6 +1740,10 @@ private:
               return -1;
             actMask = applyRow(active, actMask, ur, active);
             openReq.andNotAssign(rowReqMask[ur], colWords);
+            if (trackAll != nullptr) {
+              for (unsigned int k = 0; k < colWords; k++)
+                trackAll[k] &= ~rowAllMask[ur].w[k];
+            }
             tightHint.andAssign(openReq, colWords);
             rangeUsed += rowRangeWeight[ur];
             sol.push_back(ur);
@@ -1550,11 +1764,18 @@ private:
       int st = scanDirty(first);
       if (st < 0) return false;
       if (st > 0) {
-        if (!propagateFast(active, actMask, openReq, tightHint, rangeUsed, sol, bestC, minS))
+        if (!propagateFast(active, actMask, openReq, trackAll, tightHint, rangeUsed, sol, bestC, minS))
           return false;
         if (openReq.empty(colWords))
           return true;
-        maxCD = cdMaxForOpen(openColCount(openReq));
+        refreshStoreSafe();
+        const unsigned int oc = openColCount(openReq);
+        if (checkTT && wtt->active && oc >= minOpenForTT) {
+          const uint64_t * keyPtr = allColsRequired ? openReq.w : openAll4;
+          if (wtt->lookup(hashState(keyPtr, rangeUsed), keyPtr, colWords, rangeUsed))
+            return false;
+        }
+        maxCD = cdMaxForOpen(oc);
         if (maxCD == 0 || minS > maxCD)
           return true;
         dirtyCount.copyFrom(openReq, colWords);
@@ -1566,11 +1787,18 @@ private:
       st = scanDirty(rest);
       if (st < 0) return false;
       if (st > 0) {
-        if (!propagateFast(active, actMask, openReq, tightHint, rangeUsed, sol, bestC, minS))
+        if (!propagateFast(active, actMask, openReq, trackAll, tightHint, rangeUsed, sol, bestC, minS))
           return false;
         if (openReq.empty(colWords))
           return true;
-        maxCD = cdMaxForOpen(openColCount(openReq));
+        refreshStoreSafe();
+        const unsigned int oc = openColCount(openReq);
+        if (checkTT && wtt->active && oc >= minOpenForTT) {
+          const uint64_t * keyPtr = allColsRequired ? openReq.w : openAll4;
+          if (wtt->lookup(hashState(keyPtr, rangeUsed), keyPtr, colWords, rangeUsed))
+            return false;
+        }
+        maxCD = cdMaxForOpen(oc);
         if (maxCD == 0 || minS > maxCD)
           return true;
         dirtyCount.copyFrom(openReq, colWords);
@@ -1640,6 +1868,10 @@ private:
                 return false;
               actMask = applyRow(active, actMask, ur, active);
               openReq.andNotAssign(rowReqMask[ur], colWords);
+              if (trackAll != nullptr) {
+                for (unsigned int k = 0; k < colWords; k++)
+                  trackAll[k] &= ~rowAllMask[ur].w[k];
+              }
               tightHint.andAssign(openReq, colWords);
               rangeUsed += rowRangeWeight[ur];
               sol.push_back(ur);
@@ -1664,6 +1896,10 @@ private:
             return false;
           actMask = applyRow(active, actMask, ur, active);
           openReq.andNotAssign(rowReqMask[ur], colWords);
+          if (trackAll != nullptr) {
+            for (unsigned int k = 0; k < colWords; k++)
+              trackAll[k] &= ~rowAllMask[ur].w[k];
+          }
           tightHint.andAssign(openReq, colWords);
           rangeUsed += rowRangeWeight[ur];
           sol.push_back(ur);
@@ -1794,12 +2030,22 @@ private:
         }
       }
 
+      if (eliminatedAny && storeSafe != nullptr && !(*storeSafe) && tainted != nullptr)
+        *tainted = true;
+
       if (unitFired) {
-        if (!propagateFast(active, actMask, openReq, tightHint, rangeUsed, sol, bestC, minS))
+        if (!propagateFast(active, actMask, openReq, trackAll, tightHint, rangeUsed, sol, bestC, minS))
           return false;
         if (openReq.empty(colWords))
           return true;
-        maxCD = cdMaxForOpen(openColCount(openReq));
+        refreshStoreSafe();
+        const unsigned int oc = openColCount(openReq);
+        if (checkTT && wtt->active && oc >= minOpenForTT) {
+          const uint64_t * keyPtr = allColsRequired ? openReq.w : openAll4;
+          if (wtt->lookup(hashState(keyPtr, rangeUsed), keyPtr, colWords, rangeUsed))
+            return false;
+        }
+        maxCD = cdMaxForOpen(oc);
         if (maxCD == 0 || minS > maxCD)
           return true;
         dirtyCount.copyFrom(openReq, colWords);
@@ -1833,6 +2079,7 @@ private:
     uint32_t actMask = 0;
     ColMask openReq;
     ColMask tightHint;
+    uint64_t openAll4[4] = {};
     uint32_t rangeUsed = 0;
     uint32_t rowStart = 0;
     uint32_t rowNext = 0;
@@ -1840,8 +2087,12 @@ private:
     uint32_t rowOrigEnd = 0;
     uint32_t solMark = 0;     // sol.size() before frame's UP
     uint32_t upSolMark = 0;   // sol.size() after frame's UP (before branch choice)
+    uint64_t startIter = 0;
     bool started = false;
     bool unconsumedLeaf = false;
+    bool skipStore = false;  // true if a solution was found or a branch was donated in this subtree
+    bool storeSafe = true;   // true once all rootDiscards are dead without prior tainted CD
+    bool tainted = false;    // true if CD eliminated rows while rootDiscards were still alive
     double w = 0.0;
   };
 
@@ -1894,6 +2145,8 @@ private:
     root.active.copyFrom(initActive, nVec);
     root.actMask = initActMask;
     root.openReq.copyFrom(initReqCols, colWords);
+    for (unsigned int k = 0; k < 4; k++)
+      root.openAll4[k] = initAllCols4[k];
     root.tightHint.clear(colWords);
     root.rangeUsed = 0;
     root.started = false;
@@ -1930,6 +2183,10 @@ private:
         coveredCols.orAssign(rowAllMask[r], colWords);
         root.actMask = applyRow(root.active, root.actMask, r, root.active);
         root.openReq.andNotAssign(rowReqMask[r], colWords);
+        if (colWords <= 4u) {
+          for (unsigned int k = 0; k < colWords; k++)
+            root.openAll4[k] &= ~rowAllMask[r].w[k];
+        }
         root.rangeUsed += rowRangeWeight[r];
         st.sol.push_back(r);
       } else {
@@ -1982,6 +2239,8 @@ private:
       *donor.units -= units;
 
       const uint32_t donatedRow = st.frameRows[--f.rowEnd];
+      for (size_t j = 0; j <= k; j++)
+        st.frames[j].skipStore = true;
       HuangSeed seed = makeSelectSeed(st, f.upSolMark, donatedRow);
       seed.units = units;
 
@@ -2068,7 +2327,7 @@ private:
           continue;
         }
         unsigned int bestC = NONE, minS = 0;
-        const bool ok = propagateCD(cur.active, cur.actMask, cur.openReq, cur.tightHint,
+        const bool ok = propagateCD(cur.active, cur.actMask, cur.openReq, nullptr, cur.tightHint,
                                     cur.rangeUsed, cur.sol, bestC, minS, scratch);
         if (!ok)
           continue;
@@ -2134,7 +2393,7 @@ private:
   /* Run the explicit stack until completion (returns true) or stop (returns false). */
   bool run(State & st, const ConsumeCallback & callback, std::stop_token stop,
            std::atomic<uint64_t> & iterations, Donor * donor,
-           const Published * published) const {
+           const Published * published, WorkerTT * wtt = nullptr) const {
     uint64_t localIter = 0;
     uint64_t flushedIter = 0;
     auto flush = [&]() {
@@ -2146,6 +2405,11 @@ private:
 
     std::vector<unsigned int> solNodes;
     bool halt = false;
+    const bool ttAllowed = (wtt != nullptr && wtt->shared != nullptr && wtt->shared->allowed);
+    if (!st.frames.empty()) {
+      st.frames[0].storeSafe = st.rootDiscards.empty();
+      st.frames[0].tainted = false;
+    }
 
     while (!st.frames.empty()) {
       if (halt || stop.stop_requested()) {
@@ -2158,6 +2422,10 @@ private:
 
       if (!f.started) {
         localIter++;
+        f.startIter = localIter;
+        f.skipStore = false;
+        if (wtt != nullptr)
+          wtt->tickAlloc();
         if (localIter - flushedIter >= 256) {
           iterations.fetch_add(256, std::memory_order_relaxed);
           flushedIter += 256;
@@ -2176,8 +2444,9 @@ private:
 
         f.solMark = static_cast<uint32_t>(st.sol.size());
         unsigned int bestC = NONE, minS = 0;
-        const bool ok = propagateCD(f.active, f.actMask, f.openReq, f.tightHint,
-                                    f.rangeUsed, st.sol, bestC, minS, st.scratchRows);
+        const bool ok = propagateCD(f.active, f.actMask, f.openReq, f.openAll4, f.tightHint,
+                                    f.rangeUsed, st.sol, bestC, minS, st.scratchRows, wtt,
+                                    &f.storeSafe, &f.tainted, &st.rootDiscards);
         if (!ok) {
           st.sol.resize(f.solMark);
           st.done += f.w;
@@ -2185,6 +2454,8 @@ private:
           continue;
         }
         if (f.openReq.empty(colWords)) {
+          for (Frame & anc : st.frames)
+            anc.skipStore = true;
           solNodes.clear();
           solNodes.reserve(st.sol.size());
           for (uint32_t r : st.sol)
@@ -2217,6 +2488,15 @@ private:
       st.sol.resize(f.upSolMark);
 
       if (f.rowNext >= f.rowEnd) {
+        if (ttAllowed && wtt->active && wtt->shared->ready.load(std::memory_order_acquire) &&
+            !f.skipStore && f.storeSafe && !f.openReq.empty(colWords)) {
+          const uint64_t cost = localIter - f.startIter;
+          if (cost >= wtt->shared->minCost && openColCount(f.openReq) >= minOpenForTT) {
+            const uint64_t * keyPtr = allColsRequired ? f.openReq.w : f.openAll4;
+            const uint32_t c32 = cost > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(cost);
+            wtt->shared->store(hashState(keyPtr, f.rangeUsed), keyPtr, colWords, f.rangeUsed, c32);
+          }
+        }
         st.frameRows.resize(f.rowStart);
         st.sol.resize(f.solMark);
         st.done += f.w;
@@ -2241,11 +2521,17 @@ private:
       Frame & child = st.frames[top + 1];
       child.actMask = applyRow(parent.active, parent.actMask, r, child.active);
       child.openReq.setAndNot(parent.openReq, rowReqMask[r], colWords);
+      if (!allColsRequired && ttAllowed && wtt->active) {
+        for (unsigned int k = 0; k < colWords; k++)
+          child.openAll4[k] = parent.openAll4[k] & ~rowAllMask[r].w[k];
+      }
       child.tightHint.setAnd(parent.tightHint, child.openReq, colWords);
       child.rangeUsed = parent.rangeUsed + rowRangeWeight[r];
       child.w = childW;
       child.started = false;
       child.unconsumedLeaf = false;
+      child.storeSafe = parent.storeSafe;
+      child.tainted = parent.tainted;
     }
 
     flush();
