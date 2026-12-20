@@ -32,8 +32,8 @@
 template <typename BitsetType>
 SimdHuangCover<BitsetType>::SimdHuangCover(unsigned int num_cols, unsigned int num_s, const solverSettings_t & settings)
   : num_columns(num_cols), num_shapes(num_s) {
-  bt_assert(num_cols <= BitsetType::NUM_WORDS * 64);
   columns.resize(num_columns + 1);
+  col_to_vbit.assign(num_columns + 1, UINT32_MAX);
 
   use_avx2 = settings.avx2();
   use_avx512 = settings.avx512();
@@ -62,8 +62,7 @@ void SimdHuangCover<BitsetType>::setColumnBounds(
   bool is_range,
   bool is_hole
 ) {
-  bt_assert(col <= num_columns);
-  bt_assert(col <= BitsetType::NUM_WORDS * 64);
+  bt_assert(col > 0 && col <= num_columns);
 
   /* search() checks voxel columns with placed_voxels.containsAll(required_voxels),
    * which is a presence test: it cannot distinguish weight 1 from weight n. A
@@ -75,6 +74,23 @@ void SimdHuangCover<BitsetType>::setColumnBounds(
 
   if (col >= columns.size()) {
     columns.resize(col + 1);
+    col_to_vbit.resize(col + 1, UINT32_MAX);
+  }
+
+  uint32_t vbit = UINT32_MAX;
+  if (is_voxel) {
+    if (col_to_vbit[col] == UINT32_MAX) {
+      bt_assert(num_voxel_bits < BitsetType::NUM_WORDS * 64);
+      vbit = num_voxel_bits++;
+      if (vbit == 0)
+        voxel_col_base = col;
+      else if (col != voxel_col_base + vbit)
+        contiguous_voxel_bits = false;
+      col_to_vbit[col] = vbit;
+      vbit_to_col.push_back(col);
+    } else {
+      vbit = col_to_vbit[col];
+    }
   }
 
   /* Contribution this column already made to total_min_pieces, so that calling
@@ -106,13 +122,13 @@ void SimdHuangCover<BitsetType>::setColumnBounds(
      * count that search() prunes on
      */
     hole_columns.push_back(col);
-    if (is_voxel && col > 0 && (col - 1) < BitsetType::NUM_WORDS * 64)
-      hole_mask.set(col - 1);
+    if (is_voxel && vbit < BitsetType::NUM_WORDS * 64)
+      hole_mask.set(vbit);
     else
       holes_are_voxels = false;
   }
-  if (is_voxel && min_w > 0 && col > 0 && (col - 1) < BitsetType::NUM_WORDS * 64) {
-    required_voxels.set(col - 1);
+  if (is_voxel && min_w > 0 && vbit < BitsetType::NUM_WORDS * 64) {
+    required_voxels.set(vbit);
   }
   if (!rows.empty())
     req_voxel_cells_valid = false;
@@ -163,8 +179,7 @@ uint32_t SimdHuangCover<BitsetType>::addRow(
   unsigned int shape_col_seen = 0;
   for (size_t i = 0; i < cols.size(); i++) {
     unsigned int c = cols[i];
-    bt_assert(c <= num_columns);
-    bt_assert(c <= BitsetType::NUM_WORDS * 64);
+    bt_assert(c > 0 && c <= num_columns);
     if (c == shape_col) {
       shape_col_seen++;
       if (weights[i] != 1)
@@ -175,8 +190,9 @@ uint32_t SimdHuangCover<BitsetType>::addRow(
     } else if (weights[i] != 1) {
       unit_cell_weights = false;
     }
-    if (c > 0 && c <= num_columns && (c - 1) < BitsetType::NUM_WORDS * 64 && columns[c].is_voxel) {
-      const unsigned int bit = c - 1;
+    if (columns[c].is_voxel) {
+      const unsigned int bit = col_to_vbit[c];
+      bt_assert(bit < BitsetType::NUM_WORDS * 64);
       mask_ptr[bit >> 6] |= (uint64_t(1) << (bit & 63));
       if (weights[i] == 0)
         cover_precheck = false;
@@ -350,7 +366,7 @@ bool SimdHuangCover<BitsetType>::countVoxelMrvAvx512Bw(
           if (eq != 0) {
             min_metric = local_min;
             best_count = local_min;
-            best_col = static_cast<unsigned int>(wIdx[b + k] * 64 + std::countr_zero(eq) + 1);
+            best_col = vbitToCol(wIdx[b + k] * 64 + static_cast<size_t>(std::countr_zero(eq)));
             break;
           }
         }
@@ -411,14 +427,14 @@ bool SimdHuangCover<BitsetType>::countVoxelMrvAvx512Bw(
         if (eqLo != 0) {
           min_metric = local_min;
           best_count = local_min;
-          best_col = static_cast<unsigned int>(wIdx[b + k] * 64 + std::countr_zero(eqLo) + 1);
+          best_col = vbitToCol(wIdx[b + k] * 64 + static_cast<size_t>(std::countr_zero(eqLo)));
           break;
         }
         const uint32_t eqHi = static_cast<uint32_t>(_mm512_mask_cmpeq_epu16_mask(mHi, totHi[k], vtarget));
         if (eqHi != 0) {
           min_metric = local_min;
           best_count = local_min;
-          best_col = static_cast<unsigned int>(wIdx[b + k] * 64 + 32 + std::countr_zero(eqHi) + 1);
+          best_col = vbitToCol(wIdx[b + k] * 64 + 32 + static_cast<size_t>(std::countr_zero(eqHi)));
           break;
         }
       }
@@ -641,7 +657,7 @@ bool SimdHuangCover<BitsetType>::countVoxelMrvAvx2(
             }
             min_metric = local_min;
             best_count = local_min;
-            best_col = static_cast<unsigned int>(hIdx[b + k] * 32 + bestBit + 1);
+            best_col = vbitToCol(hIdx[b + k] * 32 + bestBit);
             break;
           }
         }
@@ -753,7 +769,7 @@ bool SimdHuangCover<BitsetType>::countVoxelMrvAvx2(
           }
           min_metric = local_min;
           best_count = local_min;
-          best_col = static_cast<unsigned int>(hIdx[b + k] * 32 + bestBit + 1);
+          best_col = vbitToCol(hIdx[b + k] * 32 + bestBit);
           break;
         }
       }
@@ -1666,7 +1682,7 @@ void SimdHuangCover<BitsetType>::generateTasks(
         if (ctx.col_weights[c] + ctx.col_counts[c] < columns[c].min_weight)
           return;
       }
-      if (columns[c].is_voxel && columns[c].min_weight > 0 && !ctx.placed_voxels.test(c - 1)) {
+      if (columns[c].is_voxel && columns[c].min_weight > 0 && !ctx.placed_voxels.test(col_to_vbit[c])) {
         if (ctx.col_counts[c] == 0)
           return;
       }
@@ -1680,7 +1696,7 @@ void SimdHuangCover<BitsetType>::generateTasks(
         continue;
       if (ctx.col_weights[c] >= columns[c].min_weight)
         continue;
-      if (columns[c].is_voxel && ctx.placed_voxels.test(c - 1))
+      if (columns[c].is_voxel && ctx.placed_voxels.test(col_to_vbit[c]))
         continue;
       // Never pivot on the range column without variable voxels (same
       // argument as in search(): exact voxel cover forces its weight, so it
@@ -2154,7 +2170,7 @@ void SimdHuangCover<BitsetType>::search(
           uint64_t unplaced = required_voxels.words[w] & ~ctx.placed_voxels.words[w];
           while (unplaced != 0) {
             const int bit = std::countr_zero(unplaced);
-            const unsigned int c = static_cast<unsigned int>(w * 64 + bit + 1);
+            const unsigned int c = vbit_to_col[w * 64 + static_cast<size_t>(bit)];
             unplaced &= (unplaced - 1);
 
             const unsigned int count = ccnt[c];
@@ -2211,7 +2227,7 @@ void SimdHuangCover<BitsetType>::search(
         for (size_t w = 0; w < BitsetType::NUM_WORDS; ++w) {
           uint64_t open = hole_mask.words[w] & ~ctx.placed_voxels.words[w];
           while (open != 0) {
-            unsigned int c = static_cast<unsigned int>(w * 64 + std::countr_zero(open) + 1);
+            unsigned int c = vbit_to_col[w * 64 + static_cast<size_t>(std::countr_zero(open))];
             open &= open - 1;
             if (ctx.col_counts[c] == 0 && ++empty_holes > holes)
               return;
@@ -2264,7 +2280,7 @@ void SimdHuangCover<BitsetType>::search(
       uint64_t unplaced = required_voxels.words[w] & ~ctx.placed_voxels.words[w];
       while (unplaced != 0) {
         int bit = std::countr_zero(unplaced);
-        unsigned int c = static_cast<unsigned int>(w * 64 + bit + 1);
+        unsigned int c = vbit_to_col[w * 64 + static_cast<size_t>(bit)];
         unplaced &= (unplaced - 1);
 
         unsigned int count = ctx.col_counts[c];
@@ -2328,8 +2344,9 @@ void SimdHuangCover<BitsetType>::search(
   const bool piv_is_shape = columns[best_col].is_shape;
   const bool piv_is_voxel = columns[best_col].is_voxel;
   const uint16_t piv_sid16 = (piv_is_shape && dense_shape_ids) ? static_cast<uint16_t>(best_col - 1) : 65535u;
-  const size_t piv_word = piv_is_voxel ? static_cast<size_t>((best_col - 1) >> 6) : 0;
-  const uint64_t piv_bit_mask = piv_is_voxel ? (uint64_t(1) << ((best_col - 1) & 63)) : 0;
+  const unsigned int piv_vbit = piv_is_voxel ? colToVbit(best_col) : 0u;
+  const size_t piv_word = piv_is_voxel ? static_cast<size_t>(piv_vbit >> 6) : 0;
+  const uint64_t piv_bit_mask = piv_is_voxel ? (uint64_t(1) << (piv_vbit & 63)) : 0;
   const uint64_t * masks_base = row_masks.data();
   const uint16_t * sids_base = row_shape_id.data();
 

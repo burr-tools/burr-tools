@@ -446,6 +446,15 @@ private:
   unsigned int req_voxel_min_col = UINT32_MAX;
   unsigned int req_voxel_max_col = 0;
   std::vector<unsigned int> active_column_list;
+  // Compact voxel-only bit indexing: BitsetType bits 0..num_voxel_bits-1 hold
+  // only voxel columns (never shape or range columns), so e.g. 512-voxel 8x8x8
+  // burrs fit in SimdHuangCover512 instead of spilling into SimdHuangCover1024
+  // and required-voxel MRV scans fewer 64-bit words.
+  unsigned int num_voxel_bits = 0;
+  unsigned int voxel_col_base = 0;     // when contiguous_voxel_bits, vbit = col - voxel_col_base
+  bool contiguous_voxel_bits = true;
+  std::vector<uint32_t> col_to_vbit;  // [col] -> bit index (UINT32_MAX if non-voxel)
+  std::vector<uint32_t> vbit_to_col;  // [bit] -> 1-based column index
   std::vector<unsigned int> hole_columns;
   /* The hole columns as voxel bits. assembler_1_c's hole columns are voxel
    * columns (min 0, max 1), so a hole is empty exactly when its bit is not in
@@ -714,9 +723,15 @@ private:
   /* Whether a candidate row branches on the pivot column at all, and
    * whether the current weights still admit it; shared by search()'s
    * branch loop and the stop-path remainder enumeration. */
+  inline unsigned int colToVbit(unsigned int col) const {
+    return contiguous_voxel_bits ? (col - voxel_col_base) : col_to_vbit[col];
+  }
+  inline unsigned int vbitToCol(size_t vbit) const {
+    return contiguous_voxel_bits ? static_cast<unsigned int>(vbit + voxel_col_base) : vbit_to_col[vbit];
+  }
   bool coversPivot(uint32_t r_idx, const Row &cand, unsigned int best_col) const {
     return columns[best_col].is_shape ? (cand.shape_col == best_col)
-         : columns[best_col].is_voxel ? rowMaskTest(r_idx, best_col - 1)
+         : columns[best_col].is_voxel ? rowMaskTest(r_idx, colToVbit(best_col))
          : (cand.range_weight > 0);
   }
   bool fitsBounds(const Row &cand, const SearchContext &ctx) const {

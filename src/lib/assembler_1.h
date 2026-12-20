@@ -132,7 +132,7 @@ private:
    *  the rows and the matrix nodes the engine will hold. forceMerge merges
    *  as if settings.mergeColumns were on. */
   unsigned int engineColumns(std::vector<unsigned int> & map, uint64_t * rows, uint64_t * nodes,
-                             bool forceMerge = false) const;
+                             bool forceMerge = false, unsigned int * voxelCols = nullptr) const;
 
   /* grants test/test_solver.cpp read access to totalTasks/completedTasks,
    * to assert that donations and stops conserve progress units directly

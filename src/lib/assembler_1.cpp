@@ -1364,10 +1364,11 @@ bool assembler_1_c::canUseSimd(void) const {
     std::vector<unsigned int> map;
     uint64_t estRows = 0;
     uint64_t estNodes = 0;
-    const unsigned int cols = engineColumns(map, &estRows, &estNodes);
-    if (cols > 32768)
+    unsigned int voxelCols = 0;
+    engineColumns(map, &estRows, &estNodes, false, &voxelCols);
+    if (voxelCols > 32768)
       return false;
-    if (!huang_memory::fitsMemoryBudget(cols, estRows, estNodes, settings.huangMemoryBytes))
+    if (!huang_memory::fitsMemoryBudget(voxelCols, estRows, estNodes, settings.huangMemoryBytes))
       return false;
   }
 
@@ -1380,7 +1381,9 @@ bool assembler_1_c::simdEngineSupports(bool forceMerge) const {
   // can only shrink the column count, so only compute it past the limit
   if (headerNodes - 1 > 32768) {
     std::vector<unsigned int> map;
-    if (engineColumns(map, nullptr, nullptr, forceMerge) > 32768)
+    unsigned int voxelCols = 0;
+    engineColumns(map, nullptr, nullptr, forceMerge, &voxelCols);
+    if (voxelCols > 32768)
       return false;
   }
   // NOTE: range puzzles (matrix has one more column than shapes + filled +
@@ -1420,7 +1423,7 @@ bool assembler_1_c::simdEngineSupports(bool forceMerge) const {
  * hole columns are counted one by one for the empty-hole limit.
  */
 unsigned int assembler_1_c::engineColumns(std::vector<unsigned int> & map, uint64_t * rows, uint64_t * nodes,
-                                          bool forceMerge) const {
+                                          bool forceMerge, unsigned int * voxelCols) const {
 
   const unsigned int numCols = headerNodes - 1;
   const unsigned int numShapes = problem.getNumberOfParts();
@@ -1428,12 +1431,13 @@ unsigned int assembler_1_c::engineColumns(std::vector<unsigned int> & map, uint6
 
   map.assign(headerNodes, 0);
 
+  const voxel_c * result = getResultShape(problem);
+  const unsigned int resCells = result ? (result->countState(voxel_c::VX_FILLED) + result->countState(voxel_c::VX_VARIABLE)) : 0;
+  const bool hasRange = (numCols == numShapes + resCells + 1);
+
   /* which columns may merge */
   std::vector<bool> mergeable(headerNodes, false);
   if (merge) {
-    const voxel_c * result = getResultShape(problem);
-    const unsigned int resCells = result->countState(voxel_c::VX_FILLED) + result->countState(voxel_c::VX_VARIABLE);
-    const bool hasRange = (numCols == numShapes + resCells + 1);
     for (unsigned int c = right[0]; c; c = right[c])
       mergeable[c] = c > numShapes && !(hasRange && c == numCols);
     for (unsigned int hc : holeColumns)
@@ -1469,6 +1473,7 @@ unsigned int assembler_1_c::engineColumns(std::vector<unsigned int> & map, uint6
   uint64_t nodeCount = 0;
   for (unsigned int c = 1; c <= numShapes; c++)
     map[c] = c;
+  unsigned int voxCount = 0;
   for (unsigned int c = right[0]; c; c = right[c]) {
     if (c <= numShapes)
       continue;
@@ -1491,10 +1496,13 @@ unsigned int assembler_1_c::engineColumns(std::vector<unsigned int> & map, uint6
     }
     map[c] = ++count;
     nodeCount += colNodes[c];
+    if (!(hasRange && c == numCols))
+      voxCount++;
   }
 
   if (rows) *rows = rowCount;
   if (nodes) *nodes = nodeCount;
+  if (voxelCols) *voxelCols = voxCount;
   return count;
 }
 
@@ -1559,26 +1567,27 @@ std::unique_ptr<ISimdHuangCover> assembler_1_c::createSimdSolver(EngineKind engi
 
   std::vector<unsigned int> map;
   uint64_t estRows = 0;
-  unsigned int num_cols = engineColumns(map, &estRows, nullptr, forceMerge);
+  unsigned int voxel_cols = 0;
+  unsigned int num_cols = engineColumns(map, &estRows, nullptr, forceMerge, &voxel_cols);
 
   std::unique_ptr<ISimdHuangCover> solver;
   if (engine == ENGINE_CELLS) {
     solver = std::make_unique<CellsCover>(num_cols, num_shapes, settings);
   } else if (engine == ENGINE_TRANSPOSED) {
     solver = createTransposedBitCover(num_cols, num_shapes, estRows, settings);
-  } else if (num_cols <= 256) {
+  } else if (voxel_cols <= 256) {
     solver = std::make_unique<SimdHuangCover256>(num_cols, num_shapes, settings);
-  } else if (num_cols <= 512) {
+  } else if (voxel_cols <= 512) {
     solver = std::make_unique<SimdHuangCover512>(num_cols, num_shapes, settings);
-  } else if (num_cols <= 1024) {
+  } else if (voxel_cols <= 1024) {
     solver = std::make_unique<SimdHuangCover1024>(num_cols, num_shapes, settings);
-  } else if (num_cols <= 2048) {
+  } else if (voxel_cols <= 2048) {
     solver = std::make_unique<SimdHuangCover2048>(num_cols, num_shapes, settings);
-  } else if (num_cols <= 4096) {
+  } else if (voxel_cols <= 4096) {
     solver = std::make_unique<SimdHuangCover4096>(num_cols, num_shapes, settings);
-  } else if (num_cols <= 8192) {
+  } else if (voxel_cols <= 8192) {
     solver = std::make_unique<SimdHuangCover8192>(num_cols, num_shapes, settings);
-  } else if (num_cols <= 16384) {
+  } else if (voxel_cols <= 16384) {
     solver = std::make_unique<SimdHuangCover16384>(num_cols, num_shapes, settings);
   } else {
     solver = std::make_unique<SimdHuangCover32768>(num_cols, num_shapes, settings);
