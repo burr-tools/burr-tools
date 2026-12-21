@@ -1,11 +1,11 @@
 # Exact-Cover Solver Optimizations, Dead Ends, and ARM64 NEON Plan
 
-**Date:** 2026-12-20
+**Date:** 2026-12-21
 **Base:** `solver-merge/18-perf` (`3d760fe16`)
 **Branches:**
 - `feat/transposed-bit-cover` (`e6c96cf10`, `4cb29c333`) — new column-major `TransposedBitCover` engine + Constructive Disjunction (CD)
-- `feat/simd-huang-perf` (`b4eb150b6`, `f7af61eb0`, `b8d19c0c8`) — `SimdHuangCover` + `TransposedBitCover` SIMD optimizations stacked on top of `feat/transposed-bit-cover`
-- `feat/exact-cover-algo` — algorithmic pruning study + Shared Adaptive Lock-Free Exact-Key UNSAT Transposition Table in `TransposedBitCover`
+- `feat/simd-huang-perf` (`b4eb150b6`, `f7af61eb0`, `b8d19c0c8`, `9c9f7375b`) — `SimdHuangCover` + `TransposedBitCover` SIMD optimizations stacked on top of `feat/transposed-bit-cover`
+- `feat/exact-cover-algo` (`daf7b7623`..`265c93202`) — Shared Adaptive Lock-Free UNSAT TT, non-Lomino `SimdHuangCover`/assembly optimizations, Hybrid Column-Major + L1 Row-Major Leaf `TransposedBitCover` (with holes & multi-copy shapes), O(1) `mirrorInfo_c` + `assembly_c::transform` / `smallerRotationExists`, and `CellsCover` giant-matrix optimizations
 
 ---
 
@@ -64,6 +64,46 @@ Interleaved A/B via `BURRTOOLS_VECTOR=avx2 python3 bench/bench_solve.py --no-dis
 - `BURRTOOLS_VECTOR=avx2`: `2.58 s` -> `1.31 s` (**1.97x**)
 - `BURRTOOLS_VECTOR=avx512`: `2.58 s` -> `0.88 s` (**2.93x**)
 
+### End-to-End 18-Puzzle Multi-Archetype Interleaved A/B (`4cb29c333` -> `265c93202`, `t=4`)
+
+Release builds (`--buildtype=release -Db_ndebug=true --werror`), interleaved A/B on the same 4-core i7-1185G7 host, **100% identical assembly counts** on every puzzle and ISA:
+
+| Puzzle | Archetype | Asms | `4cb29c333` (AVX-512) | `265c93202` (AVX-512) | Speedup (AVX-512) | `4cb29c333` (AVX2) | `265c93202` (AVX2) | Speedup (AVX2) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Tipperary | Holed + multi-copy burr | 519,827 | 13.639 s | **2.166 s** | **6.30x** | 14.125 s | **2.909 s** | **4.86x** |
+| JiminyJack | Holed + multi-copy burr | 180,516 | 6.835 s | **0.521 s** | **13.12x** | 7.562 s | **0.654 s** | **11.56x** |
+| Coburra | Holed + multi-copy burr | 10,063 | 2.810 s | **0.020 s** | **138.05x** | 2.974 s | **0.027 s** | **108.78x** |
+| Hog Burr | Holed burr (`max=1`) | 646,056 | 10.389 s | **1.891 s** | **5.49x** | 10.924 s | **2.195 s** | **4.98x** |
+| Burr-Glar | Holed burr (`max=1`) | 3,126,313 | 5.711 s | **2.145 s** | **2.66x** | 5.207 s | **2.309 s** | **2.26x** |
+| Second_Time_Lucky | 8x8x8 holed + multi burr | 12,864 | 5.678 s | **0.581 s** | **9.78x** | 5.608 s | **0.957 s** | **5.86x** |
+| Third_Times_the_Charm | 8x8x8 holed + multi burr | 71 | 0.586 s | **0.099 s** | **5.94x** | 0.480 s | **0.268 s** | **1.79x** |
+| TheCube | Holed + multi-copy burr | 9,728 | 2.782 s | **0.841 s** | **3.31x** | 2.588 s | **1.267 s** | **2.04x** |
+| Alpaca | Holed burr (`max=1`) | 675 | 1.214 s | **0.161 s** | **7.55x** | 1.230 s | **0.183 s** | **6.71x** |
+| frog | Holed burr (`max=1`) | 1,307,732 | 0.958 s | **0.567 s** | **1.69x** | 1.011 s | **0.613 s** | **1.65x** |
+| iceburrg | Holed burr (`max=1`) | 425,202 | 0.289 s | **0.200 s** | **1.44x** | 0.369 s | **0.243 s** | **1.52x** |
+| SolidSixPieceBurrs | Holed + multi-copy burr | 588 | 0.141 s | **0.068 s** | **2.08x** | 0.150 s | **0.062 s** | **2.42x** |
+| PackTIC_5:1 | Variable-box TIC | 9,782,411 | 4.149 s | **3.255 s** | **1.27x** | 3.166 s | **2.996 s** | **1.06x** |
+| LogisTIC:1 | Variable-box TIC | 7,878,616 | 3.135 s | **2.962 s** | **1.06x** | 2.852 s | **2.647 s** | **1.08x** |
+| GalacTIC:1 | Variable-box TIC | 1,118,854 | 0.501 s | **0.384 s** | **1.30x** | 0.517 s | **0.345 s** | **1.50x** |
+| RhombicDodecahedraBox | Pure packing | 22,344 | 0.485 s | **0.252 s** | **1.92x** | 0.495 s | **0.275 s** | **1.80x** |
+| **Non-Lomino (16 puzzles)** | | | **59.302 s** | **16.113 s** | **3.68x** | **59.259 s** | **17.949 s** | **3.30x** |
+| Lomino:5 | Optional-piece packing | 7 | 5.819 s | **5.087 s** | **1.14x** | 18.097 s | **7.134 s** | **2.54x** |
+| Lomino:6 | Optional-piece packing | 5 | 17.996 s | **14.849 s** | **1.21x** | 62.947 s | **22.298 s** | **2.82x** |
+| **All 18 puzzles sum** | | | **83.118 s** | **36.049 s** | **2.31x** | **140.302 s** | **47.381 s** | **2.96x** |
+
+*Incremental win of Hybrid `TransposedBitCover` (`a72af5140`) over tuned `SimdHuangCover` (`0209ba914`) across the 10 holed/multi-copy burrs: `16.32 s -> 8.31 s` (**1.96x** AVX-512) and `20.93 s -> 11.89 s` (**1.76x** AVX2) — with `Coburra` **40.5x**, `JiminyJack` **5.40x**, `Tipperary` **2.06x**, `Hog Burr` **1.98x**, `Alpaca` **1.97x**, `SolidSix` **1.49x**, `Second_Time_Lucky` **1.31x–1.46x**.*
+
+### Streaming / Large-Matrix & Special-Archetype Probes (`t=4`, 3 s window)
+- **`cube90`** (`CellsCover`, 1.32M rows, 27M cells): `432–621 -> 2,064–2,554` iterations (**4.5x–5.2x** faster).
+- **`cylindrical 18 - small:0`** (`HMR`: holes + multi-copy + range, `CellsCover` + symmetry dedup): `21,708 -> 46,060` assemblies (**2.12x**), `1.38M -> 2.41M` iterations (**1.75x**).
+- **`cylindrical 18 - small:1`** (`.MR`: multi-copy + range): `5.38M -> 8.36M` iterations (**1.55x**).
+- **`Hollow Pyramid`** (`TransposedBitCover`, pure column-major): `HP-19` `1.25 s` (`t=4`), `HP-20` `13.2–14.7 s` (`t=4`, zero regression).
+
+### Verification Summary (`265c93202`)
+- **Release (`--werror`):** AVX-512 `[transposed],[huang],[simd],[cells],[assembler],[resume],[parallel],[config],[envvars]` — **154/154 test cases passed**; AVX2 `[transposed],[cells],[resume]` — **64/64 test cases (90,293 assertions) passed**; `*progress*` — **5/5 consecutive runs passed (1,281 assertions in 30 test cases)**.
+- **TSan (`-Db_sanitize=thread -Dwerror=true`):** `[transposed],[cells]` (29 test cases, 2,869 assertions) + 4-thread `burrTxt` on `SolidSixPieceBurrs`, `Coburra`, `Alpaca`, `Tipperary`, `cyl18:0` — **zero data races**.
+- **ASan + UBSan (`-Db_sanitize=address,undefined`):** `[transposed],[cells]` (29 test cases, 2,869 assertions) + 4-thread `burrTxt` on `SolidSixPieceBurrs`, `Coburra`, `Alpaca`, `cyl18:0` — **zero memory errors, leaks, or UB**.
+
 ---
 
 ## 2. What Worked (Summary of Commits)
@@ -99,6 +139,24 @@ Interleaved A/B via `BURRTOOLS_VECTOR=avx2 python3 bench/bench_solve.py --no-dis
      - AVX-512: `26.69 s -> 24.36 s` (**1.10x** overall; `Second_Time_Lucky` `1.58 s -> 0.84 s` **1.88x**, `Third_Times_the_Charm` `0.126 s -> 0.091 s` **1.39x**, `PackTIC_5:1` `3.95 s -> 3.28 s` **1.20x**, `Burr-Glar` `2.67 s -> 2.35 s` **1.13x**, `LogisTIC:1` `2.88 s -> 2.62 s` **1.10x**, `RhombicBox` **1.08x**, `Tipperary` **1.04x**).
      - AVX2: `30.79 s -> 28.54 s` (**1.08x** overall, **zero regressions** across all 14 puzzles; `Second_Time_Lucky` **1.67x**, `Third_Times_the_Charm` **1.41x**, `GalacTIC:1` **1.13x**, `frog` **1.12x**, `RhombicBox` **1.10x**, `Burr-Glar` / `Alpaca` **1.09x**).
 
+7. **Hybrid Column-Major + L1 Row-Major Leaf Solver with Holes & Multi-Copy Shapes (`a72af5140`, `6c1802e72` in `TransposedBitCover`)**:
+   - **Solves Dead End 3.16:** Uses column-major Constructive Disjunction (CD) at the top of the tree (cutting burr nodes **5x–499x**: `Coburra` 499x, `JiminyJack` 14.5x, `Alpaca` 12.8x, `Tipperary` 6.25x, `Hog Burr` 5.51x) and dynamically switches to an **L1-resident row-major leaf solver** once `nAct <= 512` (CD off) or `nAct <= 96` (CD on), eliminating the 68% column-scan bottleneck on sparse active sets.
+   - **Row-major SIMD leaf kernels:** AVX-512BW (`vpaddusb` saturating byte) and AVX2 (`rmMrvAvx2`) MRV kernels + 256/512/1024-bit branchless `rmFilter*` kernels that compute `reach` simultaneously in registers for 2-cycle `openHoles & ~reach` hole dead-end detection.
+   - **Holes & multi-copy shapes (`max > 1`, up to 64 multi-copy shapes, `max <= 255`):** 1-watched-row hole tracking + sticky `deadHoles` + forced-hole promotion in column-major `propagateFast`; excludes multi-copy shape columns from `rowKillBuf`/`rmConfBuf` until `shapeUsed == colMax`; tracks ancestor sibling discards in `State::discards` for sound parallel work-stealing donation & chained-stop save/resume (`ptype == 4`).
+   - **Memory & cache engineering:** Separated `State::cmPool` with uninitialized `RowBits()`/`ColMask()` default ctors (eliminating 1–2.5 KB `rep stos` zero-fills on `emplace_back()`), preallocated uninitialized `rmPool`, and L3-aware `rowKillLimit = min(avgRowLen >= 16 ? 24MB : 16MB, huangMemoryBytes / 4)` (enables `rowKillBuf` on 18.2 MB `Second_Time_Lucky` while keeping 32 MB `HP-20` on L2-resident `colBits`).
+   - **Routing invariant:** Routes `<= 640`-column holed & multi-copy burrs through the hybrid engine, while keeping no-hole exact cover (`HP-20`, `Lomino`) pure column-major (where `applyRow` is 4–8 instructions and `propagateFast` early-exits).
+   - **Progress monotonicity fix (`6c1802e72`):** Passes raw `st.done` to `taskProgressUnits()` and skips zero-unit donations instead of mutating `total_tasks` mid-search.
+
+8. **O(1) `mirrorInfo_c` Lookup & `assembly_c::transform` / `smallerRotationExists` (`b59b0c105`)**:
+   - Profiling `cylindrical 18 - small:0` (`HMR`) showed **98.4%** of CPU was spent in symmetry deduplication (`mirrorInfo_c::getPieceInfo` 41.2%, `assembly_c::transform` + `smallerRotationExists` 57.2%) and only **1.6%** in `CellsCover::select`.
+   - Replaced `mirrorInfo_c::getPieceInfo()` linear scan with an O(1) direct-indexed `byPiece` table (preserving first-entry semantics); hoisted `assembly_c tmp` and `selfSymmetries()` outside the rotation loop in `smallerRotationExists()`, skipped `t == 0` when `!complete`; cached result shape / part counts in `assembly_c::transform()`, added O(1) stack-allocated `slotToPart` for mirrored swaps, and skipped mirror-swap / `sort()` passes when unnecessary.
+   - Speeds up `cylindrical 18 - small:0` by **2.12x** (assemblies/sec) and `cylindrical 18 - small:1` by **1.55x** (iterations/sec).
+
+9. **`CellsCover` Giant Sparse Matrix Optimizations (`265c93202`)**:
+   - Replaced `std::unordered_map<unsigned int, uint32_t> nodeToOpt` (1.32M heap hash nodes on `cube90`) with a dense flat `std::vector<uint32_t>` + overflow map fallback (`>= 64M`).
+   - In `CellsCover::select()`: removes full columns from `st.act` in original order (preserving MRV tie-breaking), sorts full columns by ascending `st.size[j]` (hiding smallest columns first), skips redundant self-swaps via `hideExcept()`, and pipelines 3-stage `__builtin_prefetch` (`k-8 -> cellOpt`, `k-4 -> optStart`, `k-2 -> cellItem/st.pos`) gated on `cellItem.size() >= 262,144`.
+   - Speeds up giant `cube90` (1.32M rows, 27M cells) by **4.5x–5.2x** with zero regression on small matrices.
+
 ---
 
 ## 3. What Was Tried and Did NOT Help (Avoid Re-Trying)
@@ -131,8 +189,9 @@ Interleaved A/B via `BURRTOOLS_VECTOR=avx2 python3 bench/bench_solve.py --no-dis
 - **Finding (GCC 15):** Lambdas defined inside an `__attribute__((target("avx512f")))` or `__attribute__((target("avx2")))` function do **not** inherit the enclosing target attribute, causing `-Werror=psabi` and `inlining failed in call to always_inline '_mm256_or_si256': target specific option mismatch`.
 - **Rule:** Keep SIMD inner loops inline (e.g. `segBeg[2]` / `segEnd[2]` segment loops) rather than helper lambdas.
 
-### 3.7 Routing holed or multi-copy puzzles to `TransposedBitCover`
-- **Finding:** `TransposedBitCover` assumes 0/1 exact-cover semantics (`max == 1`, `VX_VARIABLE == 0`) where picking a row kills all conflicting rows via a single `active &= ~rowKill[r]`. Burrs with variable voxels (`VX_VARIABLE > 0`, e.g. `Tipperary`, `JiminyJack`, `TheCube`) or multi-copy shapes (`max > 1`, e.g. `BigBertha`, `YamanishiCube`) do not fit that invariant and are much better served by `SimdHuangCover` (now 2.84x faster) or `CellsCover`.
+### 3.7 Pure column-major routing for holed or multi-copy puzzles in `TransposedBitCover` *(Resolved by Hybrid Leaf Engine `a72af5140`)*
+- **Original finding:** Pure column-major `TransposedBitCover` could not handle `VX_VARIABLE > 0` or `max > 1` cleanly, and even after adding 1-watched-row hole tracking (see 3.16), pure column-major spent 68% of CPU scanning sparse required columns when only 15–50 active rows remained.
+- **Resolution:** Combining column-major CD at the top of the tree with an L1-resident row-major leaf solver (`nAct <= 512` / `96`) and multi-copy shape support (`a72af5140`) turned this into a **1.96x (AVX-512) / 1.76x (AVX2)** win over tuned `SimdHuangCover` across 10 burrs (up to **40.5x** on `Coburra`, **5.40x** on `JiminyJack`, **2.06x** on `Tipperary`). Pure no-hole exact cover (`Lomino`, `Hollow Pyramid`) must still stay pure column-major — enabling row-major crossover on no-hole puzzles regressed `Lomino:5` (`0.86x`) and `HP-20` (`0.90x`).
 
 ### 3.8 Conflict-directed `dom/wdeg` pivoting in `TransposedBitCover`
 - **Idea:** Track per-column dead-end counts `colFail[c]` and choose the pivot minimizing `size / colFail[c]` (full `dom/wdeg`) or breaking `minS` ties by `colFail[c]`.
@@ -173,10 +232,35 @@ Interleaved A/B via `BURRTOOLS_VECTOR=avx2 python3 bench/bench_solve.py --no-dis
 - **Idea:** (a) Collect all `count == 1` shapes/voxels at a node simultaneously, check pairwise conflicts, and run one `filterRowsMultiAvx512` pass; (b) abort `filterRows` early when any required shape slice drops below `min_weight - col_weights`.
 - **Result:** **Reverted.** (a) Multi-unit batching cut only **1%–4%** of nodes on burrs (net 0.98x overall); (b) shape-extinction abort added per-slice branches while most burr dead ends fail on required voxels or hole counts, not shape extinction (net 0.84x).
 
-### 3.16 Routing holed burrs (`holes > 0`) to `TransposedBitCover` with 1-watched-row hole tracking
-- **Idea:** Extend `TransposedBitCover` with 1-watched-row hole tracking (`holeWitness[h0]` checked in 1 cycle) + forced-hole promotion when `deadHoles == maxHoles` and route `max == 1` burrs with holes to it.
-- **Result:** **Reverted from default routing.** Beat `SimdHuangCover` on `Alpaca` (**1.38x**, 17x fewer nodes), `Hog Burr` (**1.09x**, 3.13x fewer nodes), and `iceburrg` (**1.04x**), but regressed `Burr-Glar` (**0.62x**) and `RhombicBox` (**0.77x**).
-- **Why:** `perf` on `Hog Burr` showed `cdColKill` was only 3.9% of CPU, while `propagateFast` was 68% of CPU scanning 205 required columns across 9 sparse chunks even when only 15–50 active rows remained (where row-major `SimdHuangCover` is ~10x faster per node).
+### 3.16 Pure column-major holed burrs (`holes > 0`) in `TransposedBitCover` *(Superseded by Hybrid Leaf Engine `a72af5140`)*
+- **Idea:** Extend `TransposedBitCover` with 1-watched-row hole tracking (`holeWitness[h0]` checked in 1 cycle) + forced-hole promotion when `deadHoles == maxHoles` and route `max == 1` burrs with holes to pure column-major search.
+- **Result:** **Reverted in pure column-major form.** Beat `SimdHuangCover` on `Alpaca` (**1.38x**, 17x fewer nodes), `Hog Burr` (**1.09x**, 3.13x fewer nodes), and `iceburrg` (**1.04x**), but regressed `Burr-Glar` (**0.62x**) and `RhombicBox` (**0.77x**).
+- **Why:** `perf` on `Hog Burr` showed `cdColKill` was only 3.9% of CPU, while `propagateFast` was 68% of CPU scanning 205 required columns across 9 sparse chunks even when only 15–50 active rows remained (where row-major `SimdHuangCover` is ~10x faster per node). Adding the L1 row-major leaf crossover (`a72af5140`) fixed this completely.
+
+### 3.17 `SimdHuangCover` saturating `vpaddusb` MRV (`nAct > 255`) + 2x unrolled `vpternlogq(0xF8)` `filterRowsAvx512`
+- **Idea:** Replace 255-row `uint16_t` widening in `countVoxelMrvAvx512Bw` with saturating `vpaddusb`, and use 2x unrolled `vpternlogq(0xF8)` (`r | (b & keep)`) in `filterRowsAvx512`.
+- **Result:** **Reverted.** Combined change regressed **0.94x** overall (`TheCube` 0.91x, `frog` 0.88x, `iceburrg` 0.86x, `RhombicBox` 0.46x due to `vpaddusb` saturation fallback / port pressure). Isolated `vpternlogq(0xF8)` on `N_VEC == 2` moved cycles by only `-0.45%` on `TheCube` (`7.283B -> 7.250B`) and `-0.49%` on `Second_Time_Lucky` (`7.717B -> 7.679B`) — within noise because `filterRowsAvx512` is already at IPC 2.8–3.3 and memory/port saturated.
+
+### 3.18 Chunked early-exit in `countColAvx512Vpopcnt` (`TransposedBitCover`)
+- **Idea:** Check `cur >= limit` via `_mm512_reduce_add_epi64(acc)` every 4 chunks when `limit < 64`.
+- **Result:** **Reverted.** Increased `countColAvx512Vpopcnt` CPU share on `HP-19` from `12.23%` to `16.09%` (`+7%` total cycles) due to horizontal reduce overhead inside the tight chunk loop.
+
+### 3.19 32-bit exact 2-SAT / size-2 implication chain propagation in `TransposedBitCover`
+- **Idea:** Build the exact `2m <= 32` literal conflict/implication graph across all `size == 2` required columns (`a -> !b` on conflict, `a <-> b` on shared row), compute Warshall transitive closure in 32-bit masks, and detect contradictions (`u_i -> v_i`), forced literals, and constructive implied literals (`reach[2i] & reach[2i+1]`).
+- **Result:** **Reverted.** Cut only **0.09%** of nodes on `HP-19` (`872,794 -> 872,034`), **0.00%** on `Tipperary` (`4,842,330 -> 4,842,306`), and `+0.17%` on `Lomino:5` (`3,158,357 -> 3,163,729`; `4.06 s -> 4.40 s`).
+- **Why:** Constructive Disjunction (up to `maxCD = 24..32`) already subsumes >99.9% of multi-hop size-2 implication chains.
+
+### 3.20 Static/dynamic MRV tie-breaking in `TransposedBitCover`
+- **Idea:** Break `minS` ties by (1) max static column degree, (2) min static column degree, (3) max average row length, or (4) max 2-SAT implication fanout.
+- **Result:** **Reverted.** All four moved node counts by `< 0.8%` (`HP-19`: `+3.5%`, `-0.8%`, `-0.17%`, `-0.02%`) while regressing wall time (`Lomino:5`: `4.06 s -> 4.70–5.22 s`, `Tipperary`: `1.99 s -> 2.40–2.65 s`) because natural z-y-x column order already preserves spatial locality and maximizes `SharedUnsatTT` subproblem reuse.
+
+### 3.21 Moving `res_vari > 0 && hasRange` (`HMR`) puzzles from `CellsCover` to `SimdHuangCover`
+- **Finding:** Not pursued after profiling all 4 `HMR` puzzles in the 544-problem corpus (`Bitten_Burr` 11 ms, `Trapped_Duo` 15 ms, `DemoPieceGenerator` 4 ms, and `cylindrical 18 - small:0` where `CellsCover::select` was only **1.63%** of CPU while `mirrorInfo_c` + `assembly_c` symmetry deduplication was **98.4%**). Fixing `mirrorInfo_c` + `assembly_c` (`b59b0c105`) delivered **2.12x** on `cyl18:0` without changing the `ptype == 2` save format.
+
+### 3.22 Unconditional software prefetching in `CellsCover::select()` & oversized `rowKillBuf` on L3-bound puzzles
+- **Findings:**
+  1. Unconditional `__builtin_prefetch` in `CellsCover::select()` slightly slowed small L2-resident matrices (`Alpaca` 0.97x, `Coburra` 0.94x); gating prefetch on `cellItem.size() >= 262,144` kept small matrices neutral (`1.00x`) while retaining the **4.5x–5.2x** win on giant `cube90`.
+  2. Raising `TransposedBitCover::rowKillBuf` unconditionally to 36 MB regressed `HP-20` by 30% (`13.2 s -> 17.2 s`) because 32 MB thrashed the 12 MB L3 cache when `avgRowLen == 9` (where 328 KB L2-resident `colBits` was much faster), whereas `Second_Time_Lucky` (`avgRowLen ~= 45`, 18.2 MB) gained 1.46x. Gating the 24 MB cap on `avgRowLen >= 16` (`16 MB` otherwise) captures both wins.
 
 ---
 
@@ -240,6 +324,8 @@ Add `#elif defined(__aarch64__) || defined(__ARM_NEON)` kernels (gated on `use_n
    - Process each active 512-bit chunk as four `uint64x2_t` vectors with `vandq_u64` across `k = 0..n-1`, then `vbicq_u64` / `vorrq_u64` to accumulate eliminated rows.
 4. **`countColCap2Neon`:**
    - For each active chunk, `vandq_u64` across 4 vectors, test `vmaxvq_u32(vorrq_u64(...)) != 0` to skip zero chunks in bulk before extracting the first/second set bit.
+5. **Hybrid row-major leaf kernels (`rmFilterNeon`, `rmMrvNeon`):**
+   - Because `TransposedBitCover` (`a72af5140`) now runs holed and multi-copy burrs (`Tipperary`, `JiminyJack`, `Coburra`, `Hog Burr`, `Second_Time_Lucky`, `TheCube`, `SolidSixPieceBurrs`) via its L1 row-major leaf solver, porting `rmFilter*` (256/512/1024-bit branchless filter + `reach` OR) and `rmMrv*` (saturating `vqaddq_u8` / `vminvq_u8` bit-sliced MRV) to NEON reuses the exact same NEON primitives as Priorities 1 & 2 and accelerates all routed burrs on Apple Silicon.
 
 ### Mac Benchmarking & Verification Checklist
 
@@ -276,6 +362,6 @@ ASAN_OPTIONS="halt_on_error=1:detect_leaks=1" UBSAN_OPTIONS="halt_on_error=1:pri
 
 ## 5. Other Deferred Opportunities (Lower Priority)
 
-- **Range-column shape slicing in `SimdHuangCover`**: Storing `uint16_t row_range_weight[]` in SoA so range-constrained puzzles (`has_range == true`) can also use `use_shape_slices`.
-- **`CellsCover` incremental `emptyHoles` & early-abort `select()`**: Currently `CellsCover::hide()` does not track `emptyHoles` incrementally and `select()` finishes hiding remaining cells even after `ok == false`. Curated `CellsCover` puzzles are currently `< 0.4 s` combined, so this only matters for larger Dancing Cells fallback puzzles.
-- **`TransposedBitCover` with `max > 1` (multiplicities)**: Extending `TransposedBitCover` beyond 0/1 exact cover would let it accelerate tall packing puzzles with identical piece copies (e.g. `BigBertha`, `YamanishiCube`, `TheBox`).
+- **Range-column shape slicing in `SimdHuangCover`**: Storing `uint16_t row_range_weight[]` in SoA so range-constrained puzzles (`has_range == true`, e.g. `CD_Pack`, `PackTIC`, `LogisTIC`) can also use `use_shape_slices`.
+- **`CellsCover` incremental `emptyHoles` & early-abort `select()`**: `CellsCover` already gained flat `nodeToOpt`, ascending-size column hiding, `hideExcept()`, and gated prefetching (`265c93202`, **4.5x–5.2x** on `cube90`); incremental `emptyHoles` / early-abort remains a smaller follow-up if needed for medium-sized Dancing Cells fallback puzzles.
+- **`TransposedBitCover` `max > 1` with `> 640` columns or `> 64` multi-copy shapes**: Hybrid `TransposedBitCover` (`a72af5140`) already supports `max > 1` (up to 64 multi-copy shapes, `<= 640` columns) and holes; extending past `640` columns (1024-bit `RmBits` is already implemented for `<= 1024`) only needs tuning for giant matrices if any slow `> 640`-column burrs appear.
