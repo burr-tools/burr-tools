@@ -902,9 +902,9 @@ ApplicationWindow {
 
     Connections {
         target: App.puzzle
-        function onRotationDropRequested(title: string, text: string) {
+        function onRotationDropRequested(title: string, text: string, confirm: string) {
             rotationDropDialog.active = true
-            (rotationDropDialog.item as ConfirmDialog).ask(title, text, qsTr("Drop"))
+            (rotationDropDialog.item as ConfirmDialog).ask(title, text, confirm)
         }
     }
 

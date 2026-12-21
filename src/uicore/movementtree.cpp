@@ -941,18 +941,19 @@ namespace btui {
 
   // --- the stored disassembly ---------------------------------------------------------------------
 
+  std::string separationText(const separation_c & s) {
+    std::ostringstream out;
+    {
+      xmlWriter_c xml(out);
+      s.save(xml);
+    }
+    return out.str();
+  }
+
   bool MovementTree::holdsSolution(const separation_c * solution) const {
     if (!solution || !m_solution)
       return !solution && !m_solution;
-    auto text = [](const separation_c & s) {
-      std::ostringstream out;
-      {
-        xmlWriter_c xml(out);
-        s.save(xml);
-      }
-      return out.str();
-    };
-    return text(*solution) == text(*m_solution);
+    return separationText(*solution) == separationText(*m_solution);
   }
 
   int MovementTree::solutionMovesFound(void) const {

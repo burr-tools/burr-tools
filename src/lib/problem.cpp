@@ -141,6 +141,9 @@ void problem_c::save(xmlWriter_c & xml) const
    * attributes it does not know, and without turns nothing depends on them */
   if (rotations)
     xml.newAttrib("rotations", "1");
+  // off although a solve turned them: said, or the load would infer them on
+  else if (turnedBefore())
+    xml.newAttrib("rotations", "0");
   if (rotationModel) {
     xml.newAttrib("rotationPlay", xmlDouble(rotationModel->play));
     xml.newAttrib("rotationBevel", xmlDouble(rotationModel->chamfer));
@@ -260,7 +263,11 @@ problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node,
   maxHoles = 0xFFFFFFFF;
 
   /* see save: whether the pieces may turn, and how they are made */
-  rotations = std::string(node.attribute("rotations").value()) == "1";
+  {
+    const std::string r = node.attribute("rotations").value();
+    rotations = r == "1";
+    rotationsStated = !r.empty();
+  }
   {
     const std::string play = node.attribute("rotationPlay").value();
     const std::string bevel = node.attribute("rotationBevel").value();
@@ -1268,7 +1275,7 @@ void problem_c::setRotationModel(const rotationGeometry::model_t & model)
 void problem_c::clearRotationModel(void)
 {
   const rotationGeometry::model_t now = rotationModelOf(*this);
-  const rotationGeometry::model_t def = rotationSettings_t{}.model;
+  const rotationGeometry::model_t def = defaultRotationModel(rotations);
   rotationModel.reset();
   if (def.play != now.play || def.chamfer != now.chamfer)
     piecesChanged(def.play < now.play || def.chamfer < now.chamfer);
@@ -1299,13 +1306,21 @@ void problem_c::adoptPuzzleRotationModel(const std::optional<rotationGeometry::m
 {
   if (model && !rotationModel)
     rotationModel = model;
-  if (rotations)
-    return;
+  if (!rotations && !rotationsStated)
+    rotations = turnedBefore();
+  /* turns found before a model was stored at all were checked for the
+   * default of then, the pieces of slides (turnModel came 2026-12-21) */
+  if (!rotationModel && turnedBefore())
+    rotationModel = slideModel;
+}
+
+bool problem_c::turnedBefore(void) const
+{
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   bool turned = solveRotationModeMixed || (solveRotationMode && *solveRotationMode != ROTATION_OFF);
   for (const auto & s : solutions)
     turned = turned || s->getPlay() || (s->getDisassembly() && s->getDisassembly()->sumRotations() > 0);
-  rotations = turned;
+  return turned;
 }
 
 bool problem_c::searchDependsOnRotationModel(void) const

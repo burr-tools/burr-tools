@@ -322,6 +322,9 @@ public:
   Q_INVOKABLE void start(void);
   Q_INVOKABLE void resume(void);
   Q_INVOKABLE void stop(void);
+  /* Quit: stop whatever keeps the document busy (updateBusy), the
+   * Movements search and Optimize turns too; none is waited for */
+  void stopAll(void);
 
   Q_INVOKABLE void selectRow(int row);
   /* the solution slider's drag: the selection at once, the scene at most
@@ -521,6 +524,11 @@ private:
   /* the selected solution's tree into the explorer; false if it has none */
   bool openMovements(void);
   bool sameMovementsPath(void);
+  /* the selected solution, under the problem's lockSolutions; null if gone */
+  const solution_c * selectedSolution(const problem_c & pr) const;
+  /* the player plays the disassembly stored now, not the one before an
+   * Analyse replaced it (review of #247): compared when a solution changed */
+  bool samePlayerDisassembly(void);
   bool movementsOpen(void) const { return m_explorer == QLatin1String("movements"); }
   MovementsController * m_movements = nullptr;
   OptimizeController * m_optimize = nullptr;
@@ -529,13 +537,15 @@ private:
   bool m_movementsHasPath = false;                  ///< the tree marks a stored disassembly's path
   uint64_t m_movementsChanges = 0;                  ///< solution_c::changeCount() when the tree last held the stored path
   rotationMode_e m_movementsRotation = ROTATION_OFF;   ///< how the tree searches turns: as a solve would
-  /* the selected solution has a disassembly the tree can mark: stored, slides only */
+  /* the selected solution has a disassembly the tree can mark */
   bool movementsPathStored(void) const;
   int m_followedStep = -1;                          ///< the player's step the tree last followed
   int m_preview = -1;
 
   // the player
   std::unique_ptr<disasmToMoves_c> m_moves;
+  std::string m_movesText;                          ///< separationText of what m_moves plays
+  uint64_t m_movesChanges = 0;                      ///< solution_c::changeCount() when it was last compared
   double m_total = 0;
   double m_position = 0;
   bool m_playing = false;

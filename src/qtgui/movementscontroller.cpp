@@ -36,6 +36,7 @@
 #include <condition_variable>
 #include <exception>
 #include <mutex>
+#include <new>
 #include <thread>
 
 namespace {
@@ -82,6 +83,7 @@ struct MovementsController::TablesBuild {
   rotationTablesJob_c job;
   std::vector<std::shared_ptr<const rotationGeometry::rotationTables_c>> tables;
   bool failed = false;
+  std::string error;   // what failed
   std::jthread worker;
 };
 
@@ -161,7 +163,7 @@ struct MovementsController::Searcher {
 MovementsController::MovementsController(SettingsController * settings, QObject * parent) :
   QObject(parent), m_settings(settings),
   m_rows(new RowsModel({ "key", "level", "column", "kind", "marker", "expanded", "onPath", "moveText",
-                         "chipTexts", "chipColors", "tag", "name", "lines", "loops" }, this))
+                         "chipTexts", "chipColors", "tag", "name", "lines", "loops", "turn" }, this))
 {
   m_rows->setKeyed(true);
   m_ease.setStartValue(0.0);
@@ -277,6 +279,16 @@ QString MovementsController::title(void) const {
 bool MovementsController::prepareTables(const rotationTablesJob_c & job, int number) {
   if (!job.needed() || (!m_tables.empty() && m_tablesJob == job))
     return true;
+  // failed before: the same build would fail again
+  if (!m_tablesError.isEmpty() && m_tablesJob == job && !m_build) {
+    m_preparing = false;
+    m_number = number;
+    if (m_note != tablesErrorText()) {
+      setNote(tablesErrorText(), true);
+      emit changed();
+    }
+    return false;
+  }
   if (!m_preparing || m_number != number) {
     m_preparing = true;
     m_number = number;
@@ -299,6 +311,12 @@ void MovementsController::startTables(const rotationTablesJob_c & job) {
   m_build->worker = std::jthread([this, b] {
     try {
       b->tables = b->job.run();
+    } catch (const std::bad_alloc &) {
+      b->failed = true;
+      b->error = "out of memory";
+    } catch (const std::exception & e) {
+      b->failed = true;
+      b->error = e.what();
     } catch (...) {
       b->failed = true;
     }
@@ -317,11 +335,24 @@ void MovementsController::tablesBuilt(void) {
     return;
   }
   m_nextJob.reset();
-  // failed: the tree's own rotationContextFor builds them, and reports what goes wrong
   m_tablesJob = b->job;
   m_tables = b->failed ? decltype(m_tables){} : std::move(b->tables);
-  if (m_preparing)
-    emit tablesReady();
+  m_tablesError = !b->failed ? QString() : b->error.empty() ? tr("an internal error") : QString::fromLocal8Bit(b->error.c_str());
+  if (!m_preparing)
+    return;
+  // failed: said, not tried again (prepareTables)
+  if (b->failed) {
+    m_preparing = false;
+    setNote(tablesErrorText(), true);
+    emit changed();
+    return;
+  }
+  emit tablesReady();
+}
+
+QString MovementsController::tablesErrorText(void) const {
+  //: the Movements explorer could not build the rotation tables its tree with turns needs
+  return tr("The turns could not be prepared: %1").arg(m_tablesError);
 }
 
 int MovementsController::selectedRow(void) const {
@@ -341,8 +372,10 @@ QString MovementsController::moveText(const btui::MoveNode & n) const {
     case btui::MoveKind::Move:
     case btui::MoveKind::Loop:
       if (n.turn)
-        //: a quarter turn about an axis: ↺ counterclockwise seen from +x, ↻ clockwise
-        return (n.turn->turnSense() == 0 ? tr("↺ %1") : tr("↻ %1")).arg(QLatin1String(kAxes[n.turn->axis]));
+        /*: a quarter turn about an axis, counterclockwise or clockwise seen
+         *  from +x; a row draws the arrow as an icon (turnOf), the bundled
+         *  fonts have no ↺ ↻ */
+        return (n.turn->turnSense() == 0 ? tr("%1 ccw") : tr("%1 cw")).arg(QLatin1String(kAxes[n.turn->axis]));
       if (n.shift.empty())
         return QString();
       for (const auto & s : n.shift)
@@ -538,9 +571,13 @@ void MovementsController::refreshRows(void) {
       lines << l.column << l.top << l.bottom << l.elbowTo << int(l.elbowOnPath);
     for (const btui::MoveLoopLine & l : r.loops)
       loops << l.lane << l.loop << int(l.up) << int(l.down) << l.arm;
-    rows.push_back({ r.id, r.level, r.column, int(kindOf(n.kind)), int(marker), n.expanded, n.onPath, moveText(n),
+    // a turn: its arrow an icon, then its axis
+    const bool turns = n.turn && (n.kind == btui::MoveKind::Move || n.kind == btui::MoveKind::Loop);
+    const int turn = !turns ? NoTurn : n.turn->turnSense() == 0 ? Counterclockwise : Clockwise;
+    rows.push_back({ r.id, r.level, r.column, int(kindOf(n.kind)), int(marker), n.expanded, n.onPath,
+                     turns ? QString(QLatin1String(kAxes[n.turn->axis])) : moveText(n),
                      texts, QVariant::fromValue(colours), tag, nameOf(r.id), QVariant::fromValue(lines),
-                     QVariant::fromValue(loops) });
+                     QVariant::fromValue(loops), turn });
   }
   m_rows->setRows(std::move(rows));
   placeView();

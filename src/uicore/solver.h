@@ -238,7 +238,7 @@ namespace btui {
     std::vector<unsigned int> level;   ///< moves to remove each piece in turn; empty when unknown
     std::string levelText;         ///< "3.1.1"; empty when unknown
     int moves = -1;                ///< the disassembly's sum of moves, -1 when unknown
-    unsigned int turns = 0;        ///< the turns of the stored disassembly (the Movements explorer can't follow them yet)
+    unsigned int turns = 0;        ///< the turns of the stored disassembly
     std::optional<MeasuredPlay> play;  ///< what its disassembly was measured to need
     SolutionKey key(void) const { return { assembly, twin }; }
     bool operator==(const SolutionFacts &) const = default;

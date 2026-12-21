@@ -37,8 +37,9 @@ class puzzle_c;
 namespace btui {
 
   /* The play and bevel the STL voxel style draws a problem's pieces with
-   * (MeshOptions::stlModel): the problem's own model while its pieces may
-   * rotate (problem_c::getRotations), else none, the view's own look. A
+   * (MeshOptions::stlModel): the problem's model while its pieces may
+   * rotate (problem_c::getRotations; rotationModelOf, its own or turnModel),
+   * else none, the view's own look. A
    * shape alone has none: shapes are shared between problems, whose pieces
    * may be made differently (the Entities view; user decision 2026-12-13,
    * design/2026-12-13-qtgui-rotations.md D5). */

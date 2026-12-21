@@ -42,6 +42,16 @@ proposed. **2026-12-14:** the Legacy style draws the problem's play and
 bevel too (`voxel_c::getDrawingMeshFor`); the Flat style keeps the voxels
 for now.
 
+**2026-12-21, the default play and bevel** (the user, with the review of
+#247): a problem whose pieces may rotate and that stores no model is made
+with play 0.02 and bevel 0.05 (`turnModel`; the solver, the Play and Bevel
+fields, burrTxt `-R`, Python); one that never turns keeps the STL export's
+0.002 and 0.03 (`slideModel`), so it exports and draws as before.
+`rotationModelOf` picks between them by the flag, the views' STL style draws
+a turning problem at its model even when none is stored, and a file whose
+turns were found before any model was stored (no `rotationPlay` at all)
+gets `slideModel`, the default they were checked for then.
+
 One consequence for the library (R2): `rotationContextFor` does **not** gate
 on the flag. burrTxt `-R`, Python `solve(rotations=...)` and the FLTK
 Rotation moves choice ask for turns explicitly; the Qt GUI asks only for a
@@ -288,6 +298,45 @@ review size, R1 and R2 can go first as their own PR.
 | R3 | built 2026-12-13: a Movement section in the right card, on the cube grid only (elsewhere it is left out rather than holding a line that says so): "Pieces may rotate", then Play and Bevel while it is on. Each is one undo step (`btui::setRotations`, `btui::setRotationModel`, checked by `btui::checkRotationModel`); a value out of range is refused under the fields with the range. A tighter model asks first, naming how many disassemblies it drops; the undo step brings the play and bevel back, not them (a solution cannot be copied into the step), so the file stays unsaved past an undo. The Solver lets go of its player on any change made while it is out of sight. Undo to a tighter model drops turning disassemblies that were sound at it (the library's rule: tighter than now drops); R8's prompt covers it. |
 | R4 | built 2026-12-13: Rotation search (Fast, Balanced, Slow) in Search options, while the problem's pieces may rotate; it is one of the per-problem session options (`btui::SolverOptions::rotation`) and counts as changed only there. `btui::rotationMode` gives the mode, `btui::solverParameters` adds `PAR_ROTATION_MOVES` with the disassembly check. A fresh solve with turns stores the model (`storeSolveRotationModel`); every solve that disassembles records its mode (`noteSolveRotationMode`, `off` too, as FLTK). The Activity adds "with other rotation moves" and "turns may be missing" (`btui::runNote`). Analyse builds its rotation context in its worker and Stop cuts the planner short (`rotationContext_c::stop`); the tables go when the document is replaced. 2026-12-14: the Activity's tooltip gives the reasons turns were skipped, in burrTxt's words (`btui::skippedTurns`), kept per problem after the run until the next; Stop no longer waits for the disassemblies in flight: they give up, are salvaged and done again on Continue (`disassemblerPool_c::requestStop`; `spec/DisasmPool.tla`, `Pipeline.tla` model it), 12 s → 16 ms on the turning file, and a test bounds it. |
 | R5 | built 2026-12-13: `SolutionFacts::turns` counts the turns, `SolutionFacts::play` holds the measured play; the Moves tile says "12 · 3 turns · play 0.002–0.004" and its tooltip what the play means (legacy `movesTooltip`). |
-| R7 | built 2026-12-13, ahead of R6 (the user's call): `btui::MovementTree` takes the problem's rotation context, canonicalises its root as the disassembler does and compares orientations; a turn is a move with its `stateRotation_t`, `shift` and `trans`, and `moveAt` runs it along its path (`rotationTurnAt`, shared with `disasmToMoves_c`). A stored path is followed through its turns; a tree that only slides stops at the first. The Qt explorer builds the tables on a worker (`rotationTablesJob`, lib), says "Preparing the turns…" meanwhile, words a turn "↺ x" (spoken "a quarter turn about x, counterclockwise seen from +x") and eases a picked turn along its path. Tests: every turn kind on every axis, either way, traced by the player and the scene (`test/turn_helpers.h`); the turning file's path, positions, Analyze and Analyze all in the tree; the Qt explorer end to end. Since 2026-12-14 the tree searches turns as a solve would, with the Rotation search chosen (another one opens another tree), a state's search on a worker thread (`MovementTree::beginAnalyze` / `beginNext`, `searchStep`, `endSearch`): balanced's planner took 293 s on one state of AAA_most_rotations (fast 4 ms), so Stop cuts the planner short (`rotationContext_c::stop`, then `resume`) and drops that state's search; the document is busy while it searches. A group that can come out is one removal, not also a turn at every pivot (user feedback 2026-12-14: 48 such turns in one state of the turning file): `setSkipPartialRemovals` leaves those turns out as it does the slides. |
+| R7 | built 2026-12-13, ahead of R6 (the user's call): `btui::MovementTree` takes the problem's rotation context, canonicalises its root as the disassembler does and compares orientations; a turn is a move with its `stateRotation_t`, `shift` and `trans`, and `moveAt` runs it along its path (`rotationTurnAt`, shared with `disasmToMoves_c`). A stored path is followed through its turns; a tree that only slides stops at the first. The Qt explorer builds the tables on a worker (`rotationTablesJob`, lib), says "Preparing the turns…" meanwhile, words a turn "↺ x" (an arrow icon and "x" since the review of #247: the bundled fonts have no ↺ ↻; spoken "a quarter turn about x, counterclockwise seen from +x") and eases a picked turn along its path. Tests: every turn kind on every axis, either way, traced by the player and the scene (`test/turn_helpers.h`); the turning file's path, positions, Analyze and Analyze all in the tree; the Qt explorer end to end. Since 2026-12-14 the tree searches turns as a solve would, with the Rotation search chosen (another one opens another tree), a state's search on a worker thread (`MovementTree::beginAnalyze` / `beginNext`, `searchStep`, `endSearch`): balanced's planner took 293 s on one state of AAA_most_rotations (fast 4 ms), so Stop cuts the planner short (`rotationContext_c::stop`, then `resume`) and drops that state's search; the document is busy while it searches. A group that can come out is one removal, not also a turn at every pivot (user feedback 2026-12-14: 48 such turns in one state of the turning file): `setSkipPartialRemovals` leaves those turns out as it does the slides. |
 | R6 | built 2026-12-14: Manage ▸ Optimize turns… measures the selected solution's turns on a worker over copies (`btui::TurnOptimizer`, `optimizeTurns`), with progress and Cancel; the dialog gives the play and bevel bounds against the problem's, with the margins (`btui::optimizeReport`). Keep stores the disassembly with its measured paths and its play (`solution_c::setDisassembly`, `setPlay`), never the model; closing drops it. The document is busy meanwhile. Tests: `[ui][optimize]` (a fresh disassembly at a loose model: the stored one takes minutes), the Qt dialog end to end. |
 | R8 | built 2026-12-14: undo and redo ask, every time, before bringing back a model that drops turning disassemblies (`DocumentSession::droppedByUndo` / `droppedByRedo`); the STL export follows the model (R2); the Legacy style draws the problem's play and bevel (D5, above); "Assemblies and disassembly" says it turns pieces where they may rotate. Not done, optional: per-piece model matrices in the renderer (no slowness seen to measure), `state_c` in one allocation. |
+
+## 7. Review of #247 (2026-12-21)
+
+Fixed on the branch, each with a test unless said:
+
+- **Rotation data off the cube grid**: Convert drops `rotations` and the
+  model (the loader refuses them elsewhere); Python's `problem.rotations =
+  True` and `problem.rotation_model = ...` raise on other grids.
+- **"Pieces may rotate" off survives a save**: written `rotations="0"` when a
+  solve turned the pieces, and the load infers the flag only when the
+  attribute is missing (`problem_c::turnedBefore`).
+- **Quit stops everything that keeps the document busy**:
+  `SolverController::stopAll` also stops the Movements search and dismisses
+  Optimize turns.
+- **The node refcount is atomic** (`disassemblerNode_c`): the player's path
+  step and the explorer's worker add nodes under one state. Measured with
+  burrTxt (debug -O2 build, before / after): Burr-Glar `-d` 115.3, 117.1 s /
+  119.9, 108.5 s; AAA_most_rotations `-R balanced` 2.6–3.1 s both: no
+  difference above the noise.
+- **The player follows a replaced disassembly** (Analyse's), compared move
+  for move when a solution changed (`samePlayerDisassembly`,
+  `btui::separationText`), as the explorer does.
+- **Play or Bevel that starts the search over asks first**, in FLTK's words
+  ("Start the search over?", "Change the pieces"), and with the drop
+  together when both happen.
+- A stopped analysis whose planner was cut short stores no "cannot be taken
+  apart"; Start closes the explorer (its worker waited for) before the run
+  resets the hotspots; a failed tables build says why and is not retried for
+  the same job (no test: nothing makes the build fail on demand); the STL
+  note of a shape alone compares with the problems that turn it
+  (`shapeRotationModel`); the meter and the state line wait for the tree;
+  "turn(s)" and "cell(s)" are spelled out.
+- Nits: the turn arrows are icons (`turn-ccw.svg`, `turn-cw.svg`), two stale
+  comments, two doc comments back above their functions.
+- The rotation switch's label switches it too (the user's request).
+
+Not done, offered as a follow-up: moving the explorer's worker (`Searcher`,
+`TablesBuild`) and the run / stop / busy decision out of
+`solvercontroller.cpp` into uicore, as `TurnOptimizer` is.

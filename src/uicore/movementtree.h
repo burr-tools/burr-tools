@@ -31,6 +31,7 @@
 #include <memory>
 #include <limits>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -189,6 +190,10 @@ namespace btui {
    * is nothing to show. Towards the first and the last row, which never reach
    * the middle, the rows at that end count most. */
   double viewColumn(const std::vector<MoveRow> & rows, double top, double count);
+
+  /* a disassembly as its file has it: two are the same move for move when
+   * their texts are (Analyse can replace one with another) */
+  std::string separationText(const separation_c & s);
 
   class MovementTree {
   public:

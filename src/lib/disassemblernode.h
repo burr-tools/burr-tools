@@ -26,6 +26,8 @@
 #include <stdlib.h>
 #include <stdint.h>
 
+#include <atomic>
+
 class assembly_c;
 
 /**
@@ -98,9 +100,13 @@ private:
    * A reference counter for automatic deletion of the node.
    * Contains the number of pointers that point to this node
    * most of there pointers are comefrom pointers from other nodes
-   * but one increment results from the pointer inside the node lists
+   * but one increment results from the pointer inside the node lists.
+   *
+   * Atomic: the Qt explorer's search adds nodes under a state on a worker
+   * thread while the player adds the stored disassembly's next one under
+   * the same state on the GUI thread (MovementTree::nodeForStep).
    */
-  unsigned int refcount;
+  std::atomic<unsigned int> refcount;
 
   /**
    * The direction pieces are moved.
@@ -189,16 +195,16 @@ public:
    * if the function returns true, delete the node
    */
   bool decRefCount(void) {
-    bt_assert(refcount > 0);
-    refcount--;
-    return refcount == 0;
+    const unsigned int was = refcount.fetch_sub(1, std::memory_order_acq_rel);
+    bt_assert(was > 0);
+    return was == 1;
   }
 
   /**
    * Tell this node that you now have a pointer to it
    */
   void incRefCount(void) {
-    refcount++;
+    refcount.fetch_add(1, std::memory_order_relaxed);
   }
 
   /**

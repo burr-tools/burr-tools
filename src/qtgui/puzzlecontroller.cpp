@@ -792,15 +792,24 @@ void PuzzleController::setRotationModel(double play, double bevel) {
     if (!c.valid || !c.changes)
       return;
     m_heldModel = HeldModel{ m_problem, play, bevel };
-    if (c.dropped == 0) {
+    if (c.dropped == 0 && !c.resetsSearch) {
       confirmRotationModel();
       return;
     }
-    emit rotationDropRequested(
-        c.dropped == 1 ? tr("Drop 1 disassembly?") : tr("Drop %1 disassemblies?").arg(c.dropped),
-        (c.dropped == 1 ? tr("Less play or a smaller bevel can make a turn collide, so the disassembly that turns pieces is dropped.")
-                        : tr("Less play or a smaller bevel can make a turn collide, so the %1 disassemblies that turn pieces are dropped.").arg(c.dropped))
-        + QLatin1Char(' ') + tr("Their solutions stay; Analyse finds the disassemblies again. Undo brings the play and bevel back, not the disassemblies."));
+    // what goes, as FLTK's cb_RotationModel asks it
+    QStringList lost;
+    if (c.resetsSearch)
+      lost << tr("The problem's search starts over: it may have used turns, and other pieces turn differently.");
+    if (c.dropped > 0)
+      lost << (c.dropped == 1 ? tr("Less play or a smaller bevel can make a turn collide, so the disassembly that turns pieces is dropped.")
+                              : tr("Less play or a smaller bevel can make a turn collide, so the %1 disassemblies that turn pieces are dropped.").arg(c.dropped))
+           << tr("Their solutions stay; Analyse finds the disassemblies again.");
+    lost << tr("Undo brings the play and bevel back, not what goes.");
+    const QString title = !c.resetsSearch ? (c.dropped == 1 ? tr("Drop 1 disassembly?") : tr("Drop %1 disassemblies?").arg(c.dropped))
+                        : c.dropped == 0  ? tr("Start the search over?")
+                        : c.dropped == 1  ? tr("Start the search over and drop 1 disassembly?")
+                                          : tr("Start the search over and drop %1 disassemblies?").arg(c.dropped);
+    emit rotationDropRequested(title, lost.join(QLatin1Char(' ')), c.dropped > 0 ? tr("Drop") : tr("Change the pieces"));
   });
 }
 
@@ -808,14 +817,15 @@ void PuzzleController::confirmRotationModel(void) {
   const std::optional<HeldModel> held = std::exchange(m_heldModel, std::nullopt);
   if (!held || held->problem != m_problem)
     return;
-  const unsigned dropped = guarded([&] {
-    return btui::checkRotationModel(m_doc->session().puzzle(), held->problem, held->play, held->bevel).dropped;
+  const bool loses = guarded([&] {
+    const btui::RotationModelCheck c = btui::checkRotationModel(m_doc->session().puzzle(), held->problem, held->play, held->bevel);
+    return c.dropped > 0 || c.resetsSearch;
   });
   if (!apply([=](puzzle_c & p) { return btui::setRotationModel(p, held->problem, held->play, held->bevel); }))
     return;
-  /* the step cannot bring the dropped disassemblies back: an undo to the
-   * save must not read as the file again */
-  if (dropped > 0)
+  /* the step cannot bring the dropped disassemblies or the search back: an
+   * undo to the save must not read as the file again */
+  if (loses)
     m_doc->editResults([](puzzle_c &) {});
   emit announceRequested(tr("Play %1, bevel %2").arg(QString::number(held->play, 'g', 6), QString::number(held->bevel, 'g', 6)));
 }
