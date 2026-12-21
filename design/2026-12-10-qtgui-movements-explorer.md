@@ -212,9 +212,24 @@ review's fixes: the marker through its row's toggle action, plain text and
 names, the disabled button's tooltip, Export STL's name, the card edge on
 pointer handlers and tokens).
 
+Review of #246 (akoehn, 2026-12-19), fixed 2026-12-21:
+- Quitting with Movements open no longer signals a deleted LayoutController.
+- The triangular grid's removals along x (2 cells) are the stored ones.
+- Only nodes on the stored path hold its steps; the path's move to a state
+  found off the path first takes it over, the other becoming the loop
+  (decided with the user: the reviewer's proposal). The meter counts what
+  is drawn as the path.
+- Plurals spelled out; the counts move below when the row is full; a
+  button click leaves the keys in the tree; a hovered row that folds away
+  is hovered no more; the rows take the Settings' shape colours anew; a
+  replaced disassembly opens a tree of its own.
+- The path's rows say the player's move number, the others their depth; a
+  loop names the move it goes back to (decided with the user).
+
 Open, not blocking:
-- A click on a row's marker probably selects the row too (both
-  TapHandlers take the tap); check whether that is wanted.
+- ~~A click on a row's marker probably selects the row too.~~ It did
+  (review of #246, item 8). Decided 2026-12-21: a marker click only opens,
+  closes or analyzes; the selection, the scene and the player stay.
 - A deep row draws its lines and loop lanes with a Rectangle each; profile
   a deep tree, and draw a row's lines in one item if it shows.
 - The right card's width is the mouse's only (no keys); the README says so.

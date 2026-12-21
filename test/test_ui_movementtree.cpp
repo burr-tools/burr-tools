@@ -163,6 +163,144 @@ TEST_CASE("following the player adds only the path's states; Analyze adds the re
   CHECK(a.shift == t->node(one).shift);
 }
 
+TEST_CASE("a solution state found off the path first is taken over by the path's move to it", "[ui][movements]") {
+  /* review of #246, item 3: every other move from the assembly analyzed
+   * before the path's first one; some reach the path's later states first */
+  const problem_c & prob = pelikan();
+  auto t = treeOf(prob);
+  t->analyze(MovementTree::root);
+  const int first = t->node(MovementTree::root).children[0];
+  REQUIRE(t->node(first).onPath);
+  for (int c : std::vector<int>(t->node(MovementTree::root).children))
+    if (c != first && t->isState(c))
+      t->analyze(c);
+  CHECK(t->solutionMovesFound() == 1);          // only what is on the path counts
+  // Analyze of the path's move takes it over (the player's step, below, too)
+  t->analyze(first);
+  CHECK(t->solutionMovesFound() == 2);
+
+  // the path's state at step 2 was held off the path: that node is a loop to it now
+  const int two = t->nodeForStep(2);
+  REQUIRE(two >= 0);
+  CHECK(t->node(two).parent == first);
+  CHECK(t->node(two).kind == MoveKind::Move);
+  bool tookOver = false;
+  for (int id = 0; id < two; id++)
+    tookOver = tookOver || (t->valid(id) && t->node(id).kind == MoveKind::Loop && t->node(id).loopTarget == two);
+  CHECK(tookOver);
+
+  // and the whole path is unbroken, every step on it, none a loop
+  for (int g = 1; g <= t->solutionMoves(); g++) {
+    const int id = t->nodeForStep(g);
+    REQUIRE(id >= 0);
+    CHECK(t->node(id).kind != MoveKind::Loop);
+    CHECK(t->node(id).step == g);
+    for (int p = id; p >= 0; p = t->node(p).parent)
+      CHECK(t->node(p).onPath);
+  }
+  CHECK(t->solutionMovesFound() == t->solutionMoves());
+  // what was found below the state before is below the path's node now, one deeper
+  for (int c : t->node(two).children)
+    CHECK(t->node(c).depth == t->node(two).depth + 1);
+}
+
+TEST_CASE("the player's step onto a state found off the path takes it over too", "[ui][movements]") {
+  // as above, but the path's move is only a loop when the player gets there
+  const problem_c & prob = pelikan();
+  auto t = treeOf(prob);
+  t->analyze(MovementTree::root);
+  const int first = t->node(MovementTree::root).children[0];
+  for (int c : std::vector<int>(t->node(MovementTree::root).children))
+    if (c != first && t->isState(c))
+      t->analyze(c);
+  const int two = t->nodeForStep(2);
+  REQUIRE(two >= 0);
+  CHECK(t->node(two).onPath);
+  CHECK(t->node(two).parent == first);
+  t->analyze(first);                             // knows the move: nothing twice
+  CHECK(t->nodeForStep(2) == two);
+  CHECK(t->solutionMovesFound() == 2);
+}
+
+TEST_CASE("after Analyze all off the path, the path is whole and counted as drawn", "[ui][movements]") {
+  // the reviewer's "58 of 108 moves" while one step was drawn as the path
+  const problem_c & prob = pelikan();
+  auto t = treeOf(prob);
+  t->analyze(MovementTree::root);
+  const int first = t->node(MovementTree::root).children[0];
+  for (int c : std::vector<int>(t->node(MovementTree::root).children))
+    if (c != first && t->isState(c)) {
+      t->startAll(c, t->size() + 1500);
+      while (t->analyzeNext()) {}
+    }
+  CHECK(t->solutionMovesFound() == 1);
+  t->startAll(first, t->size() + 1500);
+  while (t->analyzeNext()) {}
+  // every step counted is on the path, its parent too
+  int counted = 0;
+  for (int id = 0; id < t->idLimit(); id++)
+    if (t->valid(id) && t->node(id).onPath) {
+      CHECK(t->node(id).kind != MoveKind::Loop);
+      if (id != MovementTree::root)
+        CHECK(t->node(t->node(id).parent).onPath);
+      if (t->node(id).kind != MoveKind::Part && id != MovementTree::root)
+        counted++;
+    }
+  CHECK(t->solutionMovesFound() == counted);
+  for (int g = 1; g <= t->solutionMoves(); g++) {
+    const int id = t->nodeForStep(g);
+    REQUIRE(id >= 0);
+    CHECK(t->node(id).step == g);
+    for (int p = id; p >= 0; p = t->node(p).parent)
+      CHECK(t->node(p).onPath);
+  }
+  CHECK(t->solutionMovesFound() == t->solutionMoves());
+}
+
+TEST_CASE("on the triangular grid a removal along x is the stored one, never added twice", "[ui][movements]") {
+  /* review of #246, item 2: its x direction is 2 cells (movementcache_1.cpp) */
+  std::unique_ptr<puzzle_c> p = puzzle_c::load("examples/Prisgon.xmpuzzle");
+  REQUIRE(p);
+  int removals = 0;
+  for (unsigned pi = 0; pi < p->getNumberOfProblems(); pi++) {
+    const problem_c & prob = *p->getProblem(pi);
+    if (prob.getNumberOfSavedSolutions() == 0 || !prob.getSavedSolution(0)->getDisassembly())
+      continue;
+    auto t = treeOf(prob);
+    for (int g = 0; g < t->solutionMoves(); g++) {
+      const int id = t->nodeForStep(g);
+      REQUIRE(id >= 0);
+      if (!t->isState(id))
+        continue;
+      t->analyze(id);
+      const int size = t->size();
+      const int next = t->nodeForStep(g + 1);
+      REQUIRE(next >= 0);
+      CHECK(t->size() == size);                  // Analyze found it already
+      CHECK(t->node(next).onPath);
+      if (t->node(next).kind == MoveKind::Removal)
+        removals++;
+    }
+    CHECK(t->solutionMovesFound() == t->solutionMoves());
+  }
+  CHECK(removals > 0);
+}
+
+TEST_CASE("the tree knows the disassembly it marks, move for move", "[ui][movements]") {
+  const problem_c & prob = pelikan();
+  const separation_c * d = prob.getSavedSolution(0)->getDisassembly();
+  auto t = treeOf(prob);
+  CHECK(t->holdsSolution(d));
+  const separation_c copy(d);
+  CHECK(t->holdsSolution(&copy));
+  CHECK_FALSE(t->holdsSolution(nullptr));
+  std::unique_ptr<puzzle_c> other = puzzle_c::load("examples/Prisgon.xmpuzzle");
+  REQUIRE(other);
+  CHECK_FALSE(t->holdsSolution(other->getProblem(0)->getSavedSolution(0)->getDisassembly()));
+  CHECK(treeOf(prob, false)->holdsSolution(nullptr));
+  CHECK_FALSE(treeOf(prob, false)->holdsSolution(d));
+}
+
 TEST_CASE("without a stored disassembly nothing is on a path, and no step has a node", "[ui][movements]") {
   auto t = treeOf(pelikan(), false);
   CHECK(t->solutionMoves() == 0);

@@ -2492,10 +2492,10 @@ Four buttons in one row (34 dp, grid 1 : 1.4 : 1 : 1): **Prepare**, **Start** (p
 Assemblies/Solutions counters rise while running; **Solutions** reads "—" in Assemblies mode. *Time left* is an estimate shown after ≈ 6 % progress. Results appear in the right card **as they are found**. **Prepare** builds the search structures only; **Start** runs from the beginning (clearing earlier results); **Continue** resumes a stopped search `[OQ-29]`. Buttons have tooltips ("Build the search structures without solving", "Run the search from the start", "Resume a stopped search", "Pause the search").
 
 ## 5. Step-by-step explorer (advanced)
-Section label "Step-by-step explorer — advanced"; three equal buttons + a one-line note ("Placements browses the assembly search; Movements browses the disassembly search; Step advances the assembler one step."):
+Section label "Step-by-step explorer — advanced"; legacy's three buttons, of which Movements is left (below) + a one-line note:
 * **Placements** — enabled in *ready* or *paused*; toggles the **explorer drawer** (C21) in Placements mode. *Removed (product decision 2026-12-10): legacy's placement browser is not ported; the row has Movements and Step.*
-* **Movements** — enabled when the selected solution has a **stored disassembly**; toggles the drawer in Movements mode. It closes automatically if the selection loses its disassembly.
-* **Step** — enabled in *ready*/*paused*; advances the assembler one step; the 3D view enters **assembler-state mode** (C21) showing the pieces placed so far (cycles 0…n).
+* **Movements** — enabled when a solution is selected, its disassembly stored or not; opens the Movements explorer in the right card, below the solutions (design/2026-12-10-qtgui-movements-explorer.md). A stored disassembly is marked as the solution path. It closes when the selection goes or a search starts.
+* **Step** — *Removed (product decision 2026-12-12): the row has Movements only.* Legacy's Step advanced the assembler one step in an assembler-state mode (C21).
 *Replaces legacy:* Placements / Movements / Step (L126), which opened separate windows.
 
 ## Acceptance criteria
@@ -3366,7 +3366,7 @@ are the owner's; the rest the implementation's, measured or argued there.
 | C19 Run | Continue disabled in *ready* | enabled after Prepare | legacy's Continue runs the prepared search (OQ-29) |
 | C19 options | kept with the file | per problem for the session | the file format has no place for them; legacy keeps them per window |
 | C20 Manage | Delete the disassembly → not checked | → level only | `removeDisassembly` keeps the level (OQ-25) |
-| C19/C21 explorer | Placements, Movements and the docked drawer (AC-C21-05) | Movements disabled, no drawer; Step kept; Placements removed (2026-12-10) | not meaningful yet; deferred past P8 (product decision 2026-11-16); Placements not ported (product decision 2026-12-10) |
+| C19/C21 explorer | Placements, Movements and the docked drawer (AC-C21-05) | Movements in the right card, for any selected solution; no drawer; Placements and Step removed | Placements not ported (product decision 2026-12-10), Step removed (2026-12-12); the explorer belongs beside the solutions (design/2026-12-10-qtgui-movements-explorer.md) |
 | C20 heights | the piece display a fixed height (AC-C20-08); the list the height left | the list ten rows, the Slider view as tall as it needs, the piece display the rest (its height a minimum) | product decision 2026-11-16 |
 | C20 Slider view | Sort by under the player | under the slider | it orders the slider (product decision 2026-11-16) |
 | C20 player | — | the five transport buttons one Tab stop, arrows among them | one stop per control group (product decision 2026-11-16) |

@@ -111,6 +111,11 @@ public:
             const solverSettings_t & settings, unsigned reach, int number,
             const std::vector<btui::PieceChip> & chips, const std::vector<QColor> & colours);
   void close(void);
+  /* the pieces' colours anew: the Settings' Shape colours or the style
+   * changed while the tree is open (the rows' chips match the scene's) */
+  void setPieceColours(const std::vector<btui::PieceChip> & chips, const std::vector<QColor> & colours);
+  /* whether `solution` is the disassembly the tree marks, move for move */
+  bool holdsPath(const separation_c * solution) const { return m_tree && m_tree->holdsSolution(solution); }
 
   bool active(void) const { return bool(m_tree); }
   QString title(void) const;
@@ -174,6 +179,7 @@ private:
 
   void selectNow(int id, bool animate);
   void refreshRows(void);
+  void takeColours(const std::vector<btui::PieceChip> & chips, const std::vector<QColor> & colours);
   void setNote(const QString & text, bool announce);
   void allTick(void);
   int highlighted(void) const;
@@ -181,6 +187,9 @@ private:
   QString piecesText(const std::vector<unsigned> & pieces) const;
   QString nameOf(int id) const;
   QString foundText(int moves, int loops) const;
+  QString loopsText(int loops) const;
+  int stepNumber(const btui::MoveNode & n) const;
+  QString loopTargetText(const btui::MoveNode & n) const;
 
   SettingsController * m_settings;
   RowsModel * m_rows;
@@ -208,7 +217,6 @@ private:
   QTimer m_allTimer;
   QElapsedTimer m_rowsClock;
   qint64 m_rowsCost = 0;      // what the last refresh of the rows took, in ms, while Analyze all runs
-  int m_allAdded = 0;
 };
 
 #endif
