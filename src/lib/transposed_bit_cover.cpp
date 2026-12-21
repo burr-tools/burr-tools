@@ -1884,7 +1884,18 @@ private:
     return found;
   }
 
-  /* Count active rows in c0; when limit <= 2 dispatches to branchless countColCap2. */
+  /* whether countCol() counts to the end even past a limit above 2: the
+   * vector kernels do, the others stop there */
+  inline bool countsAll(void) const {
+#if BT_TRANSPOSED_X86_SIMD
+    return kernel == KernelKind::AVX2 || kernel == KernelKind::AVX512;
+#else
+    return false;
+#endif
+  }
+
+  /* Count active rows in c0; when limit <= 2 dispatches to branchless countColCap2.
+   * A result of limit or more may be too small, see countsAll(). */
   inline unsigned int countCol(const Bits & active, uint32_t actMask,
                                unsigned int c0, unsigned int limit, uint32_t & uniqueRow) const {
     if (limit <= 2)
@@ -2557,15 +2568,22 @@ private:
     }
   }
 
-  /* Fast pure MRV + Unit Propagation with tight-first column ordering. */
+  /* Fast pure MRV + Unit Propagation with tight-first column ordering.
+   * colCnt and counted, when given, receive the row counts it made of the
+   * columns still open on return (not in counted: columns only tested for
+   * "two or more", and those whose count stopped at a limit), so that
+   * propagateCD() need not count them again. */
   inline bool propagateFast(Bits & active, uint32_t & actMask, ColMask & openReq,
                             ColMask & openHoles, uint16_t & deadHoles, uint16_t * holeWitness,
                             uint8_t * multiUsed,
                             uint64_t * openAll4,
                             ColMask & tightHint, uint32_t & rangeUsed,
                             std::vector<uint32_t> & sol,
-                            unsigned int & bestC, unsigned int & minS) const {
+                            unsigned int & bestC, unsigned int & minS,
+                            uint16_t * colCnt = nullptr, ColMask * counted = nullptr) const {
     while (true) {
+      if (counted != nullptr)
+        counted->clear(colWords);
       if (openReq.empty(colWords)) {
         bestC = NONE;
         minS = 0;
@@ -2602,6 +2620,10 @@ private:
               sol.push_back(ur);
               return 1;
             }
+            if (counted != nullptr && curLim > 2u && (sz < curLim || countsAll())) {
+              colCnt[c0] = static_cast<uint16_t>(sz);
+              counted->set(c0);
+            }
             if (sz < minS) {
               minS = sz;
               bestC = c0;
@@ -2629,6 +2651,10 @@ private:
                                   multiUsed, openAll4, rangeUsed, sol, ur);
             tightHint.andAssign(openReq, colWords);
             return 1;
+          }
+          if (counted != nullptr && curLim > 2u && (sz < curLim || countsAll())) {
+            colCnt[c0] = static_cast<uint16_t>(sz);
+            counted->set(c0);
           }
           const unsigned int eff = sz - need + 1u;
           if (eff < minS) {
@@ -2734,8 +2760,11 @@ private:
           *storeSafe = true;
       }
     };
+    uint16_t colCnt[kMaxColumns];
+    ColMask counted;
     if (!propagateFast(active, actMask, openReq, openHoles, deadHoles, holeWitness,
-                       multiUsed, trackAll, tightHint, rangeUsed, sol, bestC, minS))
+                       multiUsed, trackAll, tightHint, rangeUsed, sol, bestC, minS,
+                       useCD ? colCnt : nullptr, useCD ? &counted : nullptr))
       return false;
     if (openReq.empty(colWords))
       return true;
@@ -2754,9 +2783,8 @@ private:
     if (maxCD == 0 || minS > maxCD)
       return true;
 
-    uint16_t colCnt[kMaxColumns];
     ColMask dirtyCount;
-    dirtyCount.copyFrom(openReq, colWords);
+    dirtyCount.setAndNot(openReq, counted, colWords);
     ColMask cdChecked;
     cdChecked.clear(colWords);
 
@@ -2848,7 +2876,8 @@ private:
       if (st < 0) return false;
       if (st > 0) {
         if (!propagateFast(active, actMask, openReq, openHoles, deadHoles, holeWitness,
-                           multiUsed, trackAll, tightHint, rangeUsed, sol, bestC, minS))
+                           multiUsed, trackAll, tightHint, rangeUsed, sol, bestC, minS,
+                           colCnt, &counted))
           return false;
         if (openReq.empty(colWords))
           return true;
@@ -2862,7 +2891,7 @@ private:
         maxCD = cdMaxForOpen(oc);
         if (maxCD == 0 || minS > maxCD)
           return true;
-        dirtyCount.copyFrom(openReq, colWords);
+        dirtyCount.setAndNot(openReq, counted, colWords);
         cdChecked.clear(colWords);
         continue;
       }
@@ -2872,7 +2901,8 @@ private:
       if (st < 0) return false;
       if (st > 0) {
         if (!propagateFast(active, actMask, openReq, openHoles, deadHoles, holeWitness,
-                           multiUsed, trackAll, tightHint, rangeUsed, sol, bestC, minS))
+                           multiUsed, trackAll, tightHint, rangeUsed, sol, bestC, minS,
+                           colCnt, &counted))
           return false;
         if (openReq.empty(colWords))
           return true;
@@ -2886,7 +2916,7 @@ private:
         maxCD = cdMaxForOpen(oc);
         if (maxCD == 0 || minS > maxCD)
           return true;
-        dirtyCount.copyFrom(openReq, colWords);
+        dirtyCount.setAndNot(openReq, counted, colWords);
         cdChecked.clear(colWords);
         continue;
       }
@@ -3113,7 +3143,8 @@ private:
 
       if (unitFired) {
         if (!propagateFast(active, actMask, openReq, openHoles, deadHoles, holeWitness,
-                           multiUsed, trackAll, tightHint, rangeUsed, sol, bestC, minS))
+                           multiUsed, trackAll, tightHint, rangeUsed, sol, bestC, minS,
+                           colCnt, &counted))
           return false;
         if (openReq.empty(colWords))
           return true;
@@ -3127,7 +3158,7 @@ private:
         maxCD = cdMaxForOpen(oc);
         if (maxCD == 0 || minS > maxCD)
           return true;
-        dirtyCount.copyFrom(openReq, colWords);
+        dirtyCount.setAndNot(openReq, counted, colWords);
         cdChecked.clear(colWords);
         continue;
       }
