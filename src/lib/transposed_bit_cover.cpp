@@ -792,6 +792,58 @@ inline size_t rmFilterAvx2_16(
   return static_cast<size_t>(wp - dst);
 }
 
+/* Last piece: the rows of src that cover all of need and nothing of taken,
+ * in order. N vectors per row. dst may be src. */
+template <unsigned int N>
+__attribute__((target("avx512f")))
+inline size_t rmLastAvx512(const uint32_t * src, size_t nSrc, const uint64_t * masks,
+                           const uint64_t * taken, const uint64_t * need, uint32_t * dst) {
+  __m512i t[N], q[N];
+  for (unsigned int v = 0; v < N; v++) {
+    t[v] = _mm512_load_si512(taken + v * 8);
+    q[v] = _mm512_load_si512(need + v * 8);
+  }
+  uint32_t * wp = dst;
+  for (size_t i = 0; i < nSrc; i++) {
+    const uint32_t idx = src[i];
+    const uint64_t * rw = masks + static_cast<size_t>(idx) * (N * 8u);
+    // (row & taken) | (need & ~row)
+    unsigned int bad = 0;
+    for (unsigned int v = 0; v < N; v++) {
+      const __m512i m = _mm512_load_si512(rw + v * 8);
+      const __m512i x = _mm512_ternarylogic_epi64(m, t[v], q[v], 0xCA);
+      bad |= _mm512_test_epi64_mask(x, x);
+    }
+    *wp = idx;
+    wp += (bad == 0);
+  }
+  return static_cast<size_t>(wp - dst);
+}
+
+template <unsigned int N>
+__attribute__((target("avx2")))
+inline size_t rmLastAvx2(const uint32_t * src, size_t nSrc, const uint64_t * masks,
+                         const uint64_t * taken, const uint64_t * need, uint32_t * dst) {
+  __m256i t[N], q[N];
+  for (unsigned int v = 0; v < N; v++) {
+    t[v] = _mm256_load_si256(reinterpret_cast<const __m256i *>(taken + v * 4));
+    q[v] = _mm256_load_si256(reinterpret_cast<const __m256i *>(need + v * 4));
+  }
+  uint32_t * wp = dst;
+  for (size_t i = 0; i < nSrc; i++) {
+    const uint32_t idx = src[i];
+    const uint64_t * rw = masks + static_cast<size_t>(idx) * (N * 4u);
+    __m256i bad = _mm256_setzero_si256();
+    for (unsigned int v = 0; v < N; v++) {
+      const __m256i m = _mm256_load_si256(reinterpret_cast<const __m256i *>(rw + v * 4));
+      bad = _mm256_or_si256(bad, _mm256_or_si256(_mm256_and_si256(m, t[v]), _mm256_andnot_si256(m, q[v])));
+    }
+    *wp = idx;
+    wp += _mm256_testz_si256(bad, bad);
+  }
+  return static_cast<size_t>(wp - dst);
+}
+
 __attribute__((target("avx512f,avx512bw")))
 inline void rmMrvAvx512Bw(
     const uint32_t * act, size_t nAct, const uint64_t * masks, size_t strideW,
@@ -1320,11 +1372,9 @@ public:
                         donations, 0, &total_tasks, t.units};
             donor.nextPoll = donor.interval;
             const Published published{slot, &units, t.units};
-            std::atomic<uint64_t> taskIter{0};
             const bool done = (rep == REPLAY_DEAD) ||
-                              run(state, callback, stop, taskIter, donate ? &donor : nullptr,
+                              run(state, callback, stop, iterations, donate ? &donor : nullptr,
                                   slot != nullptr ? &published : nullptr, &wtt);
-            iterations.fetch_add(taskIter.load(std::memory_order_relaxed), std::memory_order_relaxed);
             const double reached = slot != nullptr ? slot->exchange(0.0, std::memory_order_relaxed) : 0.0;
             if (done) {
               completed_tasks.fetch_add(units, std::memory_order_release);
@@ -1452,6 +1502,9 @@ private:
   mutable std::vector<int8_t> colToMultiIdx; // [c0]: -1 if not multi-copy shape, else 0..nMultiShapes-1
   mutable ColMask singleCopyMask;
   mutable ColMask multiShapeMask;
+  /* How many rows every solution has, 0 when it can vary (optional pieces):
+   * lets the leaf search see that only one piece is left. */
+  mutable unsigned int solutionRows = 0;
   mutable unsigned int avgRowLen = 0;
   mutable unsigned int minOpenForTT = 0;
   mutable bool allColsRequired = true;
@@ -1529,6 +1582,21 @@ private:
             allColsRequired = false;
           }
         }
+      }
+      solutionRows = 0;
+      {
+        bool fixed = true;
+        for (unsigned int c0 = 0; c0 < numColumns; c0++) {
+          if (!colDeclared[c0] || !colIsShape[c0])
+            continue;
+          fixed = fixed && colMin[c0] == colMax[c0];
+          solutionRows += colMin[c0];
+        }
+        // every row must take one of those copies
+        for (uint32_t r = 0; fixed && r < nRows; r++)
+          fixed = rowShapeCol[r] < numColumns && colDeclared[rowShapeCol[r]] && colIsShape[rowShapeCol[r]];
+        if (!fixed)
+          solutionRows = 0;
       }
       nMultiShapes = static_cast<unsigned int>(multiShapeCols.size());
       hasMultiShape = (nMultiShapes > 0);
@@ -2216,6 +2284,66 @@ private:
     return nDst;
   }
 
+  /* The rows of src that complete a solution as its last piece, in order:
+   * they cover all of openReq, nothing of taken, leave no more holes than
+   * allowed and end in the range. rangeUsed counts every piece but the last.
+   * dst may be src.
+   */
+  inline size_t rmLastPiece(const uint32_t * src, size_t nSrc, const uint64_t * taken,
+                            const ColMask & openReq, const ColMask & openHoles,
+                            unsigned int deadHoles, uint32_t rangeUsed, uint32_t * dst) const {
+    const uint64_t * masks = rmMaskBuf.data();
+    alignas(64) uint64_t need[kMaxColWords] = {};
+    for (unsigned int k = 0; k < colWords; k++)
+      need[k] = openReq.w[k];
+    size_t n = 0;
+    bool done = false;
+#if BT_TRANSPOSED_X86_SIMD
+    if (kernel == KernelKind::AVX512 && rmStrideWords >= 8u) {
+      n = rmStrideWords == 8u ? rmLastAvx512<1>(src, nSrc, masks, taken, need, dst)
+                              : rmLastAvx512<2>(src, nSrc, masks, taken, need, dst);
+      done = true;
+    } else if (kernel == KernelKind::AVX512 || kernel == KernelKind::AVX2) {
+      n = rmStrideWords == 4u ? rmLastAvx2<1>(src, nSrc, masks, taken, need, dst)
+        : rmStrideWords == 8u ? rmLastAvx2<2>(src, nSrc, masks, taken, need, dst)
+                              : rmLastAvx2<4>(src, nSrc, masks, taken, need, dst);
+      done = true;
+    }
+#endif
+    if (!done) {
+      for (size_t i = 0; i < nSrc; i++) {
+        const uint32_t idx = src[i];
+        const uint64_t * rw = masks + static_cast<size_t>(idx) * rmStrideWords;
+        uint64_t bad = 0;
+        for (unsigned int k = 0; k < colWords; k++)
+          bad |= (rw[k] & taken[k]) | (need[k] & ~rw[k]);
+        if (bad == 0)
+          dst[n++] = idx;
+      }
+    }
+
+    const bool checkHoles = hasHoleLimit && deadHoles + openColCount(openHoles) > maxHoles;
+    if (!checkHoles && !hasRange)
+      return n;
+    size_t kept = 0;
+    for (size_t i = 0; i < n; i++) {
+      const uint32_t idx = dst[i];
+      if (checkHoles) {
+        ColMask left;
+        left.setAndNot(openHoles, rowAllMask[idx], colWords);
+        if (deadHoles + openColCount(left) > maxHoles)
+          continue;
+      }
+      if (hasRange) {
+        const uint32_t used = rangeUsed + rowRangeWeight[idx];
+        if (used < rangeMin || used > rangeMax)
+          continue;
+      }
+      dst[kept++] = idx;
+    }
+    return kept;
+  }
+
   inline void rmMrv(const uint32_t * act, size_t nAct, const ColMask & openReq,
                     unsigned int & bestC, unsigned int & minS) const {
 #if BT_TRANSPOSED_X86_SIMD
@@ -2265,7 +2393,7 @@ private:
                                 uint64_t * openAll4, uint32_t & rangeUsed,
                                 std::vector<uint32_t> & sol,
                                 unsigned int & bestC, unsigned int & minS,
-                                WorkerTT * wtt) const {
+                                bool & lastPiece, WorkerTT * wtt) const {
     const uint64_t * masks = rmMaskBuf.data();
     uint64_t * trackAll = (!allColsRequired && !hasMultiShape && colWords <= 4u && wtt != nullptr && wtt->active)
                               ? openAll4
@@ -2280,6 +2408,13 @@ private:
       }
       if (nAct == 0)
         return false;
+      if (sol.size() + 1 == solutionRows) {
+        // the active rows overlap nothing placed: only what they cover counts
+        alignas(64) const uint64_t nothing[kMaxColWords] = {};
+        nAct = rmLastPiece(rmBuf, nAct, nothing, openReq, openHoles, deadHoles, rangeUsed, rmBuf);
+        lastPiece = true;
+        return nAct != 0;
+      }
 
       uint32_t forcedUr = NONE;
       if (!hasMultiShape) {
@@ -3046,6 +3181,7 @@ private:
     bool hasCm = false;
     bool isRowMajor = false;
     bool isMultiBranch = false;
+    bool lastPiece = false;  // the branch rows each complete a solution
     bool started = false;
     bool unconsumedLeaf = false;
     bool skipStore = false;  // true if a solution was found or a branch was donated in this subtree
@@ -3448,9 +3584,11 @@ private:
     return seeds;
   }
 
-  /* Run the explicit stack until completion (returns true) or stop (returns false). */
+  /* Run the explicit stack until completion (returns true) or stop (returns false).
+   * Counter: the two atomic counter types of the interface differ on macOS. */
+  template <typename Counter>
   bool run(State & st, const ConsumeCallback & callback, std::stop_token stop,
-           std::atomic<uint64_t> & iterations, Donor * donor,
+           Counter & iterations, Donor * donor,
            const Published * published, WorkerTT * wtt = nullptr) const {
     uint64_t localIter = 0;
     uint64_t flushedIter = 0;
@@ -3461,6 +3599,7 @@ private:
       }
     };
 
+    uint64_t nextPublish = 4096;
     std::vector<unsigned int> solNodes;
     bool halt = false;
     const bool ttAllowed = (wtt != nullptr && wtt->shared != nullptr && wtt->shared->allowed);
@@ -3484,11 +3623,11 @@ private:
         f.skipStore = false;
         if (wtt != nullptr)
           wtt->tickAlloc();
-        if (localIter - flushedIter >= 256) {
-          iterations.fetch_add(256, std::memory_order_relaxed);
-          flushedIter += 256;
-        }
-        if (published != nullptr && (localIter & 0xFFFu) == 0) {
+        if (localIter - flushedIter >= 256)
+          flush();
+        // a last-piece scan counts without passing here, so no exact multiple
+        if (published != nullptr && localIter >= nextPublish) {
+          nextPublish = localIter + 4096;
           published->slot->store(taskProgressUnits(st.done, published->rootUnits, *published->units),
                                  std::memory_order_relaxed);
         }
@@ -3502,12 +3641,13 @@ private:
         f.discardMark = static_cast<uint32_t>(st.discards.size());
         unsigned int bestC = NONE, minS = 0;
         bool ok = false;
+        bool lastPiece = false;
         if (f.isRowMajor) {
           size_t nRm = f.rmEnd - f.rmStart;
           ok = propagateRowMajor(st.rmPool.get() + f.rmStart, nRm, f.openReq,
                                  f.openHoles, f.deadHoles, f.multiUsed,
                                  f.openAll4, f.rangeUsed,
-                                 st.sol, bestC, minS, wtt);
+                                 st.sol, bestC, minS, lastPiece, wtt);
           f.rmEnd = f.rmStart + static_cast<uint32_t>(nRm);
           st.rmTop = f.rmEnd;
         } else {
@@ -3529,7 +3669,7 @@ private:
           st.frames.pop_back();
           continue;
         }
-        if (f.openReq.empty(colWords)) {
+        if (!lastPiece && f.openReq.empty(colWords)) {
           for (Frame & anc : st.frames)
             anc.skipStore = true;
           solNodes.clear();
@@ -3579,11 +3719,14 @@ private:
           }
         }
 
-        f.isMultiBranch = (hasMultiShape && colToMultiIdx[bestC] >= 0);
+        f.lastPiece = lastPiece;
+        f.isMultiBranch = !lastPiece && hasMultiShape && colToMultiIdx[bestC] >= 0;
         const unsigned int branchNeed = f.isMultiBranch ? colNeed(bestC, f.multiUsed) : 1u;
         f.upSolMark = static_cast<uint32_t>(st.sol.size());
         f.rowStart = static_cast<uint32_t>(st.frameRows.size());
-        if (f.isRowMajor) {
+        if (lastPiece) {
+          st.frameRows.insert(st.frameRows.end(), st.rmPool.get() + f.rmStart, st.rmPool.get() + f.rmEnd);
+        } else if (f.isRowMajor) {
           const uint64_t * masks = rmMaskBuf.data();
           const size_t bw = bestC >> 6;
           const uint64_t bb = uint64_t(1) << (bestC & 63);
@@ -3679,6 +3822,28 @@ private:
         continue;
       }
 
+      if (f.lastPiece) {
+        for (Frame & anc : st.frames)
+          anc.skipStore = true;
+        solNodes.clear();
+        for (uint32_t s : st.sol)
+          solNodes.push_back(rowNodeId[s]);
+        solNodes.push_back(rowNodeId[r]);
+        flush();
+        bool consumed = false;
+        const bool cont = callback(solNodes, consumed);
+        if (!consumed) {
+          // still this frame's: salvageState() saves it with the rows after it
+          f.rowNext--;
+          f.w += childW;
+          return false;
+        }
+        if (!cont)
+          halt = true;
+        st.done += childW;
+        continue;
+      }
+
       if (f.isRowMajor) {
         ColMask cOpenReq;
         ColMask cOpenHoles;
@@ -3709,6 +3874,38 @@ private:
         const size_t nParent = f.rmEnd - pStart;
         const uint32_t cStart = st.rmTop;
         st.ensureRmCap(static_cast<size_t>(cStart) + nParent);
+
+        if (st.sol.size() + 2 == solutionRows) {
+          // One piece is left after r: find all of them in one pass over this
+          // frame's rows, and push a frame only when there are any.
+          localIter++;
+          const uint64_t * taken = ((hasMultiShape && !killShape) ? rmConfBuf.data() : rmMaskBuf.data())
+                                   + static_cast<size_t>(r) * rmStrideWords;
+          const uint32_t used = f.rangeUsed + rowRangeWeight[r];
+          const size_t n = rmLastPiece(st.rmPool.get() + pStart, nParent, taken, cOpenReq, cOpenHoles,
+                                       cDeadHoles, used, st.rmPool.get() + cStart);
+          if (n == 0) {
+            st.done += childW;
+            continue;
+          }
+          st.sol.push_back(r);
+          st.frames.emplace_back();
+          Frame & child = st.frames[top + 1];
+          child.isRowMajor = true;
+          child.lastPiece = true;
+          child.started = true;
+          child.rmStart = child.rmEnd = cStart;
+          child.solMark = child.upSolMark = static_cast<uint32_t>(st.sol.size());
+          child.discardMark = static_cast<uint32_t>(st.discards.size());
+          child.startIter = localIter;
+          child.rangeUsed = used;
+          child.w = childW;
+          child.rowStart = child.rowNext = static_cast<uint32_t>(st.frameRows.size());
+          st.frameRows.insert(st.frameRows.end(), st.rmPool.get() + cStart, st.rmPool.get() + cStart + n);
+          child.rowEnd = child.rowOrigEnd = static_cast<uint32_t>(st.frameRows.size());
+          child.openReq.copyFrom(cOpenReq, colWords);
+          continue;
+        }
         alignas(64) uint64_t reach[16] = {};
         const size_t nChild = rmFilter(st.rmPool.get() + pStart, nParent, r, killShape,
                                        st.rmPool.get() + cStart, reach);
