@@ -78,6 +78,9 @@ struct solverSettings_t {
   /** the disassembler finds what moves together with bit masks, straight
    *  from the pair distances (movegroups.h), instead of from their closure */
   bool groupMasks = true;
+  /** with groupMasks: the disassembler makes no node for a slide to a state
+   *  it has seen */
+  bool skipKnownStates = true;
   /** the disassembly workers of a pool share one movement cache */
   bool sharedMovementCache = true;
   /** the bit-parallel assembler tests nodes for dead ends on the union of
@@ -137,6 +140,7 @@ struct solverSettings_t {
  * | closure16          | BURRTOOLS_CLOSURE16=0\|1                          |
  * | pairReuse          | BURRTOOLS_PAIR_REUSE=0\|1                         |
  * | groupMasks         | BURRTOOLS_GROUP_MASKS=0\|1                        |
+ * | skipKnownStates    | BURRTOOLS_SKIP_KNOWN_STATES=0\|1                  |
  * | sharedMovementCache | BURRTOOLS_SHARED_MOVEMENT_CACHE=0\|1             |
  * | coverPrecheck      | BURRTOOLS_COVER_PRECHECK=0\|1                     |
  * | disassemblerPool   | BURRTOOLS_DISASM_POOL=0\|1                        |
@@ -159,6 +163,7 @@ struct solverConfig_t {
   std::optional<bool> closure16;
   std::optional<bool> pairReuse;
   std::optional<bool> groupMasks;
+  std::optional<bool> skipKnownStates;
   std::optional<bool> sharedMovementCache;
   std::optional<bool> coverPrecheck;
   std::optional<bool> disassemblerPool;

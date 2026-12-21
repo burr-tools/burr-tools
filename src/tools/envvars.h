@@ -65,6 +65,7 @@ namespace btenv {
     { "BURRTOOLS_CLOSURE16", Scope::Solver, "0|1", "0: the disassembler's vector closure in 32-bit lanes instead of 16-bit ones (benchmarking)" },
     { "BURRTOOLS_PAIR_REUSE", Scope::Solver, "0|1", "0: look up every pair of pieces for every state but the first child of the one before (benchmarking)" },
     { "BURRTOOLS_GROUP_MASKS", Scope::Solver, "0|1", "0: find the pieces that move together from the closure of the pair distances instead of with bit masks (benchmarking)" },
+    { "BURRTOOLS_SKIP_KNOWN_STATES", Scope::Solver, "0|1", "0: make a node for every move the disassembler finds, also to states it has seen (benchmarking)" },
     { "BURRTOOLS_DISASM_POOL", Scope::Solver, "0|1", "0: disassemble on the solving thread instead of a pool of workers (benchmarking)" },
     { "BURRTOOLS_THREAD_BUDGET", Scope::Solver, "0|1", "0: no shared cap on the solver's threads: each pool takes all it asks for (benchmarking)" },
     { "BURRTOOLS_HUANG_MEM_MB", Scope::Solver, "<MB>", "memory budget for the bit-parallel engine; past it, or at 0, Dancing Cells runs (benchmarking)" },

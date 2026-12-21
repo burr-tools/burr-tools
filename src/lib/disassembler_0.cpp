@@ -102,7 +102,7 @@ separation_c * disassembler_0_c::disassemble_rec(const std::vector<unsigned int>
     openlist[curListFront].pop();
 
     // Initialise a movement analysis for the current node
-    init_find(node, pieces);
+    init_find(node, pieces, closed);
 
     disassemblerNode_c * st;
 

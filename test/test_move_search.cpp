@@ -25,6 +25,7 @@
 
 #include "lib/assembler.h"
 #include "lib/assembly.h"
+#include "lib/disassemblerhashes.h"
 #include "lib/disassemblernode.h"
 #include "lib/gridtype.h"
 #include "lib/movementanalysator.h"
@@ -32,6 +33,7 @@
 #include "lib/puzzle.h"
 #include "lib/rotationtables.h"
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -112,6 +114,41 @@ void walk(const problem_c & problem, const solverSettings_t & plain, std::vector
       }
       CHECK(got == expected);
     }
+
+    /* told of the states known already, find() leaves out moves to them
+     * alone, and all slides to them */
+    std::array<nodeHash, 2> known;
+    for (size_t k = 0; k < states.size(); k++)
+      known[k % 2].insert(states[k]);
+    auto isKnown = [&](const disassemblerNode_c & n) { return known[0].contains(&n) || known[1].contains(&n); };
+    moves_t unknown;
+    {
+      movementAnalysator_c all(makeSolverSpec(problem), plain, context);
+      all.init_find(states[at], pieces);
+      for (size_t k = 0; k < expected.size(); k++) {
+        disassemblerNode_c * n = all.find();
+        REQUIRE(n != nullptr);
+        if (!isKnown(*n))
+          unknown.push_back(record(*n));
+        release(n);
+      }
+    }
+    movementAnalysator_c skipping(makeSolverSpec(problem), bttest::settings(), context);
+    skipping.init_find(states[at], pieces, known);
+    moves_t got;
+    unsigned int knownSlides = 0;
+    while (got.size() < unknown.size() || expected.size() < 3000) {
+      disassemblerNode_c * n = skipping.find();
+      if (!n)
+        break;
+      if (!isKnown(*n))
+        got.push_back(record(*n));
+      else if (!n->isRotation())
+        knownSlides++;
+      release(n);
+    }
+    CHECK(got == unknown);
+    CHECK(knownSlides == 0);
   }
   for (auto it = states.rbegin(); it != states.rend(); ++it)
     release(*it);
@@ -121,6 +158,7 @@ solverSettings_t plainSettings() {
   solverSettings_t s = bttest::settings();
   s.pairReuse = false;
   s.groupMasks = false;
+  s.skipKnownStates = false;
   s.vector = VECTOR_SCALAR;
   return s;
 }

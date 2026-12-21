@@ -618,6 +618,7 @@ movementAnalysator_c::movementAnalysator_c(std::shared_ptr<const solverSpec_t> s
   const solverSpec_t & problem = *spec;
 
   pairReuse = settings.pairReuse;
+  skipKnownStates = settings.skipKnownStates;
 
   /* a turn about an axis by a and one of the others back by the rest of the
    * circle are the same move, which groups do not know */
@@ -805,6 +806,40 @@ inline uint64_t movementAnalysator_c::movingGroup(unsigned int piece, unsigned i
   return group;
 }
 
+/* whether the slide of group in direction nextdir leads to a known state */
+bool movementAnalysator_c::isKnown(uint64_t group, unsigned int amount) const {
+  if (known.empty() || amount >= 10000)
+    return false;
+
+  int dx, dy, dz;
+  cache->getDirection(nextdir >> 1, &dx, &dy, &dz);
+
+  /* states are the same when the pieces stand the same to piece 0: when that
+   * moves, the others move the other way */
+  int by = (nextdir & 1) ? -(int)amount : (int)amount;
+  if (group & 1) {
+    group = ~group & (~uint64_t(0) >> (64 - next_pn));
+    by = -by;
+  }
+  dx *= by;
+  dy *= by;
+  dz *= by;
+
+  unsigned int fx = 0, fy = 0, fz = 0;
+  for (uint64_t g = group; g; g &= g - 1) {
+    const unsigned int * f = &factors[3 * std::countr_zero(g)];
+    fx += f[0];
+    fy += f[1];
+    fz += f[2];
+  }
+  const unsigned int hash = disassemblerNode_c::hashOfSum(searchSum + (unsigned int)dx * fx + (unsigned int)dy * fy + (unsigned int)dz * fz);
+
+  for (const nodeHash & k : known)
+    if (k.contains(hash, [&](const disassemblerNode_c & n) { return n.isMoveOf(*searchnode, group, dx, dy, dz); }))
+      return true;
+  return false;
+}
+
 void movementAnalysator_c::clearSlides(void) {
   if (slides.empty())
     return;
@@ -907,7 +942,8 @@ disassemblerNode_c * movementAnalysator_c::newNodeMerge(const disassemblerNode_c
 }
 
 
-void movementAnalysator_c::init_find(disassemblerNode_c * nd, const std::vector<unsigned int> & pcs) {
+void movementAnalysator_c::init_find(disassemblerNode_c * nd, const std::vector<unsigned int> & pcs,
+                                     std::span<const nodeHash> knownStates) {
 
   /* Initialise the state machine for the find routine
    */
@@ -934,6 +970,14 @@ void movementAnalysator_c::init_find(disassemblerNode_c * nd, const std::vector<
    * "Computer Analysis of All 6 Piece Burrs"
    */
   prepare();
+
+  known = {};
+  if (byGroups && skipKnownStates && !knownStates.empty()) {
+    known = knownStates;
+    searchSum = nd->hashSum();
+    if (factors.size() != 3 * pcs.size())
+      factors = disassemblerNode_c::hashFactors(pcs.size());
+  }
 }
 
 void movementAnalysator_c::noteRemoval(const disassemblerNode_c * n) {
@@ -1002,7 +1046,8 @@ disassemblerNode_c * movementAnalysator_c::findByGroups(void) {
             mergeWith = slides.size() - 1;
             mergeNext = slides.size();
             nextstate = 99;
-            return nodeOfGroup(group, amount);
+            if (!isKnown(group, amount))
+              return nodeOfGroup(group, amount);
           }
         } else {
           nextstep = 1;
@@ -1020,7 +1065,7 @@ disassemblerNode_c * movementAnalysator_c::findByGroups(void) {
           const slide_t other = slides[--mergeNext];
           const uint64_t both = with.group | other.group;
           if (other.amount == with.amount && both != with.group && both != other.group && both != all &&
-              addSlide(both, with.amount)) {
+              addSlide(both, with.amount) && !isKnown(both, with.amount)) {
             nextstate = 99;
             return nodeOfGroup(both, with.amount);
           }

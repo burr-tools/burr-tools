@@ -26,6 +26,7 @@
 
 #include <stdlib.h>
 #include <stdint.h>
+#include <vector>
 
 #include <atomic>
 
@@ -238,6 +239,21 @@ public:
    * below they will return the same hash value
    */
   unsigned int hash(void) const;
+
+  /**
+   * What hash() is made of, to get the hash of a state from that of the state
+   * a move away without its node. hash() adds up the coordinates relative to
+   * piece 0, each times a factor of its own (modulo 2^32): hashSum() is that
+   * sum, hashFactors() the factors, x, y, z for every piece, 0 for piece 0.
+   */
+  unsigned int hashSum(void) const;
+  static std::vector<unsigned int> hashFactors(unsigned int pn);
+  /** hash() of the state with that sum */
+  static unsigned int hashOfSum(unsigned int sum) { return sum ? sum : 1; }
+
+  /** whether this is the state that from becomes when the pieces of group
+   *  (bits, without piece 0) move by (dx; dy; dz) */
+  bool isMoveOf(const disassemblerNode_c & from, uint64_t group, int dx, int dy, int dz) const;
 
   /**
    * The comparison operations using "normalised" positions.

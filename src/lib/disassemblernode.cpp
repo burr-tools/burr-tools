@@ -103,8 +103,13 @@ void disassemblerNode_c::replaceNode(const disassemblerNode_c *n) {
 
 unsigned int disassemblerNode_c::hash(void) const
 {
-  if (hashValue) return hashValue;
+  if (!hashValue)
+    hashValue = hashOfSum(hashSum());
+  return hashValue;
+}
 
+unsigned int disassemblerNode_c::hashSum(void) const
+{
   unsigned int h = 0x17fe3b3c;
 
   // as the zero-th entry of the transformation
@@ -122,10 +127,41 @@ unsigned int disassemblerNode_c::hash(void) const
     h *= 23;
   }
 
-  if (h == 0) h = 1;
-
-  hashValue = h;
   return h;
+}
+
+std::vector<unsigned int> disassemblerNode_c::hashFactors(unsigned int pn)
+{
+  // the product of the multiplications that come after the coordinate
+  std::vector<unsigned int> f(3 * pn, 0);
+  unsigned int after = 1;
+  for (unsigned int i = pn; i-- > 1; ) {
+    after *= 23 * 113;
+    f[3*i+2] = after;
+    after *= 923;
+    f[3*i+1] = after;
+    after *= 1343;
+    f[3*i+0] = after;
+  }
+  return f;
+}
+
+bool disassemblerNode_c::isMoveOf(const disassemblerNode_c & from, uint64_t group, int dx, int dy, int dz) const
+{
+  bt_assert(piecenumber == from.piecenumber && !(group & 1));
+
+  const int16_t * a = dat(), * b = from.dat();
+  if (a[3] != b[3]) return false;
+
+  int different = 0;
+  for (unsigned int i = 1; i < piecenumber; i++) {
+    const int moves = -(int)((group >> i) & 1);
+    different |= (a[4*i+0] - a[0]) - (b[4*i+0] - b[0]) - (dx & moves);
+    different |= (a[4*i+1] - a[1]) - (b[4*i+1] - b[1]) - (dy & moves);
+    different |= (a[4*i+2] - a[2]) - (b[4*i+2] - b[2]) - (dz & moves);
+    different |= a[4*i+3] ^ b[4*i+3];
+  }
+  return different == 0;
 }
 
 bool disassemblerNode_c::operator == (const disassemblerNode_c &b) const

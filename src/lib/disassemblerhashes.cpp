@@ -57,17 +57,7 @@ disassemblerNode_c * nodeStateSet::findOrInsert(disassemblerNode_c * n) {
 }
 
 disassemblerNode_c * nodeStateSet::find(const disassemblerNode_c * n) const {
-  if (slots.empty())
-    return nullptr;
-  const unsigned int h = n->hash();
-  const size_t mask = slots.size() - 1;
-  for (size_t i = home(h); ; i = (i + 1) & mask) {
-    const slot_t & s = slots[i];
-    if (!s.node)
-      return nullptr;
-    if (s.hash == h && *s.node == *n)
-      return s.node;
-  }
+  return findIf(n->hash(), [n](const disassemblerNode_c & other) { return other == *n; });
 }
 
 nodeHash::nodeHash(void) {

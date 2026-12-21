@@ -211,6 +211,7 @@ solverSettings_t solverConfig_t::resolve(void) const {
   s.closure16 = flag("BURRTOOLS_CLOSURE16", closure16, s.closure16);
   s.pairReuse = flag("BURRTOOLS_PAIR_REUSE", pairReuse, s.pairReuse);
   s.groupMasks = flag("BURRTOOLS_GROUP_MASKS", groupMasks, s.groupMasks);
+  s.skipKnownStates = flag("BURRTOOLS_SKIP_KNOWN_STATES", skipKnownStates, s.skipKnownStates);
   s.sharedMovementCache = flag("BURRTOOLS_SHARED_MOVEMENT_CACHE", sharedMovementCache, s.sharedMovementCache);
   s.coverPrecheck = flag("BURRTOOLS_COVER_PRECHECK", coverPrecheck, s.coverPrecheck);
   s.disassemblerPool = flag("BURRTOOLS_DISASM_POOL", disassemblerPool, s.disassemblerPool);

@@ -60,6 +60,20 @@ class nodeStateSet {
      *  which n is in the set */
     disassemblerNode_c * findOrInsert(disassemblerNode_c * n);
 
+    /** the node with that hash for which same(node) is true, or nullptr */
+    template <class S> disassemblerNode_c * findIf(unsigned int hash, S same) const {
+      if (slots.empty())
+        return nullptr;
+      const size_t mask = slots.size() - 1;
+      for (size_t i = home(hash); ; i = (i + 1) & mask) {
+        const slot_t & s = slots[i];
+        if (!s.node)
+          return nullptr;
+        if (s.hash == hash && same(*s.node))
+          return s.node;
+      }
+    }
+
     /** the node of the same state, or nullptr */
     disassemblerNode_c * find(const disassemblerNode_c * n) const;
 
@@ -111,6 +125,11 @@ class nodeHash {
 
     /** check, if a node is in the hashtable */
     bool contains(const disassemblerNode_c * n) const;
+
+    /** the same for a state without a node, see nodeStateSet::findIf */
+    template <class S> bool contains(unsigned int hash, S same) const {
+      return tab.findIf(hash, same) != nullptr;
+    }
 
   private:
 

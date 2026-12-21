@@ -23,6 +23,7 @@
 
 #include <vector>
 #include <memory>
+#include <span>
 #include <cstdint>
 #include <unordered_map>
 
@@ -31,6 +32,7 @@ class disassemblerNode_c;
 class movementCache_c;
 class assembly_c;
 class countingNodeHash;
+class nodeHash;
 class voxel_c;
 class moveGroups_c;
 
@@ -125,6 +127,15 @@ class movementAnalysator_c {
     bool addSlide(uint64_t group, unsigned int amount);
     void clearSlides(void);
     disassemblerNode_c * findByGroups(void);
+
+    /* the states find() need not return again (init_find), and to look a
+     * slide up in there: the hash sum of the searchnode and the factors for
+     * its number of pieces (disassemblerNode_c::hashSum) */
+    bool skipKnownStates = true;
+    std::span<const nodeHash> known;
+    unsigned int searchSum = 0;
+    std::vector<unsigned int> factors;
+    bool isKnown(uint64_t group, unsigned int amount) const;
     disassemblerNode_c * nodeOfGroup(uint64_t group, unsigned int amount);
     uint64_t movingGroup(unsigned int piece, unsigned int step);
 
@@ -278,7 +289,11 @@ class movementAnalysator_c {
      * to use the functions below first call init_find and then repeatedly find until
      * either you don't want no more, or find returns 0
      */
-    void init_find(disassemblerNode_c * nd, const std::vector<unsigned int> & pieces);
+    /** known: tables of states the caller has already. find() may leave out
+     *  moves to them, but need not. They may change, and must stay until the
+     *  next init_find or the last find. */
+    void init_find(disassemblerNode_c * nd, const std::vector<unsigned int> & pieces,
+                   std::span<const nodeHash> known = {});
     disassemblerNode_c * find(void);
 
     /**

@@ -13,10 +13,10 @@ namespace {
 /* every variable resolve() reads and the names 0.8 shipped, unset for the
  * scope, so that none from the shell reaches these tests */
 struct CleanEnv {
-  ScopedEnv vars[28] = {
+  ScopedEnv vars[29] = {
     { "BURRTOOLS_THREADS", nullptr }, { "BURRTOOLS_BITPARALLEL", nullptr },
     { "BURRTOOLS_RANGE_SYMBREAK", nullptr },
-    { "BURRTOOLS_VECTOR", nullptr }, { "BURRTOOLS_DISASM_VECTOR", nullptr }, { "BURRTOOLS_CLOSURE16", nullptr }, { "BURRTOOLS_PAIR_REUSE", nullptr }, { "BURRTOOLS_GROUP_MASKS", nullptr }, { "BURRTOOLS_SHARED_MOVEMENT_CACHE", nullptr }, { "BURRTOOLS_COVER_PRECHECK", nullptr },
+    { "BURRTOOLS_VECTOR", nullptr }, { "BURRTOOLS_DISASM_VECTOR", nullptr }, { "BURRTOOLS_CLOSURE16", nullptr }, { "BURRTOOLS_PAIR_REUSE", nullptr }, { "BURRTOOLS_GROUP_MASKS", nullptr }, { "BURRTOOLS_SKIP_KNOWN_STATES", nullptr }, { "BURRTOOLS_SHARED_MOVEMENT_CACHE", nullptr }, { "BURRTOOLS_COVER_PRECHECK", nullptr },
     { "BURRTOOLS_DISASM_POOL", nullptr }, { "BURRTOOLS_HUANG_MEM_MB", nullptr },
     { "BURRTOOLS_DONATE", nullptr },
     { "BURRTOOLS_THREAD_BUDGET", nullptr }, { "BURRTOOLS_ROT_MODE", nullptr },
@@ -55,6 +55,7 @@ TEST_CASE("solver settings: defaults without a choice or an environment", "[conf
   CHECK(s.closure16);
   CHECK(s.pairReuse);
   CHECK(s.groupMasks);
+  CHECK(s.skipKnownStates);
   CHECK(s.sharedMovementCache);
   CHECK(s.coverPrecheck);
   CHECK(s.disassemblerPool);
@@ -80,7 +81,8 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
             shared("BURRTOOLS_SHARED_MOVEMENT_CACHE", "0"),
             precheck("BURRTOOLS_COVER_PRECHECK", "0"),
             pairReuse("BURRTOOLS_PAIR_REUSE", "0"),
-            groupMasks("BURRTOOLS_GROUP_MASKS", "0");
+            groupMasks("BURRTOOLS_GROUP_MASKS", "0"),
+            skipKnownStates("BURRTOOLS_SKIP_KNOWN_STATES", "0");
 
   const solverSettings_t s = solverConfig_t{}.resolve();
   CHECK(s.threads == 3);
@@ -94,6 +96,7 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
   CHECK_FALSE(s.closure16);
   CHECK_FALSE(s.pairReuse);
   CHECK_FALSE(s.groupMasks);
+  CHECK_FALSE(s.skipKnownStates);
   CHECK_FALSE(s.sharedMovementCache);
   CHECK_FALSE(s.coverPrecheck);
   CHECK_FALSE(s.disassemblerPool);

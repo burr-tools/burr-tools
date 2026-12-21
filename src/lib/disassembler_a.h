@@ -82,9 +82,10 @@ class disassembler_a_c : public disassembler_c {
 
   protected:
 
-    /** start analysing the position given in the disassemblerNode */
-    void init_find(disassemblerNode_c * nd, const std::vector<unsigned int> & pieces) {
-      analyse->init_find(nd, pieces);
+    /** start analysing the position given in the disassemblerNode; find()
+     *  may leave out moves to the known states */
+    void init_find(disassemblerNode_c * nd, const std::vector<unsigned int> & pieces, std::span<const nodeHash> known) {
+      analyse->init_find(nd, pieces, known);
     }
 
     /** get one possible next position for the currently running analysis */
