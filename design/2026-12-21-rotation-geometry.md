@@ -43,6 +43,26 @@ The plans were the same for the solves above, and for samples of 31 puzzles
 (fast) and 18 each (balanced, slow), of which few reach a turn within the time
 limit.
 
+## Andrew Crowell's TICs
+
+His 319 files and 6 of `BTFiles/test_tics`, `-d -R <mode> -m 0.081,0 -t 1`
+(solution files with `-x`), 60 s each, 4 at a time; before is before all
+disassembly work of `feat/disassembly-next` too:
+
+| Mode | Finished in both | Turns compared | Different | CPU time | Median per file |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| fast | 311 | 265175 | 0 | 1558 -> 1006 s | 1.7x |
+| balanced | 284 | 66424 | 0 | 3421 -> 2623 s | 1.5x |
+
+Of files that ran out of time the part both had printed was compared. The
+clock of this machine varies, so single files scatter widely. Three files
+timed out with the new version only; run again to the end, two need 6-11%
+fewer cycles than before, PackTIC_4 1% more, with the same output.
+
+The four RIPs crashed at exit in balanced mode, before and after: the list of
+unfinished table builds was destroyed while the second build, started by the
+end of the first, pruned it. Fixed in `rotationtables.cpp`.
+
 ## What is left
 
 In fast mode about half of PelikanBurr's rest is building the tables, once per
