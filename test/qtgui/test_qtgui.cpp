@@ -363,7 +363,7 @@ private slots:
     const QDir dir(QStringLiteral("src/qtgui/qml"));
     QStringList files = { "Main.qml", "WorkspaceRail.qml", "CollapsedRail.qml", "CollapsedShapes.qml", "ShapesCard.qml",
                           "CollapsedProblems.qml", "CollapsedSections.qml", "PuzzleLeftCard.qml", "PuzzleRightCard.qml",
-                          "SolverLeftCard.qml", "SolverRightCard.qml",
+                          "SolverLeftCard.qml", "SolverRightCard.qml", "MovementsPanel.qml", "SolverPlayer.qml",
                           "ViewportCard.qml", "VoxelEditorCard.qml", "ColourFooter.qml", "Inspector.qml", "StatusBar.qml",
                           "AppMenuBar.qml", "DisplayMenu.qml" };
     for (const QString & f : dir.entryList({ QStringLiteral("*Dialog.qml") }))
@@ -3427,12 +3427,23 @@ private slots:
     QVERIFY(qAbs(value(OFFSET) - 0.01) < 1e-9);
     QVERIFY(s->modelNote().contains(QLatin1String("but rotation moves are checked for play 0.0020")));
 
-    // a puzzle that stores its model (as a solve with turns does): they follow
-    // the unit size; a field committed unchanged keeps them following
+    // a problem that stores its model for pieces that may rotate (as a solve
+    // with turns does): the plain export, of shapes all problems share,
+    // still does not follow it (D5)...
     QVERIFY(f.app->document()->editStructure(2, [](puzzle_c & p) {
-      p.setRotationModel({ 0.002, 0.03 });
+      p.getProblem(0)->setRotations(true);
+      p.getProblem(0)->setRotationModel({ 0.002, 0.03 });
       return true;
     }));
+    s->begin();
+    s->setParameter(UNIT, 20);
+    QVERIFY(qAbs(value(OFFSET) - 0.01) < 1e-9);
+    s->setParameter(UNIT, 10);
+    s->end();
+    // ...the export of one of its solutions does: they follow the unit size;
+    // a field committed unchanged keeps them following
+    s->setSolutionShapes({ 2 });
+    s->setSolutionProblem(0);
     s->begin();
     s->setParameter(UNIT, 20);
     QVERIFY(qAbs(value(OFFSET) - 0.02) < 1e-9);
@@ -3458,7 +3469,8 @@ private slots:
     DocumentController * d = f.app->document();
     QVERIFY(d->loadPath(QStringLiteral("examples/PelikanBurr.xmpuzzle")));
     QVERIFY(d->editStructure(2, [](puzzle_c & p) {
-      p.setRotationModel({ 0.05, 0.04 });
+      p.getProblem(0)->setRotations(true);
+      p.getProblem(0)->setRotationModel({ 0.05, 0.04 });
       return true;
     }));
     const QString modeled = f.file("modeled.xmpuzzle");
@@ -3479,6 +3491,18 @@ private slots:
     s->setShape(2);
     auto value = [s](int i) { return s->parameter(i).value(QStringLiteral("value")).toDouble(); };
     enum { BEVEL = 3, OFFSET = 4 };
+    // the plain export keeps the exporter's own: the shapes are every problem's (D5)
+    QVERIFY(qAbs(value(OFFSET) - 0.01) < 1e-9);
+    // ...and its note compares with the pieces of the problem that turns the
+    // shape, not the default (review of #247)
+    QVERIFY(d->session().puzzle().getProblem(0)->usesShape(2));
+    QVERIFY2(s->modelNote().contains(QLatin1String("but rotation moves are checked for play 0.0500, bevel 0.0400")),
+             qPrintable(s->modelNote()));
+    // a solution's export follows its problem's pieces
+    s->end();
+    s->setSolutionShapes({ 2 });
+    s->setSolutionProblem(0);
+    s->begin();
     // at 10 mm: play 0.05 is 2 x 0.25 mm, bevel 0.04 is 0.4 mm
     QVERIFY(qAbs(value(OFFSET) - 0.25) < 1e-9);
     QVERIFY(qAbs(value(BEVEL) - 0.4) < 1e-9);

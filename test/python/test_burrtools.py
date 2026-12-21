@@ -45,7 +45,7 @@ class TestBurrTools(unittest.TestCase):
     def test_rotation_moves(self):
         puzzle = burrtools.load(self.rotations_path)
         prob = puzzle.problems[0]
-        puzzle.rotation_model = (0.3, 0.0)
+        prob.rotation_model = (0.3, 0.0)
 
         # without turns (off, the default) the single assembly does not
         # come apart; with them it does
@@ -65,27 +65,47 @@ class TestBurrTools(unittest.TestCase):
         puzzle = burrtools.load(self.rotations_path)
         prob = puzzle.problems[0]
 
-        # the default until one is set, the STL export's play and bevel
-        self.assertEqual(puzzle.rotation_model, (0.002, 0.03))
+        # the default until one is set: the STL export's play and bevel while
+        # the pieces never turn, room for turns while they may
+        self.assertEqual(prob.rotation_model, (0.002, 0.03))
+        self.assertFalse(prob.rotations)
+        prob.rotations = True
+        self.assertEqual(prob.rotation_model, (0.02, 0.05))
+        prob.rotations = False
 
         # the stored model reaches the solver: at a tighter play the pieces
         # come apart differently than at 0.3 (2.3, test_rotation_moves)
-        puzzle.rotation_model = (0.05, 0.0)
-        self.assertEqual(puzzle.rotation_model, (0.05, 0.0))
+        prob.rotation_model = (0.05, 0.0)
+        self.assertEqual(prob.rotation_model, (0.05, 0.0))
         solutions = list(prob.solve(disassemble=True, rotations="fast"))
         self.assertEqual(len(solutions), 1)
         self.assertNotEqual(solutions[0].moves_text, "2.3")
 
-        # saved with the puzzle
+        # saved with the problem, as is whether its pieces may turn
+        prob.rotations = True
         with tempfile.TemporaryDirectory() as tmp:
             saved = os.path.join(tmp, "model.xmpuzzle")
             puzzle.save(saved)
-            self.assertEqual(burrtools.load(saved).rotation_model, (0.05, 0.0))
+            loaded = burrtools.load(saved).problems[0]
+            self.assertEqual(loaded.rotation_model, (0.05, 0.0))
+            self.assertTrue(loaded.rotations)
 
         with self.assertRaises(ValueError):
-            puzzle.rotation_model = (0.1, 0.5)
-        puzzle.rotation_model = None
-        self.assertEqual(puzzle.rotation_model, (0.002, 0.03))
+            prob.rotation_model = (0.1, 0.5)
+        prob.rotation_model = None
+        self.assertEqual(prob.rotation_model, (0.02, 0.05))   # its pieces may turn
+
+    def test_rotations_need_the_cube_grid(self):
+        # a file with turns on another grid does not load: the setters refuse
+        prisgon = os.path.join(os.path.dirname(__file__), "..", "..", "examples", "Prisgon.xmpuzzle")
+        prob = burrtools.load(prisgon).problems[0]
+        with self.assertRaises(ValueError):
+            prob.rotations = True
+        with self.assertRaises(ValueError):
+            prob.rotation_model = (0.05, 0.03)
+        prob.rotations = False
+        prob.rotation_model = None
+        self.assertFalse(prob.rotations)
 
     def test_solve_assemblies_only(self):
         puzzle = burrtools.load(self.puzzle_path)

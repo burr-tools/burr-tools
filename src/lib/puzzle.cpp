@@ -102,7 +102,6 @@
 
 puzzle_c::puzzle_c(const puzzle_c * orig)
   : gt(std::make_unique<gridType_c>(*orig->gt)),
-    rotationModel(orig->rotationModel),
     comment(orig->comment),
     commentPopup(orig->commentPopup) {
 
@@ -317,11 +316,6 @@ void puzzle_c::save(xmlWriter_c & xml) const
     xml.endTag("generator");
     xml.endTag("meta");
   }
-  else if (rotationModel)
-  {
-    xml.newAttrib("rotationPlay", xmlDouble(rotationModel->play));
-    xml.newAttrib("rotationBevel", xmlDouble(rotationModel->chamfer));
-  }
 
   gt->save(xml);
 
@@ -343,12 +337,9 @@ void puzzle_c::save(xmlWriter_c & xml) const
     shapes[i]->save(xml);
   xml.endTag("shapes");
 
-  /* in version 3 the play and bevel belong to each problem; the puzzle has
-   * one model for now, so every problem gets it */
-  const rotationGeometry::model_t * model = v3 && rotationModel ? &*rotationModel : nullptr;
   xml.newTag("problems");
   for (unsigned int i = 0; i < problems.size(); i++)
-    problems[i]->save(xml, model);
+    problems[i]->save(xml, v3);
   xml.endTag("problems");
 
   xml.newTag("comment");
@@ -915,7 +906,7 @@ std::string downloadUrl(const std::string & url)
   return https ? url : std::string(btversion::RELEASES_PAGE);
 }
 
-/* the play and bevel of a v2 <puzzle> or a v3 <problem> */
+/* the play and bevel of a <problem>, or of an older v2 <puzzle> */
 std::optional<rotationGeometry::model_t> readModel(const pugi::xml_node & node,
                                                    const char * playName, const char * bevelName)
 {
@@ -925,7 +916,7 @@ std::optional<rotationGeometry::model_t> readModel(const pugi::xml_node & node,
     return std::nullopt;
   rotationGeometry::model_t model;
   if (!xmlParseDouble(play, &model.play) || !xmlParseDouble(bevel, &model.chamfer) ||
-      !puzzle_c::validRotationModel(model))
+      !problem_c::validRotationModel(model))
     xmlError(node, std::string(playName) + " and " + bevelName +
                    " must both be given, with 0.001 <= play < 1 and 0 <= bevel < half a cube");
   return model;
@@ -956,9 +947,9 @@ puzzle_c::puzzle_c(const pugi::xml_node & node,
     body = node.child("burrtools");
     if (!body)
     {
-      if (auto model = readModel(node, "rotationPlay", "rotationBevel"))
-        rotationModel = model;
-      loadBody(node, false, preloadedGt, preloadedSolutions);
+      /* files from before the play and bevel were the problem's (2026-12)
+       * store them for the whole puzzle: every problem takes them over */
+      loadBody(node, false, readModel(node, "rotationPlay", "rotationBevel"), preloadedGt, preloadedSolutions);
       return;
     }
   }
@@ -984,10 +975,11 @@ puzzle_c::puzzle_c(const pugi::xml_node & node,
                                  "Please download the latest version from:\n" + writerUrl);
   }
 
-  loadBody(body, true, preloadedGt, preloadedSolutions);
+  loadBody(body, true, std::nullopt, preloadedGt, preloadedSolutions);
 }
 
 void puzzle_c::loadBody(const pugi::xml_node & node, bool v3,
+                        const std::optional<rotationGeometry::model_t> & puzzleModel,
                         std::unique_ptr<gridType_c> & preloadedGt,
                         preloadedSolutions_t * preloadedSolutions)
 {
@@ -1068,13 +1060,10 @@ void puzzle_c::loadBody(const pugi::xml_node & node, bool v3,
 
         if (std::strcmp(pr.name(), "problem") == 0)
         {
-          /* version 3 keeps the play and bevel per problem; the puzzle
-           * has one model for now: the first problem's */
-          if (v3 && !rotationModel)
-            if (auto model = readModel(pr, "play", "bevel"))
-              rotationModel = model;
           problems.push_back(std::unique_ptr<problem_c>(
               new problem_c(*this, pr, problemIdx++, preloadedSolutions)));
+          problems.back()->adoptRotationModel(v3 ? readModel(pr, "play", "bevel")
+                                                 : readModel(pr, "rotationPlay", "rotationBevel"));
         }
       }
     }
@@ -1094,12 +1083,24 @@ void puzzle_c::loadBody(const pugi::xml_node & node, bool v3,
    * or exports them */
   if (gt && gt->getType() != gridType_c::GT_BRICKS)
   {
-    bool rotations = rotationModel.has_value();
+    bool rotations = puzzleModel.has_value();
     for (const auto & pr : problems)
-      rotations = rotations || hasRotationData(*pr);
+      rotations = rotations || hasRotationData(*pr) || pr->getRotations() || pr->getRotationModel();
     if (rotations)
       xmlError(node, "rotation moves and the rotation play and bevel need the cube grid");
   }
+  else if (v3)
+  {
+    /* results with turns: the pieces may turn where the file does not say. A
+     * model the file does not give stays unchosen, unlike in a v2 file, which
+     * may be from before models were stored */
+    for (const auto & pr : problems)
+      if (!pr->rotationsStated && pr->turnedBefore())
+        pr->setRotations(true);
+  }
+  else
+    for (const auto & pr : problems)
+      pr->adoptPuzzleRotationModel(puzzleModel);
 }
 
 unsigned int puzzle_c::addShape(voxel_c * p) {
@@ -1166,63 +1167,6 @@ void puzzle_c::exchangeProblems(unsigned int p1, unsigned int p2) {
   bt_assert(p2 < problems.size());
 
   std::swap(problems[p1], problems[p2]);
-}
-
-
-bool puzzle_c::validRotationModel(const rotationGeometry::model_t & model)
-{
-  return rotationGeometry::validModel(model);
-}
-
-void puzzle_c::setRotationModel(const rotationGeometry::model_t & model)
-{
-  if (!validRotationModel(model))
-    bt_te("puzzle_c::setRotationModel: needs 0.001 <= play < 1 and 0 <= bevel < half a cube");
-  const rotationGeometry::model_t now = rotationModelOf(*this);
-  rotationModel = model;
-  if (model.play == now.play && model.chamfer == now.chamfer)
-    return;
-  /* more play and more bevel only remove material, so turns stay clear */
-  const bool tighter = model.play < now.play || model.chamfer < now.chamfer;
-  for (auto & p : problems)
-    p->piecesChanged(tighter);
-}
-
-unsigned int puzzle_c::droppedByRotationModel(const rotationGeometry::model_t & model) const
-{
-  const rotationGeometry::model_t now = rotationModelOf(*this);
-  if (!(model.play < now.play || model.chamfer < now.chamfer))
-    return 0;
-  unsigned int n = 0;
-  for (const auto & p : problems) {
-    auto guard = p->lockSolutions();
-    for (unsigned int s = 0; s < p->getNumberOfSavedSolutions(); s++) {
-      const separation_c * d = p->getSavedSolution(s)->getDisassembly();
-      if (d && d->sumRotations() > 0)
-        n++;
-    }
-  }
-  return n;
-}
-
-unsigned int puzzle_c::resetByRotationModel(const rotationGeometry::model_t & model) const
-{
-  const rotationGeometry::model_t now = rotationModelOf(*this);
-  if (model.play == now.play && model.chamfer == now.chamfer)
-    return 0;
-  unsigned int n = 0;
-  for (const auto & p : problems)
-    if (p->searchDependsOnRotationModel())
-      n++;
-  return n;
-}
-
-void puzzle_c::clearRotationModel(void)
-{
-  if (!rotationModel)
-    return;
-  setRotationModel(rotationSettings_t{}.model);
-  rotationModel.reset();
 }
 
 std::string burrToolsVersion(void)

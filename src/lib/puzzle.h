@@ -82,16 +82,6 @@ private:
   std::vector<uint32_t> colors;
 
   /**
-   * The pieces' actual play and bevel (rotationGeometry::model_t): the
-   * pieces as they are, or will be, printed or cut. A property of the
-   * puzzle, as shapes are shared between problems: rotation moves are
-   * checked against it, and the STL export makes it. Unset, the default
-   * applies (rotationSettings_t::model). What a problem needs follows from
-   * its solutions' measured play (solution_c::getPlay), not from this.
-   */
-  std::optional<rotationGeometry::model_t> rotationModel;
-
-  /**
    * some information about the puzzle
    * no format is forced its free for the user
    */
@@ -288,28 +278,6 @@ public:
   const std::string & getWriterUrl(void) const { return writerUrl; }
   //@}
 
-  /** \name the pieces' actual play and bevel */
-  //@{
-  /** the stored model, unset when the default applies */
-  const std::optional<rotationGeometry::model_t> & getRotationModel(void) const { return rotationModel; }
-  /** Store the model; throws when it is not a valid one (validRotationModel).
-   *  Other pieces are an edit of every problem: their solutions become
-   *  unknown, unless they were found without turns, and less play or a smaller bevel, which adds material, drops
-   *  the disassemblies that turn (problem_c::piecesChanged). Storing the
-   *  model that applies already (the default) changes nothing. */
-  void setRotationModel(const rotationGeometry::model_t & model);
-  /** back to the default model, an edit like setRotationModel */
-  void clearRotationModel(void);
-  /** how many disassemblies setRotationModel(model) drops: those that turn,
-   *  when the model has less play or a smaller bevel than the one now */
-  unsigned int droppedByRotationModel(const rotationGeometry::model_t & model) const;
-  /** how many problems setRotationModel(model) resets the search of
-   *  (problem_c::searchDependsOnRotationModel), when the model differs */
-  unsigned int resetByRotationModel(const rotationGeometry::model_t & model) const;
-  /** rotationGeometry::minPlay (0.001) <= play < 1 and 0 <= bevel < half the cube */
-  static bool validRotationModel(const rotationGeometry::model_t & model);
-  //@}
-
 public:
 
 private:
@@ -323,6 +291,7 @@ private:
 
   /* the children of <puzzle> (v1, v2) or <burrtools> (v3) */
   void loadBody(const pugi::xml_node & body, bool v3,
+                const std::optional<rotationGeometry::model_t> & puzzleModel,
                 std::unique_ptr<gridType_c> & preloadedGt,
                 preloadedSolutions_t * preloadedSolutions);
 

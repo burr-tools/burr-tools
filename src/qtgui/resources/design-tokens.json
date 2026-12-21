@@ -232,9 +232,14 @@
         9,
         12
       ],
-      "player": 112,
-      "pieceDisplay": 104,
-      "pieceChip": 26
+      "player": 72,
+      "playerWidth": 460,
+      "cardEdge": [
+        10,
+        3
+      ],
+      "pieceChip": 26,
+      "movementRow": 24
     },
     "minimal": {
       "topBar": 32,
@@ -287,9 +292,14 @@
         7,
         10
       ],
-      "player": 84,
-      "pieceDisplay": 76,
+      "player": 60,
+      "playerWidth": 420,
+      "cardEdge": [
+        10,
+        3
+      ],
       "pieceChip": 24,
+      "movementRow": 22,
       "toolbarAutoHide": {
         "revealZone": 72,
         "hideDelayMs": 700,

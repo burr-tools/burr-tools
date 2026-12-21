@@ -22,6 +22,8 @@
 
 #include "../lib/problem.h"
 #include "../lib/puzzle.h"
+#include "../lib/gridtype.h"
+#include "../lib/rotationtables.h"
 #include "../lib/voxel.h"
 
 #include <algorithm>
@@ -191,12 +193,16 @@ namespace btui {
 
   std::vector<SectionInfo> puzzleSections(const puzzle_c & p, int i) {
     switch (problemKind(p, i)) {
-      case ProblemKind::Assembly:
-        return {
+      case ProblemKind::Assembly: {
+        std::vector<SectionInfo> s = {
           { PuzzleSection::SelectedPiece, SectionScope::Piece },
           { PuzzleSection::Groups, SectionScope::Problem },
           { PuzzleSection::ColourRules, SectionScope::Problem },
         };
+        if (rotationOffered(p))
+          s.push_back({ PuzzleSection::Movement, SectionScope::Problem });
+        return s;
+      }
     }
     return {};
   }
@@ -482,6 +488,58 @@ namespace btui {
     if (!isProblem(p, i) || !p.getProblem(unsigned(i))->maxHolesDefined())
       return false;
     p.getProblem(unsigned(i))->setMaxHolesInvalid();
+    return true;
+  }
+
+  // --- rotation moves ------------------------------------------------------------
+
+  bool rotationOffered(const puzzle_c & p) {
+    return p.getGridType()->getType() == gridType_c::GT_BRICKS;
+  }
+
+  bool problemRotations(const puzzle_c & p, int i) {
+    return isProblem(p, i) && p.getProblem(unsigned(i))->getRotations();
+  }
+
+  RotationModel problemRotationModel(const puzzle_c & p, int i) {
+    const rotationGeometry::model_t m = isProblem(p, i) ? rotationModelOf(*p.getProblem(unsigned(i)))
+                                                        : slideModel;
+    return { m.play, m.chamfer };
+  }
+
+  RotationModelCheck checkRotationModel(const puzzle_c & p, int i, double play, double bevel) {
+    RotationModelCheck c;
+    rotationGeometry::model_t m;
+    m.play = play;
+    m.chamfer = bevel;
+    if (!isProblem(p, i) || !problem_c::validRotationModel(m))
+      return c;
+    c.valid = true;
+    const problem_c * pr = p.getProblem(unsigned(i));
+    const rotationGeometry::model_t now = rotationModelOf(*pr);
+    c.changes = now.play != play || now.chamfer != bevel;
+    if (c.changes) {
+      c.dropped = pr->droppedByRotationModel(m);
+      c.resetsSearch = pr->resetByRotationModel(m);
+    }
+    return c;
+  }
+
+  bool setRotationModel(puzzle_c & p, int i, double play, double bevel) {
+    const RotationModelCheck c = checkRotationModel(p, i, play, bevel);
+    if (!c.valid || !c.changes)
+      return false;
+    rotationGeometry::model_t m;
+    m.play = play;
+    m.chamfer = bevel;
+    p.getProblem(unsigned(i))->setRotationModel(m);
+    return true;
+  }
+
+  bool setRotations(puzzle_c & p, int i, bool on) {
+    if (!isProblem(p, i) || problemRotations(p, i) == on || (on && !rotationOffered(p)))
+      return false;
+    p.getProblem(unsigned(i))->setRotations(on);
     return true;
   }
 }

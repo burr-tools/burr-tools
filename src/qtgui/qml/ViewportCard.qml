@@ -31,6 +31,8 @@ import BurrTools.Ui
 //     section 3); the pointer near the top, Tab, its menu or O P E F show it
 //   ⑨ Puzzle's view tag: [P1] Small · Result [S5]
 //   ⑪ Solver's view tag: [P1] Small · Solution 3 of 5
+//   ⑫ Solver: the disassembly player, floating at the bottom centre
+//     (SolverPlayer), above the hint where they would meet
 Rectangle {
     id: root
     objectName: "entities.viewport"
@@ -119,6 +121,8 @@ Rectangle {
     readonly property bool entities: App.layout.workspace === LayoutController.Entities
     readonly property bool puzzle: App.layout.workspace === LayoutController.Puzzle
     readonly property bool solver: App.layout.workspace === LayoutController.Solver
+    // the player's Analyse gave up the keyboard: Main hands it to the right card
+    signal solverFocusAway(bool hidden)
     readonly property bool focus2d: App.layout.focus === LayoutController.Focus2d
     readonly property bool compact: focus2d || Theme.minimal
 
@@ -746,8 +750,12 @@ Rectangle {
         objectName: "entities.viewport.hint"
         /* it steps aside where the drawn content reaches it -- zoomed in,
          * panned over it, or a scene that fills the view -- and comes back
-         * when the content leaves (user feedback 2026-11-28) */
-        visible: !root.focus2d && !Theme.minimal && opacity > 0
+         * when the content leaves (user feedback 2026-11-28). By its opacity
+         * only: hidden, a positioner is not laid out again, and kept the
+         * size of the workspace before, which moved the player once the hint
+         * first showed (user feedback 2026-12-13). Faded out, assistive tech
+         * does not read it (the view's description says the gestures). */
+        visible: !root.focus2d && !Theme.minimal
         opacity: App.viewport.hintCovered ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: Theme.reducedMotion ? 0 : 150 } }
         anchors { left: parent.left; bottom: parent.bottom; margins: 14 }
@@ -765,27 +773,29 @@ Rectangle {
          * beside the scene (user feedback 2026-11-28) */
         component HintText: Text {
             property bool effect: false
+            Accessible.ignored: App.viewport.hintCovered
             anchors.verticalCenter: parent ? parent.verticalCenter : undefined
             color: Theme.muted
             font.pixelSize: Theme.fontMicro
             font.weight: effect ? Font.DemiBold : Font.Normal
         }
         component Dot: HintText { text: "  ·  " }
+        component HintKey: KeyBadge { silent: App.viewport.hintCovered }
 
         // line 1, fixed: the quick tools (Entities)
         Row {
             objectName: "entities.viewport.hint.tools"
             visible: root.entities
             spacing: 4
-            KeyBadge { text: "Shift" }
+            HintKey { text: "Shift" }
             HintText { text: qsTr("+click") }
             HintText { effect: true; text: qsTr("fixed voxel") }
             Dot {}
-            KeyBadge { text: App.commands.variableKeyName }
+            HintKey { text: App.commands.variableKeyName }
             HintText { text: qsTr("+click") }
             HintText { effect: true; text: qsTr("variable voxel") }
             Dot {}
-            KeyBadge { text: App.commands.eraseKeyName }
+            HintKey { text: App.commands.eraseKeyName }
             HintText { text: qsTr("+click") }
             HintText { effect: true; text: qsTr("erase") }
         }
@@ -811,13 +821,28 @@ Rectangle {
             HintText { text: parent.orbit ? qsTr("Drag") : qsTr("Drag or middle-drag") }
             HintText { effect: true; text: parent.orbit ? qsTr("orbit") : qsTr("pan") }
             Dot {}
-            KeyBadge { text: "Shift" }
+            HintKey { text: "Shift" }
             HintText { text: parent.orbit ? qsTr("+drag or middle-drag") : qsTr("+drag") }
             HintText { effect: true; text: parent.orbit ? qsTr("pan") : qsTr("orbit") }
             Dot {}
             HintText { text: qsTr("Wheel") }
             HintText { effect: true; text: qsTr("zoom") }
         }
+    }
+
+    // --- the Solver's player (bottom centre) ---
+    SolverPlayer { // ⑫
+        id: player
+        visible: root.solver && App.solver.selectedRow >= 0
+        width: Math.min(Theme.playerWidth, root.width - 28)
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        /* above the hint where the two would meet, else level with it: where
+         * the hint has its place, shown or faded out -- the player stays put
+         * while the hint fades (user feedback 2026-12-13) */
+        readonly property bool meetsHint: hint.visible && (root.width - player.width) / 2 < hint.x + hint.width + 8
+        anchors.bottomMargin: player.meetsHint ? 14 + hint.height + 8 : 14
+        onFocusAway: (hidden) => root.solverFocusAway(hidden)
     }
 
     // --- empty states ---

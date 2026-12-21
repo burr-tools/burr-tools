@@ -51,7 +51,6 @@ std::unique_ptr<puzzle_c> barPuzzle(bool play, const std::string & comment = "")
   const unsigned int a = p->addShape(fromLayers(gt, {{"#"}}));
   const unsigned int b = p->addShape(fromLayers(gt, {{"##"}}));
   const unsigned int r = p->addShape(fromLayers(gt, {{"###"}}));
-  p->setRotationModel({ 0.0126, 0.0317 });
   p->setComment(comment);
 
   for (int i = 0; i < 2; i++) {
@@ -60,6 +59,8 @@ std::unique_ptr<puzzle_c> barPuzzle(bool play, const std::string & comment = "")
     pr->setResultId(r);
     pr->setShapeMaximum(a, 1);
     pr->setShapeMaximum(b, 1);
+    pr->setRotations(play);
+    pr->setRotationModel({ 0.0126, 0.0317 });
     pr->setAssembler(std::make_unique<assembler_1_c>(*pr, bttest::settings()));
     assembly_c * as = new assembly_c(&gt);
     as->addPlacement(0, 0, 0, 0);
@@ -145,7 +146,8 @@ TEST_CASE("file version: a puzzle that v2 holds is saved as plain v2", "[filever
   auto p = barPuzzle(false);
   const std::string text = saveText(*p);
 
-  CHECK(text.find("<puzzle version=\"2\" rotationPlay=\"0.0126\" rotationBevel=\"0.0317\">") != std::string::npos);
+  CHECK(text.find("<puzzle version=\"2\">") != std::string::npos);
+  CHECK(text.find(" rotationPlay=\"0.0126\" rotationBevel=\"0.0317\"") != std::string::npos);
   CHECK(text.find("<burrtools") == std::string::npos);
   CHECK(text.find(" play=") == std::string::npos);
   CHECK(text.find("<meta>") == std::string::npos);
@@ -207,6 +209,8 @@ TEST_CASE("file version: what only version 3 keeps goes into the v2 envelope", "
       problems++;
       CHECK(std::string(pr.attribute("play").value()) == "0.0126");
       CHECK(std::string(pr.attribute("bevel").value()) == "0.0317");
+      CHECK(std::string(pr.attribute("rotations").value()) == "1");
+      CHECK_FALSE(pr.attribute("rotationPlay"));
     }
     CHECK(problems == 2);
   }
@@ -217,12 +221,15 @@ TEST_CASE("file version: what only version 3 keeps goes into the v2 envelope", "
       auto back = loadText(text, threshold);
       CHECK(back->getComment() == "A 50% puzzle @home");
       CHECK(back->getCommentPopup());
-      REQUIRE(back->getRotationModel());
-      CHECK(back->getRotationModel()->play == 0.0126);
-      CHECK(back->getRotationModel()->chamfer == 0.0317);
       CHECK(back->getWriterName() == "BurrTools");
       CHECK(back->getWriterVersion() == burrToolsVersion());
       REQUIRE(back->getNumberOfProblems() == 2);
+      for (unsigned int i = 0; i < 2; i++) {
+        CHECK(back->getProblem(i)->getRotations());
+        REQUIRE(back->getProblem(i)->getRotationModel());
+        CHECK(back->getProblem(i)->getRotationModel()->play == 0.0126);
+        CHECK(back->getProblem(i)->getRotationModel()->chamfer == 0.0317);
+      }
       REQUIRE(back->getProblem(1)->getNumberOfSavedSolutions() == 1);
       REQUIRE(back->getProblem(1)->getSavedSolution(0)->getPlay());
       CHECK(back->getProblem(1)->getSavedSolution(0)->getPlay()->upper == 0.0616);
@@ -249,25 +256,28 @@ TEST_CASE("file version: a standalone <burrtools> loads like one in the envelope
   }
 }
 
-TEST_CASE("file version: the model comes from the first problem that has one", "[fileversion]") {
+TEST_CASE("file version: every problem keeps its own model", "[fileversion]") {
   std::string text = saveText(*barPuzzle(true));
 
-  SECTION("other problems' values are not looked at") {
+  SECTION("problems with different models") {
     std::string edited = text;
     const size_t second = edited.find("play=\"0.0126\"", edited.find("play=\"0.0126\"") + 1);
     REQUIRE(second != std::string::npos);
     edited.replace(second, 13, "play=\"0.5\"");
     auto back = loadText(edited);
-    CHECK(back->getRotationModel()->play == 0.0126);
+    CHECK(back->getProblem(0)->getRotationModel()->play == 0.0126);
+    CHECK(back->getProblem(1)->getRotationModel()->play == 0.5);
+    CHECK(saveText(*back) == edited);
   }
 
-  SECTION("a problem without them is skipped") {
+  SECTION("a problem without one has none") {
     std::string edited = text;
     const size_t first = edited.find(" play=\"0.0126\" bevel=\"0.0317\"");
     edited.erase(first, std::string(" play=\"0.0126\" bevel=\"0.0317\"").size());
     replaceOnce(edited, " play=\"0.0126\"", " play=\"0.02\"");
     auto back = loadText(edited);
-    CHECK(back->getRotationModel()->play == 0.02);
+    CHECK_FALSE(back->getProblem(0)->getRotationModel());
+    CHECK(back->getProblem(1)->getRotationModel()->play == 0.02);
   }
 
   SECTION("none at all: no model") {
@@ -275,10 +285,12 @@ TEST_CASE("file version: the model comes from the first problem that has one", "
     for (int i = 0; i < 2; i++)
       edited.erase(edited.find(" play=\"0.0126\" bevel=\"0.0317\""),
                    std::string(" play=\"0.0126\" bevel=\"0.0317\"").size());
-    CHECK_FALSE(loadText(edited)->getRotationModel());
+    auto back = loadText(edited);
+    CHECK_FALSE(back->getProblem(0)->getRotationModel());
+    CHECK_FALSE(back->getProblem(1)->getRotationModel());
   }
 
-  SECTION("the first one must be valid") {
+  SECTION("each must be valid") {
     std::string edited = text;
     edited.replace(edited.find("bevel=\"0.0317\""), 14, "");
     CHECK(loadError(edited).find("play and bevel must both be given") != std::string::npos);
@@ -288,7 +300,7 @@ TEST_CASE("file version: the model comes from the first problem that has one", "
     std::string edited = text;
     replaceOnce(edited, "<burrtools version=\"3\">",
                 "<burrtools version=\"3\" rotationPlay=\"0.5\" rotationBevel=\"0.1\">");
-    CHECK(loadText(edited)->getRotationModel()->play == 0.0126);
+    CHECK(loadText(edited)->getProblem(0)->getRotationModel()->play == 0.0126);
   }
 }
 

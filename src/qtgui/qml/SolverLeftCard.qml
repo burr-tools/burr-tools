@@ -27,6 +27,8 @@ import BurrTools.Ui
 //   │ ③⌄ Search options             · 2 changed│   collapsed by default
 //   │ ④ Don't keep the disassemblies     [  ]  │   needs the disassembly check
 //   │   Thorough rotation check          [  ]  │
+//   │ ⑨ Rotation search                        │   while the pieces may rotate
+//   │   [Fast|Balanced|Slow]                   │   (needs the disassembly check)
 //   │   Sort found solutions by  [Moves ⌄]     │
 //   │   Keep every              [−  1  +]      │
 //   │   Limit                   [− 100 +]      │
@@ -38,10 +40,9 @@ import BurrTools.Ui
 //   │  Assemblies  12   Solutions  —           │
 //   │  Time used   3 seconds  Time left  ...   │
 //   ├──────────────────────────────────────────┤
-//   │ STEP-BY-STEP EXPLORER — ADVANCED         │
-//   │ ⑧[Placements][Movements][  Step  ]       │
-//   │   Placements browses the assembly ...    │
-//   └──────────────────────────────────────────┘
+//   │ PIECE DISPLAY                 [Show all] │   the selected solution's pieces;
+//   │ ⑧[■ S1] [▫ S2] [□ S3.1] [■ S3.2] ...     │   a click cycles solid, wireframe,
+//   └──────────────────────────────────────────┘   hidden (PR-30)
 Card {
     id: root
     objectName: "solver.left"
@@ -134,9 +135,14 @@ Card {
         id: stat
         property string name
         property string value
+        // what the value means, on hover (the Activity's note); none for most
+        property string tip
         spacing: 8
         Accessible.role: Accessible.StaticText
         Accessible.name: qsTr("%1: %2").arg(name).arg(value.length > 0 ? value : qsTr("none"))
+        Accessible.description: tip
+        HoverHandler { id: statHover; enabled: stat.tip.length > 0 }
+        BtToolTip { shown: statHover.hovered && stat.tip.length > 0; text: stat.tip }
         Text {
             width: 76
             text: stat.name
@@ -340,9 +346,11 @@ Card {
                     enabled: App.solver.canDisassemble
                     opacity: enabled ? 1 : 0.5
                     text: qsTr("Assemblies and disassembly")
-                    readonly property string help: App.solver.canDisassemble
-                        ? qsTr("Also check that each assembly can be taken apart, moving pieces along the voxel axes.")
-                        : qsTr("This voxel type has no disassembler.")
+                    readonly property string help: !App.solver.canDisassemble
+                        ? qsTr("This voxel type has no disassembler.")
+                        : App.solver.rotates
+                        ? qsTr("Also check that each assembly can be taken apart, sliding pieces along the voxel axes and turning them where they may rotate.")
+                        : qsTr("Also check that each assembly can be taken apart, moving pieces along the voxel axes.")
                     /* why it is greyed out is a state, not help: it stays on the card in
                      * Minimal too, where a disabled card would show no tooltip */
                     description: Theme.minimal && enabled ? "" : help
@@ -387,6 +395,49 @@ Card {
                         help: qsTr("More thorough, slower check for duplicate (rotated) solutions.")
                         checked: App.solver.thoroughRotation
                         onToggled: (on) => App.solver.thoroughRotation = on
+                    }
+                    // ⑨ the problem's pieces may rotate (Puzzle ▸ Movement): how hard to look for turns
+                    Column {
+                        objectName: "solver.options.rotation"
+                        width: parent.width
+                        visible: App.solver.rotates
+                        spacing: 4
+                        topPadding: 4
+                        bottomPadding: 6
+                        Text {
+                            text: qsTr("Rotation search")
+                            color: rotationSearch.enabled ? Theme.text : Theme.muted
+                            font.pixelSize: Theme.fontBody
+                            textFormat: Text.PlainText
+                        }
+                        Segmented {
+                            id: rotationSearch
+                            objectName: "solver.options.rotation.mode"
+                            enabled: App.solver.disassemble
+                            options: [
+                                { value: 0, label: qsTr("Fast") },
+                                { value: 1, label: qsTr("Balanced") },
+                                { value: 2, label: qsTr("Slow") }
+                            ]
+                            value: App.solver.rotationSearch
+                            readonly property string help: enabled
+                                ? qsTr("How hard the disassembly looks for turns. Fast tries the quick ones; Slow every turn it can prove, and can take much longer.")
+                                : qsTr("Needs the disassembly check (Assemblies and disassembly).")
+                            Accessible.name: qsTr("Rotation search")
+                            Accessible.description: help
+                            onActivated: (v) => App.solver.rotationSearch = v
+                            HoverHandler { id: rotationHover }
+                            BtToolTip {
+                                objectName: "solver.options.rotation.tip"
+                                shown: Theme.minimal && (rotationHover.hovered || rotationSearch.activeFocus)
+                                text: rotationSearch.help
+                            }
+                        }
+                        Help {
+                            objectName: "solver.options.rotation.help"
+                            width: parent.width
+                            text: rotationSearch.help
+                        }
                     }
                     Column {
                         width: parent.width
@@ -611,7 +662,7 @@ Card {
                     objectName: "solver.stat"
                     columns: 1
                     rowSpacing: 3
-                    Stat { objectName: "solver.stat.activity"; name: qsTr("Activity"); value: App.solver.activityText }
+                    Stat { objectName: "solver.stat.activity"; name: qsTr("Activity"); value: App.solver.activityText; tip: App.solver.activityTip }
                     Stat { objectName: "solver.stat.assemblies"; name: qsTr("Assemblies"); value: App.solver.assembliesText }
                     Stat { objectName: "solver.stat.solutions"; name: qsTr("Solutions"); value: App.solver.solutionsText }
                     Stat { objectName: "solver.stat.used"; name: qsTr("Time used"); value: App.solver.timeUsedText }
@@ -620,50 +671,69 @@ Card {
             }
             Divider {}
 
-            // --- Step-by-step explorer ----------------------------------------------------------
+            // --- Piece display (PR-30): the chips wrap, the card scrolls ---------------------
             Column {
+                objectName: "solver.pieces"
                 width: parent.width
                 leftPadding: root.pad
                 rightPadding: root.pad
                 topPadding: root.vpad
                 bottomPadding: root.vpad
                 spacing: 6
-                Label { text: qsTr("Step-by-step explorer — advanced") }
-                RowLayout { // ⑧
-                    id: explorerRow
-                    objectName: "solver.explorer"
+                Item {
                     width: parent.width - 2 * root.pad
-                    spacing: 6
-                    readonly property string laterNote: qsTr("Browsing the placements and the movements comes in a later version.")
-                    /* Minimal hides the note: over the greyed-out buttons, which get no
-                     * hover of their own, it is the row's tooltip (AC-DEN-03) */
-                    HoverHandler { id: explorerHover }
-                    BtToolTip {
-                        objectName: "solver.explorer.tip"
-                        shown: Theme.minimal && explorerHover.hovered
-                        text: explorerRow.laterNote
+                    height: showAll.height
+                    Label {
+                        anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+                        text: qsTr("Piece display")
                     }
+                    // in the section's title row, before the chips in the Tab order
                     BtButton {
-                        objectName: "solver.explorer.placements"
-                        Layout.fillWidth: true
+                        id: showAll
+                        objectName: "solver.showAll"
+                        anchors.right: parent.right
                         small: true
-                        text: qsTr("Placements")
-                        // not in this version: the explorer drawer comes later (README, deferred)
-                        enabled: false
-                        Accessible.description: qsTr("Not in this version")
-                    }
-                    BtButton {
-                        objectName: "solver.explorer.movements"
-                        Layout.fillWidth: true
-                        small: true
-                        text: qsTr("Movements")
-                        enabled: false
-                        Accessible.description: qsTr("Not in this version")
+                        text: qsTr("Show all")
+                        enabled: App.solver.pieces.count > 0
+                        Accessible.description: qsTr("Every piece solid again")
+                        onClicked: App.solver.showAllPieces()
                     }
                 }
-                Help {
+                Flow { // ⑧
+                    id: chips
+                    objectName: "solver.pieces.chips"
                     width: parent.width - 2 * root.pad
-                    text: explorerRow.laterNote
+                    spacing: 6
+                    topPadding: 3            // room for the focus ring
+                    leftPadding: 3
+                    Repeater {
+                        id: chipList
+                        model: App.solver.pieces
+                        delegate: PieceChipButton {
+                            required property int index
+                            required property string pid
+                            required property color chipColor
+                            required property string tip
+                            required pieceState
+                            objectName: "solver.pieces.chip." + pid
+                            text: pid
+                            colour: chipColor
+                            toolTipText: tip
+                            onClicked: App.solver.cyclePiece(index)
+                            Keys.onLeftPressed: { const it = chipList.itemAt(index - 1); if (it !== null) it.forceActiveFocus(Qt.TabFocusReason) }
+                            Keys.onRightPressed: { const it = chipList.itemAt(index + 1); if (it !== null) it.forceActiveFocus(Qt.TabFocusReason) }
+                        }
+                    }
+                }
+                Text {
+                    objectName: "solver.pieces.empty"
+                    visible: App.solver.pieces.count === 0
+                    width: parent.width - 2 * root.pad
+                    text: qsTr("Select a solution to show its pieces.")
+                    color: Theme.muted
+                    font.pixelSize: Theme.fontSecondary
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
                 }
             }
         }

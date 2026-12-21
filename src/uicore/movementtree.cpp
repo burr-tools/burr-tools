@@ -1,0 +1,1293 @@
+/* BurrTools
+ *
+ * BurrTools is the legal property of its developers, whose
+ * names are listed in the COPYRIGHT file, which is included
+ * within the source distribution.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ */
+#include "movementtree.h"
+
+#include "../lib/assembly.h"
+#include "../lib/disassemblernode.h"
+#include "../lib/disassembly.h"
+#include "../lib/movementanalysator.h"
+#include "../lib/problem.h"
+#include "../lib/rotationtables.h"
+#include "../lib/solver_config.h"
+
+#include "../tools/xml.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <map>
+#include <numeric>
+#include <sstream>
+#include <unordered_set>
+#include <utility>
+
+namespace btui {
+
+  namespace {
+
+    void release(disassemblerNode_c * n) {
+      if (n && n->decRefCount())
+        delete n;
+    }
+
+    bool contains(const std::vector<unsigned> & v, unsigned x) {
+      return std::find(v.begin(), v.end(), x) != v.end();
+    }
+
+    /* a removed piece's state holds how far it went (20000 a unit of
+     * direction, disassembler_a_c): the direction, which need not be a unit
+     * (the triangular grid's x is 2, movementcache_1.cpp) */
+    int unitOf(int removed, int before) {
+      return int(std::lround(double(removed - before) / 20000.0));
+    }
+  }
+
+  // --- MovePositions -------------------------------------------------------------------------
+
+  void MovePositions::blend(const MovePositions & from, const MovePositions & to, float t, MovePositions & out) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    const size_t n = std::max(from.at.size(), to.at.size());
+    out.at.resize(n);
+    for (size_t i = 0; i < n; i++) {
+      const At a = i < from.at.size() ? from.at[i] : At{};
+      const At b = i < to.at.size() ? to.at[i] : At{};
+      At & o = out.at[i];
+      // a piece shown at one end only stands where it is shown
+      const At & pa = a.a > 0 || b.a <= 0 ? a : b;
+      const At & pb = b.a > 0 || a.a <= 0 ? b : a;
+      o.x = pa.x + (pb.x - pa.x) * t;
+      o.y = pa.y + (pb.y - pa.y) * t;
+      o.z = pa.z + (pb.z - pa.z) * t;
+      o.a = t < 0.5f ? a.a : b.a;
+      o.trans = t < 0.5f ? a.trans : b.trans;
+    }
+    out.turning.clear();
+    out.turns.clear();
+  }
+
+  // --- building ------------------------------------------------------------------------------
+
+  MovementTree::MovementTree(const problem_c & problem, const assembly_c & assembly, const separation_c * solution,
+                             const solverSettings_t & settings, unsigned reach,
+                             std::shared_ptr<rotationContext_c> rotation) :
+      m_analysator(std::make_unique<movementAnalysator_c>(problem, settings, std::move(rotation))),
+      m_reach(reach),
+      m_pieceCount(assembly.placementCount()) {
+
+    /* a piece that can come out is one removal, not also a slide for every
+     * unit it could travel first (thousands of rows; user feedback 2026-12-13) */
+    m_analysator->setSkipPartialRemovals(true);
+
+    if (solution) {
+      m_solution = std::make_unique<separation_c>(solution);
+      // the player's order (disasmToMoves_c::doRecursive): a part's own moves,
+      // then the removed part's, then the part left's
+      m_steps.push_back({ m_solution.get(), 0 });
+      auto walk = [&](auto & self, const separation_c * s, int base) -> void {
+        m_base[s] = base;
+        for (unsigned k = 1; k <= s->getMoves(); k++)
+          m_steps.push_back({ s, k });
+        if (const separation_c * r = s->getRemoved()) {
+          m_parentOf[r] = s;
+          self(self, r, int(m_steps.size()) - 1);
+        }
+        if (const separation_c * l = s->getLeft()) {
+          m_parentOf[l] = s;
+          self(self, l, int(m_steps.size()) - 1);
+        }
+      };
+      walk(walk, m_solution.get(), 0);
+    }
+
+    std::vector<unsigned> pieces;
+    for (unsigned j = 0; j < assembly.placementCount(); j++)
+      if (assembly.isPlaced(j))
+        pieces.push_back(j);
+
+    MoveNode r;
+    r.kind = MoveKind::Root;
+    r.expanded = true;
+    r.state = new disassemblerNode_c(&assembly);
+    /* with turns, as the disassembler searches: each piece in its canonical
+     * orientation, so that a symmetric piece does not double the states */
+    if (rotationContext_c * rc = m_analysator->getRotationContext()) {
+      rc->canonicalize(r.state, pieces);
+      /* a stored disassembly that turns nothing records no orientations and
+       * has the pieces where the assembly has them: moved as the root was */
+      if (m_solution && !m_solution->getState(0)->hasTrans())
+        for (unsigned j : pieces) {
+          const rotationContext_c::canonical_t k = rc->canonical(j, assembly.getTransformation(j));
+          if (k.dx || k.dy || k.dz)
+            m_solution->shiftPiece(j, k.dx, k.dy, k.dz);
+        }
+    }
+    m_startTrans.assign(m_pieceCount, -1);
+    for (size_t i = 0; i < pieces.size(); i++)
+      m_startTrans[pieces[i]] = int(r.state->getTrans(unsigned(i)));
+    const int id = addNode(std::move(r));
+
+    Part p;
+    p.pieces = std::move(pieces);
+    m_parts.push_back(std::move(p));
+    m_nodes[size_t(id)].part = 0;
+    if (m_solution) {
+      Part & q = m_parts.back();
+      // the solution's pieces are the assembly's placed ones
+      bool same = m_solution->getPieceNumber() == q.pieces.size();
+      for (size_t i = 0; same && i < q.pieces.size(); i++) {
+        unsigned j = 0;
+        while (j < m_solution->getPieceNumber() && m_solution->getPieceName(j) != q.pieces[i])
+          j++;
+        same = j < m_solution->getPieceNumber();
+        q.solutionIndex.push_back(j);
+      }
+      if (same) {
+        q.solution = m_solution.get();
+        q.stepNode.assign(m_solution->getMoves() + 1, -1);
+        m_partOf[m_solution.get()] = 0;
+      } else
+        q.solutionIndex.clear();
+    }
+    registerState(id);
+    if (stepOf(0, *m_nodes[size_t(id)].state) == 0) {
+      m_nodes[size_t(id)].step = 0;
+      m_nodes[size_t(id)].onPath = true;
+      m_parts[0].stepNode[0] = id;
+    }
+  }
+
+  MovementTree::~MovementTree(void) {
+    m_search.reset();
+    for (MoveNode & n : m_nodes) {
+      if (n.state != n.found)
+        release(n.state);
+      release(n.found);
+    }
+  }
+
+  int MovementTree::addNode(MoveNode n) {
+    m_nodes.push_back(std::move(n));
+    m_live++;
+    return int(m_nodes.size()) - 1;
+  }
+
+  int MovementTree::loops(void) const {
+    return int(std::count_if(m_nodes.begin(), m_nodes.end(),
+                             [](const MoveNode & n) { return !n.gone && n.kind == MoveKind::Loop; }));
+  }
+
+  const std::vector<unsigned> & MovementTree::partPieces(int id) const {
+    const MoveNode & n = m_nodes[size_t(id)];
+    const int p = n.kind == MoveKind::Root || n.kind == MoveKind::Part ? n.part : n.movePart;
+    return m_parts[size_t(std::max(p, 0))].pieces;
+  }
+
+  bool MovementTree::isState(int id) const {
+    if (!valid(id))
+      return false;
+    const MoveNode & n = m_nodes[size_t(id)];
+    return n.state && n.part >= 0 && n.kind != MoveKind::Loop;
+  }
+
+  void MovementTree::registerState(int id) {
+    const MoveNode & n = m_nodes[size_t(id)];
+    if (n.state && n.part >= 0)
+      m_parts[size_t(n.part)].states.emplace(n.state->hash(), id);
+  }
+
+  void MovementTree::forgetState(int id) {
+    const MoveNode & n = m_nodes[size_t(id)];
+    if (!n.state || n.part < 0)
+      return;
+    auto & states = m_parts[size_t(n.part)].states;
+    auto [b, e] = states.equal_range(n.state->hash());
+    for (auto it = b; it != e; ++it)
+      if (it->second == id) {
+        states.erase(it);
+        return;
+      }
+  }
+
+  int MovementTree::findState(int part, const disassemblerNode_c & state) const {
+    auto [b, e] = m_parts[size_t(part)].states.equal_range(state.hash());
+    for (auto it = b; it != e; ++it)
+      if (valid(it->second) && *m_nodes[size_t(it->second)].state == state)
+        return it->second;
+    return -1;
+  }
+
+  /* the part's pieces where the solution's state k has them, relative to the
+   * first piece, and in its orientations -- disassemblerNode_c's own
+   * comparison. A state that records none has the assembly's. */
+  bool MovementTree::sameState(const Part & p, const disassemblerNode_c & n, unsigned k) const {
+    const state_c * s = p.solution->getState(k);
+    const unsigned j0 = p.solutionIndex[0];
+    for (size_t i = 0; i < p.pieces.size(); i++) {
+      const unsigned j = p.solutionIndex[i];
+      const unsigned u = unsigned(i);
+      if (n.getX(u) - n.getX(0) != s->getX(j) - s->getX(j0) || n.getY(u) - n.getY(0) != s->getY(j) - s->getY(j0)
+          || n.getZ(u) - n.getZ(0) != s->getZ(j) - s->getZ(j0))
+        return false;
+      const int trans = s->hasTrans() ? int(s->getTrans(j)) : m_startTrans[p.pieces[i]];
+      if (int(n.getTrans(u)) != trans)
+        return false;
+    }
+    return true;
+  }
+
+  int MovementTree::stepOf(int part, const disassemblerNode_c & state) const {
+    const Part & p = m_parts[size_t(part)];
+    if (!p.solution)
+      return -1;
+    // the last state is the removal's, matched with it (removalStep)
+    for (unsigned k = 0; k < p.solution->getMoves(); k++)
+      if (sameState(p, state, k))
+        return m_base.at(p.solution) + int(k);
+    return -1;
+  }
+
+  int MovementTree::removalStep(int parentId, const disassemblerNode_c & f) const {
+    // the stored disassembly's removal: the same pieces out the same way, from its last state
+    const MoveNode & pn = m_nodes[size_t(parentId)];
+    const Part & pp = m_parts[size_t(pn.part)];
+    if (!pn.onPath || !pp.solution)
+      return -1;
+    const separation_c * s = pp.solution;
+    const unsigned m = s->getMoves();
+    if (m == 0 || pn.step != m_base.at(s) + int(m) - 1)
+      return -1;
+    const state_c * last = s->getState(m);
+    const state_c * prev = s->getState(m - 1);
+    for (unsigned i = 0; i < pp.pieces.size(); i++) {
+      const unsigned j = pp.solutionIndex[i];
+      const bool gone = last->pieceRemoved(j);
+      if (gone != f.is_piece_removed(i))
+        return -1;
+      if (gone && (unitOf(last->getX(j), prev->getX(j)) != f.getX(i) || unitOf(last->getY(j), prev->getY(j)) != f.getY(i)
+                   || unitOf(last->getZ(j), prev->getZ(j)) != f.getZ(i)))
+        return -1;
+    }
+    return m_base.at(s) + int(m);
+  }
+
+  const separation_c * MovementTree::sepOf(const separation_c * up, const std::vector<unsigned> & set) {
+    if (!up)
+      return nullptr;
+    for (const separation_c * s : { up->getRemoved(), up->getLeft() }) {
+      if (!s || s->getPieceNumber() != set.size())
+        continue;
+      bool same = true;
+      for (unsigned j = 0; same && j < s->getPieceNumber(); j++)
+        same = contains(set, s->getPieceName(j));
+      if (same)
+        return s;
+    }
+    return nullptr;
+  }
+
+  void MovementTree::linkPart(int part, const separation_c * sep) {
+    Part & p = m_parts[size_t(part)];
+    if (!sep || p.solution == sep || sep->getPieceNumber() != p.pieces.size())
+      return;
+    std::vector<unsigned> index;
+    for (size_t i = 0; i < p.pieces.size(); i++) {
+      unsigned j = 0;
+      while (j < sep->getPieceNumber() && sep->getPieceName(j) != p.pieces[i])
+        j++;
+      if (j == sep->getPieceNumber())
+        return;
+      index.push_back(j);
+    }
+    p.solution = sep;
+    p.solutionIndex = std::move(index);
+    p.stepNode.assign(sep->getMoves() + 1, -1);
+    // a part made again (a prune took the last) is the one the path goes on in
+    m_partOf[sep] = part;
+  }
+
+  void MovementTree::setPathOf(int id) {
+    MoveNode & n = m_nodes[size_t(id)];
+    n.onPath = false;
+    n.step = -1;
+    if (n.parent < 0 || !m_nodes[size_t(n.parent)].onPath)
+      return;
+    const MoveNode & p = m_nodes[size_t(n.parent)];
+    switch (n.kind) {
+      case MoveKind::Root:
+        return;
+      case MoveKind::Loop: {
+        // the path's move to a state held off the path holds it
+        const int x = n.loopTarget;
+        if (!valid(x) || m_nodes[size_t(x)].onPath || m_nodes[size_t(x)].kind != MoveKind::Move
+            || m_nodes[size_t(x)].part != n.movePart || stepOf(n.movePart, *n.found) != p.step + 1)
+          return;
+        n.kind = MoveKind::Move;
+        n.loopTarget = -1;
+        n.part = n.movePart;
+        n.state = n.found;
+        takeOver(id, x, false);
+        setPathOf(id);
+        return;
+      }
+      case MoveKind::Move: {
+        const int s = stepOf(n.part, *n.state);
+        if (s < 0 || s != p.step + 1)
+          return;
+        n.step = s;
+        n.onPath = true;
+        Part & q = m_parts[size_t(n.part)];
+        q.stepNode[size_t(s - m_base.at(q.solution))] = id;
+        return;
+      }
+      case MoveKind::Removal: {
+        const int s = removalStep(n.parent, *n.found);
+        if (s < 0)
+          return;
+        n.step = s;
+        n.onPath = true;
+        Part & q = m_parts[size_t(n.movePart)];
+        q.stepNode[q.solution->getMoves()] = id;
+        // a removal into one part is that part's first state too
+        if (n.part >= 0) {
+          const separation_c * sub = sepOf(q.solution, m_parts[size_t(n.part)].pieces);
+          linkPart(n.part, sub);
+          if (sub && m_parts[size_t(n.part)].solution == sub && stepOf(n.part, *n.state) == m_base.at(sub))
+            m_parts[size_t(n.part)].stepNode[0] = id;
+        }
+        return;
+      }
+      case MoveKind::Part: {
+        /* p is the removal, on the path. The player plays the removed part
+         * first: the part left counts on from its last move, not from the
+         * removal (m_base) */
+        const separation_c * sub = sepOf(m_parts[size_t(p.movePart)].solution, n.pieces);
+        linkPart(n.part, sub);
+        if (!sub || m_parts[size_t(n.part)].solution != sub)
+          return;
+        const int s = stepOf(n.part, *n.state);
+        if (s != m_base.at(sub))
+          return;
+        n.step = s;
+        n.onPath = true;
+        m_parts[size_t(n.part)].stepNode[0] = id;
+        return;
+      }
+    }
+  }
+
+  void MovementTree::relink(int top) {
+    std::vector<int> todo{ top }, opened;
+    while (!todo.empty()) {
+      const int id = todo.back();
+      todo.pop_back();
+      setPathOf(id);
+      // below a node off the path nothing is on it
+      if (!m_nodes[size_t(id)].onPath)
+        continue;
+      for (int c : m_nodes[size_t(id)].children)
+        if (valid(c))
+          todo.push_back(c);
+      opened.push_back(id);
+    }
+    // the path's child first, once the children know
+    for (int id : opened)
+      sortChildren(id);
+  }
+
+  int MovementTree::newPart(std::vector<unsigned> pieces, const disassemblerNode_c & from, const std::vector<unsigned> & fromPieces,
+                            int rootNode) {
+    // as disassembler_a_c's create_new_params: the positions before the removal
+    auto * st = new disassemblerNode_c(unsigned(pieces.size()));
+    unsigned num = 0;
+    for (size_t i = 0; i < fromPieces.size(); i++)
+      if (contains(pieces, fromPieces[i])) {
+        const unsigned u = unsigned(i);
+        st->set(num++, from.getX(u), from.getY(u), from.getZ(u), from.getTrans(u));
+      }
+    Part p;
+    p.pieces = std::move(pieces);
+    m_parts.push_back(std::move(p));
+    const int part = int(m_parts.size()) - 1;
+    MoveNode & r = m_nodes[size_t(rootNode)];
+    r.part = part;
+    r.state = st;
+    registerState(rootNode);
+    return part;
+  }
+
+  void MovementTree::sortChildren(int id) {
+    auto rank = [&](int c) {
+      const MoveNode & n = m_nodes[size_t(c)];
+      return n.onPath ? 0 : n.kind == MoveKind::Loop ? 2 : 1;
+    };
+    auto & kids = m_nodes[size_t(id)].children;
+    std::stable_sort(kids.begin(), kids.end(), [&](int a, int b) { return rank(a) < rank(b); });
+  }
+
+  int MovementTree::addChild(int parentId, disassemblerNode_c * f, const rotationGeometry::pathSpec_t * storedPath) {
+    const int partIndex = m_nodes[size_t(parentId)].part;
+    const std::vector<unsigned> & pieces = m_parts[size_t(partIndex)].pieces;
+    const disassemblerNode_c & before = *m_nodes[size_t(parentId)].state;
+
+    MoveNode c;
+    c.parent = parentId;
+    c.movePart = partIndex;
+    c.depth = m_nodes[size_t(parentId)].depth + 1;
+    c.found = f;
+
+    bool removal = false;
+    for (unsigned i = 0; i < pieces.size(); i++)
+      removal = removal || f->is_piece_removed(i);
+
+    if (removal) {
+      c.kind = MoveKind::Removal;
+      std::vector<unsigned> left, out;
+      for (unsigned i = 0; i < pieces.size(); i++)
+        if (f->is_piece_removed(i)) {
+          c.pieces.push_back(pieces[i]);
+          c.shift.push_back({ f->getX(i), f->getY(i), f->getZ(i) });
+          out.push_back(pieces[i]);
+        } else
+          left.push_back(pieces[i]);
+
+      const int id = addNode(std::move(c));
+
+      // the parts, the removed one first as the player has them; a part of
+      // one piece is apart already
+      std::vector<std::vector<unsigned>> parts;
+      for (auto * set : { &out, &left })
+        if (set->size() > 1)
+          parts.push_back(*set);
+      const std::vector<unsigned> fromPieces = m_parts[size_t(partIndex)].pieces;
+      const disassemblerNode_c & from = *m_nodes[size_t(parentId)].state;
+      if (parts.empty())
+        m_nodes[size_t(id)].done = true;
+      else if (parts.size() == 1)
+        newPart(parts[0], from, fromPieces, id);
+      else {
+        for (auto & set : parts) {
+          MoveNode pt;
+          pt.kind = MoveKind::Part;
+          pt.parent = id;
+          pt.movePart = partIndex;
+          pt.depth = m_nodes[size_t(id)].depth;
+          pt.pieces = set;
+          const int pid = addNode(std::move(pt));
+          m_nodes[size_t(id)].children.push_back(pid);
+          newPart(set, from, fromPieces, pid);
+        }
+        m_nodes[size_t(id)].analyzed = true;
+      }
+      // on the path, the stored removal: its parts go on with the stored ones
+      relink(id);
+      return id;
+    }
+
+    if (f->isRotation()) {
+      /* a turn: the group the library turned, which never holds the part's
+       * first piece (the rest turning the other way is recorded as this
+       * group, inverse), each where it ends up and in what orientation */
+      const uint32_t group = f->getRotationGroup();
+      for (unsigned i = 0; i < pieces.size(); i++)
+        if (group & (1u << i)) {
+          c.pieces.push_back(pieces[i]);
+          c.shift.push_back({ f->getX(i) - before.getX(i), f->getY(i) - before.getY(i), f->getZ(i) - before.getZ(i) });
+          c.trans.push_back(int(f->getTrans(i)));
+        }
+      const unsigned sense = f->getRotationPathSense();
+      stateRotation_t r;
+      r.axis = f->getRotationAxis();
+      r.pivotU = f->getRotationPivotU();
+      r.pivotV = f->getRotationPivotV();
+      r.path = storedPath ? *storedPath : m_analysator->getRotationContext()->pathSpec(sense, f->getRotationPath());
+      r.pieces = c.pieces;
+      r.inverse = f->isRotationInverse();
+      c.turn = std::move(r);
+    } else {
+      // a slide: the pieces that moved against the others. The library may
+      // move the larger group; the smaller one is said and shown moving the
+      // other way, which is the same state
+      std::vector<std::array<int, 3>> d(pieces.size());
+      for (unsigned i = 0; i < pieces.size(); i++)
+        d[i] = { f->getX(i) - before.getX(i), f->getY(i) - before.getY(i), f->getZ(i) - before.getZ(i) };
+      std::vector<std::array<int, 3>> kinds;
+      for (const auto & v : d)
+        if (std::find(kinds.begin(), kinds.end(), v) == kinds.end())
+          kinds.push_back(v);
+      if (kinds.size() == 2) {
+        const auto countOf = [&](const std::array<int, 3> & v) { return std::count(d.begin(), d.end(), v); };
+        const long a = countOf(kinds[0]), b = countOf(kinds[1]);
+        // the smaller group moves; a tie: the group without the first piece
+        const std::array<int, 3> moving = a < b ? kinds[0] : b < a ? kinds[1] : (d[0] == kinds[0] ? kinds[1] : kinds[0]);
+        const std::array<int, 3> still = moving == kinds[0] ? kinds[1] : kinds[0];
+        for (unsigned i = 0; i < pieces.size(); i++)
+          if (d[i] == moving) {
+            c.pieces.push_back(pieces[i]);
+            c.shift.push_back({ moving[0] - still[0], moving[1] - still[1], moving[2] - still[2] });
+          }
+      } else {
+        // pieces moving different ways (coordinated motion): each against the first
+        for (unsigned i = 0; i < pieces.size(); i++)
+          if (d[i] != d[0]) {
+            c.pieces.push_back(pieces[i]);
+            c.shift.push_back({ d[i][0] - d[0][0], d[i][1] - d[0][1], d[i][2] - d[0][2] });
+          }
+      }
+    }
+
+    /* a state in the tree already is a loop to it, unless this is the
+     * path's move to a state found off the path first: then the move holds
+     * it, and the other becomes the loop (takeOver) */
+    const int existing = findState(partIndex, *f);
+    const MoveNode & p = m_nodes[size_t(parentId)];
+    const bool takes = existing >= 0 && p.onPath && !m_nodes[size_t(existing)].onPath
+                       && m_nodes[size_t(existing)].kind == MoveKind::Move && stepOf(partIndex, *f) == p.step + 1;
+    if (existing >= 0 && !takes) {
+      c.kind = MoveKind::Loop;
+      c.loopTarget = existing;
+      return addNode(std::move(c));
+    }
+    c.kind = MoveKind::Move;
+    c.part = partIndex;
+    c.state = f;
+    const int id = addNode(std::move(c));
+    if (takes)
+      takeOver(id, existing);
+    else {
+      registerState(id);
+      setPathOf(id);
+    }
+    return id;
+  }
+
+  // --- analysis -------------------------------------------------------------------------------
+
+  /* states told apart by hash and ==: a burr's state can have ten thousand
+   * moves, too many to compare each with every other */
+  namespace {
+    struct ByState {
+      size_t operator()(const disassemblerNode_c * n) const { return n->hash(); }
+      bool operator()(const disassemblerNode_c * a, const disassemblerNode_c * b) const { return *a == *b; }
+    };
+  }
+
+  /* A state's search under way: every move found so far, each state once.
+   * The duplicates live until the search is over, as find() may still merge
+   * with the node it returned last (movementAnalysator_c::completeFind).
+   * Held until handed to the tree, so that a throw or a stop frees them. */
+  struct MovementTree::Search {
+    int id = -1;
+    /* the state searched, a reference of its own, and its part's size: the
+     * search reads no node, as it may run on another thread (searchStep) */
+    disassemblerNode_c * before = nullptr;
+    unsigned pieces = 0;
+    std::vector<disassemblerNode_c *> found, duplicates;
+    std::unordered_set<const disassemblerNode_c *, ByState, ByState> seen;
+    /* the removals found so far, each its pieces out (by index in the part)
+     * and its direction: a slide of the same group that way is the removal
+     * partway, and is left out (find() returns the removals first) */
+    std::vector<std::pair<std::vector<bool>, std::array<int, 3>>> removals;
+    ~Search(void) {
+      release(before);
+      for (auto * n : found)
+        release(n);
+      for (auto * n : duplicates)
+        release(n);
+    }
+  };
+
+  void MovementTree::takeOver(int y, int x, bool relinkAfter) {
+    forgetState(x);
+    MoveNode & from = m_nodes[size_t(x)];
+    MoveNode & to = m_nodes[size_t(y)];
+    to.children = std::exchange(from.children, {});
+    to.analyzed = std::exchange(from.analyzed, false);
+    to.expanded = std::exchange(from.expanded, false);
+    const int deeper = to.depth - from.depth;
+    // x: a move back to the state, as if it had come second; its node is its
+    // `found`, which it keeps
+    from.kind = MoveKind::Loop;
+    from.loopTarget = y;
+    from.part = -1;
+    from.state = nullptr;
+    from.step = -1;
+    from.onPath = false;
+    registerState(y);
+    std::vector<int> todo = m_nodes[size_t(y)].children;
+    for (int c : todo)
+      m_nodes[size_t(c)].parent = y;
+    while (!todo.empty()) {
+      const int c = todo.back();
+      todo.pop_back();
+      m_nodes[size_t(c)].depth += deeper;
+      for (int k : m_nodes[size_t(c)].children)
+        todo.push_back(k);
+    }
+    for (MoveNode & n : m_nodes)
+      if (!n.gone && n.kind == MoveKind::Loop && n.loopTarget == x)
+        n.loopTarget = y;
+    m_nodes[size_t(x)].loopTarget = y;
+    // a search of the state, or one queued, is y's now
+    if (m_search && m_search->id == x)
+      m_search->id = y;
+    std::replace(m_queue.begin(), m_queue.end(), x, y);
+    if (m_nodes[size_t(x)].parent >= 0)
+      sortChildren(m_nodes[size_t(x)].parent);
+    if (relinkAfter)
+      relink(y);
+  }
+
+  void MovementTree::beginSearch(int id) {
+    finishSearch();
+    auto s = std::make_unique<Search>();
+    s->id = id;
+    s->before = m_nodes[size_t(id)].state;
+    s->before->incRefCount();
+    s->pieces = unsigned(m_parts[size_t(m_nodes[size_t(id)].part)].pieces.size());
+    m_analysator->init_find(m_nodes[size_t(id)].state, m_parts[size_t(m_nodes[size_t(id)].part)].pieces);
+    m_search = std::move(s);
+  }
+
+  namespace {
+    std::array<int, 3> direction(std::array<int, 3> v) {
+      int g = 0;
+      for (int x : v)
+        g = std::gcd(g, std::abs(x));
+      if (g > 0)
+        for (int & x : v)
+          x /= g;
+      return v;
+    }
+  }
+
+  bool MovementTree::partOfRemoval(const Search & s, const disassemblerNode_c & f) const {
+    // a turn is never a removal's slide
+    if (s.removals.empty() || f.isRotation())
+      return false;
+    const disassemblerNode_c & before = *s.before;
+    const unsigned n = s.pieces;
+    // a slide of two groups against each other; a coordinated move is no removal's
+    std::array<int, 3> a{}, b{};
+    std::vector<bool> inA(n, false);
+    int kinds = 0;
+    for (unsigned i = 0; i < n; i++) {
+      const std::array<int, 3> d = { f.getX(i) - before.getX(i), f.getY(i) - before.getY(i), f.getZ(i) - before.getZ(i) };
+      if (kinds == 0 || d == a) {
+        a = d;
+        inA[i] = true;
+        kinds = std::max(kinds, 1);
+      } else if (kinds == 1 || d == b) {
+        b = d;
+        kinds = 2;
+      } else
+        return false;
+    }
+    if (kinds != 2)
+      return false;
+    std::vector<bool> inB(n);
+    for (unsigned i = 0; i < n; i++)
+      inB[i] = !inA[i];
+    const std::array<int, 3> ab = direction({ a[0] - b[0], a[1] - b[1], a[2] - b[2] });
+    const std::array<int, 3> ba = { -ab[0], -ab[1], -ab[2] };
+    for (const auto & [out, v] : s.removals)
+      if ((out == inA && v == ab) || (out == inB && v == ba))
+        return true;
+    return false;
+  }
+
+  bool MovementTree::stepSearch(int finds) {
+    Search & s = *m_search;
+    const unsigned n = s.pieces;
+    for (int i = 0; i < finds; i++) {
+      disassemblerNode_c * f = m_analysator->find();
+      if (!f)
+        return true;
+      bool removal = false;
+      std::vector<bool> out(n, false);
+      std::array<int, 3> v{};
+      for (unsigned p = 0; p < n; p++)
+        if (f->is_piece_removed(p)) {
+          removal = true;
+          out[p] = true;
+          v = { f->getX(p), f->getY(p), f->getZ(p) };
+        }
+      if (removal)
+        s.removals.push_back({ std::move(out), direction(v) });
+      // kept to the end as a duplicate is: find() may merge with the node it returned last
+      else if (partOfRemoval(s, *f)) {
+        s.duplicates.push_back(f);
+        continue;
+      }
+      (s.seen.insert(f).second ? s.found : s.duplicates).push_back(f);
+    }
+    return false;
+  }
+
+  int MovementTree::endSearch(void) {
+    const std::unique_ptr<Search> s = std::move(m_search);
+    const int id = s->id;
+    // after a prune the moves still in the tree are not added again
+    std::unordered_set<const disassemblerNode_c *, ByState, ByState> known;
+    for (int c : m_nodes[size_t(id)].children)
+      if (const disassemblerNode_c * g = m_nodes[size_t(c)].found)
+        known.insert(g);
+    int added = 0;
+    for (auto *& f : s->found) {
+      if (known.count(f))
+        continue;
+      disassemblerNode_c * mine = std::exchange(f, nullptr);
+      const int c = addChild(id, mine);
+      m_nodes[size_t(id)].children.push_back(c);
+      added++;
+    }
+    MoveNode & n = m_nodes[size_t(id)];
+    n.analyzed = true;
+    sortChildren(id);
+    bool shown = true;
+    for (int p = n.parent; shown && p >= 0; p = m_nodes[size_t(p)].parent)
+      shown = m_nodes[size_t(p)].expanded;
+    if (shown)
+      m_shownChanges++;
+    // Analyze all opens it and goes on below it: the whole tree shows
+    if (m_allRunning) {
+      if (!n.children.empty())
+        n.expanded = true;
+      for (int c : n.children)
+        if (valid(c) && m_nodes[size_t(c)].kind != MoveKind::Loop)
+          m_queue.push_back(c);
+    }
+    return added;
+  }
+
+  void MovementTree::finishSearch(void) {
+    if (!m_search)
+      return;
+    while (!stepSearch(std::numeric_limits<int>::max())) {}
+    endSearch();
+  }
+
+  int MovementTree::analyze(int id) {
+    if (!isState(id))
+      return 0;
+    // Analyze all's state under way first: the analysator searches one at a time
+    finishSearch();
+    beginSearch(id);
+    while (!stepSearch(std::numeric_limits<int>::max())) {}
+    return endSearch();
+  }
+
+  void MovementTree::startAll(int id, int budget) {
+    m_search.reset();
+    m_queue.clear();
+    m_budgetReached = false;
+    m_budget = budget;
+    m_allRunning = valid(id);
+    if (m_allRunning)
+      m_queue.push_back(id);
+  }
+
+  void MovementTree::stopAll(void) {
+    // a state half searched stays not analyzed
+    m_search.reset();
+    m_queue.clear();
+    m_allRunning = false;
+  }
+
+  bool MovementTree::analyzeNext(int finds) {
+    if (!m_search && !beginNext())
+      return false;
+    if (stepSearch(finds))
+      endSearch();
+    return true;
+  }
+
+  bool MovementTree::beginAnalyze(int id) {
+    if (!isState(id))
+      return false;
+    beginSearch(id);
+    return true;
+  }
+
+  bool MovementTree::beginNext(void) {
+    if (!m_allRunning)
+      return false;
+    while (!m_queue.empty()) {
+      const int id = m_queue.front();
+      m_queue.pop_front();
+      if (!valid(id))
+        continue;
+      if (isState(id) && !m_nodes[size_t(id)].analyzed) {
+        if (m_live >= m_budget) {
+          m_budgetReached = true;
+          stopAll();
+          return false;
+        }
+        beginSearch(id);
+        return true;
+      }
+      // analyzed already: opened, and on below it
+      MoveNode & n = m_nodes[size_t(id)];
+      if (!n.children.empty() && !n.expanded) {
+        n.expanded = true;
+        m_shownChanges++;
+      }
+      for (int c : n.children)
+        if (valid(c) && m_nodes[size_t(c)].kind != MoveKind::Loop)
+          m_queue.push_back(c);
+    }
+    m_allRunning = false;
+    return false;
+  }
+
+  void MovementTree::dropSearch(void) {
+    m_search.reset();
+  }
+
+  // --- prune ------------------------------------------------------------------------------------
+
+  void MovementTree::removeSubtree(int top) {
+    std::vector<int> todo{ top };
+    while (!todo.empty()) {
+      const int id = todo.back();
+      todo.pop_back();
+      MoveNode & n = m_nodes[size_t(id)];
+      if (n.gone)
+        continue;
+      for (int c : n.children)
+        todo.push_back(c);
+      forgetState(id);
+      if (n.state != n.found)
+        release(n.state);
+      release(n.found);
+      n.state = n.found = nullptr;
+      n.children.clear();
+      n.gone = true;
+      m_live--;
+    }
+  }
+
+  void MovementTree::retargetLoops(void) {
+    for (size_t i = 0; i < m_nodes.size(); i++) {
+      MoveNode & n = m_nodes[i];
+      if (n.gone || n.kind != MoveKind::Loop || valid(n.loopTarget))
+        continue;
+      const int other = findState(n.movePart, *n.found);
+      if (other >= 0) {
+        n.loopTarget = other;
+        continue;
+      }
+      // its state left the tree: it is a move to a new state again
+      n.kind = MoveKind::Move;
+      n.loopTarget = -1;
+      n.part = n.movePart;
+      n.state = n.found;
+      n.analyzed = false;
+      registerState(int(i));
+      setPathOf(int(i));
+    }
+  }
+
+  int MovementTree::prune(int id) {
+    if (!valid(id))
+      return 0;
+    finishSearch();
+    int removed = 0;
+    for (int c = id; m_nodes[size_t(c)].parent >= 0; c = m_nodes[size_t(c)].parent) {
+      const int p = m_nodes[size_t(c)].parent;
+      // a removal's other part is still to be taken apart: it stays
+      if (m_nodes[size_t(p)].kind == MoveKind::Removal && m_nodes[size_t(c)].kind == MoveKind::Part)
+        continue;
+      const std::vector<int> kids = m_nodes[size_t(p)].children;
+      for (int k : kids)
+        if (k != c) {
+          removeSubtree(k);
+          removed++;
+        }
+      if (kids.size() > 1) {
+        m_nodes[size_t(p)].children = { c };
+        // Analyze finds the pruned moves again
+        m_nodes[size_t(p)].analyzed = false;
+      }
+    }
+    if (removed)
+      retargetLoops();
+    return removed;
+  }
+
+  // --- the stored disassembly ---------------------------------------------------------------------
+
+  std::string separationText(const separation_c & s) {
+    std::ostringstream out;
+    {
+      xmlWriter_c xml(out);
+      s.save(xml);
+    }
+    return out.str();
+  }
+
+  bool MovementTree::holdsSolution(const separation_c * solution) const {
+    if (!solution || !m_solution)
+      return !solution && !m_solution;
+    return separationText(*solution) == separationText(*m_solution);
+  }
+
+  int MovementTree::solutionMovesFound(void) const {
+    int n = 0;
+    for (size_t g = 1; g < m_steps.size(); g++) {
+      const auto it = m_partOf.find(m_steps[g].first);
+      if (it == m_partOf.end())
+        continue;
+      const Part & p = m_parts[size_t(it->second)];
+      if (valid(p.stepNode[m_steps[g].second]))
+        n++;
+    }
+    return n;
+  }
+
+  int MovementTree::ensure(const separation_c * sep, unsigned k) {
+    auto it = m_partOf.find(sep);
+    if (it == m_partOf.end()) {
+      // made by its parent part's removal on the path
+      const auto up = m_parentOf.find(sep);
+      if (up == m_parentOf.end() || ensure(up->second, up->second->getMoves()) < 0)
+        return -1;
+      it = m_partOf.find(sep);
+      if (it == m_partOf.end())
+        return -1;
+    }
+    const int part = it->second;
+    if (k < m_parts[size_t(part)].stepNode.size() && valid(m_parts[size_t(part)].stepNode[k]))
+      return m_parts[size_t(part)].stepNode[k];
+    if (k == 0)
+      return -1;
+    const int prev = ensure(sep, k - 1);
+    if (prev < 0)
+      return -1;
+    addPathStep(prev, part, k);
+    const int found = m_parts[size_t(part)].stepNode[k];
+    return valid(found) ? found : -1;
+  }
+
+  void MovementTree::addPathStep(int prevId, int part, unsigned k) {
+    /* The stored disassembly's move from state k-1 (node `prevId`) as the
+     * analysator would have found it, without searching every move from
+     * there: a burr's state can have ten thousand, and the player crosses
+     * dozens of states. The parent stays not analyzed; Analyze adds the rest
+     * and knows this one (endSearch). */
+    const Part & p = m_parts[size_t(part)];
+    const state_c * from = p.solution->getState(k - 1);
+    const state_c * to = p.solution->getState(k);
+    disassemblerNode_c * before = m_nodes[size_t(prevId)].state;
+    /* a turn as the analysator makes its node: its axis, inverse and the
+     * path's sense in the direction, its pivot and group beside. A tree
+     * that only slides does not follow one: the path stops there */
+    const stateRotation_t * r = to->getRotation();
+    if (r && !turns())
+      return;
+    const int dir = r ? int(disassemblerNode_c::ROTATION_DIR_BASE + 4 * r->axis + 2 * (r->inverse ? 1 : 0) + r->path.sense) : 0;
+    auto * f = new disassemblerNode_c(unsigned(p.pieces.size()), before, dir, 0);
+    uint32_t group = 0;
+    for (unsigned i = 0; i < p.pieces.size(); i++) {
+      const unsigned j = p.solutionIndex[i];
+      if (to->pieceRemoved(j))
+        f->setRemove(i, unitOf(to->getX(j), from->getX(j)), unitOf(to->getY(j), from->getY(j)), unitOf(to->getZ(j), from->getZ(j)));
+      else
+        f->set(i, before->getX(i) + to->getX(j) - from->getX(j), before->getY(i) + to->getY(j) - from->getY(j),
+               before->getZ(i) + to->getZ(j) - from->getZ(j), to->hasTrans() ? to->getTrans(j) : before->getTrans(i));
+      if (r && r->turns(j))
+        group |= 1u << i;
+    }
+    if (r)
+      f->setRotation(r->pivotU, r->pivotV, group);
+    // a move already there, found by an Analyze; a loop to a state found off
+    // the path first holds that state now
+    for (int c : m_nodes[size_t(prevId)].children)
+      if (const disassemblerNode_c * g = m_nodes[size_t(c)].found; g && *g == *f) {
+        release(f);
+        if (m_nodes[size_t(c)].kind == MoveKind::Loop) {
+          relink(c);
+          sortChildren(prevId);
+        }
+        return;
+      }
+    const int c = addChild(prevId, f, r ? &r->path : nullptr);
+    MoveNode & n = m_nodes[size_t(prevId)];
+    n.children.push_back(c);
+    sortChildren(prevId);
+  }
+
+  int MovementTree::nodeForStep(int step) {
+    if (step < 0 || step >= int(m_steps.size()))
+      return -1;
+    return ensure(m_steps[size_t(step)].first, m_steps[size_t(step)].second);
+  }
+
+  // --- showing it -------------------------------------------------------------------------------------
+
+  void MovementTree::setExpanded(int id, bool open) {
+    if (valid(id))
+      m_nodes[size_t(id)].expanded = open;
+  }
+
+  void MovementTree::reveal(int id) {
+    if (!valid(id))
+      return;
+    for (int p = m_nodes[size_t(id)].parent; p >= 0; p = m_nodes[size_t(p)].parent)
+      m_nodes[size_t(p)].expanded = true;
+  }
+
+  std::vector<MoveRow> MovementTree::rows(int * lanes, bool * crowded) const {
+    std::vector<MoveRow> out;
+    std::vector<int> rowOf(m_nodes.size(), -1);
+
+    // the rows, depth first; a child a column right of its parent (a prune
+    // leaves every row where it was)
+    struct Item { int id, column, level; };
+    std::vector<Item> stack{ { root, 0, 1 } };
+    while (!stack.empty()) {
+      const Item it = stack.back();
+      stack.pop_back();
+      const MoveNode & n = m_nodes[size_t(it.id)];
+      MoveRow r;
+      r.id = it.id;
+      r.level = it.level;
+      r.column = it.column;
+      r.hasChildren = !n.children.empty();
+      rowOf[size_t(it.id)] = int(out.size());
+      out.push_back(std::move(r));
+      if (!n.expanded)
+        continue;
+      const int col = it.column + 1;
+      for (auto c = n.children.rbegin(); c != n.children.rend(); ++c)
+        if (valid(*c))
+          stack.push_back({ *c, col, it.level + 1 });
+    }
+
+    auto line = [&](int row, int column) -> MoveLine & {
+      auto & ls = out[size_t(row)].lines;
+      for (MoveLine & l : ls)
+        if (l.column == column)
+          return l;
+      ls.push_back({});
+      ls.back().column = column;
+      return ls.back();
+    };
+
+    // the tree's lines: a trunk from each open node down to its last child,
+    // an elbow into each child that indents
+    for (size_t pr = 0; pr < out.size(); pr++) {
+      const MoveNode & p = m_nodes[size_t(out[pr].id)];
+      if (!p.expanded)
+        continue;
+      int last = -1;
+      for (int c : p.children)
+        if (valid(c) && rowOf[size_t(c)] >= 0)
+          last = std::max(last, rowOf[size_t(c)]);
+      if (last < 0)
+        continue;
+      const int pc = out[pr].column;
+      bool first = true;
+      for (int c : p.children) {
+        if (!valid(c) || rowOf[size_t(c)] < 0)
+          continue;
+        const int kr = rowOf[size_t(c)];
+        const bool path = p.onPath && m_nodes[size_t(c)].onPath;
+        if (first)
+          line(int(pr), pc).bottom = path ? 2 : 1;
+        MoveLine & kl = line(kr, pc);
+        kl.top = path && first ? 2 : std::max(kl.top, 1);
+        if (out[size_t(kr)].column != pc) {
+          kl.elbowTo = out[size_t(kr)].column;
+          kl.elbowOnPath = path;
+        }
+        first = false;
+      }
+      for (int r = int(pr) + 1; r < last; r++) {
+        MoveLine & l = line(r, pc);
+        l.top = std::max(l.top, 1);
+        l.bottom = std::max(l.bottom, 1);
+      }
+    }
+
+    // the loops' arrows: the shortest in the innermost lane, two arrows that
+    // share a row never in one lane, at most maxLanes lanes. A loop that
+    // finds no lane has no arrow here (`*crowded`): the view draws the lit
+    // one alone. A lane keeps its arrows' disjoint row spans by their first
+    // row, so a span is placed in O(maxLanes log n) and each row holds at
+    // most maxLanes pieces of arrows.
+    struct Span { int loop, from, to, lo, hi; };
+    std::vector<Span> spans;
+    for (const MoveRow & r : out) {
+      const MoveNode & n = m_nodes[size_t(r.id)];
+      if (n.kind != MoveKind::Loop || !valid(n.loopTarget) || rowOf[size_t(n.loopTarget)] < 0)
+        continue;
+      const int a = rowOf[size_t(r.id)], b = rowOf[size_t(n.loopTarget)];
+      spans.push_back({ r.id, a, b, std::min(a, b), std::max(a, b) });
+    }
+    std::stable_sort(spans.begin(), spans.end(), [](const Span & x, const Span & y) { return x.hi - x.lo < y.hi - y.lo; });
+    std::vector<std::map<int, int>> taken;
+    bool full = false;
+    for (const Span & s : spans) {
+      size_t k = 0;
+      for (; k < taken.size(); k++) {
+        // the one span that could overlap: the last that starts at or before s.hi
+        const auto next = taken[k].upper_bound(s.hi);
+        if (next == taken[k].begin() || std::prev(next)->second < s.lo)
+          break;
+      }
+      if (k == taken.size()) {
+        if (taken.size() >= size_t(maxLanes)) {
+          full = true;
+          continue;
+        }
+        taken.emplace_back();
+      }
+      taken[k].emplace(s.lo, s.hi);
+      for (int r = s.lo; r <= s.hi; r++) {
+        MoveLoopLine l;
+        l.lane = int(k);
+        l.loop = s.loop;
+        l.up = r > s.lo;
+        l.down = r < s.hi;
+        l.arm = r == s.from ? 1 : r == s.to ? 2 : 0;
+        out[size_t(r)].loops.push_back(l);
+      }
+    }
+    if (lanes)
+      *lanes = int(taken.size());
+    if (crowded)
+      *crowded = full;
+    return out;
+  }
+
+  bool MovementTree::turns(void) const {
+    return m_analysator->getRotationContext() != nullptr;
+  }
+
+  void MovementTree::positions(int id, MovePositions & out) const {
+    out.at.assign(m_pieceCount, {});
+    out.turning.clear();
+    out.turns.clear();
+    if (!valid(id))
+      return;
+    const MoveNode & r = m_nodes[root];
+    const std::vector<unsigned> & all = m_parts[0].pieces;
+    // without turns every piece keeps the assembly's orientation
+    const bool oriented = turns();
+    for (unsigned i = 0; i < all.size(); i++)
+      out.at[all[i]] = { float(r.state->getX(i)), float(r.state->getY(i)), float(r.state->getZ(i)), 1,
+                         oriented ? int(r.state->getTrans(i)) : -1 };
+
+    std::vector<int> path;
+    for (int c = id; c >= 0; c = m_nodes[size_t(c)].parent)
+      path.push_back(c);
+    std::reverse(path.begin(), path.end());
+
+    const float reach = float(m_reach);
+    for (size_t k = 1; k < path.size(); k++) {
+      const MoveNode & n = m_nodes[size_t(path[k])];
+      switch (n.kind) {
+        case MoveKind::Root:
+        case MoveKind::Part:
+          break;
+        case MoveKind::Move:
+        case MoveKind::Loop:
+          for (size_t j = 0; j < n.pieces.size(); j++) {
+            MovePositions::At & a = out.at[n.pieces[j]];
+            a.x += float(n.shift[j][0]);
+            a.y += float(n.shift[j][1]);
+            a.z += float(n.shift[j][2]);
+            if (j < n.trans.size())
+              a.trans = n.trans[j];
+          }
+          break;
+        case MoveKind::Removal: {
+          for (size_t j = 0; j < n.pieces.size(); j++) {
+            MovePositions::At & a = out.at[n.pieces[j]];
+            a.x += reach * float(n.shift[j][0]);
+            a.y += reach * float(n.shift[j][1]);
+            a.z += reach * float(n.shift[j][2]);
+          }
+          if (k + 1 == path.size())
+            break;
+          // on into one part: the others go, the removed pieces come back to
+          // where that part's states have them
+          const int sub = n.part >= 0 ? n.part : m_nodes[size_t(path[k + 1])].part;
+          if (sub < 0)
+            break;
+          const std::vector<unsigned> & keep = m_parts[size_t(sub)].pieces;
+          for (unsigned p : m_parts[size_t(n.movePart)].pieces)
+            if (!contains(keep, p))
+              out.at[p].a = 0;
+          for (size_t j = 0; j < n.pieces.size(); j++)
+            if (contains(keep, n.pieces[j])) {
+              MovePositions::At & a = out.at[n.pieces[j]];
+              a.x -= reach * float(n.shift[j][0]);
+              a.y -= reach * float(n.shift[j][1]);
+              a.z -= reach * float(n.shift[j][2]);
+            }
+          break;
+        }
+      }
+    }
+  }
+
+  void MovementTree::moveAt(int id, float t, MovePositions & out) const {
+    positions(id, out);
+    if (!valid(id) || t >= 1)
+      return;
+    const MoveNode & n = m_nodes[size_t(id)];
+    if (n.parent < 0)
+      return;
+    if (!n.turn) {
+      MovePositions from, to = out;
+      positions(n.parent, from);
+      MovePositions::blend(from, to, t, out);
+      return;
+    }
+
+    /* In `id`'s frame (a removal before it may have brought its part back
+     * in): the turning pieces back where they start, in the orientations
+     * they start in, and turning along the path on top of that, as
+     * disasmToMoves_c turns the player's pieces */
+    const std::vector<unsigned> & pieces = m_parts[size_t(n.movePart)].pieces;
+    const disassemblerNode_c & before = *m_nodes[size_t(n.parent)].state;
+    for (size_t j = 0; j < n.pieces.size(); j++) {
+      MovePositions::At & a = out.at[n.pieces[j]];
+      a.x -= float(n.shift[j][0]);
+      a.y -= float(n.shift[j][1]);
+      a.z -= float(n.shift[j][2]);
+      const auto i = std::find(pieces.begin(), pieces.end(), n.pieces[j]) - pieces.begin();
+      a.trans = int(before.getTrans(unsigned(i)));
+    }
+    if (t <= 0)
+      return;
+
+    // where the parent's state is drawn: the same offset for all its pieces
+    const MovePositions::At & first = out.at[pieces[0]];
+    const float offset[3] = { first.x - float(before.getX(0)), first.y - float(before.getY(0)), first.z - float(before.getZ(0)) };
+    const piecePositions_c::turn_t turn = rotationTurnAt(*n.turn, t, offset);
+    out.turning.assign(m_pieceCount, 0);
+    out.turns.assign(m_pieceCount, turn);
+    for (unsigned p : n.pieces)
+      out.turning[p] = 1;
+  }
+}

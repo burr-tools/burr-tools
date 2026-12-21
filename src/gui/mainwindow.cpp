@@ -451,21 +451,23 @@ static void cb_SolProbSel_stub(Fl_Widget* o, void* v) { static_cast<mainWindow_c
 static void cb_RotationModel_stub(Fl_Widget* /*o*/, void* v) { static_cast<mainWindow_c*>(v)->cb_RotationModel(); }
 void mainWindow_c::cb_RotationModel(void) {
 
-  if (assmThread)
+  if (assmThread || problemSelector->getSelection() >= puzzle->getNumberOfProblems())
     return;
+  /* the selected problem's pieces: problems sharing shapes may be made
+   * differently */
+  problem_c * pr = puzzle->getProblem(problemSelector->getSelection());
 
   const rotationGeometry::model_t model = { RotationPlay->value(), RotationBevel->value() };
-  const rotationGeometry::model_t now = rotationModelOf(*puzzle);
+  const rotationGeometry::model_t now = rotationModelOf(*pr);
   if (model.play == now.play && model.chamfer == now.chamfer)
     return;
 
-  const bool valid = puzzle_c::validRotationModel(model);
-  const unsigned int dropped = valid ? puzzle->droppedByRotationModel(model) : 0;
-  const unsigned int reset = valid ? puzzle->resetByRotationModel(model) : 0;
+  const bool valid = problem_c::validRotationModel(model);
+  const unsigned int dropped = valid ? pr->droppedByRotationModel(model) : 0;
+  const bool reset = valid && pr->resetByRotationModel(model);
   std::string lost;
   if (reset)
-    lost += "The search of " + std::to_string(reset) + (reset == 1 ? " problem" : " problems") +
-            " starts over: it may have used turns, and other pieces turn differently.\n";
+    lost += "The problem's search starts over: it may have used turns, and other pieces turn differently.\n";
   if (dropped)
     lost += "With less play or bevel, the " + std::to_string(dropped) +
             (dropped == 1 ? " disassembly that turns pieces is" : " disassemblies that turn pieces are") +
@@ -474,11 +476,11 @@ void mainWindow_c::cb_RotationModel(void) {
     fl_message("The play must be at least 0.001 and below 1, the bevel at least 0 and below half a cube.");
   else if (lost.empty() ||
            fl_choice("%sUndo does not bring this back.", "Cancel", "Change the pieces", 0, lost.c_str())) {
-    /* other pieces are an edit of every problem: their solutions become
+    /* other pieces are an edit of the problem: its solutions become
      * unknown, and tighter ones drop the disassemblies that turn, which
      * the animation may still point into */
     disassemble.reset();
-    puzzle->setRotationModel(model);
+    pr->setRotationModel(model);
     puzzleHistory->record(puzzle.get(), puzzleHistory_c::AK_PROBLEM_STRUCTURAL);
     /* undo restores the model, not what it dropped: never back to saved */
     if (!lost.empty())
@@ -1220,7 +1222,7 @@ void mainWindow_c::cb_BtnCont(bool prep_only) {
   problem_c * solved = puzzle->getProblem(prob);
   if (!prep_only && (par & solveThread_c::PAR_DISASSM) && (par & solveThread_c::PAR_ROTATION_MOVES) &&
       ggt->getGridType()->getType() == gridType_c::GT_BRICKS)
-    storeSolveRotationModel(*puzzle, settings.rotation);
+    storeSolveRotationModel(*solved, settings.rotation);
   /* which mode the results come from, so that the tab can say when the
    * choice differs (in memory only, like the choice); Prepare disassembles
    * nothing, the Continue after it records its own */
@@ -1524,7 +1526,7 @@ void mainWindow_c::cb_AddDisasm(void) {
     return;
   auto ctx = rotationContextForGui(*pr, settings);
   if (ctx)
-    storeSolveRotationModel(*puzzle, settings.rotation);
+    storeSolveRotationModel(*pr, settings.rotation);
   auto dis = std::make_unique<disassembler_0_c>(*pr, settings, std::move(ctx));
 
   auto d = dis->disassemble(pr->getSavedSolution(sol)->getAssembly());
@@ -1562,7 +1564,7 @@ void mainWindow_c::cb_AddAllDisasm(bool all) {
     return;
   auto ctx = rotationContextForGui(*pr, settings);
   if (ctx)
-    storeSolveRotationModel(*puzzle, settings.rotation);
+    storeSolveRotationModel(*pr, settings.rotation);
   auto dis = std::make_unique<disassembler_0_c>(*pr, settings, std::move(ctx));
   disassemble.reset();
 
@@ -3018,13 +3020,13 @@ void mainWindow_c::updateInterface(void) {
     problem_c * pr = (problemSelector->getSelection() < puzzle->getNumberOfProblems())
       ? puzzle->getProblem(problemSelector->getSelection()) : 0;
 
-    /* the puzzle's pieces, else the default; cube grids only, not while a
+    /* the problem's pieces, else the default; cube grids only, not while a
      * solve reads them */
     {
-      const rotationGeometry::model_t model = rotationModelOf(*puzzle);
+      const rotationGeometry::model_t model = pr ? rotationModelOf(*pr) : slideModel;
       RotationPlay->value(model.play);
       RotationBevel->value(model.chamfer);
-      if (ggt->getGridType()->getType() == gridType_c::GT_BRICKS && !assmThread) {
+      if (pr && ggt->getGridType()->getType() == gridType_c::GT_BRICKS && !assmThread) {
         RotationPlay->activate();
         RotationBevel->activate();
       } else {
@@ -4203,8 +4205,8 @@ void mainWindow_c::CreateProblemTab(void) {
     layouter_c * group = new layouter_c(0, 0);
     group->box(FL_FLAT_BOX);
 
-    /* the pieces as printed: shapes are shared by the problems, so their
-     * play and bevel belong to the puzzle */
+    /* the pieces as printed, of the problem selected below: problems that
+     * share shapes may be made differently */
     new LSeparator_c(0, 0, 1, 1, "Pieces", false);
     {
       layouter_c * m = new layouter_c(0, 1, 1, 1);
@@ -4212,12 +4214,12 @@ void mainWindow_c::CreateProblemTab(void) {
       RotationPlay = new LFl_Value_Input(1, 0, 1, 1);
       new LFl_Box(" Bevel ", 2, 0, 1, 1);
       RotationBevel = new LFl_Value_Input(3, 0, 1, 1);
-      RotationPlay->tooltip(" Gap between neighbouring cubes, in cube sizes, saved with the puzzle: rotation\n"
+      RotationPlay->tooltip(" Gap between neighbouring cubes, in cube sizes, saved with the problem: rotation\n"
                             " moves are checked against it and the STL export makes it. From puzzlecad:\n"
-                            " 2 $burr_inset / $burr_scale. The default 0.002 is made for slides: turns usually\n"
-                            " need more (around 0.05 with sharp edges, less with a bevel) ");
+                            " 2 $burr_inset / $burr_scale. Without a stored one: 0.02 while the pieces may\n"
+                            " turn, else 0.002, made for slides ");
       RotationBevel->tooltip(" Length a 45 degree bevel cuts off each cube face, in cube sizes, saved with the\n"
-                             " puzzle. From puzzlecad: $burr_bevel / (1.414 $burr_scale). A bevel lets pieces\n"
+                             " problem. From puzzlecad: $burr_bevel / (1.414 $burr_scale). A bevel lets pieces\n"
                              " turn with less play: around 0.1 at the 0.01 play of a 3D print ");
       for (Fl_Value_Input * in : { RotationPlay, RotationBevel }) {
         in->step(0.0001);
@@ -4452,9 +4454,9 @@ void mainWindow_c::CreateSolveTab(void) {
                              "   Balanced (the usual choice): also plans turns those paths make with more play.\n"
                              "   Slow: also plans every other turn that ends in a free place; can take long,\n"
                              "   and up to about 1 GB of memory.\n"
-                             " The Play and Bevel defaults are the STL export's, made for slides; turns usually\n"
-                             " need more clearance: a play around 0.05 with sharp edges, or a bevel around 0.1\n"
-                             " at the 0.01 play of a 3D print. Optimize Turns measures what a solution needs. ");
+                             " Without stored ones, Play and Bevel are 0.02 and 0.05 where the pieces may turn.\n"
+                             " Sharp edges need a play around 0.05, a 3D print's 0.01 play a bevel around 0.1.\n"
+                             " Optimize Turns measures what a solution needs. ");
       RotationMoves->clear_visible_focus();
       r->end();
     }

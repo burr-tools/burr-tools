@@ -13,6 +13,7 @@
 #include "../src/lib/disasmtomoves.h"
 #include "../src/lib/problem.h"
 #include "../src/lib/puzzle.h"
+#include "../src/lib/rotationtables.h"
 #include "../src/lib/solution.h"
 #include "../src/lib/solvethread.h"
 #include "../src/lib/voxel.h"
@@ -116,6 +117,55 @@ TEST_CASE("the Search options count the rows changed from their defaults", "[ui]
   CHECK(changedOptions(o) == 4);
 }
 
+TEST_CASE("the facts carry the play a disassembly was measured to need", "[ui][solver][rotations]") {
+  auto p = puzzle_c::load("test/data/turning-disassembly.xmpuzzle");
+  REQUIRE(p);
+  problem_c & prob = *p->getProblem(0);
+  auto g = prob.lockSolutions();
+  CHECK(solutionFacts(prob)[0].turns > 0);
+  CHECK_FALSE(solutionFacts(prob)[0].play);
+
+  solutionPlay_t play;
+  play.upper = 0.004;
+  play.lower = 0.0021;
+  play.bevel = 0.03;
+  prob.getSavedSolution(0)->setPlay(play);
+  REQUIRE(solutionFacts(prob)[0].play);
+  CHECK(*solutionFacts(prob)[0].play == MeasuredPlay{ 0.004, 0.0021, 0.03, false, 0, 0, 0 });
+
+  play.hasBevel = true;
+  play.bevelPlay = 0.002;
+  play.bevelUpper = 0.05;
+  play.bevelLower = 0.04;
+  prob.getSavedSolution(0)->setPlay(play);
+  CHECK(*solutionFacts(prob)[0].play == MeasuredPlay{ 0.004, 0.0021, 0.03, true, 0.05, 0.04, 0.002 });
+}
+
+TEST_CASE("the rotation search is a Search options row only where the pieces may rotate", "[ui][solver][rotations]") {
+  SolverOptions o;
+  CHECK(o.rotation == RotationSearch::Balanced);
+  o.rotation = RotationSearch::Slow;
+  CHECK(changedOptions(o) == 0);
+  CHECK(changedOptions(o, true) == 1);
+}
+
+TEST_CASE("the rotation search gives the mode, and turns only with the disassembly checked", "[ui][solver][rotations]") {
+  SolverOptions o;
+  CHECK(rotationMode(o, false) == ROTATION_OFF);
+  CHECK(rotationMode(o, true) == ROTATION_BALANCED);
+  o.rotation = RotationSearch::Fast;
+  CHECK(rotationMode(o, true) == ROTATION_FAST);
+  o.rotation = RotationSearch::Slow;
+  CHECK(rotationMode(o, true) == ROTATION_SLOW);
+
+  // assemblies only: nothing to turn
+  CHECK_FALSE(solverParameters(o, true).flags & solveThread_c::PAR_ROTATION_MOVES);
+  o.disassemble = true;
+  CHECK(solverParameters(o, true).flags & solveThread_c::PAR_ROTATION_MOVES);
+  CHECK_FALSE(solverParameters(o, false).flags & solveThread_c::PAR_ROTATION_MOVES);
+  CHECK_FALSE(solverParameters(o).flags & solveThread_c::PAR_ROTATION_MOVES);
+}
+
 // --- the run ------------------------------------------------------------------
 
 TEST_CASE("the Run buttons follow the state table", "[ui][solver]") {
@@ -124,12 +174,12 @@ TEST_CASE("the Run buttons follow the state table", "[ui][solver]") {
   f.problem = f.solvable = true;
   f.solveState = SS_UNSOLVED;
   CHECK(runState(f) == RunState::Idle);
-  CHECK(runButtons(f) == RunButtons{ true, true, false, false, false });
+  CHECK(runButtons(f) == RunButtons{ true, true, false, false });
 
   f.threadHere = true;
   f.action = solveThread_c::ACT_PREPARATION;
   CHECK(runState(f) == RunState::Preparing);
-  CHECK(runButtons(f) == RunButtons{ false, false, false, true, false });
+  CHECK(runButtons(f) == RunButtons{ false, false, false, true });
 
   f.action = solveThread_c::ACT_ASSEMBLING;
   CHECK(runState(f) == RunState::Running);
@@ -140,13 +190,13 @@ TEST_CASE("the Run buttons follow the state table", "[ui][solver]") {
   CHECK(runState(f) == RunState::Stopping);
   CHECK(runButtons(f) == RunButtons{});
 
-  // stopped: Continue resumes, the explorer may look
+  // stopped: Continue resumes
   f.threadHere = false;
   f.action = -1;
   f.solveState = SS_SOLVING;
-  f.canContinue = f.hasAssembler = true;
+  f.canContinue = true;
   CHECK(runState(f) == RunState::Paused);
-  CHECK(runButtons(f) == RunButtons{ true, true, true, false, true });
+  CHECK(runButtons(f) == RunButtons{ true, true, true, false });
 
   // prepared: the same buttons, the state named Ready
   f.prepared = true;
@@ -156,9 +206,8 @@ TEST_CASE("the Run buttons follow the state table", "[ui][solver]") {
 
   f.prepared = false;
   f.solveState = SS_SOLVED;
-  f.hasAssembler = false;
   CHECK(runState(f) == RunState::Finished);
-  CHECK(runButtons(f) == RunButtons{ true, true, false, false, false });
+  CHECK(runButtons(f) == RunButtons{ true, true, false, false });
 }
 
 TEST_CASE("nothing runs while another problem is solved or an analysis runs", "[ui][solver]") {
@@ -179,10 +228,10 @@ TEST_CASE("an analysis is stopped with Stop, from any problem, and nothing else 
   f.problem = f.solvable = true;
   f.solveState = SS_SOLVED;
   f.busy = f.analysing = true;
-  CHECK(runButtons(f) == RunButtons{ false, false, false, true, false });
+  CHECK(runButtons(f) == RunButtons{ false, false, false, true });
   // another problem selected meanwhile, unsolved: still Stop, and only Stop
   f.solveState = SS_UNSOLVED;
-  CHECK(runButtons(f) == RunButtons{ false, false, false, true, false });
+  CHECK(runButtons(f) == RunButtons{ false, false, false, true });
   // told to stop: nothing to press until it has
   f.analysing = false;
   CHECK(runButtons(f) == RunButtons{});
@@ -439,8 +488,8 @@ TEST_CASE("an analysis that finds nothing keeps a stored disassembly", "[ui][sol
   CHECK(cannot.empty());
   REQUIRE(prob.getSavedSolution(0)->getDisassembly() != nullptr);
   CHECK(prob.getSavedSolution(0)->getDisassembly()->movesText() == level);
-  // the list says it turns pieces: the player shows a message instead (#231)
-  CHECK(solutionFacts(prob)[0].turns);
+  // the list says how many turns it has
+  CHECK(solutionFacts(prob)[0].turns == stored->sumRotations());
   CHECK(solutionFacts(prob)[0].da == DaState::Stored);
 
   SECTION("a level kept without its moves is kept too") {
@@ -863,8 +912,6 @@ TEST_CASE("pieces are named by shape, copies of one shape S5.1, S5.2", "[ui][sol
     CHECK(chips[i].id == (copies > 1 ? base + "." + std::to_string(chips[i].copy + 1) : base));
   }
   CHECK(pieceChips(prob, nullptr).empty());
-  // every piece the problem may hold: the placed ones and more
-  CHECK(pieceChips(prob).size() == prob.getNumberOfPieces());
 }
 
 TEST_CASE("a solution's STL files are one per placed shape, named safely", "[ui][solver]") {
@@ -941,6 +988,49 @@ TEST_CASE("solution moves stay in the list", "[ui][solver]") {
   CHECK(rowAfter(SolverAction::First, 7, 20) == 0);
   CHECK(rowAfter(SolverAction::TogglePlay, 7, 20) == 7);
   CHECK(rowAfter(SolverAction::Next, -1, 0) == -1);
+}
+
+TEST_CASE("the activity says when the results come from another rotation search, or skipped turns",
+          "[ui][solver][rotations]") {
+  RunFacts f;
+  f.problem = f.solvable = true;
+  f.solveState = SS_SOLVED;
+  CHECK(runNote(f) == RunNote::None);
+  f.otherRotationMoves = true;
+  CHECK(runNote(f) == RunNote::OtherRotationMoves);
+  f.solveState = SS_SOLVING;                     // paused part way
+  CHECK(runNote(f) == RunNote::OtherRotationMoves);
+  f.solveState = SS_UNSOLVED;                    // nothing to say it of
+  CHECK(runNote(f) == RunNote::None);
+
+  // a search that finished here, having skipped turns
+  f.otherRotationMoves = false;
+  f.threadHere = true;
+  f.action = solveThread_c::ACT_FINISHED;
+  f.turnsSkipped = true;
+  CHECK(runNote(f) == RunNote::TurnsMayBeMissing);
+  f.otherRotationMoves = true;                   // the choice changed since: that comes first
+  CHECK(runNote(f) == RunNote::OtherRotationMoves);
+  f.otherRotationMoves = false;
+  f.action = solveThread_c::ACT_ASSEMBLING;      // still going
+  CHECK(runNote(f) == RunNote::None);
+
+  // its thread has ended: still said, as long as the solve stands
+  f.threadHere = false;
+  f.action = -1;
+  f.solveState = SS_SOLVED;
+  CHECK(runNote(f) == RunNote::TurnsMayBeMissing);
+  f.turnsSkipped = false;
+  CHECK(runNote(f) == RunNote::None);
+}
+
+TEST_CASE("the reasons turns were skipped, in burrTxt's order", "[ui][solver][rotations]") {
+  CHECK(skippedTurns(0).empty());
+  CHECK(skippedTurns(rotationContext_c::SKIP_PLANNER) == std::vector<SkippedTurns>{ SkippedTurns::Planner });
+  CHECK(skippedTurns(rotationContext_c::SKIP_GROUPS | rotationContext_c::SKIP_RADIUS)
+        == std::vector<SkippedTurns>{ SkippedTurns::Radius, SkippedTurns::Groups });
+  CHECK(skippedTurns(rotationContext_c::SKIP_RADIUS | rotationContext_c::SKIP_PLANNER | rotationContext_c::SKIP_PIECES
+                     | rotationContext_c::SKIP_GROUPS).size() == 4);
 }
 
 TEST_CASE("the thread's every action names the run and its activity", "[ui][solver]") {

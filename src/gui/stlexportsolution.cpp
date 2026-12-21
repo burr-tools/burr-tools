@@ -331,10 +331,10 @@ stlExportSolution_c::stlExportSolution_c(puzzle_c * p,
   }
 
   /* the pieces this problem's rotation moves are checked for, when the
-   * puzzle says which: else bevel and offset stay the exporter's mm, as in
+   * problem says which: else bevel and offset stay the exporter's mm, as in
    * earlier releases */
-  if (puzzle->getRotationModel())
-    stl->followModel(*puzzle->getRotationModel());
+  if (puzzle->getProblem(problemIndex)->getRotationModel())
+    stl->followModel(*puzzle->getProblem(problemIndex)->getRotationModel());
 
   addParameterFrame(2);
 

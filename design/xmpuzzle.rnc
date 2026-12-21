@@ -62,8 +62,8 @@ start = puzzle2 | envelope | burrtools
 puzzle2 =
   element puzzle {
     attribute version { "2" },
-    ## The pieces' actual play and bevel (see problemModel), when one was
-    ## chosen. BurrTools 0.8 ignores them, so they need no version 3.
+    ## Read, not written: files from before the play and bevel belonged to
+    ## each problem have them here, for all problems.
     (attribute rotationPlay { play },
      attribute rotationBevel { bevel })?,
     body2
@@ -172,13 +172,14 @@ comment =
 # Problems
 # ---------------------------------------------------------------------------
 
-# Versions 2 and 3 differ in the play and bevel (on <problem> in 3) and in
+# Versions 2 and 3 differ in the names of the play and bevel and in
 # what only version 3 keeps: the clearance on <solution> and the turns in
 # <state>. Everything else is shared.
 
 problem2 =
   element problem {
     problemAttributes,
+    problemModel2?,
     problemDefinition,
     assembler?,
     element solutions { solution2+ }?,
@@ -196,18 +197,18 @@ problem3 =
   }
 
 ## The pieces' actual play and bevel, as they are or will be printed or cut:
-## turns in disassemblies are checked against them. In version 3 they
-## belong to each problem. In version 2 they are <puzzle rotationPlay
-## rotationBevel>. Absent: none was chosen.
-##
-## For now BurrTools has one model per puzzle: it writes it into every
-## problem, and on reading takes the first problem that has them (the
-## others are not looked at). That must change before a release has
-## version 3: a version 3 file is read completely, so a release must keep
-## every problem's model.
+## turns in disassemblies are checked against them. They belong to each
+## problem: problems that share shapes may be made differently. Absent: none
+## was chosen.
 problemModel =
   attribute play { play },
   attribute bevel { bevel }
+
+## The same in version 2. BurrTools 0.8 ignores these attributes, so they
+## need no version 3.
+problemModel2 =
+  attribute rotationPlay { play },
+  attribute rotationBevel { bevel }
 
 ## Gap between neighbouring cubes, as a fraction of a cube: 0.001 <= play < 1.
 play = xsd:double
@@ -230,7 +231,10 @@ problemAttributes =
   ## play or bevel keeps a search that turns cannot have affected.
   attribute rotationMode { "off" | "fast" | "balanced" | "slow" | "mixed" }?,
   ## The most holes an assembly may have; omitted: no limit.
-  attribute maxHoles { xsd:unsignedInt }?
+  attribute maxHoles { xsd:unsignedInt }?,
+  ## The pieces may turn as well as slide (cube grid only); omitted: no,
+  ## unless a saved solution or search already turned them.
+  attribute rotations { "1" }?
 
 problemDefinition =
   ## The parts: called shapes for historical reasons. The pieces of the

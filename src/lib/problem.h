@@ -26,6 +26,7 @@
  */
 #include "assembler.h"
 #include "bt_assert.h"
+#include "rotationgeometry.h"
 
 #include <stdint.h>
 #include <vector>
@@ -48,7 +49,6 @@ class puzzle_c;
 class part_c;
 class solution_c;
 class xmlWriter_c;
-namespace rotationGeometry { struct model_t; }
 namespace pugi { class xml_node; }
 enum rotationMode_e : unsigned char;   // rotationtables.h
 
@@ -202,6 +202,21 @@ private:
   bool solveRotationModeMixed = false;
 
   /**
+   * Whether the pieces of this problem may turn (getRotations), and the
+   * play and bevel the turns are checked for (getRotationModel). Both the
+   * problem's and saved with it: problems that share shapes may be made
+   * differently.
+   */
+  bool rotations = false;
+  std::optional<rotationGeometry::model_t> rotationModel;
+  /* the file said whether they may turn (load): nothing is inferred then
+   * (adoptPuzzleRotationModel) */
+  bool rotationsStated = false;
+  /* a solve turned the pieces: a disassembly or a measured play, or a
+   * search state found with turns */
+  bool turnedBefore(void) const;
+
+  /**
    * number of holes maximally allowed
    * this value *may* be used to limit the number of holes, if you have piece ranges
    * in your puzzle. As soon as there are no piece ranges, this value can be calculated
@@ -242,10 +257,10 @@ public:
   ~problem_c(void);
 
   /**
-   * save the problem into the returned XML node; with a model, as
-   * attributes play and bevel (version 3 files keep them per problem)
+   * save the problem into the returned XML node; v3 picks the names of the
+   * play and bevel attributes (rotationPlay, rotationBevel in version 2)
    */
-  void save(xmlWriter_c & xml, const rotationGeometry::model_t * model = nullptr) const;
+  void save(xmlWriter_c & xml, bool v3 = false) const;
 
   /**
    * return the puzzle that this problem belongs to
@@ -421,7 +436,7 @@ public:
   /** invalidate the value */
   void setMaxHolesInvalid(void) { maxHoles = 0xFFFFFFFF; }
 
-  /** The puzzle's pieces changed (puzzle_c::setRotationModel): the
+  /** The problem's pieces changed (setRotationModel): the
    *  solutions become unknown (searchDependsOnRotationModel: unless the
    *  search was made without turns), and when the pieces got tighter (less play
    *  or a smaller bevel, which adds material) the disassemblies that turn
@@ -434,6 +449,43 @@ public:
    *  which mode found it is unknown (a file without the problem's
    *  rotationMode, mixed runs) */
   bool searchDependsOnRotationModel(void) const;
+
+  /** Whether the pieces may turn as well as slide: what a front end offers
+   *  the turn search for (the Qt GUI); the library solves with turns
+   *  whenever it is asked to (rotationContextFor), as burrTxt -R and
+   *  Python's solve(rotations=...) do. Cube grids only. */
+  bool getRotations(void) const { return rotations; }
+  void setRotations(bool on) { rotations = on; }
+
+  /** The pieces' play and bevel (rotationGeometry::model_t) the turns are
+   *  checked for, unset for the default (rotationSettings_t::model, see
+   *  rotationModelOf); the STL export makes them and the views' STL style
+   *  draws them. */
+  const std::optional<rotationGeometry::model_t> & getRotationModel(void) const { return rotationModel; }
+  /** Store the model; throws when it is not a valid one (validRotationModel).
+   *  Other pieces are an edit of the problem: piecesChanged, when the model
+   *  differs from the one in force (tighter when the play or the bevel
+   *  shrinks). A front end drops what points into a disassembly first. */
+  void setRotationModel(const rotationGeometry::model_t & model);
+  /** back to the default model, an edit like setRotationModel */
+  void clearRotationModel(void);
+  /** the model as loaded or restored, without piecesChanged: for the file
+   *  loader and the undo history's snapshots */
+  void adoptRotationModel(const std::optional<rotationGeometry::model_t> & model) { rotationModel = model; }
+  /** how many disassemblies setRotationModel(model) drops: those that turn,
+   *  when the model is tighter */
+  unsigned int droppedByRotationModel(const rotationGeometry::model_t & model) const;
+  /** whether setRotationModel(model) resets the search
+   *  (searchDependsOnRotationModel), when the model differs */
+  bool resetByRotationModel(const rotationGeometry::model_t & model) const;
+  /** rotationGeometry::minPlay (0.001) <= play < 1 and 0 <= bevel < half the cube */
+  static bool validRotationModel(const rotationGeometry::model_t & model);
+  /** A file from before the model was the problem's (2026-12) stored one
+   *  for the whole puzzle: it becomes this problem's, and the pieces may
+   *  rotate when a solve already turned them (a disassembly or a measured
+   *  play) or a search state was found with turns, unless the file says
+   *  whether they may (rotations="0", which save writes for that case). */
+  void adoptPuzzleRotationModel(const std::optional<rotationGeometry::model_t> & model);
   //@}
 
   /**

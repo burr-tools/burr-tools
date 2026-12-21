@@ -673,47 +673,112 @@ TEST_CASE("problem: a refused restore keeps SOLVING but can no longer start",
 /* the rotation model                                                  */
 /* ------------------------------------------------------------------ */
 
-TEST_CASE("puzzle: the pieces' play and bevel are saved with the puzzle", "[problem][rotations]") {
+TEST_CASE("problem: whether the pieces turn, and their play and bevel, are saved with the problem",
+          "[problem][rotations]") {
   Fixture f = makeFixture(1);
-  CHECK_FALSE(f.puzzle->getRotationModel());
+  f.puzzle->addProblem();
+  CHECK_FALSE(f.problem->getRotationModel());
+  CHECK_FALSE(f.problem->getRotations());
 
   /* unset, nothing is written */
   auto plain = reloadEdited(*f.puzzle, [](std::string & text) {
     CHECK(text.find("<puzzle version=\"2\">") != std::string::npos);
     CHECK(text.find("rotationPlay") == std::string::npos);
+    CHECK(text.find("rotations=") == std::string::npos);
   });
-  CHECK_FALSE(plain->getRotationModel());
+  CHECK_FALSE(plain->getProblem(0)->getRotationModel());
+  CHECK_FALSE(plain->getProblem(0)->getRotations());
 
-  f.puzzle->setRotationModel({ 0.0126, 0.0317 });
+  f.problem->setRotations(true);
+  f.problem->setRotationModel({ 0.0126, 0.0317 });
   auto p = reloadEdited(*f.puzzle, [](std::string & text) {
-    /* on the puzzle, not on a problem: the problems share the pieces.
+    /* on the problem: problems that share shapes may be made differently.
      * Version 2: without turns 0.8 can open the file, it skips the model */
-    CHECK(text.find("<puzzle version=\"2\" rotationPlay=\"0.0126\" rotationBevel=\"0.0317\"") != std::string::npos);
+    CHECK(text.find("<puzzle version=\"2\">") != std::string::npos);
+    CHECK(text.find("rotations=\"1\" rotationPlay=\"0.0126\" rotationBevel=\"0.0317\"") != std::string::npos);
   });
-  REQUIRE(p->getRotationModel());
-  CHECK(p->getRotationModel()->play == 0.0126);
-  CHECK(p->getRotationModel()->chamfer == 0.0317);
+  REQUIRE(p->getProblem(0)->getRotationModel());
+  CHECK(p->getProblem(0)->getRotationModel()->play == 0.0126);
+  CHECK(p->getProblem(0)->getRotationModel()->chamfer == 0.0317);
+  CHECK(p->getProblem(0)->getRotations());
+  /* the other problem keeps its own: none */
+  CHECK_FALSE(p->getProblem(1)->getRotationModel());
+  CHECK_FALSE(p->getProblem(1)->getRotations());
 
-  /* a copied puzzle keeps it */
+  /* a copied problem, and a copied puzzle, keep them */
   puzzle_c copy(f.puzzle.get());
-  REQUIRE(copy.getRotationModel());
-  CHECK(copy.getRotationModel()->play == 0.0126);
+  REQUIRE(copy.getProblem(0)->getRotationModel());
+  CHECK(copy.getProblem(0)->getRotationModel()->play == 0.0126);
+  CHECK(copy.getProblem(0)->getRotations());
+  const unsigned dup = f.puzzle->addProblem(f.problem);
+  REQUIRE(f.puzzle->getProblem(dup)->getRotationModel());
+  CHECK(f.puzzle->getProblem(dup)->getRotations());
 
-  f.puzzle->clearRotationModel();
-  CHECK_FALSE(f.puzzle->getRotationModel());
+  f.problem->clearRotationModel();
+  CHECK_FALSE(f.problem->getRotationModel());
+  CHECK(rotationModelOf(*f.problem).play == rotationSettings_t{}.model.play);
 }
 
-TEST_CASE("puzzle: an invalid rotation model is refused, in a file and by the setter",
+TEST_CASE("problem: a file with the play and bevel on the puzzle gives them to every problem",
+          "[problem][rotations]") {
+  /* before 2026-12 the model was the puzzle's: every problem takes it
+   * over; a problem whose search was made with turns may rotate, one made
+   * without, or never solved, may not (design/2026-12-13-qtgui-rotations.md D4) */
+  SolvingFixture f = makeSolvingFixture(1, 1);
+  f.problem->removeAllSolutions();
+  f.problem->noteSolveRotationMode(ROTATION_BALANCED);
+  f.problem->setAssembler(std::make_unique<assembler_1_c>(*f.problem, bttest::settings()));
+  f.problem->finishedSolving();
+  f.puzzle->addProblem();
+  const unsigned off = f.puzzle->addProblem(f.problem);
+  f.puzzle->getProblem(off)->noteSolveRotationMode(ROTATION_OFF);
+  f.puzzle->getProblem(off)->setAssembler(std::make_unique<assembler_1_c>(*f.puzzle->getProblem(off), bttest::settings()));
+  f.puzzle->getProblem(off)->finishedSolving();
+  auto p = reloadEdited(*f.puzzle, [](std::string & text) {
+    replaceOnce(text, "<puzzle version=\"2\">", "<puzzle version=\"2\" rotationPlay=\"0.05\" rotationBevel=\"0.04\">");
+    // a file of then does not say whether the pieces may turn (the problem
+    // solved with turns has the switch off here: saved as rotations="0")
+    replaceOnce(text, " rotations=\"0\"", "");
+  });
+  REQUIRE(p->getNumberOfProblems() == 3);
+  for (unsigned i = 0; i < 3; i++) {
+    INFO("problem " << i);
+    REQUIRE(p->getProblem(i)->getRotationModel());
+    CHECK(p->getProblem(i)->getRotationModel()->play == 0.05);
+    CHECK(p->getProblem(i)->getRotationModel()->chamfer == 0.04);
+  }
+  CHECK(p->getProblem(0)->getRotations());          // solved with turns
+  CHECK_FALSE(p->getProblem(1)->getRotations());    // never solved
+  CHECK_FALSE(p->getProblem(off)->getRotations());  // solved without
+  // nothing reset on the way in
+  CHECK(p->getProblem(0)->getSolveState() == SS_SOLVED);
+
+  /* a file of then without a model: turns were checked for the default of
+   * then, the pieces of slides, not for today's default of turning pieces */
+  auto none = reloadEdited(*f.puzzle, [](std::string & text) { replaceOnce(text, " rotations=\"0\"", ""); });
+  REQUIRE(none->getProblem(0)->getRotationModel());
+  CHECK(none->getProblem(0)->getRotationModel()->play == slideModel.play);
+  CHECK(none->getProblem(0)->getRotations());
+  CHECK_FALSE(none->getProblem(1)->getRotationModel());
+
+  /* saved again: on the problems, no longer on the puzzle */
+  reloadEdited(*p, [](std::string & text) {
+    CHECK(text.find("<puzzle version=\"2\">") != std::string::npos);
+    CHECK(text.find("rotationPlay=\"0.05\"") != std::string::npos);
+  });
+}
+
+TEST_CASE("problem: an invalid rotation model is refused, in a file and by the setter",
           "[problem][rotations]") {
   Fixture f = makeFixture(1);
-  CHECK_THROWS(f.puzzle->setRotationModel({ 0, 0.03 }));
-  CHECK_THROWS(f.puzzle->setRotationModel({ 0.0005, 0.03 }));
-  CHECK_THROWS(f.puzzle->setRotationModel({ 1, 0 }));
-  CHECK_THROWS(f.puzzle->setRotationModel({ 0.08, -0.01 }));
-  CHECK_THROWS(f.puzzle->setRotationModel({ 0.08, 0.46 }));
-  CHECK_FALSE(f.puzzle->getRotationModel());
+  CHECK_THROWS(f.problem->setRotationModel({ 0, 0.03 }));
+  CHECK_THROWS(f.problem->setRotationModel({ 0.0005, 0.03 }));
+  CHECK_THROWS(f.problem->setRotationModel({ 1, 0 }));
+  CHECK_THROWS(f.problem->setRotationModel({ 0.08, -0.01 }));
+  CHECK_THROWS(f.problem->setRotationModel({ 0.08, 0.46 }));
+  CHECK_FALSE(f.problem->getRotationModel());
 
-  f.puzzle->setRotationModel({ 0.05, 0.03 });
+  f.problem->setRotationModel({ 0.05, 0.03 });
   for (auto [from, to] : { std::pair{ "rotationPlay=\"0.05\"", "rotationPlay=\"0\"" },
                            { "rotationPlay=\"0.05\"", "rotationPlay=\"0.05x\"" },
                            { "rotationPlay=\"0.05\"", "" },
@@ -721,6 +786,11 @@ TEST_CASE("puzzle: an invalid rotation model is refused, in a file and by the se
     INFO(from << " -> " << to);
     CHECK_THROWS(reloadEdited(*f.puzzle, [&](std::string & text) { replaceOnce(text, from, to); }));
   }
+  /* the same on the puzzle, as files from before 2026-12 have it */
+  f.problem->clearRotationModel();
+  CHECK_THROWS(reloadEdited(*f.puzzle, [&](std::string & text) {
+    replaceOnce(text, "<puzzle version=\"2\">", "<puzzle version=\"2\" rotationPlay=\"0\" rotationBevel=\"0.03\">");
+  }));
 }
 
 TEST_CASE("puzzle: the rotation play and bevel need the cube grid", "[problem][rotations]") {
@@ -728,7 +798,10 @@ TEST_CASE("puzzle: the rotation play and bevel need the cube grid", "[problem][r
   auto toPrisms = [](std::string & text) { replaceOnce(text, "<gridType type=\"0\"", "<gridType type=\"1\""); };
   /* the same file without the model loads on the other grid */
   CHECK_NOTHROW(reloadEdited(*f.puzzle, toPrisms));
-  f.puzzle->setRotationModel({ 0.05, 0.03 });
+  f.problem->setRotations(true);
+  CHECK_THROWS(reloadEdited(*f.puzzle, toPrisms));
+  f.problem->setRotations(false);
+  f.problem->setRotationModel({ 0.05, 0.03 });
   CHECK_THROWS(reloadEdited(*f.puzzle, toPrisms));
 }
 
@@ -851,7 +924,7 @@ TEST_CASE("problem: which rotation mode the solve state comes from, saved with i
   });
 }
 
-TEST_CASE("puzzle: other pieces make every problem's solutions unknown", "[problem][rotations]") {
+TEST_CASE("problem: other pieces make its solutions unknown, and only its", "[problem][rotations]") {
   auto solved = [] {
     SolvingFixture f = makeSolvingFixture(1, 1);
     f.problem->finishedSolving();
@@ -863,23 +936,27 @@ TEST_CASE("puzzle: other pieces make every problem's solutions unknown", "[probl
    * disassemblies that turn: test_rotation_disassembly) */
   for (rotationGeometry::model_t m : { rotationGeometry::model_t{ 0.07, 0.032 }, rotationGeometry::model_t{ 0.001, 0.01 } }) {
     SolvingFixture set = solved();
-    set.puzzle->setRotationModel(m);
+    const unsigned other = set.puzzle->addProblem(set.problem);
+    set.puzzle->getProblem(other)->setAssembler(std::make_unique<assembler_1_c>(*set.puzzle->getProblem(other), bttest::settings()));
+    set.puzzle->getProblem(other)->finishedSolving();
+    set.problem->setRotationModel(m);
     CHECK(set.problem->getSolveState() == SS_UNKNOWN);
+    CHECK(set.puzzle->getProblem(other)->getSolveState() == SS_SOLVED);
   }
 
   /* storing the model that applies already (the default) changes nothing */
   SolvingFixture same = solved();
-  same.puzzle->setRotationModel(rotationSettings_t{}.model);
-  CHECK(same.puzzle->getRotationModel());
+  same.problem->setRotationModel(defaultRotationModel(same.problem->getRotations()));
+  CHECK(same.problem->getRotationModel());
   CHECK(same.problem->getSolveState() == SS_SOLVED);
 
   /* clearing a model that is not there is no edit */
   SolvingFixture noEdit = solved();
-  noEdit.puzzle->clearRotationModel();
+  noEdit.problem->clearRotationModel();
   CHECK(noEdit.problem->getSolveState() == SS_SOLVED);
 }
 
-TEST_CASE("puzzle: other pieces keep a search made without turns", "[problem][rotations]") {
+TEST_CASE("problem: other pieces keep a search made without turns", "[problem][rotations]") {
   auto solvedWith = [](std::optional<rotationMode_e> mode) {
     SolvingFixture f = makeSolvingFixture(1, 1);
     f.problem->removeAllSolutions();
@@ -896,19 +973,19 @@ TEST_CASE("puzzle: other pieces keep a search made without turns", "[problem][ro
     /* without turns the pieces do not matter, also after a reload */
     SolvingFixture off = solvedWith(ROTATION_OFF);
     CHECK_FALSE(off.problem->searchDependsOnRotationModel());
-    CHECK(off.puzzle->resetByRotationModel(m) == 0);
-    off.puzzle->setRotationModel(m);
+    CHECK_FALSE(off.problem->resetByRotationModel(m));
+    off.problem->setRotationModel(m);
     CHECK(off.problem->getSolveState() == SS_SOLVED);
     auto back = reloadEdited(*off.puzzle, [](std::string &) {});
-    CHECK(back->resetByRotationModel(rotationGeometry::model_t{ 0.2, 0.05 }) == 0);
+    CHECK_FALSE(back->getProblem(0)->resetByRotationModel(rotationGeometry::model_t{ 0.2, 0.05 }));
 
     /* with turns, or not knowing, the search starts over */
     for (std::optional<rotationMode_e> mode : { std::optional<rotationMode_e>(ROTATION_FAST), std::optional<rotationMode_e>() }) {
       SolvingFixture on = solvedWith(mode);
       CHECK(on.problem->searchDependsOnRotationModel());
-      CHECK(on.puzzle->resetByRotationModel(m) == 1);
-      CHECK(on.puzzle->resetByRotationModel(rotationModelOf(*on.puzzle)) == 0);
-      on.puzzle->setRotationModel(m);
+      CHECK(on.problem->resetByRotationModel(m));
+      CHECK_FALSE(on.problem->resetByRotationModel(rotationModelOf(*on.problem)));
+      on.problem->setRotationModel(m);
       CHECK(on.problem->getSolveState() == SS_UNKNOWN);
     }
   }
