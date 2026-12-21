@@ -760,10 +760,6 @@ void movementAnalysator_c::init_find(disassemblerNode_c * nd, const std::vector<
   prepare();
 }
 
-/* at first we check if movement is possible at all in the current direction, if so
- * the next thing to do is to check if something can be removed, and finally we look for longer
- * movements in the actual direction
- */
 void movementAnalysator_c::noteRemoval(const disassemblerNode_c * n) {
   if (next_pn > (int)MAX_ROTATION_PIECES)
     return;
@@ -783,6 +779,10 @@ bool movementAnalysator_c::slideIsPartOfRemoval(void) {
   return same;
 }
 
+/* at first we check if movement is possible at all in the current direction, if so
+ * the next thing to do is to check if something can be removed, and finally we look for longer
+ * movements in the actual direction
+ */
 disassemblerNode_c * movementAnalysator_c::find(void) {
 
   disassemblerNode_c * n = 0;

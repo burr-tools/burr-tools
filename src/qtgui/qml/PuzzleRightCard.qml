@@ -44,7 +44,7 @@ import BurrTools.Ui
 //   │ ⌄ Movement                   slides only │   the cube grid only
 //   │  ⑭( ) Pieces may rotate                  │
 //   │     Pieces only slide. Most puzzles …    │   its help
-//   │  ⑮Play [0.002]  Bevel [0.03]             │   while they may rotate
+//   │  ⑮Play [0.02]  Bevel [0.05]              │   while they may rotate
 //   │     Play is the gap … / the range, red   │   help, or why a value is refused
 //   └──────────────────────────────────────────┘
 Card {
@@ -879,6 +879,14 @@ Card {
                     Accessible.ignored: true
                     color: Theme.text
                     font.pixelSize: Theme.fontSecondary
+                    // the label switches it too
+                    MouseArea {
+                        objectName: "puzzle.movement.rotation.label"
+                        anchors.fill: parent
+                        enabled: rotationSwitch.enabled
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: rotationSwitch.click()
+                    }
                 }
             }
             Help {

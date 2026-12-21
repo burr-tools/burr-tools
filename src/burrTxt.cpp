@@ -240,8 +240,8 @@ void usage(bool full = false) {
   cout << "          slow      also plans every other turn whose end pose is free; can take\n";
   cout << "                    long, and up to about 1 GB of memory\n";
   cout << "  -m play,bevel  physical model for -R, in cube sizes, for every problem, in place of\n";
-  cout << "        the one it stores (else 0.002,0.03, the STL export's, made for slides; turns usually\n";
-  cout << "        need more, see -P): gap between cubes, length a 45 degree bevel cuts\n";
+  cout << "        the one it stores (else 0.02,0.05; -P measures what a disassembly needs):\n";
+  cout << "        gap between cubes, length a 45 degree bevel cuts\n";
   cout << "        off each face; from puzzlecad's $burr_inset i, $burr_bevel b, $burr_scale s:\n";
   cout << "        play 2 i / s, bevel b / (1.414 s). Every cube is checked as a body of its own:\n";
   cout << "        a print that fuses a piece's cubes can miss a certified turn by up to about\n";
@@ -536,8 +536,7 @@ int main(int argv, char* args[]) {
   for (unsigned int pr = firstProblem; pr < lastProblem && pr < p.getNumberOfProblems(); pr++)
     defaultModel = defaultModel || !p.getProblem(pr)->getRotationModel();
   if (rotationMoves && settings.rotation.mode != ROTATION_OFF && (disassemble || !assemble) && defaultModel)
-    cerr << "note: turns are checked for the default play 0.002 and bevel 0.03, made for slides;"
-            " turns usually need more: set them with -m\n";
+    cerr << "note: turns are checked for the default play 0.02 and bevel 0.05: set the pieces' with -m\n";
 
   if (assemble) {
 

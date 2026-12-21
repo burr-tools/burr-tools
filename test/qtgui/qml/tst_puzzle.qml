@@ -384,8 +384,9 @@ TestCase {
         tryVerify(() => item("puzzle.movement.model").visible)
         verify(sw.checked)
         const play = item("puzzle.movement.play")
-        compare(play.text, "0.002")
-        compare(textOf("puzzle.movement.bevel"), "0.03")
+        // the default of pieces that may turn (user decision 2026-12-21)
+        compare(play.text, "0.02")
+        compare(textOf("puzzle.movement.bevel"), "0.05")
 
         // out of range: refused, saying why; the field shows the problem's value again
         play.text = "0.0005"
@@ -393,8 +394,8 @@ TestCase {
         const refusal = item("puzzle.movement.refusal")
         verify(refusal.visible)
         verify(refusal.text.indexOf("0.001") >= 0, refusal.text)
-        compare(App.puzzle.rotationPlay, 0.002)
-        compare(play.text, "0.002")
+        compare(App.puzzle.rotationPlay, 0.02)
+        compare(play.text, "0.02")
 
         // in range: the problem's, and the refusal goes
         play.text = "0.004"
@@ -405,10 +406,16 @@ TestCase {
 
         // one undo step each
         App.document.undo()
-        tryCompare(App.puzzle, "rotationPlay", 0.002)
+        tryCompare(App.puzzle, "rotationPlay", 0.02)
         App.document.undo()
         tryVerify(() => !App.puzzle.rotationOn)
         tryVerify(() => !item("puzzle.movement.model").visible)
+
+        // its label switches it too
+        mouseClick(item("puzzle.movement.rotation.label"))
+        tryVerify(() => App.puzzle.rotationOn)
+        mouseClick(item("puzzle.movement.rotation.label"))
+        tryVerify(() => !App.puzzle.rotationOn)
     }
 
     function test_movementIsNotOfferedOffTheCubeGrid() {

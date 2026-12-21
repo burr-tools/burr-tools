@@ -700,7 +700,7 @@ unsigned int puzzleHistory_c::droppedByRestore(const puzzle_c & puzzle, const sn
     if (!pr && p < puzzle.getNumberOfProblems())
       pr = puzzle.getProblem(p);
     if (pr)
-      n += pr->droppedByRotationModel(ps.rotationModel.value_or(rotationSettings_t{}.model));
+      n += pr->droppedByRotationModel(ps.rotationModel.value_or(defaultRotationModel(ps.rotations)));
   }
   return n;
 }

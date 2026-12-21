@@ -225,8 +225,9 @@ public:
   /* Why these play and bevel cannot be the problem's, with the range; empty
    * when they can */
   Q_INVOKABLE QString rotationModelError(double play, double bevel) const;
-  /* Set them, one undo step. One that drops disassemblies asks first
-   * (rotationDropRequested), and waits for confirmRotationModel(). */
+  /* Set them, one undo step. One that drops disassemblies or starts the
+   * search over asks first (rotationDropRequested), and waits for
+   * confirmRotationModel(). */
   Q_INVOKABLE void setRotationModel(double play, double bevel);
   Q_INVOKABLE void confirmRotationModel(void);
 
@@ -264,9 +265,10 @@ signals:
   void announceRequested(const QString & text);
   /* a field holding typed text commits it (keep) or drops it */
   void typingEnding(bool keep);
-  /* setRotationModel would drop disassemblies that turn pieces: QML asks,
-   * then confirmRotationModel() */
-  void rotationDropRequested(const QString & title, const QString & text);
+  /* setRotationModel would drop disassemblies that turn pieces or start the
+   * search over: QML asks, its button saying `confirm`, then
+   * confirmRotationModel() */
+  void rotationDropRequested(const QString & title, const QString & text, const QString & confirm);
 
 private:
 

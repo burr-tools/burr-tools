@@ -74,14 +74,21 @@ const char * rotationModeName(rotationMode_e mode);
 /** the mode a name of rotationModeName stands for; none for anything else */
 std::optional<rotationMode_e> rotationModeFromName(const std::string & name);
 
+/** The pieces of a problem that never turns and stores no model: the STL
+ *  export's from before rotation moves (offset 0.01 mm, bevel 0.3 mm on
+ *  10 mm cubes), so it exports and draws as it always did. Made for slides:
+ *  most turns need more clearance. */
+inline constexpr rotationGeometry::model_t slideModel = { 0.002, 0.03 };
+
+/** The pieces of a problem whose pieces may turn and that stores no model
+ *  (user decision 2026-12-21): room for turns as printed pieces have it.
+ *  Optimize Turns / burrTxt -P measure what a disassembly needs. */
+inline constexpr rotationGeometry::model_t turnModel = { 0.02, 0.05 };
+
 struct rotationSettings_t {
-  /** The model of a problem that stores none (problem_c::getRotationModel):
-   *  the STL export's defaults from before rotation moves (offset 0.01 mm,
-   *  bevel 0.3 mm on 10 mm cubes), so a problem that never turns exports
-   *  and draws as it always did. Turns usually need more clearance than
-   *  that; the GUI and burrTxt say so, and Optimize Turns / burrTxt -P
-   *  measure what a disassembly needs. */
-  rotationGeometry::model_t model = { 0.002, 0.03 };
+  /** The model turns are checked for when the problem stores none
+   *  (rotationSettingsFor; problem_c::getRotationModel) */
+  rotationGeometry::model_t model = turnModel;
   /** shift amounts of the compass wiggles and slides: every 0.05 from 0.05
    *  to 0.45 (see the TIC results in design/2026-10-19-rotation-moves.md) */
   std::vector<double> amounts = { 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45 };
@@ -479,11 +486,20 @@ turnPlay_t optimizeTurns(separation_c * s, const assembly_c * a, const problem_c
  */
 rotationSettings_t rotationSettingsFor(const problem_c & problem, rotationSettings_t settings);
 
-/** The model a problem's rotation moves are checked for: its own, else
- *  the default (rotationSettings_t::model). The 3D views' STL style draws
- *  only a stored one (problem_c::getRotationModel), so a problem without
- *  keeps their own look. */
+/** The model of a problem that stores none: turnModel while its pieces may
+ *  turn (problem_c::getRotations), else slideModel */
+rotationGeometry::model_t defaultRotationModel(bool rotations);
+
+/** The model a problem's pieces are made with, which its rotation moves
+ *  are checked for: its own, else defaultRotationModel. The 3D views' STL
+ *  style draws it only while the pieces may turn (btui::drawnRotationModel),
+ *  so a problem that never turns keeps their own look. */
 rotationGeometry::model_t rotationModelOf(const problem_c & problem);
+
+/** What an STL export of shape `shape` alone is compared with: the model
+ *  of the problems that use it (problem_c::usesShape) and whose pieces may
+ *  turn, slideModel when none of them turns, none when they differ. */
+std::optional<rotationGeometry::model_t> shapeRotationModel(const puzzle_c & puzzle, unsigned int shape);
 
 /** A solve that turns pieces stores the model it checks them for when the
  *  problem has none, so that a saved file says which pieces its

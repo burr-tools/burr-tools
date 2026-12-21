@@ -1710,8 +1710,9 @@ void TestPuzzle::playAndBevelOutOfRangeAreRefused() {
   QCOMPARE(f.puzzle()->rotationBevel(), 0.05);
   d->undo();
   f.puzzle()->refresh();
-  QCOMPARE(f.puzzle()->rotationPlay(), 0.002);
-  QCOMPARE(f.puzzle()->rotationBevel(), 0.03);
+  // no model stored: the default of pieces that may turn (user decision 2026-12-21)
+  QCOMPARE(f.puzzle()->rotationPlay(), 0.02);
+  QCOMPARE(f.puzzle()->rotationBevel(), 0.05);
   QVERIFY(f.problem().getRotations());
 }
 
@@ -1734,24 +1735,36 @@ void TestPuzzle::aTighterModelAsksBeforeItDropsDisassemblies() {
   s->togglePlay();
   f.app->layout()->setWorkspace(LayoutController::Puzzle);
 
-  // less play: asked first; no answer changes nothing
+  // less play: asked first, the search made with turns too; no answer changes nothing
   QSignalSpy asked(f.puzzle(), &PuzzleController::rotationDropRequested);
+  const solveState_e searched = f.problem().getSolveState();
+  QVERIFY(f.problem().searchDependsOnRotationModel());
   f.puzzle()->setRotationModel(0.001, 0.03);
   QCOMPARE(asked.count(), 1);
-  QCOMPARE(asked.last().at(0).toString(), QStringLiteral("Drop 1 disassembly?"));
+  QCOMPARE(asked.last().at(0).toString(), QStringLiteral("Start the search over and drop 1 disassembly?"));
+  QVERIFY(asked.last().at(1).toString().startsWith(QStringLiteral("The problem's search starts over")));
+  QCOMPARE(asked.last().at(2).toString(), QStringLiteral("Drop"));
   QVERIFY(stored());
   QCOMPARE(f.problem().getRotationModel()->play, 0.002);
+  QCOMPARE(f.problem().getSolveState(), searched);
   QVERIFY(!d->modified());
 
-  // more play drops nothing: no question
+  // more play drops nothing, but the search starts over: asked too (FLTK
+  // cb_RotationModel; review of #247)
   f.puzzle()->setRotationModel(0.004, 0.03);
-  QCOMPARE(asked.count(), 1);
+  QCOMPARE(asked.count(), 2);
+  QCOMPARE(asked.last().at(0).toString(), QStringLiteral("Start the search over?"));
+  QCOMPARE(asked.last().at(2).toString(), QStringLiteral("Change the pieces"));
+  QCOMPARE(f.problem().getRotationModel()->play, 0.002);
+  f.puzzle()->confirmRotationModel();
   QCOMPARE(f.problem().getRotationModel()->play, 0.004);
+  QVERIFY(f.problem().getSolveState() != searched);
   QVERIFY(stored());
 
   // the answer: dropped, and the file stays changed past an undo
   f.puzzle()->setRotationModel(0.001, 0.03);
-  QCOMPARE(asked.count(), 2);
+  QCOMPARE(asked.count(), 3);
+  QCOMPARE(asked.last().at(0).toString(), QStringLiteral("Drop 1 disassembly?"));
   f.puzzle()->confirmRotationModel();
   QCOMPARE(f.problem().getRotationModel()->play, 0.001);
   QVERIFY(!stored());

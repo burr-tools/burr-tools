@@ -3035,7 +3035,7 @@ void mainWindow_c::updateInterface(void) {
     /* the problem's pieces, else the default; cube grids only, not while a
      * solve reads them */
     {
-      const rotationGeometry::model_t model = pr ? rotationModelOf(*pr) : rotationSettings_t{}.model;
+      const rotationGeometry::model_t model = pr ? rotationModelOf(*pr) : slideModel;
       RotationPlay->value(model.play);
       RotationBevel->value(model.chamfer);
       if (pr && ggt->getGridType()->getType() == gridType_c::GT_BRICKS && !assmThread) {
@@ -4237,8 +4237,8 @@ void mainWindow_c::CreateProblemTab(void) {
       RotationBevel = new LFl_Value_Input(3, 0, 1, 1);
       RotationPlay->tooltip(" Gap between neighbouring cubes, in cube sizes, saved with the problem: rotation\n"
                             " moves are checked against it and the STL export makes it. From puzzlecad:\n"
-                            " 2 $burr_inset / $burr_scale. The default 0.002 is made for slides: turns usually\n"
-                            " need more (around 0.05 with sharp edges, less with a bevel) ");
+                            " 2 $burr_inset / $burr_scale. Without a stored one: 0.02 while the pieces may\n"
+                            " turn, else 0.002, made for slides ");
       RotationBevel->tooltip(" Length a 45 degree bevel cuts off each cube face, in cube sizes, saved with the\n"
                              " problem. From puzzlecad: $burr_bevel / (1.414 $burr_scale). A bevel lets pieces\n"
                              " turn with less play: around 0.1 at the 0.01 play of a 3D print ");
@@ -4483,9 +4483,9 @@ void mainWindow_c::CreateSolveTab(void) {
                              "   Balanced (the usual choice): also plans turns those paths make with more play.\n"
                              "   Slow: also plans every other turn that ends in a free place; can take long,\n"
                              "   and up to about 1 GB of memory.\n"
-                             " The Play and Bevel defaults are the STL export's, made for slides; turns usually\n"
-                             " need more clearance: a play around 0.05 with sharp edges, or a bevel around 0.1\n"
-                             " at the 0.01 play of a 3D print. Optimize Turns measures what a solution needs. ");
+                             " Without stored ones, Play and Bevel are 0.02 and 0.05 where the pieces may turn.\n"
+                             " Sharp edges need a play around 0.05, a 3D print's 0.01 play a bevel around 0.1.\n"
+                             " Optimize Turns measures what a solution needs. ");
       RotationMoves->clear_visible_focus();
       r->end();
     }

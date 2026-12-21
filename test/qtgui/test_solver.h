@@ -62,6 +62,7 @@ private slots:
   void theExplorerTurnsPiecesWhereTheyMayRotate();
   void optimizeTurnsMeasuresAndKeepsOnlyWhenAsked();
   void optimizeTurnsRunningLetsTheDocumentGo();
+  void quittingStopsTheExplorersSearchAndOptimizeTurns();
   void anUndoBackToLessPlayAsksBeforeDroppingTurns();
   void skippedTurnsSayWhyAfterTheRunEnds();
   void theExplorerSearchesTurnsAsTheSolveDoesAndStopCutsItShort();

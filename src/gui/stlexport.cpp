@@ -66,7 +66,8 @@ stlExport_c::stlExport_c(puzzle_c * p, const std::string & puzzleFile) : stlExpo
 
 rotationGeometry::model_t stlExport_c::expectedModel(void) const
 {
-  return rotationSettings_t{}.model;
+  /* the problems that turn the shape, when they agree */
+  return shapeRotationModel(*puzzle, ShapeSelect->getSelection()).value_or(slideModel);
 }
 
 std::unique_ptr<Polyhedron> stlExport_c::previewMesh(std::string & text)

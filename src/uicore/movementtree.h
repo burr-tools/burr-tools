@@ -31,6 +31,7 @@
 #include <memory>
 #include <limits>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -179,6 +180,10 @@ namespace btui {
     std::vector<MoveLine> lines;
     std::vector<MoveLoopLine> loops;
   };
+
+  /* a disassembly as its file has it: two are the same move for move when
+   * their texts are (Analyse can replace one with another) */
+  std::string separationText(const separation_c & s);
 
   class MovementTree {
   public:

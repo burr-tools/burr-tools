@@ -549,6 +549,9 @@ void SolverController::run(bool fresh, bool prepareOnly) {
     if (!settings)
       return;
 
+    /* the explorer's search reads the shapes a fresh run resets: it closes,
+     * its worker waited for, before that (a run closes it anyway) */
+    closeExplorer();
     stopPlaying();
     const btui::SolverParameters par = btui::solverParameters(m_options, rotates());
     const bool disassembles = (par.flags & solveThread_c::PAR_DISASSM) != 0;
@@ -617,6 +620,15 @@ void SolverController::stop(void) {
       emit announceRequested(tr("Stopping the analysis"));
     }
     refreshRun();
+  });
+}
+
+void SolverController::stopAll(void) {
+  stop();
+  guarded([&] {
+    m_movements->stopSearch();
+    if (m_optimize->active())
+      m_optimize->dismiss();
   });
 }
 
@@ -844,8 +856,9 @@ void SolverController::refreshRun(void) {
       for (btui::SkippedTurns s : btui::skippedTurns(why.skipped))
         switch (s) {
           case btui::SkippedTurns::Radius:
-            lines << tr("Turns about pivots more than %n cell(s) from a turning cube were not checked (the reach of the rotation tables), so turns of pieces that have slid far out may have been missed.",
-                        "", int(why.radius));
+            lines << (why.radius == 1 ? tr("Turns about pivots more than 1 cell from a turning cube were not checked")
+                                      : tr("Turns about pivots more than %1 cells from a turning cube were not checked").arg(why.radius))
+                         + tr(" (the reach of the rotation tables), so turns of pieces that have slid far out may have been missed.");
             break;
           case btui::SkippedTurns::Planner:
             lines << tr("The planner left some turns undecided; they may have been missed.");
@@ -1086,7 +1099,7 @@ void SolverController::refreshSelection(void) {
   } else {
     // its disassembly may have come or gone (Analyse, Delete): the player follows
     const bool stored = f.da == btui::DaState::Stored;
-    if (stored != bool(m_moves))
+    if (stored != bool(m_moves) || !samePlayerDisassembly())
       buildScene();
   }
   emit selectionChanged();
@@ -1294,18 +1307,38 @@ bool SolverController::sameMovementsPath(void) {
     const uint64_t changes = solution_c::changeCount();
     if (changes == m_movementsChanges)
       return true;
-    unsigned twin = 0;
-    for (unsigned i = 0; i < pr->getNumberOfSavedSolutions(); i++) {
-      const solution_c * s = pr->getSavedSolution(i);
-      if (s->getAssemblyNumber() != m_selected.assembly || twin++ != m_selected.twin)
-        continue;
-      const btui::SolutionFacts * f = selectedFacts();
-      if (!m_movements->holdsPath(f && !f->turns ? s->getDisassembly() : nullptr))
-        return false;
-      m_movementsChanges = changes;
+    const solution_c * s = selectedSolution(*pr);
+    if (!s || !m_movements->holdsPath(s->getDisassembly()))
+      return false;
+    m_movementsChanges = changes;
+    return true;
+  });
+}
+
+const solution_c * SolverController::selectedSolution(const problem_c & pr) const {
+  unsigned twin = 0;
+  for (unsigned i = 0; i < pr.getNumberOfSavedSolutions(); i++) {
+    const solution_c * s = pr.getSavedSolution(i);
+    if (s->getAssemblyNumber() == m_selected.assembly && twin++ == m_selected.twin)
+      return s;
+  }
+  return nullptr;
+}
+
+bool SolverController::samePlayerDisassembly(void) {
+  return guarded([&]() -> bool {
+    const problem_c * pr = currentProblem();
+    if (!pr || !m_moves)
       return true;
-    }
-    return false;
+    auto lock = pr->lockSolutions();
+    const uint64_t changes = solution_c::changeCount();
+    if (changes == m_movesChanges)
+      return true;
+    const solution_c * s = selectedSolution(*pr);
+    if (!s || !s->getDisassembly() || btui::separationText(*s->getDisassembly()) != m_movesText)
+      return false;
+    m_movesChanges = changes;
+    return true;
   });
 }
 
@@ -1552,6 +1585,8 @@ void SolverController::buildScene(void) {
     const problem_c * pr = currentProblem();
     m_scene = btui::SolutionScene();
     m_moves.reset();
+    m_movesText.clear();
+    m_movesChanges = solution_c::changeCount();
     m_total = 0;
     m_reach = 0;
     m_chips.clear();
@@ -1581,6 +1616,7 @@ void SolverController::buildScene(void) {
           m_reach = float(reach);
           if (const separation_c * d = s->getDisassembly()) {
             m_moves = std::make_unique<disasmToMoves_c>(d, reach, pr->getNumberOfPieces());
+            m_movesText = btui::separationText(*d);
             m_total = d->sumMoves();
           }
           break;
@@ -1928,8 +1964,10 @@ void SolverController::analyse(const QString & which) {
           if (stop.stop_requested())
             return;
           auto tree = dis.disassemble(w.copy.get());
-          // given up on: that says nothing of the assembly
-          if (dis.stopped())
+          /* given up on: that says nothing of the assembly. The stop also
+           * cuts a turn planner short, which dis.stopped() only notices at
+           * the next node: a null result then is no verdict either */
+          if (dis.stopped() || (context && context->stopping()))
             return;
           std::lock_guard<std::mutex> g(raw->mutex);
           raw->results.push_back({ w.index, w.assembly, std::move(tree), w.twin });

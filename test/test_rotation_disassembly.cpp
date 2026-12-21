@@ -6,6 +6,7 @@
 #include "lib/assembler.h"
 #include "lib/assembler_0.h"
 #include "lib/assembly.h"
+#include "lib/converter.h"
 #include "lib/disasmtomoves.h"
 #include "lib/disassembler_0.h"
 #include "lib/disassembly.h"
@@ -29,6 +30,7 @@
 #include <chrono>
 #include <climits>
 #include <cmath>
+#include <filesystem>
 #include <future>
 #include <map>
 #include <mutex>
@@ -733,6 +735,61 @@ TEST_CASE("a rotation model change resets the problem, and a tighter one drops t
     CHECK(history.droppedByUndo(*p) == 0);
     /* redo, to more play, drops nothing (and brings nothing back) */
     CHECK(history.droppedByRedo(*p) == 0);
+  }
+}
+
+namespace {
+  /* a file of its own in the temporary folder, gone after the test */
+  struct TempFile {
+    std::filesystem::path path;
+    explicit TempFile(const char * name)
+        : path(std::filesystem::temp_directory_path() /
+               (std::string("burrtools-") + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + name)) {}
+    ~TempFile() {
+      std::error_code ec;
+      std::filesystem::remove(path, ec);
+    }
+  };
+}
+
+TEST_CASE("pieces that may not turn stay so through a save, though a solve turned them", "[rotations][disasm]") {
+
+  /* the turning file's disassembly turns: a file that does not say whether
+   * the pieces may turn (from before it was the problem's) infers they may,
+   * but one switched off says so */
+  auto puzzle = puzzle_c::load("test/data/turning-disassembly.xmpuzzle");
+  REQUIRE(puzzle != nullptr);
+  REQUIRE(puzzle->getProblem(0)->getRotations());
+  puzzle->getProblem(0)->setRotations(false);
+  TempFile f("off.xmpuzzle");
+  puzzle->save(f.path);
+  auto back = puzzle_c::load(f.path);
+  REQUIRE(back != nullptr);
+  CHECK_FALSE(back->getProblem(0)->getRotations());
+  CHECK(back->getProblem(0)->getSavedSolution(0)->getDisassembly()->sumRotations() > 0);
+
+  // and on again, on
+  back->getProblem(0)->setRotations(true);
+  back->save(f.path);
+  CHECK(puzzle_c::load(f.path)->getProblem(0)->getRotations());
+}
+
+TEST_CASE("a conversion to another grid drops the problems' turns, which only cubes have", "[rotations][disasm]") {
+  puzzle_c p(new gridType_c(gridType_c::GT_BRICKS));
+  const unsigned int shape = p.addShape(2, 2, 2);
+  p.getShape(shape)->setAll(voxel_c::VX_FILLED);
+  problem_c * prob = p.getProblem(p.addProblem());
+  prob->setRotations(true);
+  prob->setRotationModel({ 0.05, 0.03 });
+  for (gridType_c::gridType to : { gridType_c::GT_RHOMBIC, gridType_c::GT_TETRA_OCTA }) {
+    std::unique_ptr<puzzle_c> c(doConvert(&p, to));
+    REQUIRE(c != nullptr);
+    CHECK_FALSE(c->getProblem(0)->getRotations());
+    CHECK_FALSE(c->getProblem(0)->getRotationModel());
+    // the converted file loads
+    TempFile f("converted.xmpuzzle");
+    c->save(f.path);
+    CHECK(puzzle_c::load(f.path) != nullptr);
   }
 }
 

@@ -3493,6 +3493,11 @@ private slots:
     enum { BEVEL = 3, OFFSET = 4 };
     // the plain export keeps the exporter's own: the shapes are every problem's (D5)
     QVERIFY(qAbs(value(OFFSET) - 0.01) < 1e-9);
+    // ...and its note compares with the pieces of the problem that turns the
+    // shape, not the default (review of #247)
+    QVERIFY(d->session().puzzle().getProblem(0)->usesShape(2));
+    QVERIFY2(s->modelNote().contains(QLatin1String("but rotation moves are checked for play 0.0500, bevel 0.0400")),
+             qPrintable(s->modelNote()));
     // a solution's export follows its problem's pieces
     s->end();
     s->setSolutionShapes({ 2 });

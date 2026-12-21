@@ -104,7 +104,8 @@ namespace btui {
   std::optional<rotationGeometry::model_t> drawnRotationModel(const problem_c * prob) {
     if (!prob || !prob->getRotations())
       return std::nullopt;
-    return prob->getRotationModel();
+    // its own, else the default of pieces that turn
+    return rotationModelOf(*prob);
   }
 
   SceneContent buildShapeScene(const puzzle_c & puz, unsigned int shape, ColorMode colors, VoxelStyle style) {

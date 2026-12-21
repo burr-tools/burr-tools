@@ -737,6 +737,9 @@ TEST_CASE("problem: a file with the play and bevel on the puzzle gives them to e
   f.puzzle->getProblem(off)->finishedSolving();
   auto p = reloadEdited(*f.puzzle, [](std::string & text) {
     replaceOnce(text, "<puzzle version=\"2\">", "<puzzle version=\"2\" rotationPlay=\"0.05\" rotationBevel=\"0.04\">");
+    // a file of then does not say whether the pieces may turn (the problem
+    // solved with turns has the switch off here: saved as rotations="0")
+    replaceOnce(text, " rotations=\"0\"", "");
   });
   REQUIRE(p->getNumberOfProblems() == 3);
   for (unsigned i = 0; i < 3; i++) {
@@ -750,6 +753,14 @@ TEST_CASE("problem: a file with the play and bevel on the puzzle gives them to e
   CHECK_FALSE(p->getProblem(off)->getRotations());  // solved without
   // nothing reset on the way in
   CHECK(p->getProblem(0)->getSolveState() == SS_SOLVED);
+
+  /* a file of then without a model: turns were checked for the default of
+   * then, the pieces of slides, not for today's default of turning pieces */
+  auto none = reloadEdited(*f.puzzle, [](std::string & text) { replaceOnce(text, " rotations=\"0\"", ""); });
+  REQUIRE(none->getProblem(0)->getRotationModel());
+  CHECK(none->getProblem(0)->getRotationModel()->play == slideModel.play);
+  CHECK(none->getProblem(0)->getRotations());
+  CHECK_FALSE(none->getProblem(1)->getRotationModel());
 
   /* saved again: on the problems, no longer on the puzzle */
   reloadEdited(*p, [](std::string & text) {
@@ -936,7 +947,7 @@ TEST_CASE("problem: other pieces make its solutions unknown, and only its", "[pr
 
   /* storing the model that applies already (the default) changes nothing */
   SolvingFixture same = solved();
-  same.problem->setRotationModel(rotationSettings_t{}.model);
+  same.problem->setRotationModel(defaultRotationModel(same.problem->getRotations()));
   CHECK(same.problem->getRotationModel());
   CHECK(same.problem->getSolveState() == SS_SOLVED);
 

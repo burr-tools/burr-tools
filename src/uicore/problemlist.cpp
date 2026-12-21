@@ -503,7 +503,7 @@ namespace btui {
 
   RotationModel problemRotationModel(const puzzle_c & p, int i) {
     const rotationGeometry::model_t m = isProblem(p, i) ? rotationModelOf(*p.getProblem(unsigned(i)))
-                                                        : rotationSettings_t{}.model;
+                                                        : slideModel;
     return { m.play, m.chamfer };
   }
 

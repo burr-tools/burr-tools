@@ -74,15 +74,19 @@ public:
   Q_ENUM(Marker)
   enum Kind { Root, Move, Removal, Loop, Part };
   Q_ENUM(Kind)
+  /* a row's turn: its arrow, seen from + on its axis */
+  enum Turn { NoTurn, Counterclockwise, Clockwise };
+  Q_ENUM(Turn)
 
 private:
 
   Q_PROPERTY(bool active READ active NOTIFY changed FINAL)
   Q_PROPERTY(QString title READ title NOTIFY changed FINAL)
-  /* key (node), level, column, kind, marker, expanded, onPath, moveText,
-   * chipTexts, chipColors, tag, name, lines (5 ints a column: column, top,
-   * bottom, elbowTo, elbowOnPath) and loops (5 ints a lane: lane, loop, up,
-   * down, arm) -- MoveLine and MoveLoopLine flattened, so they stay typed */
+  /* key (node), level, column, kind, marker, expanded, onPath, moveText
+   * (a turn's axis alone), chipTexts, chipColors, tag, name, lines (5 ints
+   * a column: column, top, bottom, elbowTo, elbowOnPath), loops (5 ints a
+   * lane: lane, loop, up, down, arm) -- MoveLine and MoveLoopLine
+   * flattened, so they stay typed -- and turn (Turn, its arrow) */
   Q_PROPERTY(RowsModel * rows READ rows CONSTANT FINAL)
   Q_PROPERTY(int lanes READ lanes NOTIFY changed FINAL)
   /* the deepest column of the rows shown: the view narrows its indent to fit */
@@ -123,7 +127,8 @@ public:
    * needs for its turns: true when they are built and held here (or none
    * are needed). Otherwise they are built on a worker thread -- a few
    * seconds the first time, which the GUI thread must not wait for -- the
-   * panel says so, and tablesReady() comes when they are. */
+   * panel says so, and tablesReady() comes when they are. A build that
+   * failed is not tried again for the same job: the panel says why. */
   bool prepareTables(const rotationTablesJob_c & job, int number);
   bool preparing(void) const { return m_preparing; }
   void close(void);
@@ -180,6 +185,9 @@ public:
   Q_INVOKABLE void jump(int id);
   /* the tree's keys, with the tree focused; true when the key was the tree's */
   Q_INVOKABLE bool key(int key, bool shift);
+  /* the search under way gives up at its next look; busy until it has
+   * (stepDone). Nothing when none runs */
+  void stopSearch(void);
 
 signals:
 
@@ -204,7 +212,6 @@ private:
   // a state's search: a step on the worker, its end here (stepDone)
   void runStep(void);
   void stepDone(void);
-  void stopSearch(void);
   /* the step under way cut short and waited for, before the tree goes */
   void waitForSearch(void);
   void searchEnded(void);
@@ -214,6 +221,7 @@ private:
   QString spokenMove(const btui::MoveNode & n) const;
   void startTables(const rotationTablesJob_c & job);
   void tablesBuilt(void);
+  QString tablesErrorText(void) const;
   QString piecesText(const std::vector<unsigned> & pieces) const;
   QString nameOf(int id) const;
   QString foundText(int moves, int loops) const;
@@ -260,6 +268,7 @@ private:
   // the rotation tables: held once built, a build under way, one asked for after it
   rotationTablesJob_c m_tablesJob;
   std::vector<std::shared_ptr<const rotationGeometry::rotationTables_c>> m_tables;
+  QString m_tablesError;                    ///< why m_tablesJob's build failed; empty when it did not
   bool m_preparing = false;
   std::optional<rotationTablesJob_c> m_nextJob;
   struct Searcher;

@@ -126,8 +126,10 @@ QString OptimizeController::text(void) const {
     case Idle:
       return QString();
     case Running:
-      return tr("Measuring the play and the bevel each of the %n turn(s) needs. The planner runs many times per turn, so this can take a while.",
-                "", int(m_turns));
+      // the plural spelled out: no translation file supplies the numerus forms
+      return (m_turns == 1 ? tr("Measuring the play and the bevel the turn needs.")
+                           : tr("Measuring the play and the bevel each of the %1 turns needs.").arg(m_turns))
+             + QLatin1Char(' ') + tr("The planner runs many times per turn, so this can take a while.");
     case Measured:
       return tr("Keep stores what was measured with the solution and gives its turns the paths with the most room. The problem's play and bevel stay as they are.");
     case Unproven:

@@ -134,7 +134,7 @@ void StlExportController::followShapeModel(bool start) {
   if (!m_stl)
     return;
   if (start ? model.has_value() : m_stl->followsModel())
-    m_stl->followModel(model.value_or(rotationSettings_t{}.model));
+    m_stl->followModel(model.value_or(slideModel));
 }
 
 QString StlExportController::modelNote(void) const {
@@ -143,8 +143,15 @@ QString StlExportController::modelNote(void) const {
   const puzzle_c & p = m_doc->session().puzzle();
   if (unsigned(m_shape) >= p.getNumberOfShapes())
     return {};
-  const stlModelState_t s = stlModelState(*m_stl, btui::drawnRotationModel(modelProblem()).value_or(rotationSettings_t{}.model));
+  /* a solution's pieces are its problem's; a shape alone is compared with
+   * the problems that turn it (review of #247) */
+  const problem_c * pr = modelProblem();
+  const std::optional<rotationGeometry::model_t> expected = pr ? rotationModelOf(*pr) : shapeRotationModel(p, unsigned(m_shape));
+  const stlModelState_t s = stlModelState(*m_stl, expected.value_or(slideModel));
   auto f = [](double v) { return QString::number(v, 'f', 4); };
+  if (!expected && s.match != stlModelState_t::NO_CUBES)
+    return tr("Play %1, bevel %2. The problems that turn this shape check rotation moves for different play and bevel.")
+      .arg(f(s.now.play), f(s.now.chamfer));
   switch (s.match) {
     case stlModelState_t::NO_CUBES:
       return {};

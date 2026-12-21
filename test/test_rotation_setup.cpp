@@ -381,11 +381,16 @@ TEST_CASE("each problem's pieces are checked for its own model", "[rotations][st
   a.setShapeMaximum(piece, 1);
   b.setShapeMaximum(piece, 2);
 
-  const rotationGeometry::model_t def = rotationSettings_t{}.model;
+  /* without a stored model: the pieces of slides, room for turns while
+   * they may turn (user decision 2026-12-21) */
+  const rotationGeometry::model_t def = slideModel;
   CHECK(rotationModelOf(a).play == def.play);
-
-  /* the views draw stored models only */
   CHECK_FALSE(a.getRotationModel());
+  a.setRotations(true);
+  CHECK(rotationModelOf(a).play == turnModel.play);
+  CHECK(rotationModelOf(a).chamfer == turnModel.chamfer);
+  CHECK(rotationSettings_t{}.model.play == turnModel.play);
+  a.setRotations(false);
 
   /* the pieces are the problem's: problems sharing a shape may make it
    * differently */

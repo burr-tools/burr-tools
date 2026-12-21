@@ -189,6 +189,8 @@ Item {
         Item { // ③
             id: meter
             objectName: "solver.movements.meter"
+            // no tree yet (its turns prepared): nothing to measure
+            visible: root.mv.active
             Layout.fillWidth: true
             Layout.leftMargin: 12
             Layout.rightMargin: 12
@@ -360,6 +362,7 @@ Item {
                 required property bool expanded
                 required property bool onPath
                 required property string moveText
+                required property int turn
                 required property list<string> chipTexts
                 required property list<color> chipColors
                 required property string tag
@@ -577,6 +580,15 @@ Item {
                     height: row.height
                     spacing: 5
                     clip: true
+                    // a turn's arrow: the bundled fonts have no ↺ ↻
+                    Icon {
+                        objectName: "solver.movements.row." + row.index + ".turn"
+                        visible: row.turn !== MovementsController.NoTurn
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: row.turn === MovementsController.Clockwise ? "turn-cw" : "turn-ccw"
+                        size: 14
+                        color: Theme.text
+                    }
                     Text {
                         objectName: "solver.movements.row." + row.index + ".move"
                         anchors.verticalCenter: parent.verticalCenter
@@ -641,6 +653,7 @@ Item {
             spacing: 3
             Text {
                 objectName: "solver.movements.footer.state"
+                visible: root.mv.active
                 width: parent.width
                 text: Theme.minimal ? root.mv.selectedLabel
                                     : qsTr("%1 · %2").arg(root.mv.selectedLabel).arg(root.mv.selectedSentence)

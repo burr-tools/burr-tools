@@ -207,6 +207,12 @@ private:
    */
   bool rotations = false;
   std::optional<rotationGeometry::model_t> rotationModel;
+  /* the file said whether they may turn (load): nothing is inferred then
+   * (adoptPuzzleRotationModel) */
+  bool rotationsStated = false;
+  /* a solve turned the pieces: a disassembly or a measured play, or a
+   * search state found with turns */
+  bool turnedBefore(void) const;
 
   /**
    * number of holes maximally allowed
@@ -466,7 +472,8 @@ public:
   /** A file from before the model was the problem's (2026-12) stored one
    *  for the whole puzzle: it becomes this problem's, and the pieces may
    *  rotate when a solve already turned them (a disassembly or a measured
-   *  play) or a search state was found with turns. */
+   *  play) or a search state was found with turns, unless the file says
+   *  whether they may (rotations="0", which save writes for that case). */
   void adoptPuzzleRotationModel(const std::optional<rotationGeometry::model_t> & model);
   //@}
 
