@@ -227,7 +227,33 @@ bool assembly_c::transform(trans_t trans, const solverSpec_t & puz, const mirror
   int rx, ry, rz;
   if (!res->getHotspot(trans, &rx, &ry, &rz)) return false;
 
+  /* the hole idea behind this is:
+   *
+   * the position of a piece is given as a vector from the origin, now when
+   * transforming we can rotate that vector easily but we don't know from where
+   * to start it. To find that out we have the hotspot. This hotspot of the
+   * result shape is the new point zero from where we start with our rotated
+   * vector leading to the final position of the piece
+   *
+   * this is not all, of course, what we really want to have here is a transformation
+   * that is placed in the very same position so that when the result matches itself
+   * in this new orientation the rotated assembly is exactly at the same place.
+   * This doesn't work when the result changes place when is corresponding voxel
+   * space is rotated, so we need to find out how much it changed place via this
+   * rotation. That is done with the bounding box.
+   *
+   * the 2nd problem is that the 0 vector for piece positions may not be zero
+   * after being transformed. This is fixed below
+   */
+
   {
+    /* in some grid spaces the 0 coordinate doesn't stay in place when transformed
+     * because a state needs to change which can only be achieved by changing place
+     * (e.g Triangles, when rotating by 60° the orientation of the triangle changes)
+     * to accommodate this shift we check, where the hotspot moves to, when transformed
+     * and accommodate for this change
+     */
+
     int hx = res->getHx();
     int hy = res->getHy();
     int hz = res->getHz();
@@ -240,11 +266,25 @@ bool assembly_c::transform(trans_t trans, const solverSpec_t & puz, const mirror
   }
 
   {
+    /* when the result shape is not minimised, or in space grids that are not
+     * cubes is happens that the rotation of the result shape makes it jump
+     * around which makes comparisons of rotated assemblies impossible,
+     * this code makes the rotation stay in place. This is possible because
+     * this normally only gets called when when the result shape looks
+     * identical with the new orientation
+     */
+
     int cx, cy, cz, dx, dy, dz;
 
     if (!res->getBoundingBox(trans, &cx, &cy, &cz)) return false;
     if (!res->getBoundingBox(0, &dx, &dy, &dz)) return false;
 
+    /* for a symmetry of the result this shift is one the grid allows. The
+     * complete check in smallerRotationExists() also asks for other
+     * transformations, and there it need not be: then take the next larger
+     * one that is, or the pieces end up between the cells. Every grid repeats
+     * after at most 6 steps along each axis.
+     */
     int sx = dx - cx, sy = dy - cy, sz = dz - cz;
 
     // on a cylinder sectors are turned, not shifted, and placements stay on the axis
@@ -306,6 +346,11 @@ bool assembly_c::transform(trans_t trans, const solverSpec_t & puz, const mirror
 
       if (tr != placements[p].transformation) {
 
+        /* Right, the normalised orientation of the piece is different from the calculated one
+         * we now need to change the placement of the piece so, that it is at the right position with
+         * the normalised position
+         * this is the easiest solution but by far the slowest
+         */
         int ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz;
         partShape->getHotspot(placements[p].transformation, &ax, &ay, &az);
         partShape->getHotspot(tr, &bx, &by, &bz);
@@ -732,6 +777,18 @@ bool assembly_c::smallerRotationExists(const solverSpec_t & puz, unsigned int pi
         first = false;
         bt_assert2(tmp.transform(t, puz, mir));
 
+        // if the assembly orientation requires mirrored pieces
+        // it is invalid, that should be the case for most assemblies
+        // when checking for mirrored
+        //
+        // FIXME: we should check, if we can exchange 2 shapes that are
+        // mirrors of one another to see, if we can remove the mirror
+        // problem
+        //
+        // we also need to make sure that the new found assembly uses the right amount
+        // of pieces from each shape. Because it is possible that the mirror
+        // shape is allowed with a different interval it is possible that
+        // after mirroring the number of instances for some shapes is wrong
         if ((t >= nTrans) &&
             (tmp.containsMirroredPieces() || !tmp.validSolution(puz)))
         {
