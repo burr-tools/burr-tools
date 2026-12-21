@@ -61,7 +61,7 @@ namespace btenv {
     { "BURRTOOLS_VECTOR", Scope::Solver, "auto|scalar|avx2|avx512|neon", "the most of the vector instructions a run may use (default auto: what the CPU has); scalar is the portable word loop, avx2 keeps AVX2 but not AVX-512; naming one the CPU lacks is an error (benchmarking)" },
     { "BURRTOOLS_DISASM_VECTOR", Scope::Solver, "0|1", "0: the disassembler's movement analysis without vector kernels (benchmarking)" },
     { "BURRTOOLS_COVER_PRECHECK", Scope::Solver, "0|1", "0: the bit-parallel assembler finds dead ends only from its column counts, not first on the union of the rows (benchmarking)" },
-    { "BURRTOOLS_TRANSPOSED_COVER", Scope::Solver, "0|1", "0: disable the column-major bit-parallel engine for tall sparse 0/1 exact-cover matrices, keeping SimdHuangCover (benchmarking)" },
+    { "BURRTOOLS_TRANSPOSED_COVER", Scope::Solver, "0|1", "0: disable the column-major bit-parallel engine for matrices of 512 rows or more that limit the empty holes or have at least 8 rows per column, keeping SimdHuangCover (benchmarking)" },
     { "BURRTOOLS_CONSTRUCTIVE_DISJUNCTION", Scope::Solver, "0|1", "0: disable constructive disjunction pruning in the column-major bit-parallel engine (benchmarking)" },
     { "BURRTOOLS_LAST_PIECE_SCAN", Scope::Solver, "0|1", "0: search for a solution's last piece like for any other in the column-major bit-parallel engine (benchmarking)" },
     { "BURRTOOLS_ROW_ORDER", Scope::Solver, "0|1", "0: keep the placements in piece order in the column-major bit-parallel engine (benchmarking)" },

@@ -86,8 +86,9 @@ struct solverSettings_t {
   /** the bit-parallel assembler tests nodes for dead ends on the union of
    *  their rows before counting columns */
   bool coverPrecheck = true;
-  /** use the column-major bit-parallel engine (TransposedBitCover) on tall,
-   *  sparse 0/1 exact-cover matrices where rows >> cols */
+  /** use the column-major bit-parallel engine (TransposedBitCover) on
+   *  matrices of 512 rows or more that limit the empty holes, or that have
+   *  at least 8 rows per column */
   bool transposedCover = true;
   /** constructive disjunction in TransposedBitCover: eliminate active rows
    *  that conflict with every remaining choice of a small required column */
