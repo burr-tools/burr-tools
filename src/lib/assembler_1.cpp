@@ -1219,10 +1219,12 @@ void assembler_1_c::search(unsigned int workers) {
   } slotsGuard{solver.get(), &progressSlots};
   const unsigned int parts = problem.getNumberOfParts();
   std::vector<unsigned int> partMax(parts);
+  std::vector<unsigned int> partSlot(parts); // a part's first piece in the assembly
   unsigned int totalSlots = 0;
   bool hasMultiPart = false;
   for (unsigned int pc = 0; pc < parts; pc++) {
     partMax[pc] = problem.getPartMaximum(pc);
+    partSlot[pc] = totalSlots;
     totalSlots += partMax[pc];
     if (partMax[pc] > 1)
       hasMultiPart = true;
@@ -1234,11 +1236,10 @@ void assembler_1_c::search(unsigned int workers) {
     // to deliver to); false only when the stop
     // declined it, which the solver then keeps as a remainder piece (see
     // SimdHuangCover::StopTrace).
-    [this, runTok, parts, totalSlots, hasMultiPart, &partMax](const std::vector<unsigned int> &solution_nodes, bool &consumed) -> bool {
+    [this, runTok, parts, totalSlots, hasMultiPart, &partMax, &partSlot](const std::vector<unsigned int> &solution_nodes, bool &consumed) -> bool {
       consumed = (getCallback() == nullptr);
       if (getCallback()) {
         auto assembly = std::make_unique<assembly_c>(problem.getGridType());
-        assembly->reserve(totalSlots);
 
         /* The placements by shape, in the order found within a shape.
          * Problems with millions of assemblies spend their time here, so
@@ -1250,24 +1251,17 @@ void assembler_1_c::search(unsigned int workers) {
           int x, y, z;
         };
         if (!hasMultiPart) {
-          static thread_local std::vector<placed_t> byPart;
-          byPart.resize(parts);
-          for (unsigned int pc = 0; pc < parts; pc++)
-            byPart[pc].tran = UNPLACED_TRANS;
-          for (unsigned int i = 0; i < solution_nodes.size(); i++) {
+          // one slot per piece: place it right where it belongs
+          assembly->setUnplaced(totalSlots);
+          for (const unsigned int node : solution_nodes) {
             unsigned int pc = 0;
             trans_t tr = UNPLACED_TRANS;
             int x = 0, y = 0, z = 0;
-            getPieceInformation(solution_nodes[i], &pc, &tr, &x, &y, &z);
-            byPart[pc] = {pc, tr, x, y, z};
-          }
-          for (unsigned int pc = 0; pc < parts; pc++) {
-            if (byPart[pc].tran != UNPLACED_TRANS)
-              assembly->addPlacement(byPart[pc].tran, byPart[pc].x, byPart[pc].y, byPart[pc].z);
-            else if (partMax[pc] > 0)
-              assembly->addNonPlacement();
+            getPieceInformation(node, &pc, &tr, &x, &y, &z);
+            assembly->setPlacement(partSlot[pc], tr, x, y, z);
           }
         } else {
+          assembly->reserve(totalSlots);
           static thread_local std::vector<placed_t> placed;
           const size_t nNodes = solution_nodes.size();
           placed.resize(nNodes);

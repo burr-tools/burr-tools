@@ -235,6 +235,20 @@ public:
   /** used to save to XML */
   void save(xmlWriter_c & xml) const;
 
+  /** give the assembly n pieces, none of them placed; setPlacement() places them */
+  void setUnplaced(unsigned int n) {
+    placements.assign(n, placement_c(UNPLACED_TRANS, 0, 0, 0));
+  }
+
+  /** place piece num, in any order, after setUnplaced() */
+  void setPlacement(unsigned int num, trans_t tran, int x, int y, int z) {
+    bt_assert(num < placements.size());
+    bt_assert(tran < sym->getNumTransformations() ||
+              (gt->getType() == gridType_c::GT_SPHERES && tran < gt->sphereTurnCount()));
+    bt_assert(tran != UNPLACED_TRANS);
+    placements[num] = placement_c(tran, x, y, z);
+  }
+
   /** pre-allocate capacity for piece placements */
   void reserve(unsigned int n) {
     placements.reserve(n);
