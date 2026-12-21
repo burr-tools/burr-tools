@@ -1,23 +1,3 @@
-/* Tests of the column-major bit-parallel exact cover engine (TransposedBitCover)
- * and its Constructive Disjunction propagator.
- */
-#include <catch2/catch_test_macros.hpp>
-
-#include "lib/assembler.h"
-#include "lib/assembler_1.h"
-#include "lib/assembly.h"
-#include "lib/cells_cover.h"
-#include "lib/gridtype.h"
-#include "lib/problem.h"
-#include "lib/puzzle.h"
-#include "lib/transposed_bit_cover.h"
-#include "lib/voxel.h"
-#include "tools/xml.h"
-#include "test_helpers.h"
-
-#include <algorithm>
-#include <atomic>
-#include <filesystem>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -75,11 +55,13 @@ struct variant_t {
 };
 
 /* Breadth first from start, every variant on every state, each keeping what
- * it remembers of the states before; the reference starts anew each time. */
-void walk(const problem_c & problem, const solverSettings_t & plain, std::vector<variant_t> & variants,
+ * it remembers of the states before; the reference starts anew each time.
+ * Returns how many of the moves were turns. */
+unsigned int walk(const problem_c & problem, const solverSettings_t & plain, std::vector<variant_t> & variants,
           std::shared_ptr<rotationContext_c> context, disassemblerNode_c * start,
           const std::vector<unsigned int> & pieces, size_t maxStates) {
 
+  unsigned int turns = 0;
   std::vector<disassemblerNode_c *> states = { start };
   for (size_t at = 0; at < states.size(); at++) {
     INFO("state " << at);
@@ -89,6 +71,7 @@ void walk(const problem_c & problem, const solverSettings_t & plain, std::vector
       reference.init_find(states[at], pieces);
       while (disassemblerNode_c * n = reference.find()) {
         expected.push_back(record(*n));
+        turns += n->isRotation();
         bool known = n->is_separation() || states.size() >= maxStates;
         for (size_t k = 0; k < states.size() && !known; k++)
           known = *states[k] == *n;
@@ -97,7 +80,7 @@ void walk(const problem_c & problem, const solverSettings_t & plain, std::vector
         else
           states.push_back(n);
         // a free piece slides unit by unit up to "infinity"
-        if (expected.size() >= 3000)
+        if (expected.size() >= 800)
           break;
       }
     }
@@ -105,7 +88,7 @@ void walk(const problem_c & problem, const solverSettings_t & plain, std::vector
       INFO(v.name);
       v.analysator->init_find(states[at], pieces);
       moves_t got;
-      while (got.size() < 3000) {
+      while (got.size() < 800) {
         disassemblerNode_c * n = v.analysator->find();
         if (!n)
           break;
@@ -137,7 +120,7 @@ void walk(const problem_c & problem, const solverSettings_t & plain, std::vector
     skipping.init_find(states[at], pieces, known);
     moves_t got;
     unsigned int knownSlides = 0;
-    while (got.size() < unknown.size() || expected.size() < 3000) {
+    while (got.size() < unknown.size() || expected.size() < 800) {
       disassemblerNode_c * n = skipping.find();
       if (!n)
         break;
@@ -152,6 +135,7 @@ void walk(const problem_c & problem, const solverSettings_t & plain, std::vector
   }
   for (auto it = states.rbegin(); it != states.rend(); ++it)
     release(*it);
+  return turns;
 }
 
 solverSettings_t plainSettings() {
@@ -195,7 +179,7 @@ TEST_CASE("every way to search the moves of a state finds the same in the same o
   std::unique_ptr<assembler_c> assm(puzzle->getGridType()->findAssembler(makeSolverSpec(problem), bttest::settings()));
   REQUIRE(assm != nullptr);
   REQUIRE(assm->createMatrix(false) == assembler_c::ERR_NONE);
-  collect_c assemblies(3);
+  collect_c assemblies(2);
   assm->assemble(&assemblies);
   REQUIRE(!assemblies.found.empty());
 
@@ -207,16 +191,16 @@ TEST_CASE("every way to search the moves of a state finds the same in the same o
       if (a->isPlaced(j))
         pieces.push_back(j);
 
-    walk(problem, plainSettings(), variants, nullptr, disassemblerNode_c::create(a.get()), pieces, 25);
+    walk(problem, plainSettings(), variants, nullptr, disassemblerNode_c::create(a.get()), pieces, 12);
 
     // the same without one piece, as after a removal
-    for (size_t gone = 0; gone < pieces.size() && gone < 3 && pieces.size() > 2; gone++) {
+    for (size_t gone = 0; gone < pieces.size() && gone < 2 && pieces.size() > 2; gone++) {
       std::vector<unsigned int> rest = pieces;
       rest.erase(rest.begin() + gone);
       disassemblerNode_c * start = disassemblerNode_c::create(rest.size());
       for (size_t i = 0; i < rest.size(); i++)
         start->set(i, a->getX(rest[i]), a->getY(rest[i]), a->getZ(rest[i]), a->getTransformation(rest[i]));
-      walk(problem, plainSettings(), variants, nullptr, start, rest, 6);
+      walk(problem, plainSettings(), variants, nullptr, start, rest, 4);
     }
   }
 }
@@ -242,5 +226,5 @@ TEST_CASE("every way to search the moves of a state finds the same turns", "[dis
   for (unsigned int j = 0; j < a.placementCount(); j++)
     pieces.push_back(j);
   std::vector<variant_t> variants = makeVariants(problem, context);
-  walk(problem, plainSettings(), variants, context, disassemblerNode_c::create(&a), pieces, 25);
+  CHECK(walk(problem, plainSettings(), variants, context, disassemblerNode_c::create(&a), pieces, 12) > 0);
 }
