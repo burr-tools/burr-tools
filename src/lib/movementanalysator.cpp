@@ -52,6 +52,11 @@ inline void movementAnalysator_c::getMoValue(unsigned int i, unsigned int j, uns
                     (*pieces)[i], (*pieces)[j], values);
 }
 
+/* the entries of a pair in prevFill, from the cache */
+inline void movementAnalysator_c::updatePair(unsigned int i, unsigned int j) {
+  getMoValue(i, j, &prevFill[((size_t)i + (size_t)j * piecenumber) * cache->numDirections()]);
+}
+
 void movementAnalysator_c::getMoValueCyclic(unsigned int i, unsigned int j, unsigned int * values) {
   auto wrap = [this](int x) { return (x % cyclicX + cyclicX) % cyclicX; };
   cache->getMoValue(wrap(searchnode->getX(j) - searchnode->getX(i)), wrap(searchnode->getX(i)),
@@ -60,78 +65,66 @@ void movementAnalysator_c::getMoValueCyclic(unsigned int i, unsigned int j, unsi
                     (*pieces)[i], (*pieces)[j], values);
 }
 
-static uint64_t hashPieces(const std::vector<unsigned int> & p) {
-  uint64_t h = p.size();
-  for (unsigned int x : p)
-    h = h * 31 + x;
-  return h;
-}
-
 void movementAnalysator_c::prepare(void) {
 
-  const unsigned int n = pieces->size();
-  const uint64_t pcsHash = hashPieces(*pieces);
+  /* What a pair of pieces can do depends only on how they stand to each
+   * other, so of the state analysed before, when it had the same pieces,
+   * every pair is still right that moved as one. The states of a breadth
+   * first search follow each other as siblings and cousins: a third of the
+   * pairs or less differ. prevSearch is refcounted, hence still there. */
+  const bool reuse = prevSearch && !pieces->empty() && *pieces == prevPieces &&
+                     (pairReuse || searchnode->getComefrom() == prevSearch);
 
-  /* Incremental fast path: if the previous prepare() ran for our parent
-   * node with the same piece subset, only pairs touching moved pieces
-   * can differ. prevSearch is refcounted, hence alive to prevent ABA.
-   * pcsHash and prevN guard against pointer reuse of pieces across different
-   * subproblem stack frames. */
-  bool incremental = prevSearch && searchnode && searchnode->getComefrom() == prevSearch
-    && pieces == prevPieces && next_pn == prevN && pcsHash == prevPiecesHash && n > 0;
-
-  std::vector<unsigned int> moved;
-  if (incremental) {
-    for (unsigned int i = 0; i < n; i++)
-      if ((searchnode->getX(i) != prevSearch->getX(i)) ||
-          (searchnode->getY(i) != prevSearch->getY(i)) ||
-          (searchnode->getZ(i) != prevSearch->getZ(i)) ||
-          (searchnode->getTrans(i) != prevSearch->getTrans(i)))
-        moved.push_back(i);
-
-    /* prepareIncremental updates prevFill in-place for touched pairs,
-     * copies it once to matrix, and applies dirty-worklist closure. */
-    prepareIncremental(moved);
-  } else {
+  if (reuse)
+    updateFill();
+  else
     prepareFill();
-    /* snapshot the FILL matrix: the incremental base must be pre-closure
-     * values (closure only decreases and can never repair upward) */
-    prevFill = matrix;
-    closureFull();
-  }
+
+  matrix = prevFill;
+  closureFull();
 
   /* rotate the refcounted owner for the next call */
   if (prevSearch != searchnode) {
     if (prevSearch && prevSearch->decRefCount())
       delete prevSearch;
     prevSearch = searchnode;
-    if (prevSearch)
-      prevSearch->incRefCount();
+    prevSearch->incRefCount();
   }
-  prevPieces = pieces;
-  prevPiecesHash = pcsHash;
-  prevN = next_pn;
+  prevPieces = *pieces;
 }
 
 void movementAnalysator_c::prepareFill(void) {
 
-  unsigned int * idx = matrix.data();
-
-  int idxCol = cache->numDirections();
-  int idxRow = cache->numDirections() * (piecenumber- pieces->size());
-
-  for (unsigned int j = 0; j < pieces->size(); j++) {
-    for (unsigned int i = 0; i < pieces->size(); i++) {
+  // the diagonal is always zero, from the constructor on
+  for (unsigned int j = 0; j < pieces->size(); j++)
+    for (unsigned int i = 0; i < pieces->size(); i++)
       if (i != j)
-        getMoValue(i, j, idx);
+        updatePair(i, j);
+}
 
-      // the diagonals are always zero and will stay that for ever they are initialised
-      // to that value in the init function so only the other values need
-      idx += idxCol;
-    }
-    idx += idxRow;
+void movementAnalysator_c::updateFill(void) {
+
+  const unsigned int n = pieces->size();
+
+  /* how each piece moved since prevSearch, packed: a pair moved as one when
+   * both did the same and neither turned */
+  moveScratch.resize(n);
+  for (unsigned int i = 0; i < n; i++) {
+    const int dx = searchnode->getX(i) - prevSearch->getX(i);
+    const int dy = searchnode->getY(i) - prevSearch->getY(i);
+    const int dz = searchnode->getZ(i) - prevSearch->getZ(i);
+    uint64_t move = ((uint64_t)(dx & 0xFFFFF) << 40) | ((uint64_t)(dy & 0xFFFFF) << 20) | (uint64_t)(dz & 0xFFFFF);
+    /* about an axis the slides also depend on where the piece itself
+     * stands (getMoValueCyclic) */
+    if (searchnode->getTrans(i) != prevSearch->getTrans(i) || (cyclicX && dx != 0))
+      move = (uint64_t(1) << 63) | i;
+    moveScratch[i] = move;
   }
 
+  for (unsigned int j = 0; j < n; j++)
+    for (unsigned int i = 0; i < n; i++)
+      if (i != j && moveScratch[i] != moveScratch[j])
+        updatePair(i, j);
 }
 
 #if defined(__x86_64__) || defined(_M_X64)
@@ -389,33 +382,6 @@ void movementAnalysator_c::closureFull(void) {
   }
 }
 
-void movementAnalysator_c::prepareIncremental(const std::vector<unsigned int> & moved) {
-
-  const unsigned int n = pieces->size();
-  const unsigned int dirs = cache->numDirections();
-
-  /* Pairs touching a moved piece need fresh cache values; the rest is
-   * already correct from the inherited parent base. Panels of untouched
-   * pairs keep base values since relative offsets, piece identities, and
-   * orientations are unchanged. */
-  std::vector<char> isMoved(n, 0);
-  for (unsigned int m : moved)
-    isMoved[m] = 1;
-
-
-
-  for (unsigned int j = 0; j < pieces->size(); j++) {
-    for (unsigned int i = 0; i < pieces->size(); i++) {
-      if ((i != j) && (isMoved[i] || isMoved[j]))
-        getMoValue(i, j, &prevFill[((size_t)i + (size_t)j * piecenumber) * dirs]);
-    }
-  }
-  /* Single copy from the updated fill snapshot to working matrix for closure */
-  matrix = prevFill;
-
-  closureFull();
-}
-
 /*
  * suppose you want to move piece x y units into one direction, if you hit another piece
  * on your way and this piece can be moved then it may be nice to also move this piece
@@ -639,6 +605,8 @@ movementAnalysator_c::movementAnalysator_c(std::shared_ptr<const solverSpec_t> s
   rotation(std::move(rotationContext)) {
 
   const solverSpec_t & problem = *spec;
+
+  pairReuse = settings.pairReuse;
 
   /* the RFW closure kernel, fixed for the analyser's life */
   use_avx512_kernel = settings.disassemblerVector && settings.avx512();

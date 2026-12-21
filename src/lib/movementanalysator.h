@@ -93,15 +93,15 @@ class movementAnalysator_c {
      * value does not fit */
     bool closure16(unsigned int d, unsigned int n, unsigned int rowStep, unsigned int dirs);
 
-    /* Cached input/output of the previous prepare() call for the incremental
-     * fast path. prevSearch is refcounted (see prepare): the compared node
-     * stays alive to prevent ABA pointer aliasing. All state is per-instance,
-     * so multiple analysators can run concurrently without shared mutation. */
+    /* The pair distances of the state analysed last (before the closure,
+     * which can not be undone), that state and its pieces, for prepare() to
+     * start from. prevSearch is refcounted, so it is still there to compare
+     * with. */
     std::vector<unsigned int> prevFill;
     disassemblerNode_c * prevSearch = nullptr;
-    const std::vector<unsigned int> * prevPieces = nullptr;
-    uint64_t prevPiecesHash = 0;
-    int prevN = 0;
+    std::vector<unsigned int> prevPieces;
+    std::vector<uint64_t> moveScratch;
+    bool pairReuse = true;
 
     std::unique_ptr<countingNodeHash> nodes;
 
@@ -119,13 +119,13 @@ class movementAnalysator_c {
     /** how far piece i of the search node gets before it hits piece j, per direction */
     void getMoValue(unsigned int i, unsigned int j, unsigned int * values);
     void getMoValueCyclic(unsigned int i, unsigned int j, unsigned int * values);
+    void updatePair(unsigned int i, unsigned int j);
     /* Query the movement cache for all pairwise piece movements */
     void prepareFill(void);
+    /* the same for the pairs that stand differently than in prevSearch */
+    void updateFill(void);
     /* Compute transitive closure of the movement matrix to fixpoint */
     void closureFull(void);
-    /* Incremental update: reuse previous matrix, recompute pairs touching
-     * the moved pieces, and propagate relaxations via dirty worklist */
-    void prepareIncremental(const std::vector<unsigned int> & moved);
     bool checkmovement(unsigned int maxPieces, unsigned int nextstep);
     /* the slide checkmovement just admitted moves the very group that can
      * leave that way (skipPartialRemovals); movement[] is kept as it was */

@@ -13,10 +13,10 @@ namespace {
 /* every variable resolve() reads and the names 0.8 shipped, unset for the
  * scope, so that none from the shell reaches these tests */
 struct CleanEnv {
-  ScopedEnv vars[26] = {
+  ScopedEnv vars[27] = {
     { "BURRTOOLS_THREADS", nullptr }, { "BURRTOOLS_BITPARALLEL", nullptr },
     { "BURRTOOLS_RANGE_SYMBREAK", nullptr },
-    { "BURRTOOLS_VECTOR", nullptr }, { "BURRTOOLS_DISASM_VECTOR", nullptr }, { "BURRTOOLS_CLOSURE16", nullptr }, { "BURRTOOLS_SHARED_MOVEMENT_CACHE", nullptr }, { "BURRTOOLS_COVER_PRECHECK", nullptr },
+    { "BURRTOOLS_VECTOR", nullptr }, { "BURRTOOLS_DISASM_VECTOR", nullptr }, { "BURRTOOLS_CLOSURE16", nullptr }, { "BURRTOOLS_PAIR_REUSE", nullptr }, { "BURRTOOLS_SHARED_MOVEMENT_CACHE", nullptr }, { "BURRTOOLS_COVER_PRECHECK", nullptr },
     { "BURRTOOLS_DISASM_POOL", nullptr }, { "BURRTOOLS_HUANG_MEM_MB", nullptr },
     { "BURRTOOLS_DONATE", nullptr },
     { "BURRTOOLS_THREAD_BUDGET", nullptr }, { "BURRTOOLS_ROT_MODE", nullptr },
@@ -53,6 +53,7 @@ TEST_CASE("solver settings: defaults without a choice or an environment", "[conf
   CHECK(s.vector == VECTOR_AUTO);
   CHECK(s.disassemblerVector);
   CHECK(s.closure16);
+  CHECK(s.pairReuse);
   CHECK(s.sharedMovementCache);
   CHECK(s.coverPrecheck);
   CHECK(s.disassemblerPool);
@@ -76,7 +77,8 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
             symbreak("BURRTOOLS_RANGE_SYMBREAK", "0"),
             merge("BURRTOOLS_MERGE_COLUMNS", "0"), c16("BURRTOOLS_CLOSURE16", "0"),
             shared("BURRTOOLS_SHARED_MOVEMENT_CACHE", "0"),
-            precheck("BURRTOOLS_COVER_PRECHECK", "0");
+            precheck("BURRTOOLS_COVER_PRECHECK", "0"),
+            pairReuse("BURRTOOLS_PAIR_REUSE", "0");
 
   const solverSettings_t s = solverConfig_t{}.resolve();
   CHECK(s.threads == 3);
@@ -88,6 +90,7 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
   CHECK_FALSE(s.neon());
   CHECK_FALSE(s.disassemblerVector);
   CHECK_FALSE(s.closure16);
+  CHECK_FALSE(s.pairReuse);
   CHECK_FALSE(s.sharedMovementCache);
   CHECK_FALSE(s.coverPrecheck);
   CHECK_FALSE(s.disassemblerPool);
