@@ -28,10 +28,10 @@
 /**
  * Column-major (transposed) bit-parallel exact-cover engine for assembler 1.
  *
- * Designed for tall, sparse exact-cover matrices (rows >> cols) where every
- * non-range column has max == 1 (min in {0, 1}, no holes/variable voxels):
- * each column stores a bitset over all placement rows, and the active row set
- * lives in a compact stack-allocated bitset (256 B - 2 KB).
+ * For sparse exact-cover matrices whose voxel columns have max == 1 (holes
+ * allowed) and whose shapes have at most 255 copies: each column stores a
+ * bitset over all placement rows, and the active row set lives in a compact
+ * stack-allocated bitset (256 B - 2 KB).
  *
  * Compared to row-major SimdHuangCover (which scans O(active_rows) per node),
  * this engine touches only O(open_cols) small L2-resident column bitsets,
@@ -49,8 +49,8 @@ namespace transposed_cover {
   inline constexpr unsigned int kMaxColumns = 1024;
   inline constexpr unsigned int kMaxRows    = 16384;
 
-  /** Crossover heuristic: tall sparse matrices where column-major beats
-   *  row-major SimdHuangCover (rows >= kMinRows && rows >= kMinRatio * cols). */
+  /** Crossover heuristic against row-major SimdHuangCover: rows >= kMinRows,
+   *  and without a limit on empty holes also rows >= kMinRatio * cols. */
   inline constexpr unsigned int kMinRows  = 512;
   inline constexpr unsigned int kMinRatio = 8;
 

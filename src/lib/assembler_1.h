@@ -110,8 +110,9 @@ private:
   bool canUseSimd(void) const;
   /** whether the column-major bit-parallel engine takes this matrix */
   bool canUseTransposed(void) const;
-  /** whether the column-major bit-parallel engine can represent this matrix at all */
-  bool transposedEngineSupports(bool forceMerge = false) const;
+  /** whether the column-major bit-parallel engine can represent this matrix at all;
+   *  columns and rows, when given, receive the size of the engine's matrix */
+  bool transposedEngineSupports(bool forceMerge, unsigned int * columns = nullptr, uint64_t * rows = nullptr) const;
   /** pick the engine for a fresh run */
   EngineKind chooseEngine(void) const;
   /** whether the bit-parallel engine can represent this matrix at all,

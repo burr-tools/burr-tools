@@ -1546,20 +1546,31 @@ unsigned int assembler_1_c::engineColumns(std::vector<unsigned int> & map, uint6
   return count;
 }
 
-bool assembler_1_c::transposedEngineSupports(bool forceMerge) const {
+/* Whether TransposedBitCover can represent the matrix at all (a saved search
+ * of that engine asks only this); columns and rows receive the engine's
+ * matrix size.
+ */
+bool assembler_1_c::transposedEngineSupports(bool forceMerge, unsigned int * columns, uint64_t * rows) const {
+  // Row bound first: it is O(shapes), while the column merge below walks every
+  // row of the matrix (1M+ on giants like cube90). Merging never drops a row.
+  const unsigned int num_shapes = problem.getNumberOfParts();
+  uint64_t rawRows = 0;
+  for (unsigned int pc = 1; pc <= num_shapes; pc++)
+    rawRows += colCount[pc];
+  if (rawRows == 0 || rawRows > transposed_cover::kMaxRows)
+    return false;
+
   const voxel_c * result = getResultShape(problem);
   if (!result)
     return false;
+  const unsigned int res_filled = result->countState(voxel_c::VX_FILLED);
   const unsigned int res_vari = result->countState(voxel_c::VX_VARIABLE);
-
-  const unsigned int num_shapes = problem.getNumberOfParts();
   if (res_vari > 0) {
     for (unsigned int s = 0; s < num_shapes; s++) {
       if (problem.getPartMinimum(s) != problem.getPartMaximum(s))
         return false;
     }
   }
-  const unsigned int res_filled = result->countState(voxel_c::VX_FILLED);
   const bool hasRange = (headerNodes - 1 == (num_shapes + res_filled + res_vari + 1));
   const unsigned int rangeMatrixColumn = hasRange ? headerNodes - 1 : 0;
 
@@ -1577,15 +1588,6 @@ bool assembler_1_c::transposedEngineSupports(bool forceMerge) const {
     if (max[c] != 1 || min[c] > 1)
       return false;
   }
-
-  // Quick row-count bound before running the full column-merge scan
-  // (merging columns never reduces row count; avoids scanning 1M+ rows
-  // on giant matrices like cube90).
-  uint64_t rawRows = 0;
-  for (unsigned int pc = 1; pc <= num_shapes; pc++)
-    rawRows += colCount[pc];
-  if (rawRows == 0 || rawRows > transposed_cover::kMaxRows)
-    return false;
 
   std::vector<unsigned int> map;
   uint64_t estRows = 0;
@@ -1595,61 +1597,32 @@ bool assembler_1_c::transposedEngineSupports(bool forceMerge) const {
   if (estRows == 0 || estRows > transposed_cover::kMaxRows)
     return false;
 
+  if (columns) *columns = cols;
+  if (rows) *rows = estRows;
   return true;
 }
 
+/* Whether TransposedBitCover is also the faster engine for a new search. */
 bool assembler_1_c::canUseTransposed(void) const {
   if (!settings.bitParallel || !settings.transposedCover || settings.huangMemoryBytes == 0)
     return false;
-  const voxel_c * result = getResultShape(problem);
-  if (!result)
-    return false;
-  const unsigned int res_vari = result->countState(voxel_c::VX_VARIABLE);
 
-  const unsigned int num_shapes = problem.getNumberOfParts();
-  if (res_vari > 0) {
-    for (unsigned int s = 0; s < num_shapes; s++) {
-      if (problem.getPartMinimum(s) != problem.getPartMaximum(s))
-        return false;
-    }
-  }
+  // cheap refusal for the many small matrices, before any column is merged
   uint64_t rawRows = 0;
-  for (unsigned int pc = 1; pc <= num_shapes; pc++)
+  for (unsigned int pc = 1; pc <= problem.getNumberOfParts(); pc++)
     rawRows += colCount[pc];
-  if (rawRows < transposed_cover::kMinRows || rawRows > transposed_cover::kMaxRows)
+  if (rawRows < transposed_cover::kMinRows)
     return false;
 
-  const unsigned int res_filled = result->countState(voxel_c::VX_FILLED);
-  const bool hasRange = (headerNodes - 1 == (num_shapes + res_filled + res_vari + 1));
-  const unsigned int rangeMatrixColumn = hasRange ? headerNodes - 1 : 0;
-  unsigned int multiCount = 0;
-  for (unsigned int c = right[0]; c != 0; c = right[c]) {
-    if (hasRange && c == rangeMatrixColumn)
-      continue;
-    if (c <= num_shapes) {
-      if (max[c] == 0 || min[c] > max[c] || max[c] > 255u)
-        return false;
-      if (max[c] > 1 && ++multiCount > 64u)
-        return false;
-      continue;
-    }
-    if (max[c] != 1 || min[c] > 1)
-      return false;
-  }
+  unsigned int cols = 0;
+  uint64_t rows = 0;
+  if (!transposedEngineSupports(false, &cols, &rows) || rows < transposed_cover::kMinRows)
+    return false;
 
-  std::vector<unsigned int> map;
-  uint64_t estRows = 0;
-  const unsigned int cols = engineColumns(map, &estRows, nullptr);
-  if (cols == 0 || cols > transposed_cover::kMaxColumns)
-    return false;
-  // Wide holed matrices (> 640 effective columns, e.g. 12-word / 128B-per-row
-  // 8x8x8 cubes) pay high column-scan cost in column-major mode; keep them on
-  // SimdHuangCover while routing <= 640-column holed burrs to the hybrid engine.
-  if (res_vari > 0 && cols > 640u)
-    return false;
-  return estRows >= transposed_cover::kMinRows &&
-         estRows <= transposed_cover::kMaxRows &&
-         estRows >= uint64_t(transposed_cover::kMinRatio) * cols;
+  // With a limit on empty holes the engine changes to its row-major leaf search when few rows
+  // are left, and pays off whatever the matrix's proportions. Without it, it
+  // stays column-major and needs many rows per column.
+  return holes < holeColumns.size() || rows >= uint64_t(transposed_cover::kMinRatio) * cols;
 }
 
 assembler_1_c::EngineKind assembler_1_c::chooseEngine(void) const {
