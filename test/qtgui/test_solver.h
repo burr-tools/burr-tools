@@ -31,6 +31,8 @@ private slots:
   void theExplorerAnalyzesJumpsALoopAndPrunes();
   void theExplorerFollowsThePlayerAndAPickedRowStopsIt();
   void hoveringAMoveBelowTheSelectionLightsItsPieces();
+  void theExplorersWordsCountAsThePlayerDoes();
+  void theExplorerKeepsUpWithTheColoursAndTheDisassembly();
   void theExplorersKeysWalkTheTree();
   void analyzeAllRunsInSlicesAndStops();
   void moreLoopsThanLanesDrawTheLitOneAlone();
