@@ -112,9 +112,8 @@ constexpr size_t KEPT_TABLES = 2;
 /* The tables shared between solvers, and the background builds no context
  * waits for any more. Dropping the last reference to a std::async future
  * blocks until its build is done, which could be the GUI thread stopping a
- * solve right after starting it; such futures are kept here instead. They
- * are declared after the cache, so at exit they are destroyed first and a
- * build still running finishes while the cache it writes to exists. */
+ * solve right after starting it; such futures are kept here instead. At exit
+ * the builds still running are waited for while everything here exists. */
 struct shared_t {
   /* guards cache; never held while building */
   std::mutex mutex;
@@ -130,6 +129,18 @@ struct shared_t {
   std::mutex parkedMutex;
   std::vector<tableFuture_t> parked;
   std::atomic<size_t> parkedCount{0};
+
+  /* Taken out of the list first: a build that starts another one's work
+   * (balanced's second tables wait for the first) prunes the list, which
+   * must not be in the middle of its destruction. */
+  ~shared_t() {
+    std::vector<tableFuture_t> running;
+    {
+      std::lock_guard<std::mutex> lock(parkedMutex);
+      running.swap(parked);
+      parkedCount.store(0, std::memory_order_relaxed);
+    }
+  }
 };
 
 shared_t & shared(void) {

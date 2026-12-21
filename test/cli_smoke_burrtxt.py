@@ -98,6 +98,12 @@ def main():
             if mode != "fast":
                 check(label, "1 solutions" in out, f"did not come apart\n{out}")
 
+    # over before its tables are built: the exit waits for both sets
+    mirror = os.path.join(os.path.dirname(aaa), "DemoMirrorParadox.xmpuzzle")
+    label = "burrTxt -R balanced ending while the tables are built"
+    rc, out = run(binary, ["-d", "-R", "balanced", "-q", "-o", "1"], mirror, label)
+    check(label, rc == 0, f"exit code {rc}")
+
     label = "burrTxt -R with BURRTOOLS_ROT_MODE=fast"
     rc, out = run(binary, ["-d", "-R", "-q", "-m", "0.081,0.032"], aaa, label,
                   {"BURRTOOLS_ROT_STATS": "1", "BURRTOOLS_ROT_MODE": "fast"})
