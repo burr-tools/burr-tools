@@ -133,6 +133,7 @@ struct rotationConfig_t {
   std::optional<bool> stats;
   std::optional<bool> closedForm;   ///< model_t::closedForm, BURRTOOLS_ROT_CLOSED_FORM
   std::optional<bool> pivotRows;    ///< BURRTOOLS_ROT_PIVOT_ROWS
+  std::optional<bool> buckets;      ///< decideSettings_t::buckets, BURRTOOLS_ROT_BUCKETS
 
   rotationSettings_t resolve(void) const;
 };

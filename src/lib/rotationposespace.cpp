@@ -30,7 +30,9 @@
 #include <optional>
 #include <cmath>
 #include <numbers>
+#include <limits>
 #include <queue>
+#include <vector>
 
 /* decideTurn: a quarter turn decided in the space of poses. See
  * design/2026-10-19-rotation-moves.md, "The planner".
@@ -166,7 +168,67 @@ class poseBoxes_c {
     int child = -1, children = 0;
     std::vector<uint32_t> pairs;     ///< MIXED: the pairs not known to be clear of the box
     std::vector<uint32_t> goalPairs; ///< GOAL_SOME: the goal obstacles not known to be clear of it
-    std::vector<int> adj;            ///< leaves sharing a face (and stale ones, split since)
+  };
+
+  /* What the search for the cheapest chain looks at, apart from the boxes:
+   * it asks for the neighbours of all boxes it passes, round after round,
+   * and little else than their cost is needed. */
+  struct node_t {
+    double dist;                     ///< cheapest chain found to it in this round, its own cost included
+    double cost;                     ///< see cost(), of a leaf
+    double passed;                   ///< the distance it was passed on at
+  };
+
+  /* The boxes the search has reached and not passed on from, the nearest
+   * first but only roughly: in buckets of equal width, for a while ahead,
+   * and one for all that is further. A box passed too early is reached
+   * again at its smaller distance and passed again, so the distances come
+   * out the same as with an exact order, without the cost of one. */
+  class buckets_c {
+    static constexpr size_t COUNT = 256;
+    std::vector<int> bucket[COUNT + 1];
+    double base = 0, perWidth = 1;
+    size_t now = 0, at = 0;          ///< the bucket being emptied, how far
+
+    size_t bucketOf(double d) const {
+      const double b = (d - base) * perWidth;
+      return b < (double)COUNT ? std::max((size_t)std::max(b, 0.0), now) : COUNT;
+    }
+  public:
+    /* expected: the distance the search is expected to end at */
+    void start(double expected) {
+      for (std::vector<int> & b : bucket)
+        b.clear();
+      base = 0;
+      perWidth = 0.75 * COUNT / expected;
+      now = at = 0;
+    }
+    void push(double d, int id) { bucket[bucketOf(d)].push_back(id); }
+    /* the next box, -1 when none is left or all left are beyond most */
+    int pop(const std::vector<node_t> & nodes, double most) {
+      for (;;) {
+        for (; now < COUNT; now++, at = 0) {
+          if (at < bucket[now].size())
+            return bucket[now][at++];
+          bucket[now].clear();
+          /* everything to come is further than this bucket; a width more
+           * than needed, for the rounding */
+          if (base + (double)now / perWidth > most)
+            return -1;
+        }
+        /* start over from the nearest of those further away */
+        std::vector<int> far;
+        far.swap(bucket[COUNT]);
+        if (far.empty())
+          return -1;
+        base = std::numeric_limits<double>::infinity();
+        for (int id : far)
+          base = std::min(base, nodes[id].dist);
+        now = at = 0;
+        for (int id : far)
+          push(nodes[id].dist, id);
+      }
+    }
   };
 
   const decideSettings_t & settings;
@@ -194,6 +256,11 @@ class poseBoxes_c {
   /* before the boxes: given back once they are freed */
   budgetShare_c share;       ///< room for the boxes, see boxBudget_t
   std::vector<box_t> boxes;
+  std::vector<node_t> nodes;           ///< of every box
+  std::vector<int> starts, goals, chain;
+  buckets_c queue;
+  double expected = 1;                 ///< the length of the last chain
+  std::vector<std::vector<int>> adj;   ///< of every leaf that is not BLOCKED: those sharing a face
 
   /* the cube's outline and its support along its own edge normals */
   int corners = 0, normals = 0;
@@ -374,27 +441,37 @@ class poseBoxes_c {
       if (removal && p.goal != GOAL_NONE)
         classifyGoal(ch, p.goalPairs);
     }
+    nodes.resize(boxes.size());
+    adj.resize(boxes.size());
     for (int k = 0; k < cnt; k++) {
-      box_t & ch = boxes[first + k];
+      const box_t & ch = boxes[first + k];
       if (ch.state == BLOCKED)
         continue;
+      nodes[first + k].cost = cost(ch);
       for (int j = 0; j < cnt; j++)
         if (j != k && boxes[first + j].state != BLOCKED && touch(ch, boxes[first + j]))
-          ch.adj.push_back(first + j);
-      for (int x : p.adj) {
-        box_t & other = boxes[x];
-        if (other.state == INNER || !touch(ch, other))
-          continue;
-        ch.adj.push_back(x);
-        other.adj.push_back(first + k);
-      }
+          adj[first + k].push_back(first + j);
+    }
+    /* the parts take the place of the box among its neighbours */
+    for (int x : adj[id]) {
+      const box_t & other = boxes[x];
+      std::vector<int> & theirs = adj[x];
+      auto it = std::find(theirs.begin(), theirs.end(), id);
+      bt_assert(other.state != INNER && it != theirs.end());
+      *it = theirs.back();
+      theirs.pop_back();
+      for (int k = 0; k < cnt; k++)
+        if (boxes[first + k].state != BLOCKED && touch(boxes[first + k], other)) {
+          adj[first + k].push_back(x);
+          theirs.push_back(first + k);
+        }
     }
     p.state = INNER;
     p.child = first;
     p.children = cnt;
-    p.adj = {};
     p.pairs = {};
     p.goalPairs = {};
+    adj[id] = {};
   }
 
   /* the leaves whose closed box holds the pose (t, 0, 0) */
@@ -432,6 +509,136 @@ class poseBoxes_c {
     if (b.goal == GOAL_ALL)
       return 0;
     return atLevel(b) ? STUCK : b.goalDeficit + 1e-9;
+  }
+
+  /* The end of the cheapest chain of leaves from starts to the goal, -1 if
+   * there is none, and what it costs. */
+  std::pair<int, double> searchBuckets(void) {
+    const double never = std::numeric_limits<double>::infinity();
+    for (node_t & n : nodes)
+      n.dist = n.passed = never;
+    queue.start(expected);
+    /* the cheapest way to the goal found so far: what costs more need not
+     * be looked at */
+    double most = never;
+    auto reach = [&](int id, double d) {
+      if (nodes[id].dist <= d || d > most)
+        return;
+      nodes[id].dist = d;
+      queue.push(d, id);
+    };
+    for (int id : starts)
+      if (boxes[id].state != BLOCKED)
+        reach(id, nodes[id].cost);
+    while (true) {
+      const int id = queue.pop(nodes, most);
+      if (id < 0)
+        break;
+      node_t & n = nodes[id];
+      if (n.passed <= n.dist || n.dist > most)
+        continue;
+      n.passed = n.dist;
+      /* removal: a box that may hold a goal pose is joined to the goal at
+       * its goalCost */
+      if (removal) {
+        if (boxes[id].goal != GOAL_NONE) {
+          goals.push_back(id);
+          most = std::min(most, n.dist + goalCost(boxes[id]));
+        }
+      }
+      else if (std::find(goals.begin(), goals.end(), id) != goals.end()) {
+        most = std::min(most, n.dist);
+        continue;
+      }
+      const double d = n.dist;
+      for (int x : adj[id])
+        reach(x, d + nodes[x].cost);
+    }
+
+    /* Where the search ends. Among equals that which a search in exact
+     * order (by distance, then number) comes to first. */
+    int hit = -1;
+    double hitDist = never;
+    bool before = false;           // hit is nearer than the goal behind it
+    for (int id : goals) {
+      const double d = nodes[id].dist;
+      if (!(d < never))
+        continue;
+      const double end = removal ? d + goalCost(boxes[id]) : d;
+      const bool nearer = d < end;
+      if (hit < 0 || end < hitDist ||
+          (end == hitDist && (nearer != before ? nearer : (nearer ? id > hit : id < hit)))) {
+        hit = id;
+        hitDist = end;
+        before = nearer;
+      }
+    }
+    return { hit, hitDist };
+  }
+
+  /* The chain that searchBuckets found to end in hit. */
+  void chainTo(int hit) {
+    expected = nodes[hit].dist;
+    /* back from the end: each box was reached from the nearest of its
+     * neighbours, among equals the first by number. Every box costs
+     * something, so this gets nearer to the start with every step. */
+    chain.assign(1, hit);
+    for (int id = hit; nodes[id].dist != nodes[id].cost || std::find(starts.begin(), starts.end(), id) == starts.end(); ) {
+      int from = -1;
+      for (int x : adj[id])
+        if (from < 0 || nodes[x].dist < nodes[from].dist || (nodes[x].dist == nodes[from].dist && x < from))
+          from = x;
+      bt_assert(from >= 0 && nodes[from].dist < nodes[id].dist);
+      chain.push_back(from);
+      id = from;
+    }
+    std::reverse(chain.begin(), chain.end());
+  }
+
+  /* searchBuckets and chainTo in exact order, slower: what they must agree
+   * with (decideSettings_t::buckets). */
+  std::pair<int, double> searchOrdered(void) {
+    typedef std::pair<double, int> entry_t;
+    std::priority_queue<entry_t, std::vector<entry_t>, std::greater<entry_t>> ordered;
+    for (node_t & n : nodes)
+      n.dist = std::numeric_limits<double>::infinity();
+    std::vector<int> prev(boxes.size(), -1);
+    auto reach = [&](int id, double d, int from) {
+      if (nodes[id].dist <= d)
+        return;
+      nodes[id].dist = d;
+      prev[id] = from;
+      ordered.push({ d, id });
+    };
+    for (int id : starts)
+      if (boxes[id].state != BLOCKED)
+        reach(id, nodes[id].cost, -1);
+    /* removal: joined to the goal by an entry -2 - id */
+    while (!ordered.empty()) {
+      const auto [d, id] = ordered.top();
+      ordered.pop();
+      int hit = -1;
+      if (id < 0)
+        hit = -2 - id;
+      else if (d > nodes[id].dist)
+        continue;
+      else if (removal) {
+        if (boxes[id].goal != GOAL_NONE)
+          ordered.push({ d + goalCost(boxes[id]), -2 - id });
+      }
+      else if (std::find(goals.begin(), goals.end(), id) != goals.end())
+        hit = id;
+      if (hit >= 0) {
+        chain.clear();
+        for (int k = hit; k >= 0; k = prev[k])
+          chain.push_back(k);
+        std::reverse(chain.begin(), chain.end());
+        return { hit, d };
+      }
+      for (int x : adj[id])
+        reach(x, d + nodes[x].cost, id);
+    }
+    return { -1, 0 };
   }
 
 public:
@@ -519,11 +726,11 @@ public:
       }
     }
 
-    std::vector<double> dist;
-    std::vector<int> prev;
-    std::vector<unsigned int> stamp;
-    std::vector<int> starts, goals, chain;
-    typedef std::pair<double, int> entry_t;
+    nodes.resize(1);
+    adj.resize(1);
+    if (boxes[0].state != BLOCKED)
+      nodes[0].cost = cost(boxes[0]);
+
 
     for (unsigned int round = 1; ; round++) {
       res.rounds = round;
@@ -533,62 +740,12 @@ public:
       }
 
       /* the cheapest chain of leaves from the start to the end pose */
-      dist.resize(boxes.size());
-      prev.resize(boxes.size());
-      stamp.resize(boxes.size(), 0);
       starts.clear();
       goals.clear();
       leavesAt(0, 0, starts);
       if (!removal)
         leavesAt(0, quarter, goals);
-      std::priority_queue<entry_t, std::vector<entry_t>, std::greater<entry_t>> queue;
-      auto reach = [&](int id, double d, int from) {
-        if (stamp[id] == round && dist[id] <= d)
-          return;
-        stamp[id] = round;
-        dist[id] = d;
-        prev[id] = from;
-        queue.push({ d, id });
-      };
-      for (int id : starts)
-        if (boxes[id].state != BLOCKED)
-          reach(id, cost(boxes[id]), -1);
-      /* removal: a box that may hold a goal pose is joined to the goal at
-       * its goalCost, an entry -2 - id in the queue */
-      int hit = -1;
-      double hitDist = 0;
-      while (!queue.empty()) {
-        const auto [d, id] = queue.top();
-        queue.pop();
-        if (id < 0) {
-          bt_assert(id <= -2);
-          hit = -2 - id;
-          hitDist = d;
-          break;
-        }
-        if (d > dist[id])
-          continue;
-        if (removal) {
-          if (boxes[id].goal != GOAL_NONE)
-            queue.push({ d + goalCost(boxes[id]), -2 - id });
-        }
-        else if (std::find(goals.begin(), goals.end(), id) != goals.end()) {
-          hit = id;
-          hitDist = d;
-          break;
-        }
-        /* drop the neighbours split since on the way */
-        std::vector<int> & adj = boxes[id].adj;
-        size_t keep = 0;
-        for (size_t k = 0; k < adj.size(); k++) {
-          const int x = adj[k];
-          if (boxes[x].state == INNER)
-            continue;
-          adj[keep++] = x;
-          reach(x, d + cost(boxes[x]), id);
-        }
-        adj.resize(keep);
-      }
+      const auto [hit, hitDist] = settings.buckets ? searchBuckets() : searchOrdered();
 
       /* the blocked boxes separate the start from the end. Faces are
        * enough for that: where a motion passes from box to box through an
@@ -605,17 +762,16 @@ public:
         if (!(level > settings.resolution))
           break;
         level = std::max(settings.resolution, 0.5 * level);
-        for (box_t & b : boxes)
-          if (b.state == MIXED)
-            b.smallest = atLevel(b);
+        for (size_t i = 0; i < boxes.size(); i++)
+          if (boxes[i].state == MIXED) {
+            boxes[i].smallest = atLevel(boxes[i]);
+            nodes[i].cost = cost(boxes[i]);
+          }
         continue;
       }
 
-      chain.clear();
-      for (int id = hit; id >= 0; id = prev[id])
-        chain.push_back(id);
-      std::reverse(chain.begin(), chain.end());
-
+      if (settings.buckets)
+        chainTo(hit);
       const bool goalKnown = !removal || boxes[hit].goal == GOAL_ALL;
       if (goalKnown && std::all_of(chain.begin(), chain.end(), [&](int id) { return boxes[id].state == FREE; })) {
         /* through the middle of the face each two boxes share: within a

@@ -775,3 +775,60 @@ TEST_CASE("decideRemoval never contradicts a certified removal", "[rotations]") 
   CHECK(possible > 10);
   CHECK(impossible > 10);
 }
+
+TEST_CASE("the planner's search in rough order agrees with the one in exact order", "[rotations]") {
+  decideSettings_t rough, exact;
+  exact.buckets = false;
+  /* coarse: the comparison needs many scenes, not fine ones */
+  rough.resolution = exact.resolution = 1.0 / 256;
+
+  unsigned int answers[3] = { 0, 0, 0 };
+  auto same = [&](const turnDecision_t & a, const turnDecision_t & b) {
+    REQUIRE(a.answer == b.answer);
+    REQUIRE(a.rounds == b.rounds);
+    REQUIRE(a.boxes == b.boxes);
+    REQUIRE(a.path.size() == b.path.size());
+    for (size_t i = 0; i < a.path.size(); i++) {
+      REQUIRE(a.path[i].theta == b.path[i].theta);
+      REQUIRE(a.path[i].du == b.path[i].du);
+      REQUIRE(a.path[i].dv == b.path[i].dv);
+    }
+    answers[a.answer]++;
+  };
+
+  std::mt19937 rng(20261222);
+  const model_t models[3] = { { 0.03, 0 }, { 0.081, 0 }, { 0.05, 0.06 } };
+  for (int n = 0; n < 90; n++) {
+    INFO("scene " << n);
+    /* every third scene has a cube alone, turning about its centre, among
+     * cubes placed in mirrored pairs: many chains there are equally long */
+    const bool mirrored = n % 3 == 0;
+    std::vector<cell_t> moving = { { 0, 0, 0 } }, stat;
+    if (!mirrored) {
+      moving.push_back({ 1, 0, 0 });
+      if (n % 2)
+        moving.push_back({ 1, 1, 0 });
+    }
+    auto add = [&](const cell_t & c) {
+      if (std::none_of(moving.begin(), moving.end(), [&](const cell_t & m) { return m.x == c.x && m.y == c.y && m.z == c.z; }))
+        stat.push_back(c);
+    };
+    for (int i = 2 + (int)(rng() % 5); i > 0; i--) {
+      const int x = (int)(rng() % 5) - 2, y = (int)(rng() % 5) - 2, z = (int)(rng() % 2);
+      add({ x, y, z });
+      if (mirrored)
+        add({ -x, -y, z });
+    }
+    const int pivot = mirrored ? 0 : 1;
+    const model_t & model = models[(n / 3) % 3];
+    const planarScene_c scene(moving, stat, 2, pivot, pivot, 0, model);
+    same(decideTurn(scene, n & 1, rough), decideTurn(scene, n & 1, exact));
+
+    removalGoal_t goal;
+    goal.axial = n % 2;
+    same(decideRemoval(moving, stat, 2, pivot, pivot, 0, model, goal, rough),
+         decideRemoval(moving, stat, 2, pivot, pivot, 0, model, goal, exact));
+  }
+  CHECK(answers[TURN_POSSIBLE] > 10);
+  CHECK(answers[TURN_IMPOSSIBLE] > 5);
+}

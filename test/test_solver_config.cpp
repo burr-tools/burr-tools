@@ -13,14 +13,14 @@ namespace {
 /* every variable resolve() reads and the names 0.8 shipped, unset for the
  * scope, so that none from the shell reaches these tests */
 struct CleanEnv {
-  ScopedEnv vars[31] = {
+  ScopedEnv vars[32] = {
     { "BURRTOOLS_THREADS", nullptr }, { "BURRTOOLS_BITPARALLEL", nullptr },
     { "BURRTOOLS_RANGE_SYMBREAK", nullptr },
     { "BURRTOOLS_VECTOR", nullptr }, { "BURRTOOLS_DISASM_VECTOR", nullptr }, { "BURRTOOLS_CLOSURE16", nullptr }, { "BURRTOOLS_PAIR_REUSE", nullptr }, { "BURRTOOLS_GROUP_MASKS", nullptr }, { "BURRTOOLS_SKIP_KNOWN_STATES", nullptr }, { "BURRTOOLS_SHARED_MOVEMENT_CACHE", nullptr }, { "BURRTOOLS_COVER_PRECHECK", nullptr },
     { "BURRTOOLS_DISASM_POOL", nullptr }, { "BURRTOOLS_HUANG_MEM_MB", nullptr },
     { "BURRTOOLS_DONATE", nullptr },
     { "BURRTOOLS_THREAD_BUDGET", nullptr }, { "BURRTOOLS_ROT_MODE", nullptr },
-    { "BURRTOOLS_ROT_STATS", nullptr }, { "BURRTOOLS_ROT_CLOSED_FORM", nullptr }, { "BURRTOOLS_ROT_PIVOT_ROWS", nullptr },
+    { "BURRTOOLS_ROT_STATS", nullptr }, { "BURRTOOLS_ROT_CLOSED_FORM", nullptr }, { "BURRTOOLS_ROT_PIVOT_ROWS", nullptr }, { "BURRTOOLS_ROT_BUCKETS", nullptr },
     { "BURRTOOLS_NO_SIMD", nullptr }, { "BURRTOOLS_NO_VECTOR", nullptr },
     { "BURRTOOLS_NO_AVX2", nullptr }, { "BURRTOOLS_NO_NEON", nullptr },
     { "BURRTOOLS_NO_AVX512", nullptr }, { "BURRTOOLS_NO_DISASM_SIMD", nullptr },
@@ -58,6 +58,7 @@ TEST_CASE("solver settings: defaults without a choice or an environment", "[conf
   CHECK(s.skipKnownStates);
   CHECK(s.rotation.model.closedForm);
   CHECK(s.rotation.pivotRows);
+  CHECK(s.rotation.decide.buckets);
   CHECK(s.sharedMovementCache);
   CHECK(s.coverPrecheck);
   CHECK(s.disassemblerPool);
@@ -85,7 +86,8 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
             pairReuse("BURRTOOLS_PAIR_REUSE", "0"),
             groupMasks("BURRTOOLS_GROUP_MASKS", "0"),
             skipKnownStates("BURRTOOLS_SKIP_KNOWN_STATES", "0"),
-            closedForm("BURRTOOLS_ROT_CLOSED_FORM", "0"), pivotRows("BURRTOOLS_ROT_PIVOT_ROWS", "0");
+            closedForm("BURRTOOLS_ROT_CLOSED_FORM", "0"), pivotRows("BURRTOOLS_ROT_PIVOT_ROWS", "0"),
+            buckets("BURRTOOLS_ROT_BUCKETS", "0");
 
   const solverSettings_t s = solverConfig_t{}.resolve();
   CHECK(s.threads == 3);
@@ -102,6 +104,7 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
   CHECK_FALSE(s.skipKnownStates);
   CHECK_FALSE(s.rotation.model.closedForm);
   CHECK_FALSE(s.rotation.pivotRows);
+  CHECK_FALSE(s.rotation.decide.buckets);
   CHECK_FALSE(s.sharedMovementCache);
   CHECK_FALSE(s.coverPrecheck);
   CHECK_FALSE(s.disassemblerPool);

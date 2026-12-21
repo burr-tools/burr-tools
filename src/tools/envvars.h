@@ -74,6 +74,7 @@ namespace btenv {
     { "BURRTOOLS_ROT_STATS", Scope::Solver, "0|1", "1: burrTxt prints per problem how rotation moves were decided: candidates, family, gate, planner answers and time (benchmarking)" },
     { "BURRTOOLS_ROT_CLOSED_FORM", Scope::Solver, "0|1", "0: rotation moves measure the distance of two cubes from all their corners and edges (benchmarking)" },
     { "BURRTOOLS_ROT_PIVOT_ROWS", Scope::Solver, "0|1", "0: the search for rotation moves asks every pair of pieces at every pivot (benchmarking)" },
+    { "BURRTOOLS_ROT_BUCKETS", Scope::Solver, "0|1", "0: the planner of rotation moves searches its boxes in exact order (benchmarking)" },
 
     // both GUIs
     { "BURRTOOLS_UPDATE_VERSION_OVERRIDE", Scope::Gui, "<version>", "the update check (Help > Check for updates) compares against this version instead of the program's (testing)" },

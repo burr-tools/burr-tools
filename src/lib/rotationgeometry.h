@@ -337,6 +337,9 @@ namespace rotationGeometry {
     size_t maxBoxes = 500000;
     /** set from another thread to give up at once; nullptr: never */
     const std::atomic<bool> * stop = nullptr;
+    /** search the boxes roughly in order (buckets) instead of exactly:
+     *  faster, the same decisions and paths (benchmarking, tests) */
+    bool buckets = true;
   };
 
   /** What decideTurn can say. */

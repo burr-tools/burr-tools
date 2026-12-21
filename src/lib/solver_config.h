@@ -150,6 +150,7 @@ struct solverSettings_t {
  * | rotation.mode      | BURRTOOLS_ROT_MODE=off\|fast\|balanced\|slow     |
  * | rotation.closedForm | BURRTOOLS_ROT_CLOSED_FORM=0\|1                    |
  * | rotation.pivotRows | BURRTOOLS_ROT_PIVOT_ROWS=0\|1                     |
+ * | rotation.buckets   | BURRTOOLS_ROT_BUCKETS=0\|1                        |
  *
  * rotation.mode only says how turns are decided when a front end turns
  * rotation moves on (burrTxt -R, the GUI, Python); off then means none.

@@ -56,6 +56,7 @@ The engine-selection toggles (`BURRTOOLS_BITPARALLEL`, `BURRTOOLS_HUANG_MEM_MB`)
 | `BURRTOOLS_ROT_STATS=1` | burrTxt prints per problem how turns were decided (candidates, family, gate, planner answers and seconds). | Count what the planner does. |
 | `BURRTOOLS_ROT_CLOSED_FORM=0\|1` | `0` measures the distance of two cubes, one turned, from all their corners and edges, as before. With `1` (default) as that of a point from the sum of the two outlines. Same up to rounding. | A/B the tables and the planner of rotation moves. |
 | `BURRTOOLS_ROT_PIVOT_ROWS=0\|1` | `0` asks every pair of pieces at every pivot whether one blocks the other, as before. With `1` (default) a row of pivots is filled from the pairs' bits. Same moves in the same order. | A/B the search for turns. |
+| `BURRTOOLS_ROT_BUCKETS=0\|1` | `0` lets the planner of balanced and slow search its boxes in exact order of distance, with a priority queue. With `1` (default) in rough order, by buckets, and only the chain found is traced back exactly. Same answers and paths. | A/B the planner. |
 
 ### Running an Interleaved A/B Benchmark
 
