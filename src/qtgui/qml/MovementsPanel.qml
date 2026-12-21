@@ -57,6 +57,13 @@ Item {
     readonly property real markerSize: Math.round(Theme.movementRow * 0.66)
     readonly property real laneGap: Math.round(Theme.movementRow * 0.3)
     function columnX(column: int): real { return root.firstColumn + column * root.indent }
+    /* A click on an action button leaves the keyboard in the tree, where its
+     * keys (A, Shift+A, P) work: a button kept it, and P went to the 3D view
+     * as Pan. A button Tab reached keeps it. */
+    function treeFocusAfterClick(button: Item): void {
+        if (!button.activeFocus)
+            tree.forceActiveFocus()
+    }
     // what the marker does, clicked or by assistive tech's toggle: open or shut a state, or analyze one
     function markerAction(key: int, marker: int): void {
         if (marker === root.kToggle)
@@ -141,7 +148,11 @@ Item {
                 enabled: root.mv.canAnalyze
                 Accessible.description: qsTr("Find every move from the selected state (A)")
                 BtToolTip { shown: analyzeButton.hovered || analyzeButton.visualFocus; text: analyzeButton.Accessible.description }
-                onClicked: root.mv.analyze()
+                focusPolicy: Qt.TabFocus
+                onClicked: {
+                    root.mv.analyze()
+                    root.treeFocusAfterClick(analyzeButton)
+                }
             }
             BtButton {
                 id: allButton
@@ -152,7 +163,11 @@ Item {
                 Accessible.description: root.mv.busy ? qsTr("Stop analyzing (Shift+A)")
                                                      : qsTr("Keep analyzing from the selected state until nothing new is found (Shift+A)")
                 BtToolTip { shown: allButton.hovered || allButton.visualFocus; text: allButton.Accessible.description }
-                onClicked: root.mv.analyzeAll()
+                focusPolicy: Qt.TabFocus
+                onClicked: {
+                    root.mv.analyzeAll()
+                    root.treeFocusAfterClick(allButton)
+                }
             }
             BtButton {
                 id: pruneButton
@@ -162,7 +177,11 @@ Item {
                 enabled: root.mv.canPrune
                 Accessible.description: qsTr("Keep only the moves on the path from the assembly to the selected state (P)")
                 BtToolTip { shown: pruneButton.hovered || pruneButton.visualFocus; text: pruneButton.Accessible.description }
-                onClicked: root.mv.prune()
+                focusPolicy: Qt.TabFocus
+                onClicked: {
+                    root.mv.prune()
+                    root.treeFocusAfterClick(pruneButton)
+                }
             }
             Item { Layout.fillWidth: true }
         }
@@ -173,7 +192,10 @@ Item {
             Layout.fillWidth: true
             Layout.leftMargin: 12
             Layout.rightMargin: 12
-            implicitHeight: meterWords.implicitHeight + 11
+            implicitHeight: meterWords.implicitHeight + (countsFit ? 0 : meterCounts.implicitHeight + 2) + 11
+            // the counts at the right of the row when it has room, on a line of their own when not
+            readonly property bool countsFit: meterLabel.implicitWidth + (meterFound.visible ? meterFound.implicitWidth + 6 : 0)
+                                              + 12 + meterCounts.implicitWidth <= meter.width
             readonly property bool hasPath: root.mv.pathTotal > 0
             Accessible.role: hasPath ? Accessible.ProgressBar : Accessible.StaticText
             Accessible.name: hasPath ? qsTr("Solution path: %1 of %2 moves found").arg(root.mv.pathFound).arg(root.mv.pathTotal)
@@ -183,6 +205,7 @@ Item {
                 anchors { left: parent.left; right: parent.right; top: parent.top }
                 spacing: 6
                 Text {
+                    id: meterLabel
                     objectName: "solver.movements.meter.label"
                     text: meter.hasPath ? qsTr("SOLUTION PATH") : qsTr("NO DISASSEMBLY STORED")
                     color: Theme.muted
@@ -193,6 +216,7 @@ Item {
                     Accessible.ignored: true
                 }
                 Text {
+                    id: meterFound
                     objectName: "solver.movements.meter.found"
                     visible: meter.hasPath
                     text: qsTr("%1 of %2 moves").arg(root.mv.pathFound).arg(root.mv.pathTotal)
@@ -203,16 +227,19 @@ Item {
                     Accessible.ignored: true
                 }
                 Item { Layout.fillWidth: true }
-                Text {
-                    objectName: "solver.movements.meter.counts"
-                    text: root.mv.countsText
-                    color: Theme.muted
-                    font.pixelSize: Theme.fontMicro
-                    elide: Text.ElideLeft
-                    textFormat: Text.PlainText
-                    Layout.maximumWidth: root.width * 0.45
-                    Accessible.ignored: true
-                }
+            }
+            Text {
+                id: meterCounts
+                objectName: "solver.movements.meter.counts"
+                anchors.right: parent.right
+                y: meter.countsFit ? 0 : meterWords.implicitHeight + 2
+                width: Math.min(implicitWidth, parent.width)
+                text: root.mv.countsText
+                color: Theme.muted
+                font.pixelSize: Theme.fontMicro
+                elide: Text.ElideLeft
+                textFormat: Text.PlainText
+                Accessible.ignored: true
             }
             Rectangle {
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: 2 }
@@ -379,11 +406,22 @@ Item {
                     }
                 }
                 TapHandler {
-                    onTapped: {
+                    // a tap on the marker is the marker's only: it opens or
+                    // analyzes, and leaves the selection, the scene and the
+                    // player as they are
+                    function onMarker(p: point): bool {
+                        return markerBox.visible && markerBox.contains(markerBox.mapFromItem(row, p.x, p.y))
+                    }
+                    onTapped: (point) => {
+                        if (onMarker(point.position))
+                            return
                         root.mv.select(row.key)
                         tree.forceActiveFocus()
                     }
-                    onDoubleTapped: if (row.kind === root.kLoop) root.mv.jump(row.key)
+                    onDoubleTapped: (point) => {
+                        if (row.kind === root.kLoop && !onMarker(point.position))
+                            root.mv.jump(row.key)
+                    }
                 }
 
                 // the tree's lines: per column the half above and below the middle, and an elbow

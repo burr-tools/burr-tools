@@ -62,6 +62,14 @@ namespace {
     return QColor::fromRgbF(c.r, c.g, c.b);
   }
 
+  // each chip's colour as the Settings' Shape colours draw its piece
+  std::vector<QColor> chipColours(const std::vector<btui::PieceChip> & chips) {
+    std::vector<QColor> colours;
+    for (const btui::PieceChip & c : chips)
+      colours.push_back(toQColor(Theme::shapeColours().of(c.shape, c.copy)));
+    return colours;
+  }
+
   QString timeWords(double seconds) {
     const btui::TimeText t = btui::timeText(seconds);
     using U = btui::TimeText::Unit;
@@ -230,7 +238,10 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
 }
 
 SolverController::~SolverController() {
-  // the tree refers to the problem: it goes before the document can
+  /* the tree refers to the problem: it goes before the document can. Its
+   * signals go nowhere now: the scene they would compose is read by a
+   * viewport whose LayoutController App has already deleted */
+  disconnect(m_movements, nullptr, this, nullptr);
   m_movements->close();
   // so does Optimize turns' worker
   m_optimize->stopAndWait();
@@ -1263,12 +1274,39 @@ void SolverController::keepExplorer(void) {
   }
   if (m_movements->active() && m_movementsKey == m_selected && m_movementsProblem == currentProblem()
       && m_movementsHasPath == movementsPathStored()
-      && m_movementsRotation == btui::rotationMode(m_options, rotates()))
+      && m_movementsRotation == btui::rotationMode(m_options, rotates()) && sameMovementsPath())
     return;
   if (openMovements())
     composeScene();
   else
     closeExplorer();
+}
+
+/* The tree marks the disassembly stored still, not just one: Analyse can
+ * replace it with another (review of #246). Compared only when a solution
+ * changed since (solution_c::changeCount), move for move then. */
+bool SolverController::sameMovementsPath(void) {
+  return guarded([&]() -> bool {
+    const problem_c * pr = currentProblem();
+    if (!pr)
+      return false;
+    auto lock = pr->lockSolutions();
+    const uint64_t changes = solution_c::changeCount();
+    if (changes == m_movementsChanges)
+      return true;
+    unsigned twin = 0;
+    for (unsigned i = 0; i < pr->getNumberOfSavedSolutions(); i++) {
+      const solution_c * s = pr->getSavedSolution(i);
+      if (s->getAssemblyNumber() != m_selected.assembly || twin++ != m_selected.twin)
+        continue;
+      const btui::SolutionFacts * f = selectedFacts();
+      if (!m_movements->holdsPath(f && !f->turns ? s->getDisassembly() : nullptr))
+        return false;
+      m_movementsChanges = changes;
+      return true;
+    }
+    return false;
+  });
 }
 
 bool SolverController::openMovements(void) {
@@ -1305,14 +1343,13 @@ bool SolverController::openMovements(void) {
        * follows one that turns pieces up to its first turn */
       const separation_c * path = s->getDisassembly();
       const std::vector<btui::PieceChip> chips = btui::pieceChips(*pr, s->getAssembly());
-      std::vector<QColor> colours;
-      for (const btui::PieceChip & c : chips)
-        colours.push_back(toQColor(Theme::shapeColours().of(c.shape, c.copy)));
+      const std::vector<QColor> colours = chipColours(chips);
       const unsigned reach = 2 * getResultShape(*pr)->getBiggestDimension();
       m_movements->open(*pr, *s->getAssembly(), path, *settings, std::move(rotation), reach, number, chips, colours);
       m_movementsKey = m_selected;
       m_movementsProblem = pr;
       m_movementsHasPath = path != nullptr;
+      m_movementsChanges = solution_c::changeCount();
       /* the tree starts empty, at the assembly (product feedback 2026-12-11:
        * closing empties it); past the start the scene stays the player's,
        * and the tree follows from its next move */
@@ -1552,6 +1589,9 @@ void SolverController::buildScene(void) {
     }
     m_position = std::clamp(m_position, 0.0, m_total);
     refreshChips();
+    // the tree's chips in the scene's colours (Settings, Shape colours)
+    if (movementsOpen() && m_movements->active() && m_movementsKey == m_selected)
+      m_movements->setPieceColours(m_chips, chipColours(m_chips));
     m_framing++;
     composeScene();
     // the player's counter and seekbar read the moves just built

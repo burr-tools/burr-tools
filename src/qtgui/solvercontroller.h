@@ -520,6 +520,7 @@ private:
   void keepExplorer(void);
   /* the selected solution's tree into the explorer; false if it has none */
   bool openMovements(void);
+  bool sameMovementsPath(void);
   bool movementsOpen(void) const { return m_explorer == QLatin1String("movements"); }
   MovementsController * m_movements = nullptr;
   OptimizeController * m_optimize = nullptr;
@@ -527,6 +528,7 @@ private:
   const problem_c * m_movementsProblem = nullptr;
   bool m_movementsHasPath = false;                  ///< the tree marks a stored disassembly's path
   rotationMode_e m_movementsRotation = ROTATION_OFF;   ///< how the tree searches turns: as a solve would
+  uint64_t m_movementsChanges = 0;                  ///< solution_c::changeCount() when the tree last held the stored path
   /* the selected solution has a disassembly the tree can mark: stored, slides only */
   bool movementsPathStored(void) const;
   int m_followedStep = -1;                          ///< the player's step the tree last followed

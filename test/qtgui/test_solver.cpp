@@ -29,6 +29,7 @@
 
 #include <QAbstractItemModelTester>
 #include <QDir>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -679,6 +680,94 @@ void TestSolver::hoveringAMoveBelowTheSelectionLightsItsPieces() {
   states.clear();
   m->highlight(states);
   QVERIFY(states.empty());
+}
+
+void TestSolver::theExplorersWordsCountAsThePlayerDoes() {
+  /* review of #246, items 4, 7 and 9: plurals spelled out, the path's rows
+   * numbered as the player counts, a loop naming the move it goes back to,
+   * and a hovered row that folds away hovered no more */
+  SolverFixture f(false);
+  SolverController * s = f.solver();
+  MovementsController * m = s->movements();
+  s->toggleExplorer(QStringLiteral("movements"));
+  m->analyze();
+  QVERIFY(settled(m));
+  QVERIFY2(QRegularExpression(QStringLiteral("^Found \\d+ moves?( and \\d+ loops?)?$")).match(m->note()).hasMatch(),
+           qPrintable(m->note()));
+  QVERIFY2(!m->countsText().contains(QLatin1Char('(')), qPrintable(m->countsText()));
+  QVERIFY2(QRegularExpression(QStringLiteral("^\\d+ states? · \\d+ loops?$")).match(m->countsText()).hasMatch(),
+           qPrintable(m->countsText()));
+
+  // a hovered child folded away: no longer hovered, nothing lit
+  const int child = nodeAt(m, 1);
+  m->setHovered(child);
+  QCOMPARE(m->hovered(), child);
+  m->toggle(0);
+  QCOMPARE(m->rows()->count(), 1);
+  QCOMPARE(m->hovered(), -1);
+  std::vector<btui::PieceState> states;
+  m->highlight(states);
+  QVERIFY(states.empty());
+  m->toggle(0);
+
+  // a loop back to a move's state names that move, not only its step
+  m->select(child);
+  m->analyze();
+  QVERIFY(settled(m));
+  bool named = false;
+  for (int r = 0; r < m->rows()->count(); r++) {
+    const QString tag = m->rows()->value(r, QStringLiteral("tag")).toString();
+    if (m->rows()->value(r, QStringLiteral("kind")).toInt() == MovementsController::Loop && tag.startsWith(QStringLiteral("back to step")))
+      named = named || tag.contains(QLatin1Char('('));
+  }
+  if (!named)
+    qInfo("no loop to a move's state among the first move's moves: only the assembly's");
+
+  // the end of the path: its row says the player's move number, past the parts
+  s->transport(QStringLiteral("end"));
+  QCOMPARE(m->selectedLabel(), QStringLiteral("Step %1").arg(int(s->position())));
+  QVERIFY(m->rows()->value(m->selectedRow(), QStringLiteral("name")).toString()
+              .startsWith(QStringLiteral("Step %1:").arg(int(s->position()))));
+}
+
+void TestSolver::theExplorerKeepsUpWithTheColoursAndTheDisassembly() {
+  /* review of #246, items 10 and 11: the rows' chips in the Settings' shape
+   * colours, and a tree of the disassembly stored now, not the one before */
+  SolverFixture f(false);
+  SolverController * s = f.solver();
+  MovementsController * m = s->movements();
+  s->toggleExplorer(QStringLiteral("movements"));
+  m->analyze();
+  QVERIFY(settled(m));
+  auto chip = [&] {
+    return m->rows()->value(1, QStringLiteral("chipColors")).value<QList<QColor>>().value(0);
+  };
+  const QColor before = chip();
+  QVERIFY(before.isValid());
+  f.app->settings()->setShapeColours(f.app->settings()->shapeColours() == QStringLiteral("legacy") ? QStringLiteral("neon")
+                                                                                                    : QStringLiteral("legacy"));
+  QVERIFY(QTest::qWaitFor([&] { return chip() != before; }, 2000));
+  QVERIFY(m->rows()->count() > 1);                 // the same tree, analyzed as it was
+
+  // Analyse's result the same move for move: the tree stays
+  const int rows = m->rows()->count();
+  f.app->document()->editResults([](puzzle_c & p) {
+    solution_c * sol = p.getProblem(0)->getSavedSolution(0);
+    sol->setDisassembly(std::make_unique<separation_c>(sol->getDisassembly()));
+  });
+  QVERIFY(m->active());
+  QCOMPARE(m->rows()->count(), rows);
+  // another disassembly in its place: a tree of its own, at the assembly
+  f.app->document()->editResults([](puzzle_c & p) {
+    solution_c * sol = p.getProblem(0)->getSavedSolution(0);
+    auto other = std::make_unique<separation_c>(sol->getDisassembly());
+    state_c * st = other->editState(1);
+    st->set(0, st->getX(0) + 3, st->getY(0), st->getZ(0));
+    sol->setDisassembly(std::move(other));
+  });
+  QVERIFY(m->active());
+  QCOMPARE(m->rows()->count(), 1);
+  QCOMPARE(m->pathFound(), 0);
 }
 
 void TestSolver::theExplorersKeysWalkTheTree() {

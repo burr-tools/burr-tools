@@ -135,7 +135,7 @@ namespace btui {
     int part = -1;          ///< the part this node is a state of; -1 for none (Loop, a removal into two parts or into single pieces)
     int movePart = -1;      ///< the part the move happens in (the parent's state's)
     int loopTarget = -1;    ///< Loop: the state it returns to
-    int step = -1;          ///< the stored disassembly's step this state is (the player's count), -1 none
+    int step = -1;          ///< on the path: the stored disassembly's step this is (the player's count); -1 off it
     int depth = 0;          ///< moves from the assembly
     bool onPath = false;    ///< on the stored disassembly's path from the assembly
     bool analyzed = false;  ///< its moves were looked for (since a prune left it)
@@ -268,6 +268,9 @@ namespace btui {
     int prune(int id);
 
     // --- the stored disassembly -----------------------------------------------------------
+    /* whether `solution` is the one the tree marks (null: none), move for
+     * move: Analyse can replace a disassembly with another */
+    bool holdsSolution(const separation_c * solution) const;
     /* its moves, as the player counts them (0 without one) */
     int solutionMoves(void) const { return int(m_steps.size()) - 1 < 0 ? 0 : int(m_steps.size()) - 1; }
     /* how many of them the tree holds */
@@ -310,12 +313,29 @@ namespace btui {
     /* `storedPath`: a turn of the stored disassembly, its path as saved */
     int addChild(int parent, disassemblerNode_c * found, const rotationGeometry::pathSpec_t * storedPath = nullptr);
     int newPart(std::vector<unsigned> pieces, const disassemblerNode_c & from, const std::vector<unsigned> & fromPieces,
-                int rootNode, const separation_c * sep);
+                int rootNode);
     void registerState(int id);
     void forgetState(int id);
     int findState(int part, const disassemblerNode_c & state) const;
-    void matchSolution(int id);
     bool sameState(const Part & p, const disassemblerNode_c & n, unsigned k) const;
+    /* The stored disassembly's path. Only nodes on it hold its steps: a
+     * node's step, a part's stepNode, the separation a part is linked to
+     * (m_partOf). A state reached off the path first is taken over by the
+     * path's move to it (takeOver), so the path never runs into a loop. */
+    // the step a state of `part` is (its part linked), -1 none
+    int stepOf(int part, const disassemblerNode_c & state) const;
+    // the step of the removal `f` from `parentId`, if it is the stored one; -1 not
+    int removalStep(int parentId, const disassemblerNode_c & f) const;
+    // `up`'s removed or left part with the pieces `set`, null none
+    static const separation_c * sepOf(const separation_c * up, const std::vector<unsigned> & set);
+    void linkPart(int part, const separation_c * sep);
+    // whether `id` is on the path, its step and what it holds, from its parent's
+    void setPathOf(int id);
+    // setPathOf for `top` and every node below it the path can reach
+    void relink(int top);
+    // `y`, a Move on the path to the state `x` holds off it, holds it instead:
+    // `x`'s subtree moves below `y` and `x` becomes a loop to it
+    void takeOver(int y, int x, bool relinkAfter = true);
     void removeSubtree(int id);
     void retargetLoops(void);
     void sortChildren(int id);

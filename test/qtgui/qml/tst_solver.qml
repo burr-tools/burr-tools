@@ -656,6 +656,32 @@ TestCase {
         }
         // a child a column right of its parent
         verify(item("solver.movements.row.1.marker").x > item("solver.movements.row.0.marker").x)
+        // a click on a marker opens or analyzes only: the selection stays (review of #246, item 8)
+        const marker1 = item("solver.movements.row.1.marker")
+        const key1 = App.solver.movements.rows.value(1, "key")
+        App.solver.movements.select(0)
+        mouseClick(marker1)
+        tryVerify(() => App.solver.movements.rows.value(1, "expanded"))
+        compare(App.solver.movements.selected, 0)
+        verify(App.solver.movements.note.startsWith("Found"))
+        // a click on an action button leaves the keys in the tree (item 6)
+        App.solver.movements.select(key1)
+        mouseClick(item("solver.movements.prune"))
+        verify(tree.activeFocus)
+        verify(App.solver.movements.note.startsWith("Pruned"))
+        // the counts stay on the card, on a line of their own when the row is full (item 5)
+        const meter = item("solver.movements.meter")
+        const counts = item("solver.movements.meter.counts")
+        verify(counts.visible)
+        const c = counts.mapToItem(meter, 0, 0)
+        verify(c.x >= -0.5 && c.x + counts.width <= meter.width + 0.5, "the counts on the card")
+        compare(counts.width, counts.implicitWidth)   // whole, not cut
+        // below the row when it is full, beside the words when not
+        const words = item("solver.movements.meter.found")
+        if (meter.countsFit)
+            verify(c.x >= words.mapToItem(meter, 0, 0).x + words.width)
+        else
+            verify(c.y >= words.mapToItem(meter, 0, 0).y + words.height)
         // a click picks a row; Esc closes, the keys go back to the button
         mouseClick(item("solver.movements.row.0"))
         compare(App.solver.movements.selected, 0)

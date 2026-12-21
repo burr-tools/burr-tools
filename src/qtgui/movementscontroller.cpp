@@ -209,13 +209,10 @@ void MovementsController::open(const problem_c & problem, const assembly_c & ass
     if (assembly.isPlaced(i))
       m_pieceCount++;
   m_pieceNames.assign(assembly.placementCount(), QString());
-  m_pieceColours.assign(assembly.placementCount(), QColor());
   for (size_t i = 0; i < chips.size(); i++)
-    if (chips[i].piece >= 0 && size_t(chips[i].piece) < m_pieceNames.size()) {
+    if (chips[i].piece >= 0 && size_t(chips[i].piece) < m_pieceNames.size())
       m_pieceNames[size_t(chips[i].piece)] = QString::fromStdString(chips[i].id);
-      if (i < colours.size())
-        m_pieceColours[size_t(chips[i].piece)] = colours[i];
-    }
+  takeColours(chips, colours);
   m_selected = btui::MovementTree::root;
   m_hovered = -1;
   m_note.clear();
@@ -228,6 +225,20 @@ void MovementsController::open(const problem_c & problem, const assembly_c & ass
   emit selectionChanged();
   emit hoverChanged();
   emit sceneChanged();
+}
+
+void MovementsController::takeColours(const std::vector<btui::PieceChip> & chips, const std::vector<QColor> & colours) {
+  m_pieceColours.assign(m_pieceNames.size(), QColor());
+  for (size_t i = 0; i < chips.size() && i < colours.size(); i++)
+    if (chips[i].piece >= 0 && size_t(chips[i].piece) < m_pieceColours.size())
+      m_pieceColours[size_t(chips[i].piece)] = colours[i];
+}
+
+void MovementsController::setPieceColours(const std::vector<btui::PieceChip> & chips, const std::vector<QColor> & colours) {
+  if (!m_tree)
+    return;
+  takeColours(chips, colours);
+  refreshRows();
 }
 
 void MovementsController::close(void) {
@@ -356,26 +367,44 @@ QString MovementsController::piecesText(const std::vector<unsigned> & pieces) co
   return names.join(tr(", "));
 }
 
+/* A row's step: on the solution path the player's move number, which
+ * counts through one part after the other; off it the moves from the
+ * assembly (review of #246) */
+int MovementsController::stepNumber(const btui::MoveNode & n) const {
+  return n.onPath && n.step >= 0 ? n.step : n.depth;
+}
+
+/* where a loop goes: its number alone is ambiguous when many rows are at
+ * that step, so the move that made the state too */
+QString MovementsController::loopTargetText(const btui::MoveNode & n) const {
+  if (!m_tree->valid(n.loopTarget) || n.loopTarget == btui::MovementTree::root)
+    return tr("back to the assembly");
+  const btui::MoveNode & to = m_tree->node(n.loopTarget);
+  //: a loop's tag: back to step 3 (+y 1 S5, S6)
+  return tr("back to step %1 (%2 %3)").arg(stepNumber(to)).arg(moveText(to), piecesText(to.pieces));
+}
+
 QString MovementsController::nameOf(int id) const {
   const btui::MoveNode & n = m_tree->node(id);
   const QString pieces = piecesText(n.pieces);
+  const int step = stepNumber(n);
   QString s;
   switch (n.kind) {
     case btui::MoveKind::Root:
-      return tr("Assembly #%1, %n pieces in place", nullptr, m_pieceCount).arg(m_number);
+      return m_pieceCount == 1 ? tr("Assembly #%1, 1 piece in place").arg(m_number)
+                               : tr("Assembly #%1, %2 pieces in place").arg(m_number).arg(m_pieceCount);
     case btui::MoveKind::Part:
       return tr("Part: %1").arg(pieces);
     case btui::MoveKind::Move:
-      s = tr("Step %1: %2, %3").arg(n.depth).arg(spokenMove(n), pieces);
+      s = tr("Step %1: %2, %3").arg(step).arg(spokenMove(n), pieces);
       break;
     case btui::MoveKind::Removal:
-      s = n.done ? tr("Step %1: %2, %3 removed, all apart").arg(n.depth).arg(moveText(n), pieces)
-                 : tr("Step %1: %2, %3 removed").arg(n.depth).arg(moveText(n), pieces);
+      s = n.done ? tr("Step %1: %2, %3 removed, all apart").arg(step).arg(moveText(n), pieces)
+                 : tr("Step %1: %2, %3 removed").arg(step).arg(moveText(n), pieces);
       break;
     case btui::MoveKind::Loop:
-      return m_tree->valid(n.loopTarget) && n.loopTarget != btui::MovementTree::root
-             ? tr("Step %1: %2, %3, back to step %4").arg(n.depth).arg(spokenMove(n), pieces).arg(m_tree->node(n.loopTarget).depth)
-             : tr("Step %1: %2, %3, back to the assembly").arg(n.depth).arg(spokenMove(n), pieces);
+      //: Step 4: +x 1, S2, back to step 3 (+y 1 S5, S6)
+      return tr("Step %1: %2, %3, %4").arg(step).arg(spokenMove(n), pieces, loopTargetText(n));
   }
   return n.onPath ? tr("%1, on the solution path").arg(s) : s;
 }
@@ -389,7 +418,7 @@ QString MovementsController::selectedLabel(void) const {
     case btui::MoveKind::Part: return tr("Part");
     case btui::MoveKind::Move:
     case btui::MoveKind::Removal:
-    case btui::MoveKind::Loop: return tr("Step %1").arg(n.depth);
+    case btui::MoveKind::Loop: return tr("Step %1").arg(stepNumber(n));
   }
   return QString();
 }
@@ -399,24 +428,35 @@ QString MovementsController::selectedSentence(void) const {
     return QString();
   const btui::MoveNode & n = m_tree->node(m_selected);
   const QString pieces = piecesText(n.pieces);
+  // one piece moves and comes out; several move and come out
+  const bool one = n.pieces.size() == 1;
   switch (n.kind) {
     case btui::MoveKind::Root:
-      return tr("The assembly as the solver found it, %n pieces in place.", nullptr, m_pieceCount);
+      return m_pieceCount == 1 ? tr("The assembly as the solver found it, 1 piece in place.")
+                               : tr("The assembly as the solver found it, %1 pieces in place.").arg(m_pieceCount);
     case btui::MoveKind::Part:
       return tr("%1 still hold together; this part comes apart on its own.").arg(pieces);
     case btui::MoveKind::Move:
-      //: S3, S5 turn a quarter turn about x, ... -- "%2" is spokenMove's
-      return n.turn ? tr("%1 make %2.").arg(pieces, spokenMove(n)) : tr("%1 move %2.").arg(pieces, moveText(n));
+      if (n.turn)
+        //: S3, S5 make a quarter turn about x, ... -- "%2" is spokenMove's
+        return (one ? tr("%1 makes %2.") : tr("%1 make %2.")).arg(pieces, spokenMove(n));
+      return (one ? tr("%1 moves %2.") : tr("%1 move %2.")).arg(pieces, moveText(n));
     case btui::MoveKind::Removal:
       if (n.done)
-        return tr("%1 come out %2; every piece is apart.").arg(pieces, moveText(n));
+        return (one ? tr("%1 comes out %2; every piece is apart.") : tr("%1 come out %2; every piece is apart."))
+            .arg(pieces, moveText(n));
       if (n.part < 0)
-        return tr("%1 come out %2; each part comes apart on its own.").arg(pieces, moveText(n));
-      return tr("%1 come out %2.").arg(pieces, moveText(n));
+        return (one ? tr("%1 comes out %2; each part comes apart on its own.")
+                    : tr("%1 come out %2; each part comes apart on its own.")).arg(pieces, moveText(n));
+      return (one ? tr("%1 comes out %2.") : tr("%1 come out %2.")).arg(pieces, moveText(n));
     case btui::MoveKind::Loop:
       if (n.turn)
-        return tr("%1 make %2, back to a state already in the tree, where its arrow points. Enter goes there.").arg(pieces, spokenMove(n));
-      return tr("%1 move %2, back to a state already in the tree, where its arrow points. Enter goes there.").arg(pieces, moveText(n));
+        return (one ? tr("%1 makes %2, back to a state already in the tree, where its arrow points. Enter goes there.")
+                    : tr("%1 make %2, back to a state already in the tree, where its arrow points. Enter goes there."))
+            .arg(pieces, spokenMove(n));
+      return (one ? tr("%1 moves %2, back to a state already in the tree, where its arrow points. Enter goes there.")
+                  : tr("%1 move %2, back to a state already in the tree, where its arrow points. Enter goes there."))
+          .arg(pieces, moveText(n));
   }
   return QString();
 }
@@ -424,23 +464,33 @@ QString MovementsController::selectedSentence(void) const {
 QString MovementsController::foundText(int moves, int loops) const {
   if (moves == 0 && loops == 0)
     return tr("No new moves from here");
+  /* the plural spelled out: no translation is loaded, and %n's English
+   * forms come from one (review of #246) */
+  const QString m = moves == 1 ? tr("1 move") : tr("%1 moves").arg(moves);
   if (loops == 0)
-    return tr("Found %n move(s)", nullptr, moves);
+    //: Found 3 moves
+    return tr("Found %1").arg(m);
   //: Found 3 moves and 1 loop
-  return tr("Found %1 and %2").arg(tr("%n move(s)", nullptr, moves), tr("%n loop(s)", nullptr, loops));
+  return tr("Found %1 and %2").arg(m, loopsText(loops));
+}
+
+QString MovementsController::loopsText(int loops) const {
+  return loops == 1 ? tr("1 loop") : tr("%1 loops").arg(loops);
 }
 
 QString MovementsController::countsText(void) const {
   if (!m_tree)
     return QString();
   const int loops = m_tree->loops();
+  const int states = m_tree->size() - loops;
   //: the tree's size: 24 states · 6 loops
-  return tr("%1 · %2").arg(tr("%n state(s)", nullptr, m_tree->size() - loops), tr("%n loop(s)", nullptr, loops));
+  return tr("%1 · %2").arg(states == 1 ? tr("1 state") : tr("%1 states").arg(states), loopsText(loops));
 }
 
 // --- rows -----------------------------------------------------------------------------------
 
 void MovementsController::refreshRows(void) {
+  const int lit = highlighted();
   int lanes = 0;
   bool crowded = false;
   m_rowData = m_tree->rows(&lanes, &crowded);
@@ -451,6 +501,12 @@ void MovementsController::refreshRows(void) {
     m_rowOf[size_t(m_rowData[i].id)] = int(i);
     m_maxColumn = std::max(m_maxColumn, m_rowData[i].column);
   }
+  /* a row that went (folded up, pruned) is hovered no more: the pointer
+   * left it without saying so, and the scene would stay in wireframe */
+  if (m_hovered >= 0 && (size_t(m_hovered) >= m_rowOf.size() || m_rowOf[size_t(m_hovered)] < 0))
+    m_hovered = -1;
+  if (highlighted() != lit)
+    emit sceneChanged();
   std::vector<RowsModel::Row> rows;
   rows.reserve(m_rowData.size());
   for (const btui::MoveRow & r : m_rowData) {
@@ -465,12 +521,11 @@ void MovementsController::refreshRows(void) {
       }
     QString tag;
     switch (n.kind) {
-      case btui::MoveKind::Root:    tag = tr("%n pieces", nullptr, m_pieceCount); break;
+      case btui::MoveKind::Root:    tag = m_pieceCount == 1 ? tr("1 piece") : tr("%1 pieces").arg(m_pieceCount); break;
       case btui::MoveKind::Removal: tag = n.pieces.size() > 1 ? tr("removed together") : tr("removed"); break;
       // where it goes, also when there are more loops than lanes for arrows
       case btui::MoveKind::Loop:
-        tag = m_tree->valid(n.loopTarget) && n.loopTarget != btui::MovementTree::root
-              ? tr("back to step %1").arg(m_tree->node(n.loopTarget).depth) : tr("back to the assembly");
+        tag = loopTargetText(n);
         break;
       case btui::MoveKind::Move:    if (n.turn) tag = tr("turn"); break;
       case btui::MoveKind::Part:    break;
@@ -867,8 +922,9 @@ void MovementsController::prune(void) {
       return;
     const int removed = m_tree->prune(m_selected);
     refreshRows();
-    setNote(removed > 0 ? tr("Pruned %n branch(es); above this step only the path from the assembly is left", nullptr, removed)
-                        : tr("Nothing to prune on the way up"), true);
+    setNote(removed == 1   ? tr("Pruned 1 branch; above this step only the path from the assembly is left")
+            : removed > 1 ? tr("Pruned %1 branches; above this step only the path from the assembly is left").arg(removed)
+                          : tr("Nothing to prune on the way up"), true);
     emit changed();
     emit selectionChanged();
   });

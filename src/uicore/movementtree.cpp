@@ -28,10 +28,14 @@
 #include "../lib/rotationtables.h"
 #include "../lib/solver_config.h"
 
+#include "../tools/xml.h"
+
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <map>
 #include <numeric>
+#include <sstream>
 #include <unordered_set>
 #include <utility>
 
@@ -49,10 +53,10 @@ namespace btui {
     }
 
     /* a removed piece's state holds how far it went (20000 a unit of
-     * direction, disassembler_a_c): the unit */
+     * direction, disassembler_a_c): the direction, which need not be a unit
+     * (the triangular grid's x is 2, movementcache_1.cpp) */
     int unitOf(int removed, int before) {
-      const int d = removed - before;
-      return d > 10000 ? 1 : d < -10000 ? -1 : 0;
+      return int(std::lround(double(removed - before) / 20000.0));
     }
   }
 
@@ -163,8 +167,11 @@ namespace btui {
         q.solutionIndex.clear();
     }
     registerState(id);
-    matchSolution(id);
-    m_nodes[size_t(id)].onPath = m_nodes[size_t(id)].step == 0;
+    if (stepOf(0, *m_nodes[size_t(id)].state) == 0) {
+      m_nodes[size_t(id)].step = 0;
+      m_nodes[size_t(id)].onPath = true;
+      m_parts[0].stepNode[0] = id;
+    }
   }
 
   MovementTree::~MovementTree(void) {
@@ -246,25 +253,167 @@ namespace btui {
     return true;
   }
 
-  void MovementTree::matchSolution(int id) {
-    MoveNode & n = m_nodes[size_t(id)];
-    if (!n.state || n.part < 0)
-      return;
-    Part & p = m_parts[size_t(n.part)];
+  int MovementTree::stepOf(int part, const disassemblerNode_c & state) const {
+    const Part & p = m_parts[size_t(part)];
     if (!p.solution)
-      return;
-    // the last state is the removal's, matched with it (addChild)
+      return -1;
+    // the last state is the removal's, matched with it (removalStep)
     for (unsigned k = 0; k < p.solution->getMoves(); k++)
-      if (sameState(p, *n.state, k)) {
-        n.step = m_base[p.solution] + int(k);
-        if (!valid(p.stepNode[k]))
-          p.stepNode[k] = id;
+      if (sameState(p, state, k))
+        return m_base.at(p.solution) + int(k);
+    return -1;
+  }
+
+  int MovementTree::removalStep(int parentId, const disassemblerNode_c & f) const {
+    // the stored disassembly's removal: the same pieces out the same way, from its last state
+    const MoveNode & pn = m_nodes[size_t(parentId)];
+    const Part & pp = m_parts[size_t(pn.part)];
+    if (!pn.onPath || !pp.solution)
+      return -1;
+    const separation_c * s = pp.solution;
+    const unsigned m = s->getMoves();
+    if (m == 0 || pn.step != m_base.at(s) + int(m) - 1)
+      return -1;
+    const state_c * last = s->getState(m);
+    const state_c * prev = s->getState(m - 1);
+    for (unsigned i = 0; i < pp.pieces.size(); i++) {
+      const unsigned j = pp.solutionIndex[i];
+      const bool gone = last->pieceRemoved(j);
+      if (gone != f.is_piece_removed(i))
+        return -1;
+      if (gone && (unitOf(last->getX(j), prev->getX(j)) != f.getX(i) || unitOf(last->getY(j), prev->getY(j)) != f.getY(i)
+                   || unitOf(last->getZ(j), prev->getZ(j)) != f.getZ(i)))
+        return -1;
+    }
+    return m_base.at(s) + int(m);
+  }
+
+  const separation_c * MovementTree::sepOf(const separation_c * up, const std::vector<unsigned> & set) {
+    if (!up)
+      return nullptr;
+    for (const separation_c * s : { up->getRemoved(), up->getLeft() }) {
+      if (!s || s->getPieceNumber() != set.size())
+        continue;
+      bool same = true;
+      for (unsigned j = 0; same && j < s->getPieceNumber(); j++)
+        same = contains(set, s->getPieceName(j));
+      if (same)
+        return s;
+    }
+    return nullptr;
+  }
+
+  void MovementTree::linkPart(int part, const separation_c * sep) {
+    Part & p = m_parts[size_t(part)];
+    if (!sep || p.solution == sep || sep->getPieceNumber() != p.pieces.size())
+      return;
+    std::vector<unsigned> index;
+    for (size_t i = 0; i < p.pieces.size(); i++) {
+      unsigned j = 0;
+      while (j < sep->getPieceNumber() && sep->getPieceName(j) != p.pieces[i])
+        j++;
+      if (j == sep->getPieceNumber())
+        return;
+      index.push_back(j);
+    }
+    p.solution = sep;
+    p.solutionIndex = std::move(index);
+    p.stepNode.assign(sep->getMoves() + 1, -1);
+    // a part made again (a prune took the last) is the one the path goes on in
+    m_partOf[sep] = part;
+  }
+
+  void MovementTree::setPathOf(int id) {
+    MoveNode & n = m_nodes[size_t(id)];
+    n.onPath = false;
+    n.step = -1;
+    if (n.parent < 0 || !m_nodes[size_t(n.parent)].onPath)
+      return;
+    const MoveNode & p = m_nodes[size_t(n.parent)];
+    switch (n.kind) {
+      case MoveKind::Root:
+        return;
+      case MoveKind::Loop: {
+        // the path's move to a state held off the path holds it
+        const int x = n.loopTarget;
+        if (!valid(x) || m_nodes[size_t(x)].onPath || m_nodes[size_t(x)].kind != MoveKind::Move
+            || m_nodes[size_t(x)].part != n.movePart || stepOf(n.movePart, *n.found) != p.step + 1)
+          return;
+        n.kind = MoveKind::Move;
+        n.loopTarget = -1;
+        n.part = n.movePart;
+        n.state = n.found;
+        takeOver(id, x, false);
+        setPathOf(id);
         return;
       }
+      case MoveKind::Move: {
+        const int s = stepOf(n.part, *n.state);
+        if (s < 0 || s != p.step + 1)
+          return;
+        n.step = s;
+        n.onPath = true;
+        Part & q = m_parts[size_t(n.part)];
+        q.stepNode[size_t(s - m_base.at(q.solution))] = id;
+        return;
+      }
+      case MoveKind::Removal: {
+        const int s = removalStep(n.parent, *n.found);
+        if (s < 0)
+          return;
+        n.step = s;
+        n.onPath = true;
+        Part & q = m_parts[size_t(n.movePart)];
+        q.stepNode[q.solution->getMoves()] = id;
+        // a removal into one part is that part's first state too
+        if (n.part >= 0) {
+          const separation_c * sub = sepOf(q.solution, m_parts[size_t(n.part)].pieces);
+          linkPart(n.part, sub);
+          if (sub && m_parts[size_t(n.part)].solution == sub && stepOf(n.part, *n.state) == m_base.at(sub))
+            m_parts[size_t(n.part)].stepNode[0] = id;
+        }
+        return;
+      }
+      case MoveKind::Part: {
+        /* p is the removal, on the path. The player plays the removed part
+         * first: the part left counts on from its last move, not from the
+         * removal (m_base) */
+        const separation_c * sub = sepOf(m_parts[size_t(p.movePart)].solution, n.pieces);
+        linkPart(n.part, sub);
+        if (!sub || m_parts[size_t(n.part)].solution != sub)
+          return;
+        const int s = stepOf(n.part, *n.state);
+        if (s != m_base.at(sub))
+          return;
+        n.step = s;
+        n.onPath = true;
+        m_parts[size_t(n.part)].stepNode[0] = id;
+        return;
+      }
+    }
+  }
+
+  void MovementTree::relink(int top) {
+    std::vector<int> todo{ top }, opened;
+    while (!todo.empty()) {
+      const int id = todo.back();
+      todo.pop_back();
+      setPathOf(id);
+      // below a node off the path nothing is on it
+      if (!m_nodes[size_t(id)].onPath)
+        continue;
+      for (int c : m_nodes[size_t(id)].children)
+        if (valid(c))
+          todo.push_back(c);
+      opened.push_back(id);
+    }
+    // the path's child first, once the children know
+    for (int id : opened)
+      sortChildren(id);
   }
 
   int MovementTree::newPart(std::vector<unsigned> pieces, const disassemblerNode_c & from, const std::vector<unsigned> & fromPieces,
-                            int rootNode, const separation_c * sep) {
+                            int rootNode) {
     // as disassembler_a_c's create_new_params: the positions before the removal
     auto * st = new disassemblerNode_c(unsigned(pieces.size()));
     unsigned num = 0;
@@ -275,30 +424,12 @@ namespace btui {
       }
     Part p;
     p.pieces = std::move(pieces);
-    if (sep && sep->getPieceNumber() == p.pieces.size()) {
-      bool same = true;
-      for (size_t i = 0; same && i < p.pieces.size(); i++) {
-        unsigned j = 0;
-        while (j < sep->getPieceNumber() && sep->getPieceName(j) != p.pieces[i])
-          j++;
-        same = j < sep->getPieceNumber();
-        p.solutionIndex.push_back(j);
-      }
-      if (same) {
-        p.solution = sep;
-        p.stepNode.assign(sep->getMoves() + 1, -1);
-      } else
-        p.solutionIndex.clear();
-    }
     m_parts.push_back(std::move(p));
     const int part = int(m_parts.size()) - 1;
-    if (m_parts.back().solution)
-      m_partOf[sep] = part;
     MoveNode & r = m_nodes[size_t(rootNode)];
     r.part = part;
     r.state = st;
     registerState(rootNode);
-    matchSolution(rootNode);
     return part;
   }
 
@@ -337,57 +468,10 @@ namespace btui {
         } else
           left.push_back(pieces[i]);
 
-      // the stored disassembly's removal: the same pieces out the same way, from its last state
-      const Part & pp = m_parts[size_t(partIndex)];
-      const MoveNode & pn = m_nodes[size_t(parentId)];
-      if (pp.solution && pn.step >= 0) {
-        const separation_c * s = pp.solution;
-        const unsigned m = s->getMoves();
-        if (m > 0 && pn.step == m_base[s] + int(m) - 1) {
-          const state_c * last = s->getState(m);
-          const state_c * prev = s->getState(m - 1);
-          bool same = true;
-          for (unsigned i = 0; same && i < pieces.size(); i++) {
-            const unsigned j = pp.solutionIndex[i];
-            const bool gone = last->pieceRemoved(j);
-            same = gone == f->is_piece_removed(i);
-            if (same && gone)
-              same = unitOf(last->getX(j), prev->getX(j)) == f->getX(i) && unitOf(last->getY(j), prev->getY(j)) == f->getY(i)
-                     && unitOf(last->getZ(j), prev->getZ(j)) == f->getZ(i);
-          }
-          if (same)
-            c.step = m_base[s] + int(m);
-        }
-      }
-
       const int id = addNode(std::move(c));
-      MoveNode & n = m_nodes[size_t(id)];
-      const MoveNode & p = m_nodes[size_t(parentId)];
-      n.onPath = p.onPath && n.step >= 0 && n.step == p.step + 1;
-      if (n.step >= 0) {
-        Part & q = m_parts[size_t(partIndex)];
-        const unsigned m = q.solution->getMoves();
-        if (!valid(q.stepNode[m]))
-          q.stepNode[m] = id;
-      }
 
       // the parts, the removed one first as the player has them; a part of
       // one piece is apart already
-      const separation_c * sep = n.step >= 0 ? m_parts[size_t(partIndex)].solution : nullptr;
-      auto sepOf = [&](const std::vector<unsigned> & set) -> const separation_c * {
-        if (!sep)
-          return nullptr;
-        for (const separation_c * s : { sep->getRemoved(), sep->getLeft() }) {
-          if (!s || s->getPieceNumber() != set.size())
-            continue;
-          bool same = true;
-          for (unsigned j = 0; same && j < s->getPieceNumber(); j++)
-            same = contains(set, s->getPieceName(j));
-          if (same)
-            return s;
-        }
-        return nullptr;
-      };
       std::vector<std::vector<unsigned>> parts;
       for (auto * set : { &out, &left })
         if (set->size() > 1)
@@ -396,12 +480,10 @@ namespace btui {
       const disassemblerNode_c & from = *m_nodes[size_t(parentId)].state;
       if (parts.empty())
         m_nodes[size_t(id)].done = true;
-      else if (parts.size() == 1) {
-        const separation_c * s = sepOf(parts[0]);
-        newPart(parts[0], from, fromPieces, id, s);
-      } else {
+      else if (parts.size() == 1)
+        newPart(parts[0], from, fromPieces, id);
+      else {
         for (auto & set : parts) {
-          const separation_c * s = sepOf(set);
           MoveNode pt;
           pt.kind = MoveKind::Part;
           pt.parent = id;
@@ -410,13 +492,12 @@ namespace btui {
           pt.pieces = set;
           const int pid = addNode(std::move(pt));
           m_nodes[size_t(id)].children.push_back(pid);
-          newPart(set, from, fromPieces, pid, s);
-          MoveNode & ptn = m_nodes[size_t(pid)];
-          ptn.onPath = m_nodes[size_t(id)].onPath && ptn.step >= 0;
+          newPart(set, from, fromPieces, pid);
         }
-        MoveNode & rn = m_nodes[size_t(id)];
-        rn.analyzed = true;
+        m_nodes[size_t(id)].analyzed = true;
       }
+      // on the path, the stored removal: its parts go on with the stored ones
+      relink(id);
       return id;
     }
 
@@ -472,8 +553,14 @@ namespace btui {
       }
     }
 
+    /* a state in the tree already is a loop to it, unless this is the
+     * path's move to a state found off the path first: then the move holds
+     * it, and the other becomes the loop (takeOver) */
     const int existing = findState(partIndex, *f);
-    if (existing >= 0) {
+    const MoveNode & p = m_nodes[size_t(parentId)];
+    const bool takes = existing >= 0 && p.onPath && !m_nodes[size_t(existing)].onPath
+                       && m_nodes[size_t(existing)].kind == MoveKind::Move && stepOf(partIndex, *f) == p.step + 1;
+    if (existing >= 0 && !takes) {
       c.kind = MoveKind::Loop;
       c.loopTarget = existing;
       return addNode(std::move(c));
@@ -482,11 +569,12 @@ namespace btui {
     c.part = partIndex;
     c.state = f;
     const int id = addNode(std::move(c));
-    registerState(id);
-    matchSolution(id);
-    MoveNode & n = m_nodes[size_t(id)];
-    const MoveNode & p = m_nodes[size_t(parentId)];
-    n.onPath = p.onPath && n.step >= 0 && n.step == p.step + 1;
+    if (takes)
+      takeOver(id, existing);
+    else {
+      registerState(id);
+      setPathOf(id);
+    }
     return id;
   }
 
@@ -525,6 +613,47 @@ namespace btui {
         release(n);
     }
   };
+
+  void MovementTree::takeOver(int y, int x, bool relinkAfter) {
+    forgetState(x);
+    MoveNode & from = m_nodes[size_t(x)];
+    MoveNode & to = m_nodes[size_t(y)];
+    to.children = std::exchange(from.children, {});
+    to.analyzed = std::exchange(from.analyzed, false);
+    to.expanded = std::exchange(from.expanded, false);
+    const int deeper = to.depth - from.depth;
+    // x: a move back to the state, as if it had come second; its node is its
+    // `found`, which it keeps
+    from.kind = MoveKind::Loop;
+    from.loopTarget = y;
+    from.part = -1;
+    from.state = nullptr;
+    from.step = -1;
+    from.onPath = false;
+    registerState(y);
+    std::vector<int> todo = m_nodes[size_t(y)].children;
+    for (int c : todo)
+      m_nodes[size_t(c)].parent = y;
+    while (!todo.empty()) {
+      const int c = todo.back();
+      todo.pop_back();
+      m_nodes[size_t(c)].depth += deeper;
+      for (int k : m_nodes[size_t(c)].children)
+        todo.push_back(k);
+    }
+    for (MoveNode & n : m_nodes)
+      if (!n.gone && n.kind == MoveKind::Loop && n.loopTarget == x)
+        n.loopTarget = y;
+    m_nodes[size_t(x)].loopTarget = y;
+    // a search of the state, or one queued, is y's now
+    if (m_search && m_search->id == x)
+      m_search->id = y;
+    std::replace(m_queue.begin(), m_queue.end(), x, y);
+    if (m_nodes[size_t(x)].parent >= 0)
+      sortChildren(m_nodes[size_t(x)].parent);
+    if (relinkAfter)
+      relink(y);
+  }
 
   void MovementTree::beginSearch(int id) {
     finishSearch();
@@ -772,9 +901,7 @@ namespace btui {
       n.state = n.found;
       n.analyzed = false;
       registerState(int(i));
-      matchSolution(int(i));
-      const MoveNode & p = m_nodes[size_t(n.parent)];
-      n.onPath = p.onPath && n.step >= 0 && n.step == p.step + 1;
+      setPathOf(int(i));
     }
   }
 
@@ -806,6 +933,20 @@ namespace btui {
   }
 
   // --- the stored disassembly ---------------------------------------------------------------------
+
+  bool MovementTree::holdsSolution(const separation_c * solution) const {
+    if (!solution || !m_solution)
+      return !solution && !m_solution;
+    auto text = [](const separation_c & s) {
+      std::ostringstream out;
+      {
+        xmlWriter_c xml(out);
+        s.save(xml);
+      }
+      return out.str();
+    };
+    return text(*solution) == text(*m_solution);
+  }
 
   int MovementTree::solutionMovesFound(void) const {
     int n = 0;
@@ -875,10 +1016,15 @@ namespace btui {
     }
     if (r)
       f->setRotation(r->pivotU, r->pivotV, group);
-    // a move already there, found by an Analyze
+    // a move already there, found by an Analyze; a loop to a state found off
+    // the path first holds that state now
     for (int c : m_nodes[size_t(prevId)].children)
       if (const disassemblerNode_c * g = m_nodes[size_t(c)].found; g && *g == *f) {
         release(f);
+        if (m_nodes[size_t(c)].kind == MoveKind::Loop) {
+          relink(c);
+          sortChildren(prevId);
+        }
         return;
       }
     const int c = addChild(prevId, f, r ? &r->path : nullptr);
