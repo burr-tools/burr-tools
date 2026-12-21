@@ -1717,6 +1717,8 @@ void TestSolver::aProblemWhosePiecesMayRotateIsSolvedWithTurns() {
   // a loose model: the planner's turns pass sooner, and the test stays quick
   app.puzzle()->refresh();
   app.puzzle()->setRotationModel(0.081, 0.032);
+  app.puzzle()->confirmRotationModel();            // its search starts over
+  QCOMPARE(pr.getRotationModel()->play, 0.081);
   s->setDisassemble(true);
   s->start();
   QVERIFY(s->solving());
@@ -1848,6 +1850,8 @@ void TestSolver::anAnalysisTurnsPiecesWhereTheyMayRotate() {
   // a loose model: the planner's turns pass sooner, and the test stays quick
   app.puzzle()->refresh();
   app.puzzle()->setRotationModel(0.081, 0.032);
+  app.puzzle()->confirmRotationModel();            // its search starts over
+  QCOMPARE(pr.getRotationModel()->play, 0.081);
   s->selectRow(0);
   s->deleteDisassembly(false);
   QVERIFY(pr.getSavedSolution(0)->getDisassembly() == nullptr);

@@ -411,10 +411,10 @@ TestCase {
         tryVerify(() => !App.puzzle.rotationOn)
         tryVerify(() => !item("puzzle.movement.model").visible)
 
-        // its label switches it too
+        // its label switches it too (once: a second click this soon is a double click)
         mouseClick(item("puzzle.movement.rotation.label"))
         tryVerify(() => App.puzzle.rotationOn)
-        mouseClick(item("puzzle.movement.rotation.label"))
+        App.document.undo()
         tryVerify(() => !App.puzzle.rotationOn)
     }
 
