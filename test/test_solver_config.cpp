@@ -13,11 +13,11 @@ namespace {
 /* every variable resolve() reads and the names 0.8 shipped, unset for the
  * scope, so that none from the shell reaches these tests */
 struct CleanEnv {
-  ScopedEnv vars[34] = {
+  ScopedEnv vars[35] = {
     { "BURRTOOLS_THREADS", nullptr }, { "BURRTOOLS_BITPARALLEL", nullptr },
     { "BURRTOOLS_RANGE_SYMBREAK", nullptr },
     { "BURRTOOLS_VECTOR", nullptr }, { "BURRTOOLS_DISASM_VECTOR", nullptr }, { "BURRTOOLS_CLOSURE16", nullptr }, { "BURRTOOLS_PAIR_REUSE", nullptr }, { "BURRTOOLS_GROUP_MASKS", nullptr }, { "BURRTOOLS_SKIP_KNOWN_STATES", nullptr }, { "BURRTOOLS_SHARED_MOVEMENT_CACHE", nullptr }, { "BURRTOOLS_COVER_PRECHECK", nullptr },
-    { "BURRTOOLS_TRANSPOSED_COVER", nullptr }, { "BURRTOOLS_CONSTRUCTIVE_DISJUNCTION", nullptr },
+    { "BURRTOOLS_TRANSPOSED_COVER", nullptr }, { "BURRTOOLS_CONSTRUCTIVE_DISJUNCTION", nullptr }, { "BURRTOOLS_LAST_PIECE_SCAN", nullptr },
     { "BURRTOOLS_DISASM_POOL", nullptr }, { "BURRTOOLS_HUANG_MEM_MB", nullptr },
     { "BURRTOOLS_DONATE", nullptr },
     { "BURRTOOLS_THREAD_BUDGET", nullptr }, { "BURRTOOLS_ROT_MODE", nullptr },
@@ -64,6 +64,7 @@ TEST_CASE("solver settings: defaults without a choice or an environment", "[conf
   CHECK(s.coverPrecheck);
   CHECK(s.transposedCover);
   CHECK(s.constructiveDisjunction);
+  CHECK(s.lastPieceScan);
   CHECK(s.disassemblerPool);
   CHECK(s.huangMemoryBytes == d.huangMemoryBytes);
   CHECK(s.splitFanout == SplitFanout::kDefault);
@@ -88,7 +89,7 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
             precheck("BURRTOOLS_COVER_PRECHECK", "0"),
             transposed("BURRTOOLS_TRANSPOSED_COVER", "0"),
             cd("BURRTOOLS_CONSTRUCTIVE_DISJUNCTION", "0"),
-            pairReuse("BURRTOOLS_PAIR_REUSE", "0"),
+            lastPiece("BURRTOOLS_LAST_PIECE_SCAN", "0"), pairReuse("BURRTOOLS_PAIR_REUSE", "0"),
             groupMasks("BURRTOOLS_GROUP_MASKS", "0"),
             skipKnownStates("BURRTOOLS_SKIP_KNOWN_STATES", "0"),
             closedForm("BURRTOOLS_ROT_CLOSED_FORM", "0"), pivotRows("BURRTOOLS_ROT_PIVOT_ROWS", "0"),
@@ -114,6 +115,7 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
   CHECK_FALSE(s.coverPrecheck);
   CHECK_FALSE(s.transposedCover);
   CHECK_FALSE(s.constructiveDisjunction);
+  CHECK_FALSE(s.lastPieceScan);
   CHECK_FALSE(s.disassemblerPool);
   CHECK(s.huangMemoryBytes == (uint64_t(7) << 20));
   /* the fan-out and the donation interval have no variable */

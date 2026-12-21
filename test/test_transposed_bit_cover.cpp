@@ -6,6 +6,7 @@
 #include "lib/assembler.h"
 #include "lib/assembler_1.h"
 #include "lib/assembly.h"
+#include "lib/cells_cover.h"
 #include "lib/gridtype.h"
 #include "lib/problem.h"
 #include "lib/puzzle.h"
@@ -17,7 +18,10 @@
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
+#include <map>
 #include <memory>
+#include <mutex>
+#include <random>
 #include <set>
 #include <sstream>
 #include <stop_token>
@@ -396,6 +400,216 @@ TEST_CASE("TransposedBitCover: holed and multi-copy shape matrices match SimdHua
     if (bttest::settings().avx2()) {
       transpSettings.vector = VECTOR_AVX2;
       CHECK(solveAll(*prob, transpSettings, 2, false) == baseline);
+    }
+  }
+}
+
+namespace {
+
+/* A random packing of a small board with polyominoes, as an exact cover
+ * matrix: holes, repeated and optional pieces and a range column by turns.
+ * Tall ones have more pieces, a bigger board and always holes. */
+struct RandomMatrix {
+  struct Col { unsigned int min, max; bool voxel, shape, range, hole; };
+  struct Row { unsigned int node, shape, index, weight; std::vector<unsigned int> cols, weights; };
+  unsigned int shapes = 0, columns = 0, holes = 0;
+  std::map<unsigned int, Col> cols;
+  std::vector<Row> rows;
+
+  explicit RandomMatrix(unsigned int seed, bool tall = false) {
+    std::mt19937 rng(seed);
+    auto pick = [&](unsigned int a, unsigned int b) { return a + static_cast<unsigned int>(rng() % (b - a + 1)); };
+    const int w = static_cast<int>(tall ? pick(5, 6) : pick(3, 5)), h = static_cast<int>(tall ? pick(6, 7) : pick(3, 4));
+    const bool holed = tall || pick(0, 2) != 0;
+    const bool ranged = !holed && pick(0, 2) != 0, optional = !holed && pick(0, 1) != 0;
+    const unsigned int gap = !tall && pick(0, 2) == 0 ? pick(2, 40) : 1; // unused columns between: wider rows
+    shapes = tall ? pick(6, 9) : pick(2, 6);
+
+    using Cells = std::set<std::pair<int, int>>;
+    std::vector<Cells> pieces;
+    unsigned int filled = 0;
+    for (unsigned int s = 0; s < shapes; s++) {
+      Cells c{ { 0, 0 } };
+      const unsigned int size = tall ? pick(4, 5) : pick(2, 4);
+      while (c.size() < size) {
+        auto at = *std::next(c.begin(), pick(0, static_cast<unsigned int>(c.size()) - 1));
+        const unsigned int d = pick(0, 3);
+        c.insert({ at.first + (d == 0) - (d == 1), at.second + (d == 2) - (d == 3) });
+      }
+      pieces.push_back(c);
+      const unsigned int copies = pick(0, 3) == 0 ? 2 : 1;
+      cols[s + 1] = { optional && pick(0, 1) ? 0 : copies, copies, false, true, false, false };
+      filled += copies * size;
+    }
+    const unsigned int cells = static_cast<unsigned int>(w * h);
+    auto colOf = [&](int x, int y) { return shapes + 1 + static_cast<unsigned int>(y * w + x) * gap; };
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++) {
+        const bool hole = holed && pick(0, 3) != 0;
+        cols[colOf(x, y)] = { hole ? 0u : 1u, 1, true, false, false, hole };
+      }
+    holes = holed && filled < cells ? cells - filled : 0;
+    columns = colOf(w - 1, h - 1);
+    if (ranged)
+      cols[++columns] = { cells - pick(0, 2), cells + pick(0, 2), false, false, true, false };
+
+    unsigned int node = 100;
+    for (unsigned int s = 0; s < shapes; s++) {
+      std::set<std::vector<std::pair<int, int>>> turned;
+      for (int t = 0; t < 4; t++) {
+        Cells c;
+        int mx = 99, my = 99;
+        for (auto [x, y] : pieces[s]) {
+          for (int k = 0; k < t; k++) { const int o = x; x = -y; y = o; }
+          c.insert({ x, y });
+          mx = std::min(mx, x);
+          my = std::min(my, y);
+        }
+        std::vector<std::pair<int, int>> v;
+        for (auto [x, y] : c)
+          v.push_back({ x - mx, y - my });
+        turned.insert(v);
+      }
+      unsigned int index = 0;
+      for (const auto & v : turned)
+        for (int oy = 0; oy < h; oy++)
+          for (int ox = 0; ox < w; ox++) {
+            Row r{ node, s, index, 0, { s + 1 }, { 1 } };
+            for (auto [x, y] : v)
+              if (x + ox < w && y + oy < h)
+                r.cols.push_back(colOf(x + ox, y + oy));
+            if (r.cols.size() != v.size() + 1)
+              continue;
+            std::sort(r.cols.begin() + 1, r.cols.end());
+            r.weights.assign(r.cols.size(), 1);
+            if (ranged) {
+              r.weight = static_cast<unsigned int>(v.size());
+              r.cols.push_back(columns);
+              r.weights.push_back(r.weight);
+            }
+            rows.push_back(r);
+            node += 5;
+            index++;
+          }
+    }
+  }
+
+  void fill(ISimdHuangCover & solver) const {
+    solver.setHoles(holes);
+    for (const auto & [c, b] : cols)
+      solver.setColumnBounds(c, b.min, b.max, b.voxel, b.shape, b.range, b.hole);
+    for (const auto & r : rows)
+      solver.addRow(r.node, r.shape, r.shape + 1, r.index, r.weight, r.cols, r.weights);
+  }
+};
+
+using NodeSets = std::multiset<std::vector<unsigned int>>;
+
+/* All solutions, the search stopped after every `every` of them (0: never)
+ * and continued from what it saved, on the next of the solvers. */
+NodeSets solveInPieces(const std::vector<std::unique_ptr<ISimdHuangCover>> & solvers,
+                       unsigned int threads, size_t every) {
+  NodeSets found;
+  std::vector<HuangSeed> seeds;
+  std::atomic<size_t> total{0}, completed{0};
+  for (size_t turn = 0; ; turn++) {
+    std::mutex mu;
+    size_t n = 0;
+    std::stop_source stop;
+    std::atomic<unsigned long> iterations{0};
+    std::vector<HuangSeed> rest;
+    solvers[turn % solvers.size()]->parallelSolve(
+      threads,
+      [&](const std::vector<unsigned int> & nodes, bool & consumed) -> bool {
+        std::lock_guard<std::mutex> lock(mu);
+        consumed = every == 0 || n < every;
+        if (consumed) {
+          std::vector<unsigned int> s = nodes;
+          std::sort(s.begin(), s.end());
+          found.insert(std::move(s));
+          n++;
+        }
+        if (every != 0 && n >= every) {
+          stop.request_stop();
+          return false;
+        }
+        return true;
+      },
+      stop, iterations, total, completed, nullptr, seeds.empty() ? nullptr : &seeds, &rest);
+    if (rest.empty()) {
+      CHECK(completed.load() == total.load());
+      return found;
+    }
+    seeds = std::move(rest);
+  }
+}
+
+} // namespace
+
+TEST_CASE("TransposedBitCover: random matrices match Dancing Cells, also stopped and continued", "[transposed][parallel][resume]") {
+  size_t solvable = 0;
+  for (unsigned int seed = 0; seed < 150; seed++) {
+    const RandomMatrix m(seed);
+    if (m.rows.empty())
+      continue;
+    INFO("seed " << seed);
+
+    std::vector<std::unique_ptr<ISimdHuangCover>> reference;
+    reference.push_back(std::make_unique<CellsCover>(m.columns, m.shapes, bttest::settings()));
+    m.fill(*reference[0]);
+    const NodeSets expected = solveInPieces(reference, 1, 0);
+
+    std::vector<std::unique_ptr<ISimdHuangCover>> solvers;
+    for (vectorIsa_e isa : { VECTOR_AUTO, VECTOR_AVX2, VECTOR_SCALAR }) {
+      if (isa == VECTOR_AVX2 && !bttest::settings().avx2())
+        continue;
+      for (int variant = 0; variant < 3; variant++) {
+        solverSettings_t s = bttest::settings();
+        s.vector = isa;
+        s.constructiveDisjunction = variant != 1;
+        s.lastPieceScan = variant != 2;
+        s.donateEvery = 1;
+        solvers.push_back(createTransposedBitCover(m.columns, m.shapes, m.rows.size(), s));
+        m.fill(*solvers.back());
+        std::vector<std::unique_ptr<ISimdHuangCover>> one;
+        one.push_back(std::move(solvers.back()));
+        CHECK(solveInPieces(one, 1 + 2 * (seed % 2), 0) == expected);
+        solvers.back() = std::move(one[0]);
+      }
+    }
+    if (expected.empty())
+      continue;
+    solvable++;
+    CHECK(solveInPieces(solvers, 1 + seed % 3, expected.size() / 5 + 1) == expected);
+  }
+  CHECK(solvable >= 20);
+}
+
+/* Only matrices of more than 512 rows have levels where constructive
+ * disjunction takes over the row counts of unit propagation. The kernels
+ * without vector code stop counting at a limit, and such a count, taken as
+ * exact, lost solutions. */
+TEST_CASE("TransposedBitCover: tall random matrices match Dancing Cells with every kernel", "[transposed]") {
+  for (unsigned int seed : { 302873u, 101265u, 303686u, 2829u }) {
+    const RandomMatrix m(seed, true);
+    INFO("seed " << seed);
+    REQUIRE(m.rows.size() > 512);
+
+    std::vector<std::unique_ptr<ISimdHuangCover>> one;
+    one.push_back(std::make_unique<CellsCover>(m.columns, m.shapes, bttest::settings()));
+    m.fill(*one[0]);
+    const NodeSets expected = solveInPieces(one, 1, 0);
+    CHECK(!expected.empty());
+
+    for (vectorIsa_e isa : { VECTOR_AUTO, VECTOR_AVX2, VECTOR_SCALAR }) {
+      if (isa == VECTOR_AVX2 && !bttest::settings().avx2())
+        continue;
+      INFO("vector " << isa);
+      solverSettings_t s = bttest::settings();
+      s.vector = isa;
+      one[0] = createTransposedBitCover(m.columns, m.shapes, m.rows.size(), s);
+      m.fill(*one[0]);
+      CHECK(solveInPieces(one, 1, 0) == expected);
     }
   }
 }

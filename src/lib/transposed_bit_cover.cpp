@@ -1166,6 +1166,7 @@ public:
     : numColumns(num_columns_), numShapes(num_shapes_),
       colWords((num_columns_ + 63) / 64),
       useCD(settings.constructiveDisjunction),
+      lastPieceScan(settings.lastPieceScan),
       donate(settings.donate),
       donateEvery(settings.donateEvery),
       fanout(settings.splitFanout),
@@ -1461,6 +1462,7 @@ private:
   bool hasPopcnt = false;
 #endif
   bool useCD = true;
+  bool lastPieceScan = true;
   bool donate = true;
   unsigned long donateEvery = 0;
   unsigned int fanout = SplitFanout::kDefault;
@@ -1585,7 +1587,7 @@ private:
       }
       solutionRows = 0;
       {
-        bool fixed = true;
+        bool fixed = lastPieceScan;
         for (unsigned int c0 = 0; c0 < numColumns; c0++) {
           if (!colDeclared[c0] || !colIsShape[c0])
             continue;
@@ -3193,8 +3195,9 @@ private:
   struct Frame {
     ColMask openReq;
     ColMask openHoles;
-    uint64_t openAll4[4] = {};
-    uint8_t multiUsed[kMaxMultiShapes] = {};
+    // only written where the matrix has a use for them, like the masks above
+    uint64_t openAll4[4];
+    uint8_t multiUsed[kMaxMultiShapes];
     uint32_t actMask = 0;
     uint32_t cmIdx = 0;
     uint32_t rangeUsed = 0;
@@ -3219,6 +3222,7 @@ private:
     bool storeSafe = true;   // true once all rootDiscards are dead without prior tainted CD
     bool tainted = false;    // true if CD eliminated rows while rootDiscards were still alive
     double w = 0.0;
+    Frame() noexcept {}
   };
 
   struct State {

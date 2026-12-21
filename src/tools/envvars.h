@@ -63,6 +63,7 @@ namespace btenv {
     { "BURRTOOLS_COVER_PRECHECK", Scope::Solver, "0|1", "0: the bit-parallel assembler finds dead ends only from its column counts, not first on the union of the rows (benchmarking)" },
     { "BURRTOOLS_TRANSPOSED_COVER", Scope::Solver, "0|1", "0: disable the column-major bit-parallel engine for tall sparse 0/1 exact-cover matrices, keeping SimdHuangCover (benchmarking)" },
     { "BURRTOOLS_CONSTRUCTIVE_DISJUNCTION", Scope::Solver, "0|1", "0: disable constructive disjunction pruning in the column-major bit-parallel engine (benchmarking)" },
+    { "BURRTOOLS_LAST_PIECE_SCAN", Scope::Solver, "0|1", "0: search for a solution's last piece like for any other in the column-major bit-parallel engine (benchmarking)" },
     { "BURRTOOLS_SHARED_MOVEMENT_CACHE", Scope::Solver, "0|1", "0: each disassembly worker keeps its own movement cache instead of one for all (benchmarking)" },
     { "BURRTOOLS_CLOSURE16", Scope::Solver, "0|1", "0: the disassembler's vector closure in 32-bit lanes instead of 16-bit ones (benchmarking)" },
     { "BURRTOOLS_PAIR_REUSE", Scope::Solver, "0|1", "0: look up every pair of pieces for every state but the first child of the one before (benchmarking)" },
