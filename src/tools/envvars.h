@@ -72,6 +72,8 @@ namespace btenv {
     { "BURRTOOLS_DONATE", Scope::Solver, "0|1", "0: running tasks no longer hand work to idle workers on demand; the tasks run as seeded (benchmarking)" },
     { "BURRTOOLS_ROT_MODE", Scope::Solver, "off|fast|balanced|slow", "how rotation moves decide turns where a program turns them on without choosing (burrTxt -R without a mode): fast, the fixed paths only; balanced, the default, also the planner on the turns the fixed paths make with more play; slow, the planner on every turn they miss (benchmarking)" },
     { "BURRTOOLS_ROT_STATS", Scope::Solver, "0|1", "1: burrTxt prints per problem how rotation moves were decided: candidates, family, gate, planner answers and time (benchmarking)" },
+    { "BURRTOOLS_ROT_CLOSED_FORM", Scope::Solver, "0|1", "0: rotation moves measure the distance of two cubes from all their corners and edges (benchmarking)" },
+    { "BURRTOOLS_ROT_PIVOT_ROWS", Scope::Solver, "0|1", "0: the search for rotation moves asks every pair of pieces at every pivot (benchmarking)" },
 
     // both GUIs
     { "BURRTOOLS_UPDATE_VERSION_OVERRIDE", Scope::Gui, "<version>", "the update check (Help > Check for updates) compares against this version instead of the program's (testing)" },

@@ -1628,17 +1628,19 @@ std::vector<uint32_t> closedGroups(const std::vector<uint32_t> & blockers, uint3
     return seeds;
   }
 
+  /* every union once: each closure joined to all unions so far */
   std::vector<uint32_t> groups;
-  for (uint32_t sel = 1; sel < (1u << seeds.size()); sel++) {
-    uint32_t group = 0;
-    for (size_t b = 0; b < seeds.size(); b++)
-      if (sel & (1u << b))
-        group |= seeds[b];
-    if (group != all)
-      groups.push_back(group);
+  for (uint32_t s : seeds) {
+    const size_t before = groups.size();
+    groups.push_back(s);
+    for (size_t g = 0; g < before; g++) {
+      const uint32_t u = groups[g] | s;
+      if (u != all && u != groups[g] && u != s)
+        groups.push_back(u);
+    }
+    std::sort(groups.begin(), groups.end());
+    groups.erase(std::unique(groups.begin(), groups.end()), groups.end());
   }
-  std::sort(groups.begin(), groups.end());
-  groups.erase(std::unique(groups.begin(), groups.end()), groups.end());
   return groups;
 }
 
@@ -1776,6 +1778,9 @@ void movementAnalysator_c::listRotations(void) {
   std::vector<cell_t> moving, stat;
   std::vector<uint32_t> blockers(pn), relation(pn);
   std::vector<const rotationPivotSet_t *> pairs(pn * pn);
+  const bool pivotRows = rotation->getSettings().pivotRows;
+  std::vector<uint32_t> rowBlockers;
+  std::vector<std::vector<cell_t>> turned(pn);
 
   for (unsigned int axis = 0; axis < 3; axis++) {
 
@@ -1819,7 +1824,28 @@ void movementAnalysator_c::listRotations(void) {
         for (unsigned int j = 0; j < pn; j++)
           pairs[i * pn + j] = (i == j) ? nullptr : blockingPivots(i, j, axis, sense);
 
-      for (int pu = pumin; pu <= pumax; pu++)
+      /* a turn about a pivot is the turn about the origin and a shift */
+      for (unsigned int i = 0; i < pn; i++) {
+        turned[i] = world[i];
+        for (cell_t & c : turned[i])
+          rotationGeometry::quarterTurn(&c.x, &c.y, &c.z, axis, sense);
+      }
+
+      for (int pu = pumin; pu <= pumax; pu++) {
+
+        if (pivotRows) {
+          /* blockers of every pivot of the row, from the pairs' bits */
+          rowBlockers.assign((size_t)(pvmax - pvmin + 1) * pn, 0);
+          for (unsigned int i = 0; i < pn; i++)
+            for (unsigned int j = 0; j < pn; j++)
+              if (const rotationPivotSet_t * set = pairs[i * pn + j])
+                set->eachInRow(pu - hu[i], [&](int v) {
+                  v += hv[i];
+                  if (v >= pvmin && v <= pvmax)
+                    rowBlockers[(size_t)(v - pvmin) * pn + i] |= 1u << j;
+                });
+        }
+
         for (int pv = pvmin; pv <= pvmax; pv++) {
 
           /* edge-midpoint pivots cannot map the lattice onto itself */
@@ -1832,15 +1858,20 @@ void movementAnalysator_c::listRotations(void) {
           for (unsigned int i = 0; i < pn; i++)
             if (umax[i] - pu <= reach && pu - umin[i] <= reach && vmax[i] - pv <= reach && pv - vmin[i] <= reach)
               covered |= 1u << i;
-          for (unsigned int i = 0; i < pn; i++) {
-            blockers[i] = 0;
-            for (unsigned int j = 0; j < pn; j++)
-              if (pairs[i * pn + j] && pairs[i * pn + j]->test(pu - hu[i], pv - hv[i]))
-                blockers[i] |= 1u << j;
-          }
+          if (pivotRows)
+            std::copy_n(rowBlockers.begin() + (size_t)(pv - pvmin) * pn, pn, blockers.begin());
+          else
+            for (unsigned int i = 0; i < pn; i++) {
+              blockers[i] = 0;
+              for (unsigned int j = 0; j < pn; j++)
+                if (pairs[i * pn + j] && pairs[i * pn + j]->test(pu - hu[i], pv - hv[i]))
+                  blockers[i] |= 1u << j;
+            }
 
           int hx, hy, hz;
           rotationGeometry::pivotOf(axis, pu, pv, &hx, &hy, &hz);
+          cell_t shift = { 0, 0, 0 };
+          rotationGeometry::turnAbout(&shift.x, &shift.y, &shift.z, hx, hy, hz, axis, sense);
 
           /* The groups with a piece out of reach are skipped (closedGroups
            * starts only from covered pieces). Reported only if one may
@@ -1848,13 +1879,12 @@ void movementAnalysator_c::listRotations(void) {
            * pose does. Once a piece has slid out, it is out of reach from
            * the far side's pivots, where its turned cubes mostly land on
            * other pieces. */
-          if (const uint32_t uncovered = all & ~covered) {
+          const uint32_t uncovered = all & ~covered;
+          if (uncovered && !(rotation->getSkipped() & rotationContext_c::SKIP_RADIUS)) {
             for (unsigned int i = 0; i < pn; i++) {
               relation[i] = blockers[i];
-              for (const cell_t & c : world[i]) {
-                cell_t e = c;
-                rotationGeometry::turnAbout(&e.x, &e.y, &e.z, hx, hy, hz, axis, sense);
-                const int o = ownerAt(e.x, e.y, e.z);
+              for (const cell_t & c : turned[i]) {
+                const int o = ownerAt(c.x + shift.x, c.y + shift.y, c.z + shift.z);
                 if (o >= 0 && o != (int)i)
                   relation[i] |= 1u << o;
               }
@@ -1888,10 +1918,8 @@ void movementAnalysator_c::listRotations(void) {
             bool unchanged = true;
             for (uint32_t m = group; m && unchanged; m &= m - 1) {
               const unsigned int i = std::countr_zero(m);
-              for (const cell_t & c : world[i]) {
-                cell_t e = c;
-                rotationGeometry::turnAbout(&e.x, &e.y, &e.z, hx, hy, hz, axis, sense);
-                if (ownerAt(e.x, e.y, e.z) != (int)i) {
+              for (const cell_t & c : turned[i]) {
+                if (ownerAt(c.x + shift.x, c.y + shift.y, c.z + shift.z) != (int)i) {
                   unchanged = false;
                   break;
                 }
@@ -1932,6 +1960,7 @@ void movementAnalysator_c::listRotations(void) {
               addRotationNode(all & ~group, axis, sense, pu, pv, path, true);
           }
         }
+      }
     }
   }
 }

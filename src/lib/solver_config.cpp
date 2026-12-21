@@ -145,6 +145,8 @@ rotationSettings_t rotationConfig_t::resolve(void) const {
     s.mode = *m;
   }
   s.stats = flag("BURRTOOLS_ROT_STATS", stats, s.stats);
+  s.model.closedForm = flag("BURRTOOLS_ROT_CLOSED_FORM", closedForm, s.model.closedForm);
+  s.pivotRows = flag("BURRTOOLS_ROT_PIVOT_ROWS", pivotRows, s.pivotRows);
   return s;
 }
 

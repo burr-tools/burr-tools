@@ -122,6 +122,10 @@ namespace rotationGeometry {
      *  static corner passing such a joint can reach up to about play / 2
      *  into the printed piece on a motion certified clear. */
     double chamfer = 0;
+    /** not of the model but how it is computed: the distance of two cubes
+     *  from a closed form instead of from all their corners and edges, the
+     *  same up to rounding (rotationConfig_t::closedForm, benchmarking) */
+    bool closedForm = true;
   };
 
   /** The least play a model may have. Below it passages are hairlines,
@@ -216,6 +220,7 @@ namespace rotationGeometry {
       std::vector<layer_t> layers;
       double half;     // half side of the cube
       double chamfer;  // 45° cut of the square's corners
+      bool closedForm;   // see model_t
       double rho;
       double inRadius;   // of a cube: centres closer than twice this overlap
       double outRadius;  // of a cube: clearance >= centre distance - 2·outRadius

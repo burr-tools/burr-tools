@@ -952,7 +952,7 @@ playBound_t requiredPlay(const std::vector<cell_t> & moving, const std::vector<c
    * chamfer */
   return bisectModel(moving, stat, axis, pivotHx, pivotHy, pivotHz, sense, settings, tolerance, model.play, minPlay,
                      std::min(maxPlay, 1.0 - 2.0 * model.chamfer - 1e-6), 0, false, known,
-                     [&](double play) { return model_t{ play, model.chamfer }; });
+                     [&](double play) { return model_t{ play, model.chamfer, model.closedForm }; });
 }
 
 playBound_t requiredBevel(const std::vector<cell_t> & moving, const std::vector<cell_t> & stat,
@@ -962,7 +962,7 @@ playBound_t requiredBevel(const std::vector<cell_t> & moving, const std::vector<
   /* the bevel must leave the cube larger than it (validModel) */
   return bisectModel(moving, stat, axis, pivotHx, pivotHy, pivotHz, sense, settings, tolerance, model.chamfer, 0,
                      0.5 * (1.0 - model.play) - 1e-6, 0.01, true, known,
-                     [&](double bevel) { return model_t{ model.play, bevel }; });
+                     [&](double bevel) { return model_t{ model.play, bevel, model.closedForm }; });
 }
 
 }

@@ -388,6 +388,47 @@ TEST_CASE("the path checker agrees with a dense independent oracle on beveled cu
   }
 }
 
+TEST_CASE("the closed form of the distance of two cubes agrees with all corners and edges", "[rotations]") {
+  std::mt19937 gen(20261221);
+  std::uniform_real_distribution<double> unit(-1, 1);
+  const double angles[] = { 0, 1e-16, 1e-9, QUARTER / 4, QUARTER / 2, QUARTER };
+  unsigned int apart = 0, touching = 0;
+
+  for (int i = 0; i < 200000; i++) {
+    model_t closed{ 0.002 + 0.1 * std::fabs(unit(gen)), (i % 3) ? 0.3 * std::fabs(unit(gen)) : 0 };
+    model_t corners = closed;
+    corners.closedForm = false;
+
+    pose_t p = { 2 * QUARTER * unit(gen), 0.7 * unit(gen), 0.7 * unit(gen) };
+    if (i % 4 == 0)
+      p.theta = angles[gen() % 6] * ((i & 4) ? -1 : 1);
+    if (i % 5 == 0)
+      p.dv = p.du;     // towards a corner
+    if (i % 5 == 1)
+      p.dv = 0;        // towards the middle of a face
+
+    /* turning about its own centre, a cube is at its cell plus the shift */
+    const std::vector<cell_t> moving = { { 0, 0, 0 } };
+    const std::vector<cell_t> stat = { { (int)(gen() % 3) - 1, (int)(gen() % 3) - 1, 0 } };
+    const double a = planarScene_c(moving, stat, 2, 0, 0, 0, closed).clearance(p);
+    const double b = planarScene_c(moving, stat, 2, 0, 0, 0, corners).clearance(p);
+
+    /* deep inside, where only the sign counts, the old way can understate
+     * the depth: it takes the overlap of the shadows, also when one shadow
+     * lies within the other */
+    if (a < -0.3 && b < -0.3)
+      continue;
+    if (std::fabs(a - b) > 1e-12) {
+      CAPTURE(i, p.theta, p.du, p.dv, stat[0].x, stat[0].y, closed.play, closed.chamfer);
+      REQUIRE(std::fabs(a - b) <= 1e-12);
+    }
+    apart += a > 0;
+    touching += a <= 0;
+  }
+  CHECK(apart > 1000);
+  CHECK(touching > 1000);
+}
+
 TEST_CASE("inversePose undoes a pose", "[rotations]") {
 
   /* a pose maps x to R(theta)(x - P) + P + d, P the pivot (origin here) */

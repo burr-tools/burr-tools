@@ -190,6 +190,83 @@ double squareSignedDistance(double su, double sv, double mu, double mv,
   return std::sqrt(dist2);
 }
 
+/* The same distance for a fixed angle, from the shape a point must stay out
+ * of: with one square's centre fixed, the squares are as far apart as the
+ * other's centre is from the sum of the two shapes. That is a polygon with
+ * the edges of both, and like them it looks the same after a quarter turn.
+ * So there are four kinds of edges (axis and bevel edges, of either square),
+ * each with one distance from the centre, one length and one offset along
+ * the edge, and of each kind only the two edges facing the point matter:
+ * outside, an edge the point is not in front of can not be the nearest. */
+class turnedSquares_c {
+  public:
+    turnedSquares_c(double c, double s, double h, double k) : kinds(k > 0 ? 4 : 2) {
+      /* the squares look the same when mirrored too: mirror the offset
+       * instead, for an angle from 0 to 45 degrees */
+      mirror = c * s < 0;
+      c = std::fabs(c);
+      s = std::fabs(s);
+      swap = s > c;
+      if (swap)
+        std::swap(c, s);
+      cs = c;
+      sn = s;
+      const double r = std::numbers::sqrt2 / 2;
+      kind(0, h, h - k, c, s);
+      kind(2, r * (2 * h - k), r * k, c, s);
+    }
+
+    /* of centres du, dv apart; negative: how deep they overlap */
+    double distance(double du, double dv) const {
+      if (mirror) du = -du;
+      if (swap) std::swap(du, dv);
+      const double r = std::numbers::sqrt2 / 2;
+      const double tu = du * cs + dv * sn, tv = dv * cs - du * sn;
+      const double x[4] = { du, tu, r * (du + dv), r * (tu + tv) };
+      const double y[4] = { dv, tv, r * (dv - du), r * (tv - tu) };
+
+      double most = -std::numeric_limits<double>::max();
+      for (int i = 0; i < kinds; i++)
+        most = maxOf(most, maxOf(std::fabs(x[i]), std::fabs(y[i])) - out[i]);
+      if (most <= 0)
+        return most;
+
+      double dist2 = std::numeric_limits<double>::max();
+      for (int i = 0; i < kinds; i++) {
+        /* the normals are +-x and +-y, the edges run counter-clockwise */
+        dist2 = minOf(dist2, edge2(std::fabs(x[i]) - out[i], (x[i] < 0 ? -y[i] : y[i]) - mid[i], half[i]));
+        dist2 = minOf(dist2, edge2(std::fabs(y[i]) - out[i], (y[i] < 0 ? x[i] : -x[i]) - mid[i], half[i]));
+      }
+      return std::sqrt(dist2);
+    }
+
+  private:
+    int kinds;
+    bool mirror, swap;
+    double cs, sn;
+    double out[4], mid[4], half[4];
+
+    /* an edge at distance a from the centre and 2 * b long, added to the
+     * corner of the other square that is outermost in its direction. The
+     * corner is at the end of the same edge of that square, for both squares
+     * at opposite ends: when the angle is 0 the two edges are the halves of
+     * one. */
+    void kind(int i, double a, double b, double c, double s) {
+      out[i] = out[i + 1] = a + a * c + b * s;
+      mid[i] = a * s - b * c;
+      mid[i + 1] = -mid[i];
+      half[i] = half[i + 1] = b;
+    }
+
+    /* squared distance from an edge, when in front of it */
+    static double edge2(double ahead, double along, double half) {
+      if (!(ahead > 0))
+        return std::numeric_limits<double>::max();
+      const double past = maxOf(std::fabs(along) - half, 0.0);
+      return ahead * ahead + past * past;
+    }
+};
+
 /* Below this point displacement a segment that is neither proven clear nor
  * found blocked is reported undecided, which ends the check: undecided
  * counts as blocked, and finishing the segment would subdivide every
@@ -203,6 +280,7 @@ planarScene_c::planarScene_c(const std::vector<cell_t> & moving, const std::vect
                              const model_t & model) :
   half(0.5 * (1.0 - model.play)),
   chamfer(model.chamfer),
+  closedForm(model.closedForm),
   rho(0),
   /* the octagon's inner radius is the smaller distance to an axis face or
    * a bevel face, its outer radius that of a bevel end point */
@@ -273,6 +351,7 @@ double planarScene_c::clearance(const pose_t & p) const {
   const double reach = 2.0 * std::sqrt(2.0) * half;
 
   double best = std::numeric_limits<double>::max();
+  const turnedSquares_c squares(c, s, half, chamfer);
 
   for (const layer_t & l : layers)
     for (const square_t & m : l.moving) {
@@ -285,7 +364,8 @@ double planarScene_c::clearance(const pose_t & p) const {
         const double bound = best + reach;
         if (bound >= 0 && du * du + dv * dv >= bound * bound)
           continue;
-        best = std::min(best, squareSignedDistance(st.u, st.v, mu, mv, c, s, half, chamfer));
+        best = std::min(best, closedForm ? squares.distance(du, dv)
+                                         : squareSignedDistance(st.u, st.v, mu, mv, c, s, half, chamfer));
       }
     }
 
@@ -305,6 +385,7 @@ int planarScene_c::classify(const pose_t & p, double margin, double * clOut) con
   /* pairs skipped below are at least margin apart, so when some pair is
    * closer, the smallest computed clearance is the clearance */
   double best = margin;
+  const turnedSquares_c squares(c, s, half, chamfer);
   for (const layer_t & l : layers)
     for (const square_t & m : l.moving) {
       double mu = m.u * c - m.v * s + p.du;
@@ -316,7 +397,8 @@ int planarScene_c::classify(const pose_t & p, double margin, double * clOut) con
           return -1;
         if (d2 >= outer * outer)
           continue;
-        double cl = squareSignedDistance(st.u, st.v, mu, mv, c, s, half, chamfer);
+        const double cl = closedForm ? squares.distance(du, dv)
+                                     : squareSignedDistance(st.u, st.v, mu, mv, c, s, half, chamfer);
         if (cl < 0)
           return -1;
         best = std::min(best, cl);

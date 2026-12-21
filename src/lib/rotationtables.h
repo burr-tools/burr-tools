@@ -24,6 +24,7 @@
 #include "rotationgeometry.h"
 
 #include <atomic>
+#include <bit>
 #include <cstdint>
 #include <future>
 #include <map>
@@ -106,6 +107,10 @@ struct rotationSettings_t {
   /** BURRTOOLS_ROT_STATS=1: a front end reports how the turns were decided
    *  (rotationContext_c::getStats; benchmarking) */
   bool stats = false;
+  /** the search for turns takes the blocked pivots of all piece pairs row by
+   *  row instead of asking every pair at every pivot
+   *  (movementAnalysator_c::listRotations) */
+  bool pivotRows = true;
 };
 
 /** The +90° paths of the settings' family, in table order. */
@@ -126,6 +131,8 @@ double rotationGatePlay(const rotationGeometry::model_t & model);
 struct rotationConfig_t {
   std::optional<rotationMode_e> mode;
   std::optional<bool> stats;
+  std::optional<bool> closedForm;   ///< model_t::closedForm, BURRTOOLS_ROT_CLOSED_FORM
+  std::optional<bool> pivotRows;    ///< BURRTOOLS_ROT_PIVOT_ROWS
 
   rotationSettings_t resolve(void) const;
 };
@@ -188,6 +195,22 @@ struct rotationPivotSet_t {
       return false;
     const size_t b = (size_t)u * height + v;
     return (bits[b >> 6] >> (b & 63)) & 1;
+  }
+  /** calls f(v) for every v with test(u, v), ascending */
+  template <class F> void eachInRow(int u, F f) const {
+    u -= u0;
+    if (u < 0 || u >= width)
+      return;
+    const size_t from = (size_t)u * height, to = from + height;
+    for (size_t w = from >> 6; w << 6 < to; w++) {
+      uint64_t m = bits[w];
+      if (w == from >> 6)
+        m &= ~uint64_t(0) << (from & 63);
+      if (to - (w << 6) < 64)
+        m &= (uint64_t(1) << (to & 63)) - 1;
+      for (; m; m &= m - 1)
+        f((int)((w << 6) + std::countr_zero(m) - from) + v0);
+    }
   }
   size_t bytes(void) const { return sizeof(*this) + bits.capacity() * sizeof(uint64_t); }
 };

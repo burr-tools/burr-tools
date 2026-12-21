@@ -226,5 +226,11 @@ TEST_CASE("every way to search the moves of a state finds the same turns", "[dis
   for (unsigned int j = 0; j < a.placementCount(); j++)
     pieces.push_back(j);
   std::vector<variant_t> variants = makeVariants(problem, context);
-  CHECK(walk(problem, plainSettings(), variants, context, disassemblerNode_c::create(&a), pieces, 12) > 0);
+
+  // the moves to compare with, from tables and a search of the old way
+  rotation.model.closedForm = false;
+  rotation.pivotRows = false;
+  std::shared_ptr<rotationContext_c> plain = rotationContextFor(makeSolverSpec(problem), rotation);
+  REQUIRE(plain != nullptr);
+  CHECK(walk(problem, plainSettings(), variants, plain, disassemblerNode_c::create(&a), pieces, 12) > 0);
 }

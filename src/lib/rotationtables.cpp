@@ -100,6 +100,7 @@ struct cacheEntry_t {
 
 bool sameSettings(const rotationSettings_t & a, const rotationSettings_t & b) {
   return a.model.play == b.model.play && a.model.chamfer == b.model.chamfer &&
+         a.model.closedForm == b.model.closedForm &&
          a.amounts == b.amounts && a.wideAmounts == b.wideAmounts;
 }
 
@@ -590,8 +591,11 @@ rotationGeometry::pathSpec_t rotationContext_c::pathSpec(unsigned int sense, uns
 }
 
 rotationSettings_t rotationSettingsFor(const solverSpec_t & problem, rotationSettings_t settings) {
-  if (problem.getRotationModel())
+  if (problem.getRotationModel()) {
+    const bool closedForm = settings.model.closedForm;
     settings.model = *problem.getRotationModel();
+    settings.model.closedForm = closedForm;
+  }
   return settings;
 }
 
