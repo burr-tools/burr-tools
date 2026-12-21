@@ -563,11 +563,12 @@ TEST_CASE("TransposedBitCover: random matrices match Dancing Cells, also stopped
     for (vectorIsa_e isa : { VECTOR_AUTO, VECTOR_AVX2, VECTOR_SCALAR }) {
       if (isa == VECTOR_AVX2 && !bttest::settings().avx2())
         continue;
-      for (int variant = 0; variant < 3; variant++) {
+      for (int variant = 0; variant < 4; variant++) {
         solverSettings_t s = bttest::settings();
         s.vector = isa;
         s.constructiveDisjunction = variant != 1;
         s.lastPieceScan = variant != 2;
+        s.rowOrder = variant != 3;
         s.donateEvery = 1;
         solvers.push_back(createTransposedBitCover(m.columns, m.shapes, m.rows.size(), s));
         m.fill(*solvers.back());

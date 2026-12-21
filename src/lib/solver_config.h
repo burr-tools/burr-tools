@@ -95,6 +95,9 @@ struct solverSettings_t {
   /** TransposedBitCover's leaf search lists the rows that complete a solution
    *  in one pass when one piece is left, instead of searching for them */
   bool lastPieceScan = true;
+  /** TransposedBitCover orders the rows by the first voxel they cover, so
+   *  that its scans can skip more blocks of dead rows */
+  bool rowOrder = true;
   /** disassemble in a pool of worker threads; false: inline, in order */
   bool disassemblerPool = true;
   /** Memory the Huang SIMD engine's matrix may take before assembler_1
@@ -155,6 +158,7 @@ struct solverSettings_t {
  * | transposedCover    | BURRTOOLS_TRANSPOSED_COVER=0\|1                   |
  * | constructiveDisjunction | BURRTOOLS_CONSTRUCTIVE_DISJUNCTION=0\|1      |
  * | lastPieceScan      | BURRTOOLS_LAST_PIECE_SCAN=0\|1                    |
+ * | rowOrder           | BURRTOOLS_ROW_ORDER=0\|1                          |
  * | disassemblerPool   | BURRTOOLS_DISASM_POOL=0\|1                        |
  * | huangMemoryMB      | BURRTOOLS_HUANG_MEM_MB=N                          |
  * | donate             | BURRTOOLS_DONATE=0\|1                             |
@@ -184,6 +188,7 @@ struct solverConfig_t {
   std::optional<bool> transposedCover;
   std::optional<bool> constructiveDisjunction;
   std::optional<bool> lastPieceScan;
+  std::optional<bool> rowOrder;
   std::optional<bool> disassemblerPool;
   std::optional<uint64_t> huangMemoryMB;
   std::optional<unsigned int> splitFanout;

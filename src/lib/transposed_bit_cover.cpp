@@ -1167,6 +1167,7 @@ public:
       colWords((num_columns_ + 63) / 64),
       useCD(settings.constructiveDisjunction),
       lastPieceScan(settings.lastPieceScan),
+      rowOrder(settings.rowOrder),
       donate(settings.donate),
       donateEvery(settings.donateEvery),
       fanout(settings.splitFanout),
@@ -1463,6 +1464,7 @@ private:
 #endif
   bool useCD = true;
   bool lastPieceScan = true;
+  bool rowOrder = true;
   bool donate = true;
   unsigned long donateEvery = 0;
   unsigned int fanout = SplitFanout::kDefault;
@@ -1480,13 +1482,14 @@ private:
   std::vector<uint16_t> colMin;
   std::vector<uint16_t> colMax;
   unsigned int maxHoles = UINT32_MAX;
-  std::vector<uint16_t> rowCellCols;
-  std::vector<uint32_t> rowCellOff;
-  std::vector<uint16_t> rowCellLen;
-  std::vector<unsigned int> rowNodeId;
-  std::vector<uint16_t> rowShapeCol;
-  std::vector<unsigned int> rowRangeWeight;
-  std::vector<uint32_t> nodeToRow;
+  // the rows, in the order of addRow() until build() sorts them
+  mutable std::vector<uint16_t> rowCellCols;
+  mutable std::vector<uint32_t> rowCellOff;
+  mutable std::vector<uint16_t> rowCellLen;
+  mutable std::vector<unsigned int> rowNodeId;
+  mutable std::vector<uint16_t> rowShapeCol;
+  mutable std::vector<unsigned int> rowRangeWeight;
+  mutable std::vector<uint32_t> nodeToRow;
 
   /* Read-only data populated once in build(). */
   uint64_t maxRowKillBytes = uint64_t(36) << 20;
@@ -1541,8 +1544,48 @@ private:
     return rowKillBuf.data() + static_cast<size_t>(r) * vecStrideWords;
   }
 
+  /* Order the rows by the first voxel column they cover. The search fills one
+   * region after the other, so rows of a region that is done die together and
+   * leave whole 512-row chunks empty, which every scan skips.
+   */
+  void sortRows() const {
+    const uint32_t n = static_cast<uint32_t>(rowNodeId.size());
+    std::vector<uint16_t> firstVoxel(n, UINT16_MAX);
+    std::vector<uint32_t> order(n);  // [new row]: old row
+    for (uint32_t r = 0; r < n; r++) {
+      order[r] = r;
+      for (uint16_t j = 0; j < rowCellLen[r]; j++) {
+        const uint16_t c0 = rowCellCols[rowCellOff[r] + j];
+        if (!colIsShape[c0])
+          firstVoxel[r] = std::min(firstVoxel[r], c0);
+      }
+    }
+    std::stable_sort(order.begin(), order.end(),
+                     [&](uint32_t a, uint32_t b) { return firstVoxel[a] < firstVoxel[b]; });
+
+    auto permute = [&](auto & v) {
+      const auto old = v;
+      for (uint32_t r = 0; r < n; r++)
+        v[r] = old[order[r]];
+    };
+    permute(rowCellOff);
+    permute(rowCellLen);
+    permute(rowNodeId);
+    permute(rowShapeCol);
+    permute(rowRangeWeight);
+
+    std::vector<uint32_t> newRow(n);
+    for (uint32_t r = 0; r < n; r++)
+      newRow[order[r]] = r;
+    for (uint32_t & r : nodeToRow)
+      if (r != NONE)
+        r = newRow[r];
+  }
+
   void build() const {
     std::call_once(builtOnce, [this] {
+      if (rowOrder)
+        sortRows();
       nRows = static_cast<uint32_t>(rowNodeId.size());
       nVec = (nRows + 511u) / 512u;
       vecStrideWords = static_cast<size_t>(nVec) * 8u;

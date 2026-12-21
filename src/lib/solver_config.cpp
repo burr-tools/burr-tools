@@ -220,6 +220,7 @@ solverSettings_t solverConfig_t::resolve(void) const {
   s.transposedCover = flag("BURRTOOLS_TRANSPOSED_COVER", transposedCover, s.transposedCover);
   s.constructiveDisjunction = flag("BURRTOOLS_CONSTRUCTIVE_DISJUNCTION", constructiveDisjunction, s.constructiveDisjunction);
   s.lastPieceScan = flag("BURRTOOLS_LAST_PIECE_SCAN", lastPieceScan, s.lastPieceScan);
+  s.rowOrder = flag("BURRTOOLS_ROW_ORDER", rowOrder, s.rowOrder);
   s.disassemblerPool = flag("BURRTOOLS_DISASM_POOL", disassemblerPool, s.disassemblerPool);
   s.huangMemoryBytes = number("BURRTOOLS_HUANG_MEM_MB", "the Huang memory budget", widen(huangMemoryMB), s.huangMemoryBytes >> 20, 0, uint64_t(1) << 40) << 20;
   /* fan-out and donation interval are for tests: no variable */
