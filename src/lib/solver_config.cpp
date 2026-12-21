@@ -210,6 +210,7 @@ solverSettings_t solverConfig_t::resolve(void) const {
   s.disassemblerVector = flag("BURRTOOLS_DISASM_VECTOR", disassemblerVector, s.disassemblerVector);
   s.closure16 = flag("BURRTOOLS_CLOSURE16", closure16, s.closure16);
   s.pairReuse = flag("BURRTOOLS_PAIR_REUSE", pairReuse, s.pairReuse);
+  s.groupMasks = flag("BURRTOOLS_GROUP_MASKS", groupMasks, s.groupMasks);
   s.sharedMovementCache = flag("BURRTOOLS_SHARED_MOVEMENT_CACHE", sharedMovementCache, s.sharedMovementCache);
   s.coverPrecheck = flag("BURRTOOLS_COVER_PRECHECK", coverPrecheck, s.coverPrecheck);
   s.disassemblerPool = flag("BURRTOOLS_DISASM_POOL", disassemblerPool, s.disassemblerPool);

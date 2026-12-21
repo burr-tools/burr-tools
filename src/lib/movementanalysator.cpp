@@ -21,6 +21,7 @@
 #include "movementanalysator.h"
 
 #include "bt_assert.h"
+#include "movegroups.h"
 #include "movementcache.h"
 #include "solver/solverspec.h"
 #include "disassemblernode.h"
@@ -33,6 +34,7 @@
 #include <climits>
 #include <cstdint>
 #include <memory>
+#include <utility>
 
 #include <string.h>
 #include <bit>
@@ -54,7 +56,10 @@ inline void movementAnalysator_c::getMoValue(unsigned int i, unsigned int j, uns
 
 /* the entries of a pair in prevFill, from the cache */
 inline void movementAnalysator_c::updatePair(unsigned int i, unsigned int j) {
-  getMoValue(i, j, &prevFill[((size_t)i + (size_t)j * piecenumber) * cache->numDirections()]);
+  unsigned int * values = &prevFill[((size_t)i + (size_t)j * piecenumber) * cache->numDirections()];
+  getMoValue(i, j, values);
+  if (byGroups)
+    groups->setGaps(i, j, values);
 }
 
 void movementAnalysator_c::getMoValueCyclic(unsigned int i, unsigned int j, unsigned int * values) {
@@ -74,14 +79,20 @@ void movementAnalysator_c::prepare(void) {
    * pairs or less differ. prevSearch is refcounted, hence still there. */
   const bool reuse = prevSearch && !pieces->empty() && *pieces == prevPieces &&
                      (pairReuse || searchnode->getComefrom() == prevSearch);
+  byGroups = groups && pieces->size() <= moveGroups_c::MAX_PIECES && !pieces->empty();
 
   if (reuse)
     updateFill();
   else
     prepareFill();
 
-  matrix = prevFill;
-  closureFull();
+  if (byGroups) {
+    groups->newState(pieces->size());
+    clearSlides();
+  } else {
+    matrix = prevFill;
+    closureFull();
+  }
 
   /* rotate the refcounted owner for the next call */
   if (prevSearch != searchnode) {
@@ -608,6 +619,11 @@ movementAnalysator_c::movementAnalysator_c(std::shared_ptr<const solverSpec_t> s
 
   pairReuse = settings.pairReuse;
 
+  /* a turn about an axis by a and one of the others back by the rest of the
+   * circle are the same move, which groups do not know */
+  if (settings.groupMasks && cache && !cyclicX)
+    groups = std::make_unique<moveGroups_c>(piecenumber, cache->numDirections(), settings);
+
   /* the RFW closure kernel, fixed for the analyser's life */
   use_avx512_kernel = settings.disassemblerVector && settings.avx512();
   use_avx2_kernel = settings.disassemblerVector && settings.avx2();
@@ -731,54 +747,97 @@ disassemblerNode_c * movementAnalysator_c::newNode(unsigned int amount) {
   disassemblerNode_c * n = disassemblerNode_c::create(pieces->size(), searchnode, nd, amount);
 
   /* create a new state with the pieces moved */
-  for (unsigned int i = 0; i < pieces->size(); i++) {
-
-    if (movement[i]) {
-
-      if (movement[i] >= 10000) {
-
-        int mx, my, mz;
-
-        cache->getDirection(nd >> 1, &mx, &my, &mz);
-
-        if (nd & 1) {
-          mx = -mx;
-          my = -my;
-          mz = -mz;
-        }
-
-        n->setRemove(i, mx, my, mz);
-
-      } else {
-
-        int mx, my, mz;
-
-        cache->getDirection(nd >> 1, &mx, &my, &mz);
-
-        mx *= movement[i];
-        my *= movement[i];
-        mz *= movement[i];
-
-        if (nd & 1) {
-          mx = -mx;
-          my = -my;
-          mz = -mz;
-        }
-
-        n->set(i, mx, my, mz);
-      }
-
-    } else {
-
-      n->set(i, 0, 0, 0);
-
-    }
-  }
+  for (unsigned int i = 0; i < pieces->size(); i++)
+    placeMoved(n, i, nd, movement[i]);
 
   if (cyclicX)
     n->wrapX(cyclicX);
 
   return n;
+}
+
+/* set piece i of a node made from the searchnode to where it is after amount
+ * steps in direction dir, out of the puzzle from 10000 on */
+void movementAnalysator_c::placeMoved(disassemblerNode_c * n, unsigned int i, unsigned int dir, unsigned int amount) const {
+
+  if (!amount) {
+    n->set(i, 0, 0, 0);
+    return;
+  }
+
+  int mx, my, mz;
+  cache->getDirection(dir >> 1, &mx, &my, &mz);
+  const int by = (dir & 1) ? -1 : 1;
+
+  if (amount >= 10000)
+    n->setRemove(i, by * mx, by * my, by * mz);
+  else
+    n->set(i, by * mx * (int)amount, by * my * (int)amount, by * mz * (int)amount);
+}
+
+/* newNode() for a group of pieces that move in direction nextdir */
+disassemblerNode_c * movementAnalysator_c::nodeOfGroup(uint64_t group, unsigned int amount) {
+
+  const unsigned int n = pieces->size();
+  int moveWeight = 0, stilWeight = 0;
+  for (unsigned int i = 0; i < n; i++) {
+    int & w = ((group >> i) & 1) ? moveWeight : stilWeight;
+    w = std::max(w, weights[(*pieces)[i]]);
+  }
+
+  /* the lighter side moves, see newNode() */
+  unsigned int nd = nextdir;
+  if (stilWeight < moveWeight) {
+    group = ~group;
+    nd ^= 1;
+  }
+
+  disassemblerNode_c * node = disassemblerNode_c::create(n, searchnode, nd, amount);
+  for (unsigned int i = 0; i < n; i++)
+    placeMoved(node, i, nd, ((group >> i) & 1) ? amount : 0);
+  return node;
+}
+
+inline uint64_t movementAnalysator_c::movingGroup(unsigned int piece, unsigned int step) {
+  stats.checkCalls++;
+  const uint64_t group = groups->group(piece, nextdir, step);
+  stats.checkSuccess += group != 0;
+  return group;
+}
+
+void movementAnalysator_c::clearSlides(void) {
+  if (slides.empty())
+    return;
+  slides.clear();
+  std::fill(slideTable.begin(), slideTable.end(), 0);
+}
+
+bool movementAnalysator_c::addSlide(uint64_t group, unsigned int amount) {
+
+  auto home = [this](const slide_t & s) {
+    return (size_t)(((s.group ^ ((uint64_t)s.amount << 48)) * 0x9E3779B97F4A7C15ull) >> 32) & (slideTable.size() - 1);
+  };
+
+  if ((slides.size() + 1) * 2 > slideTable.size()) {
+    slideTable.assign(std::max<size_t>(64, slideTable.size() * 2), 0);
+    for (size_t s = 0; s < slides.size(); s++) {
+      size_t at = home(slides[s]);
+      while (slideTable[at])
+        at = (at + 1) & (slideTable.size() - 1);
+      slideTable[at] = (uint32_t)s + 1;
+    }
+  }
+
+  const slide_t slide = { group, amount };
+  size_t at = home(slide);
+  for (; slideTable[at]; at = (at + 1) & (slideTable.size() - 1)) {
+    const slide_t & s = slides[slideTable[at] - 1];
+    if (s.group == group && s.amount == amount)
+      return false;
+  }
+  slides.push_back(slide);
+  slideTable[at] = (uint32_t)slides.size();
+  return true;
 }
 
 /* creates a new node that contains the merged movements of the given 2 nodes
@@ -896,11 +955,115 @@ bool movementAnalysator_c::slideIsPartOfRemoval(void) {
   return same;
 }
 
+/* find() by groups of pieces: the same states as there, commented there */
+disassemblerNode_c * movementAnalysator_c::findByGroups(void) {
+
+  const uint64_t all = ~uint64_t(0) >> (64 - next_pn);
+  const unsigned int dirs = 2 * cache->numDirections();
+
+  // the next piece, after the last one the next direction; true after those
+  auto advance = [&]() {
+    if (++nextpiece < next_pn)
+      return false;
+    nextpiece = 0;
+    clearSlides();
+    return ++nextdir >= dirs;
+  };
+
+  while (true) {
+
+    switch (nextstate) {
+      case 0:
+      case 1: {
+        // what can be removed: single pieces first, then groups
+        uint64_t group = canRemove[nextdir >> 1] ? movingGroup(nextpiece, 30000) : 0;
+        if (nextstate == 0 && group != uint64_t(1) << nextpiece)
+          group = 0;
+        disassemblerNode_c * n = group ? nodeOfGroup(group, 30000) : nullptr;
+        if (n && skipPartialRemovals)
+          noteRemoval(n);
+        if (advance()) {
+          nextstate++;
+          nextdir = 0;
+        }
+        if (n)
+          return n;
+        break;
+      }
+
+      case 2: {
+        // what can slide
+        const uint64_t group = (nextstep <= maxstep && nextstep <= maxSteps[nextdir >> 1])
+          ? movingGroup(nextpiece, nextstep) : 0;
+        if (group && !(skipPartialRemovals && canRemove[nextdir >> 1] && movingGroup(nextpiece, 30000) == group)) {
+          const unsigned int amount = nextstep++;
+          // from 10000 on the pieces are out, so farther is the same move
+          if (addSlide(group, std::min(amount, 10000u))) {
+            mergeWith = slides.size() - 1;
+            mergeNext = slides.size();
+            nextstate = 99;
+            return nodeOfGroup(group, amount);
+          }
+        } else {
+          nextstep = 1;
+          if (advance())
+            nextstate++;
+        }
+        break;
+      }
+
+      case 99: {
+        // the slide found last, together with each found before it
+        const slide_t with = slides[mergeWith];
+        nextstate = 2;
+        while (mergeNext > 0) {
+          const slide_t other = slides[--mergeNext];
+          const uint64_t both = with.group | other.group;
+          if (other.amount == with.amount && both != with.group && both != other.group && both != all &&
+              addSlide(both, with.amount)) {
+            nextstate = 99;
+            return nodeOfGroup(both, with.amount);
+          }
+        }
+        break;
+      }
+
+      case 3:
+        return findRotation();
+
+      default:
+        return nullptr;
+    }
+  }
+}
+
+/* the next of the rotation moves, nullptr when there are no more or without
+ * rotation tables */
+disassemblerNode_c * movementAnalysator_c::findRotation(void) {
+  if (!rotation)
+    return nullptr;
+
+  if (!rotationsListed) {
+    listRotations();
+    rotationsListed = true;
+  }
+
+  if (nextRotation == rotationNodes.size())
+    return nullptr;
+  return std::exchange(rotationNodes[nextRotation++], nullptr);
+}
+
 /* at first we check if movement is possible at all in the current direction, if so
  * the next thing to do is to check if something can be removed, and finally we look for longer
  * movements in the actual direction
  */
 disassemblerNode_c * movementAnalysator_c::find(void) {
+
+  if (byGroups) {
+    disassemblerNode_c * n = findByGroups();
+    stats.nodesReturned += n != nullptr;
+    return n;
+  }
 
   disassemblerNode_c * n = 0;
 
@@ -1022,20 +1185,9 @@ disassemblerNode_c * movementAnalysator_c::find(void) {
       case 3:
         // rotation moves, only when rotation tables were given; without
         // them this is the end of the search as it always was
-        if (!rotation)
+        n = findRotation();
+        if (!n)
           return 0;
-
-        if (!rotationsListed) {
-          listRotations();
-          rotationsListed = true;
-        }
-
-        if (nextRotation < rotationNodes.size()) {
-          n = rotationNodes[nextRotation];
-          rotationNodes[nextRotation++] = nullptr;
-        } else
-          nextstate++;
-
         break;
 
       default:
@@ -1106,6 +1258,11 @@ disassemblerNode_c * movementAnalysator_c::findMatching(disassemblerNode_c * nd,
 
   // calculate the movement matrices
   prepare();
+
+  if (byGroups) {
+    const uint64_t group = nextstep <= maxSteps[nextdir >> 1] ? movingGroup(nextpiece, nextstep) : 0;
+    return group ? nodeOfGroup(group, nextstep) : nullptr;
+  }
 
   if (nextstep <= maxSteps[nextdir >> 1] && checkmovement(next_pn/2, nextstep)) {
     // we found a move

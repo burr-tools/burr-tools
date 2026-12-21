@@ -125,6 +125,7 @@ libburr_src = [
   'src/lib/gridtype.cpp',
   'src/lib/grouping.cpp',
   'src/lib/millable.cpp',
+  'src/lib/movegroups.cpp',
   'src/lib/movementanalysator.cpp',
   'src/lib/movementcache.cpp',
   'src/lib/movementcache_0.cpp',

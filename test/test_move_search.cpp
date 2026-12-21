@@ -120,6 +120,7 @@ void walk(const problem_c & problem, const solverSettings_t & plain, std::vector
 solverSettings_t plainSettings() {
   solverSettings_t s = bttest::settings();
   s.pairReuse = false;
+  s.groupMasks = false;
   s.vector = VECTOR_SCALAR;
   return s;
 }
@@ -133,6 +134,13 @@ std::vector<variant_t> makeVariants(const problem_c & problem, std::shared_ptr<r
   solverSettings_t s = plainSettings();
   s.pairReuse = true;
   add("pair reuse", s);
+  s.pairReuse = false;
+  s.groupMasks = true;
+  add("group masks, scalar", s);
+  s.pairReuse = true;
+  s.vector = VECTOR_AVX2;
+  if (s.avx2())
+    add("group masks, avx2", s);
   return variants;
 }
 

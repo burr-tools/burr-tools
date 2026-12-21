@@ -32,6 +32,7 @@ class movementCache_c;
 class assembly_c;
 class countingNodeHash;
 class voxel_c;
+class moveGroups_c;
 
 #include "rotationgeometry.h"
 #include "rotationtables.h"
@@ -105,6 +106,28 @@ class movementAnalysator_c {
 
     std::unique_ptr<countingNodeHash> nodes;
 
+    /* The search with bit masks (settings.groupMasks), used when byGroups:
+     * the pieces that move together come from groups, and the moves in a
+     * direction are listed as groups, a node made only for those that are
+     * new. Which moves find() returns, and their order, is the same. */
+    std::unique_ptr<moveGroups_c> groups;
+    bool byGroups = false;
+    struct slide_t {
+      uint64_t group;       ///< the pieces that move in direction nextdir
+      unsigned int amount;
+    };
+    /* the slides in direction nextdir found so far, for what nodes is
+     * without the masks, and a hash table of their indices + 1 */
+    std::vector<slide_t> slides;
+    std::vector<uint32_t> slideTable;
+    size_t mergeWith = 0, mergeNext = 0;
+    /** add the slide; false when it is there already */
+    bool addSlide(uint64_t group, unsigned int amount);
+    void clearSlides(void);
+    disassemblerNode_c * findByGroups(void);
+    disassemblerNode_c * nodeOfGroup(uint64_t group, unsigned int amount);
+    uint64_t movingGroup(unsigned int piece, unsigned int step);
+
     /* these variables are used for the routine that looks
      * for the pieces to move find, checkmovement
      */
@@ -135,6 +158,7 @@ class movementAnalysator_c {
     bool skipPartialRemovals = false;
     std::vector<unsigned int> slidScratch;
     disassemblerNode_c * newNode(unsigned int amount);
+    void placeMoved(disassemblerNode_c * n, unsigned int i, unsigned int dir, unsigned int amount) const;
     disassemblerNode_c * newNodeMerge(const disassemblerNode_c *n0, const disassemblerNode_c *n1);
 
   public:
@@ -213,6 +237,7 @@ class movementAnalysator_c {
     std::unique_ptr<rotationPivotSet_t> computeBlockingPivots(unsigned int i, unsigned int j, unsigned int axis, unsigned int sense);
     const rotationPivotSet_t * blockingPivots(unsigned int i, unsigned int j, unsigned int axis, unsigned int sense);
     void listRotations(void);
+    disassemblerNode_c * findRotation(void);
     void addRotationNode(uint32_t group, unsigned int axis, unsigned int sense, int pu, int pv, int path, bool inverse);
     void clearRotations(void);
 
