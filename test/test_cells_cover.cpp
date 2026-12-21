@@ -219,7 +219,7 @@ TEST_CASE("Dancing Cells finds the same assemblies as the default engine",
 
 /* There is no accessor naming the engine of a run. What a stopped run
  * leaves is observable: save() writes the remainder as type 3 for this
- * engine's seeds and type 2 for the bit-parallel engine's.
+ * engine's seeds and type 2 or 4 for the bit-parallel engines'.
  */
 TEST_CASE("the cells setting selects the Dancing Cells engine",
           "[cells][assembler][save]") {
@@ -239,7 +239,8 @@ TEST_CASE("the cells setting selects the Dancing Cells engine",
         env->bitParallel = !cells;
         Recorder cb;
         const std::string state = stopAfter(problem, threads, 1, cb);
-        CHECK(remainderType(state) == (cells ? 3u : 2u));
+        const unsigned int type = remainderType(state);
+        CHECK((cells ? type == 3u : (type == 2u || type == 4u)));
         CHECK(versionOf(state).rfind("2.2:", 0) == 0);
       }
     }
