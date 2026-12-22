@@ -556,6 +556,7 @@ private:
   // the scene
   btui::SolutionScene m_scene;
   std::shared_ptr<btui::ShapeMesh> m_sceneMesh;
+  btui::MeshPool m_meshPool;
   quint64 m_sceneRevision = 0;
   quint64 m_framing = 0;
   std::vector<btui::LineSeg> m_wire;
