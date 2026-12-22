@@ -19,6 +19,8 @@
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 #include "xmpuzzle_v3.h"
+#include "xmpuzzle_v3_ids.h"
+#include "v3_grids.h"
 
 #include "../../tools/versionnumber.h"
 
@@ -58,7 +60,7 @@ struct GridInfo {
   TurnGroup group;
 };
 
-constexpr GridInfo grids[] = {
+constexpr GridInfo gridInfos[] = {
   {GridId::Bricks, "bricks", 1, TurnGroup::O},
   {GridId::TriangularPrism, "triangular-prism", 2, TurnGroup::D6},
   {GridId::RhombicTetrahedra, "rhombic-tetrahedra", 24, TurnGroup::O},
@@ -68,7 +70,7 @@ constexpr GridInfo grids[] = {
 
 const GridInfo & info(GridId g)
 {
-  for (const auto & i : grids)
+  for (const auto & i : gridInfos)
     if (i.id == g)
       return i;
   throw FormatError("unknown grid");
@@ -92,7 +94,7 @@ const char * gridName(GridId g) { return info(g).name; }
 
 std::optional<GridId> gridFromName(std::string_view name)
 {
-  for (const auto & i : grids)
+  for (const auto & i : gridInfos)
     if (name == i.name)
       return i.id;
   return std::nullopt;
@@ -114,10 +116,7 @@ std::span<const char * const> turnNames(TurnGroup group)
 
 bool validTurn(GridId g, std::string_view rot)
 {
-  for (const char * n : turnNames(turnGroup(g)))
-    if (rot == n)
-      return true;
-  return false;
+  return grids::turnIndex(g, rot).has_value();
 }
 
 bool canonicalQuaternion(const IntQuat & q)
@@ -197,6 +196,18 @@ std::vector<std::string_view> splitWs(std::string_view s)
       r.push_back(s.substr(b, i - b));
   }
   return r;
+}
+
+/* takes the next word off the front of s, an empty one at its end */
+std::string_view nextWord(std::string_view & s)
+{
+  size_t b = 0;
+  while (b < s.size() && isWs(s[b])) b++;
+  size_t e = b;
+  while (e < s.size() && !isWs(s[e])) e++;
+  const std::string_view w = s.substr(b, e - b);
+  s.remove_prefix(e);
+  return w;
 }
 
 bool isDigit(char c) { return c >= '0' && c <= '9'; }
@@ -504,8 +515,11 @@ class Reader {
 
     IVec3 ivec3(pugi::xml_node n, const char * name, std::string_view v, int lo = -kMaxComponent)
     {
-      auto t = splitWs(v);
-      if (t.size() != 3)
+      std::array<std::string_view, 3> t;
+      std::string_view left = v;
+      for (auto & w : t)
+        w = nextWord(left);
+      if (t[2].empty() || !nextWord(left).empty())
         fail(n, std::string("'") + name + "' must be 3 integers");
       IVec3 r;
       for (int i = 0; i < 3; i++)
@@ -526,12 +540,17 @@ class Reader {
 
     PieceList pieces(pugi::xml_node n, const char * name, size_t min)
     {
-      auto t = splitWs(req(n, name));
-      if (t.size() < min)
+      const std::string_view all = req(n, name);
+      size_t count = 0;
+      for (std::string_view left = all; !nextWord(left).empty();)
+        count++;
+      if (count < min)
         fail(n, std::string("'") + name + "' must list at least " + std::to_string(min) + " piece(s)");
       PieceList r;
-      for (auto s : t)
-        r.push_back(id(n, name, s));
+      r.reserve(count);
+      std::string_view left = all;
+      for (size_t i = 0; i < count; i++)
+        r.push_back(id(n, name, nextWord(left)));
       return r;
     }
 
@@ -1231,9 +1250,65 @@ class Validator {
     long long cellCount = 0;   ///< cells of all shapes so far
     unsigned int depth = 0;
 
+    /* The pieces and parts of the assembly checked last, as numbers. Nearly
+     * always the next solution of the problem places the same pieces, and
+     * then its ids need no checking again. */
+    const Problem * current = nullptr;   ///< whose parts these are
+    IdTable parts;
+    IdTable places;
+    std::vector<unsigned int> partOfPlace;
+    bool placesChecked = false;
+    /* marks for sets of pieces: a piece is in the newest one if it has its number */
+    std::vector<unsigned int> marks;
+    unsigned int lastMark = 0;
+    unsigned int newMark(void)
+    {
+      if (marks.size() < places.size())
+        marks.resize(places.size(), 0);
+      if (++lastMark == 0) {
+        std::fill(marks.begin(), marks.end(), 0);
+        lastMark = 1;
+      }
+      return lastMark;
+    }
+
+    /* which list of moves and exits each piece is in */
+    std::vector<unsigned int> listOf;
+    unsigned int lastList = 0;
+
+    /* The number of an exit in its list, and of the exit that list is in:
+     * "2.1" is the first one inside the second. */
+    struct ExitNumber {
+      const ExitNumber * outer;
+      size_t number;
+
+      std::string text(void) const { return (outer ? outer->text() + "." : "") + std::to_string(number); }
+    };
+
+    /* A place in the file for messages. They are made for every exit and
+     * piece and hardly ever read, so the text is put together only then. */
+    struct Where {
+      const Problem & problem;
+      const char * what;                   ///< ", solution " or ", pending item "
+      size_t number;
+      const ExitNumber * exit = nullptr;
+      const std::string * piece = nullptr;
+
+      std::string text(void) const
+      {
+        std::string t = "problem '" + problem.id + "'" + what + std::to_string(number);
+        if (exit)
+          t += ", exit " + exit->text();
+        if (piece)
+          t += ", piece '" + *piece + "'";
+        return t;
+      }
+    };
+    [[noreturn]] static void fail(const Where & w, const std::string & msg) { fail(w.text(), msg); }
+
     struct Deeper {
       Validator & v;
-      Deeper(Validator & val, const std::string & ctx) : v(val)
+      Deeper(Validator & val, const Where & ctx) : v(val)
       {
         if (++v.depth > kMaxDepth) {
           v.depth--;
@@ -1260,15 +1335,13 @@ class Validator {
 
     void shape(const Shape & s);
     void problem(const Problem & p);
-    void assembly(const Problem & p, const Assembly & a, const std::string & ctx,
-                  std::map<std::string, std::string> & partOf);
-    bool indivisible(const Problem & p, const std::set<std::string> & pcs,
-                     const std::map<std::string, std::string> & partOf) const;
-    void moveList(const std::vector<Separation> & list, std::set<std::string> there, const std::string & ctx);
-    void separation(const Separation & s, std::set<std::string> & there, const std::string & ctx);
-    void summary(const std::vector<SummaryExit> & list, const std::string & ctx);
+    void assembly(const Problem & p, const Assembly & a, const Where & ctx);
+    bool indivisible(const Problem & p, const Assembly & a) const;
+    void moveList(const std::vector<Separation> & list, unsigned int self, size_t count, const Where & ctx);
+    void separation(const Separation & s, unsigned int self, size_t & count, const Where & sctx);
+    void summary(const std::vector<SummaryExit> & list, const Where & ctx);
     void turnOrQuat(const std::optional<std::string> & rot, const std::optional<IntQuat> & q,
-                    const std::string & ctx, bool required);
+                    const Where & ctx, bool required);
 };
 
 void Validator::run(void)
@@ -1452,7 +1525,7 @@ void Validator::shape(const Shape & s)
 }
 
 void Validator::turnOrQuat(const std::optional<std::string> & rot, const std::optional<IntQuat> & q,
-                           const std::string & ctx, bool required)
+                           const Where & ctx, bool required)
 {
   if (turnGroup(doc.grid) == TurnGroup::Quaternion) {
     if (rot)
@@ -1478,6 +1551,7 @@ void Validator::turnOrQuat(const std::optional<std::string> & rot, const std::op
 
 void Validator::problem(const Problem & p)
 {
+  current = nullptr;   // another problem may have been at the same address
   const std::string ctx = "problem '" + p.id + "'";
   /* no program's default stands in for a missing model, and nothing off the
    * cube grid has a use for one yet */
@@ -1550,9 +1624,8 @@ void Validator::problem(const Problem & p)
 
   if (p.resume)
     for (size_t i = 0; i < p.resume->pending.size(); i++) {
-      std::map<std::string, std::string> partOf;
       const auto & it = p.resume->pending[i];
-      assembly(p, it.assembly, ctx + ", pending item " + std::to_string(i + 1), partOf);
+      assembly(p, it.assembly, Where{p, ", pending item ", i + 1});
     }
 
   for (size_t i = 0; i < p.solutions.size(); i++)
@@ -1561,7 +1634,7 @@ void Validator::problem(const Problem & p)
 
 void Validator::validateSolution(const Problem & p, const Solution & s, size_t solIndex)
 {
-  const std::string sctx = "problem '" + p.id + "', solution " + std::to_string(solIndex + 1);
+  const Where sctx{p, ", solution ", solIndex + 1};
   if ((s.assemblySeq && *s.assemblySeq < 1) || (s.solutionSeq && *s.solutionSeq < 1))
     fail(sctx, "sequence numbers start at 1");
   if (s.clearance) {
@@ -1576,27 +1649,25 @@ void Validator::validateSolution(const Problem & p, const Solution & s, size_t s
                 0 <= bv->lower && bv->lower <= bv->upper && bv->upper < 0.5 && bv->atPlay > 0 && bv->atPlay < 1))
       fail(sctx, "<bevel> needs 0 <= lower <= upper < 0.5 and 0 < atPlay < 1");
   }
-  std::map<std::string, std::string> partOf;
-  assembly(p, s.assembly, sctx, partOf);
+  assembly(p, s.assembly, sctx);
   if (s.disassembly && s.summary)
     fail(sctx, "a solution has a <disassembly> or a <disassemblySummary>, not both");
 
-  std::set<std::string> all;
-  for (const auto & pl : s.assembly.places)
-    all.insert(pl.id);
-  const bool trivialOk = all.size() == 1 || indivisible(p, all, partOf);
+  auto trivialOk = [&] { return s.assembly.places.size() == 1 || indivisible(p, s.assembly); };
 
   if (s.disassembly) {
     if (s.disassembly->separations.empty()) {
-      if (!trivialOk)
+      if (!trivialOk())
         fail(sctx, "an empty <disassembly/> needs a single piece or a single group");
     } else {
-      moveList(s.disassembly->separations, all, sctx + ", exit ");
+      listOf.assign(places.size(), 0);
+      lastList = 0;
+      moveList(s.disassembly->separations, 0, places.size(), sctx);
     }
   }
   if (s.summary) {
     if (s.summary->exits.empty()) {
-      if (!trivialOk)
+      if (!trivialOk())
         fail(sctx, "an empty <disassemblySummary/> needs a single piece or a single group");
     } else {
       summary(s.summary->exits, sctx);
@@ -1604,49 +1675,65 @@ void Validator::validateSolution(const Problem & p, const Solution & s, size_t s
   }
 }
 
-void Validator::assembly(const Problem & p, const Assembly & a, const std::string & ctx,
-                         std::map<std::string, std::string> & partOf)
+void Validator::assembly(const Problem & p, const Assembly & a, const Where & ctx)
 {
   if (a.places.empty())
     fail(ctx, "an <assembly> needs at least one <piece>");
-  std::map<std::string, unsigned int> count;
+  if (current != &p) {
+    current = &p;
+    parts.clear();
+    for (const auto & part : p.parts)
+      parts.insert(part.id);
+    placesChecked = false;
+  }
+  bool same = placesChecked && places.size() == a.places.size();
+  for (size_t i = 0; same && i < a.places.size(); i++)
+    same = places[i] == a.places[i].id && parts[partOfPlace[i]] == a.places[i].part;
+  if (!same) {
+    placesChecked = false;
+    places.clear();
+    partOfPlace.clear();
+  }
+
   for (const auto & pl : a.places) {
-    if (!isIdentifier(pl.id))
-      fail(ctx, "bad piece id '" + pl.id + "'");
-    if (!partOf.emplace(pl.id, pl.part).second)
-      fail(ctx, "duplicate piece id '" + pl.id + "'");
-    auto it = std::find_if(p.parts.begin(), p.parts.end(), [&](const Part & x) { return x.id == pl.part; });
-    if (it == p.parts.end())
-      fail(ctx, "piece '" + pl.id + "' names the unknown part '" + pl.part + "'");
-    count[pl.part]++;
-    turnOrQuat(pl.rot, pl.q, ctx + ", piece '" + pl.id + "'", true);
+    if (!same) {
+      if (!isIdentifier(pl.id))
+        fail(ctx, "bad piece id '" + pl.id + "'");
+      if (!places.insert(pl.id))
+        fail(ctx, "duplicate piece id '" + pl.id + "'");
+      const unsigned int part = parts.find(pl.part);
+      if (part == IdTable::none)
+        fail(ctx, "piece '" + pl.id + "' names the unknown part '" + pl.part + "'");
+      partOfPlace.push_back(part);
+    }
+    Where piece = ctx;
+    piece.piece = &pl.id;
+    turnOrQuat(pl.rot, pl.q, piece, true);
     if (!validIvec3(pl.t))
       fail(ctx, "piece '" + pl.id + "' translation out of range");
   }
-  for (const auto & part : p.parts) {
-    unsigned int c = count[part.id];
-    if (c > part.max)
-      fail(ctx, "more pieces of part '" + part.id + "' than its maximum");
+  if (!same) {
+    std::vector<unsigned int> count(p.parts.size(), 0);
+    for (unsigned int part : partOfPlace)
+      count[part]++;
+    for (size_t i = 0; i < p.parts.size(); i++)
+      if (count[i] > p.parts[i].max)
+        fail(ctx, "more pieces of part '" + p.parts[i].id + "' than its maximum");
+    placesChecked = true;
   }
 }
 
-bool Validator::indivisible(const Problem & p, const std::set<std::string> & pcs,
-                            const std::map<std::string, std::string> & partOf) const
+bool Validator::indivisible(const Problem & p, const Assembly & a) const
 {
   /* one group g that every piece's part belongs to (how many copies of a
    * part go into which of its groups is the disassembler's choice, so the
    * counts are not checked here) */
-  std::map<std::string, unsigned int> perPart;
-  for (const auto & id : pcs) {
-    auto it = partOf.find(id);
-    if (it == partOf.end())
-      return false;
-    perPart[it->second]++;
-  }
+  std::set<std::string> perPart;
+  for (const auto & pl : a.places)
+    perPart.insert(pl.part);
   std::set<std::string> candidates;
   bool first = true;
-  for (const auto & entry : perPart) {
-    const std::string & partId = entry.first;
+  for (const std::string & partId : perPart) {
     auto pt = std::find_if(p.parts.begin(), p.parts.end(), [&](const Part & x) { return x.id == partId; });
     if (pt == p.parts.end())
       return false;
@@ -1666,49 +1753,55 @@ bool Validator::indivisible(const Problem & p, const std::set<std::string> & pcs
   return !candidates.empty();
 }
 
-/* `there` are the pieces the list starts with; ctx and the number of an exit
- * name it, as in "exit 2.1" for the first one inside the second */
-void Validator::moveList(const std::vector<Separation> & list, std::set<std::string> there, const std::string & ctx)
+/* a list of moves and exits. The pieces that are there are those whose
+ * listOf is `self`, `count` of them at the start. */
+void Validator::moveList(const std::vector<Separation> & list, unsigned int self, size_t count, const Where & ctx)
 {
-  size_t number = 0;
-  for (const auto & s : list)
-    separation(s, there, ctx + std::to_string(++number));
+  ExitNumber number{ctx.exit, 0};
+  Where sctx = ctx;
+  sctx.exit = &number;
+  for (const auto & s : list) {
+    number.number++;
+    separation(s, self, count, sctx);
+  }
   /* several pieces left at the end are not taken apart further: they were one
    * group when the puzzle was solved, but the groups may have been edited
    * since, and the solutions are kept then */
 }
 
-/* the moves up to an exit and the exit, which takes its pieces from `there` */
-void Validator::separation(const Separation & s, std::set<std::string> & there, const std::string & sctx)
+/* the moves up to an exit and the exit, whose pieces are not there after it */
+void Validator::separation(const Separation & s, unsigned int self, size_t & count, const Where & sctx)
 {
   Deeper deeper(*this, sctx);
 
   /* the pieces a move or the exit names: distinct, there, not all */
+  std::vector<unsigned int> m;
   auto movers = [&](const PieceList & pl, const std::string & what) {
-    std::set<std::string> m;
+    m.clear();
     if (pl.empty())
       fail(sctx, what + " moves no piece");
+    const unsigned int mark = newMark();
     for (const auto & x : pl) {
-      if (!there.count(x))
+      const unsigned int i = places.find(x);
+      if (i == IdTable::none || listOf[i] != self)
         fail(sctx, what + " moves '" + x + "', which is not there");
-      if (!m.insert(x).second)
+      if (std::exchange(marks[i], mark) == mark)
         fail(sctx, what + " lists '" + x + "' twice");
+      m.push_back(i);
     }
-    if (m.size() == there.size())
+    if (m.size() == count)
       fail(sctx, what + " moves every piece that is there");
-    return m;
   };
 
   auto validateSlide = [&](const Slide & sl) {
-    auto m = movers(sl.pieces, "<slide>");
+    movers(sl.pieces, "<slide>");
     if (!validIvec3(sl.dn))
       fail(sctx, "<slide> by out of range");
     if (sl.dn == IVec3{0, 0, 0})
       fail(sctx, "<slide> by must not be zero");
-    return m;
   };
   auto validateTurn = [&](const Turn & t) {
-    auto m = movers(t.pieces, "<rotation>");
+    movers(t.pieces, "<rotation>");
     if (t.axis > 2)
       fail(sctx, "<rotation> axis must be x, y or z");
     /* version 3 turns: quarter turns on the cube grid that are grid
@@ -1736,7 +1829,6 @@ void Validator::separation(const Separation & s, std::set<std::string> & there, 
         if (!(std::abs(w[0]) <= 1440 && std::abs(w[1]) <= 1e6 && std::abs(w[2]) <= 1e6))
           fail(sctx, "<waypoints> out of range");
     }
-    return m;
   };
 
   for (const auto & mo : s.moves) {
@@ -1748,19 +1840,26 @@ void Validator::separation(const Separation & s, std::set<std::string> & there, 
       const auto & st = std::get<CoordinatedStep>(mo);
       if (st.moves.size() < 2)
         fail(sctx, "<step> needs at least 2 simultaneous <slide> moves");
-      std::set<std::string> moved;
+      std::vector<bool> moved(places.size(), false);
+      size_t movedCount = 0;
       for (const auto & sub : st.moves) {
-        std::set<std::string> m = validateSlide(sub);
-        for (const auto & id : m)
-          if (!moved.insert(id).second)
-            fail(sctx, "<step> moves piece '" + id + "' more than once");
+        validateSlide(sub);
+        const std::string * twice = nullptr;
+        for (unsigned int i : m) {
+          if (moved[i] && (!twice || places[i] < *twice))
+            twice = &places[i];
+          moved[i] = true;
+          movedCount++;
+        }
+        if (twice)
+          fail(sctx, "<step> moves piece '" + *twice + "' more than once");
       }
-      if (moved.size() >= there.size())
+      if (movedCount >= count)
         fail(sctx, "<step> must leave at least one piece where it is");
     }
   }
 
-  std::set<std::string> leaving = movers(s.exit.pieces, "<exit>");
+  movers(s.exit.pieces, "<exit>");
   if (!validIvec3(s.exit.dn))
     fail(sctx, "<exit> direction out of range");
   if (s.exit.dn == IVec3{0, 0, 0})
@@ -1768,13 +1867,15 @@ void Validator::separation(const Separation & s, std::set<std::string> & there, 
   if (std::gcd(std::gcd(std::abs((long long)s.exit.dn[0]), std::abs((long long)s.exit.dn[1])),
                std::abs((long long)s.exit.dn[2])) != 1)
     fail(sctx, "<exit> direction must be primitive (its components' greatest common divisor 1)");
-  for (const auto & x : leaving)
-    there.erase(x);
+  const unsigned int inside = ++lastList;
+  for (unsigned int i : m)
+    listOf[i] = inside;
+  count -= m.size();
   if (!s.inside.empty())
-    moveList(s.inside, std::move(leaving), sctx + ".");
+    moveList(s.inside, inside, m.size(), sctx);
 }
 
-void Validator::summary(const std::vector<SummaryExit> & list, const std::string & ctx)
+void Validator::summary(const std::vector<SummaryExit> & list, const Where & ctx)
 {
   for (const auto & x : list) {
     Deeper deeper(*this, ctx);
