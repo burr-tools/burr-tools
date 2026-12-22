@@ -120,6 +120,7 @@ Built from the Sliding and Turns mock's explorer and the product feedback of
   column made a followed path look like siblings, so pruning at its end
   seemed to do nothing). No Undo, and no up/down buttons: the keys walk
   the tree.
+- **Deepest** (2026-12-22, Shift+P): see §8.
 - **No Highlight segments, Animate or Follow checks.** Hovering a move
   below the selection draws its pieces solid and the rest of its part as
   wireframes. A picked row eases the scene over the move (2 × the collapse
@@ -237,3 +238,33 @@ Open, not blocking:
   starts, the document changes) goes nowhere.
 - Turning disassemblies (#231): the tree searches slides, and the player
   refuses turns; the rotation work comes next, on its own branch.
+
+## 8. Deepest (2026-12-22)
+
+For an assembly with no stored disassembly, or before Analyse: one button
+finds the longest way through the tree and prunes to it.
+
+- **The way** has the most moves from the assembly, each to a state new on it:
+  a loop leads nowhere new and is not followed. When a removal splits the
+  puzzle, both parts' moves add up, as the player takes them. Of ways of the
+  same length: one that takes every piece apart, then the stored disassembly's,
+  then the first.
+- **What stays:** the way's states and every move from them. What was below
+  the moves beside the way goes. A loop to a state that went is a move again,
+  as with Prune. The end of the way is selected and shown in the scene.
+- **Not analyzed yet:** Analyze all runs from the assembly first, to its usual
+  20,000; Stop ends it and leaves the tree as it is, unpruned. A tree with
+  moves in it already is taken as it is: Deepest searches nothing more.
+- **How deep is "deep".** Analyze all goes breadth first, so every state sits
+  at its least number of moves from the assembly: the deepest way is the one to
+  the state farthest from it, not the longest walk one could make. If the tree
+  stopped at its limit the note says "of what was explored".
+- **After a prune** a loop's state may be left only by the long way round. Such
+  a move remembers how near the state was (`MoveNode::nearer`): Deepest does
+  not go on from it until it is analyzed, and a shorter way found to it takes
+  the state over. So Deepest twice, or Analyze all and Deepest again, gives the
+  same way.
+
+Code: `btui::MovementTree::deepest()` and `pruneToDeepest()`,
+`MovementsController::deepest()`. How hard a puzzle is, from the same tree:
+[2026-12-22-movements-difficulty.md](2026-12-22-movements-difficulty.md).
