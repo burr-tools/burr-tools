@@ -19,6 +19,7 @@
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 #include "xmpuzzle_v3_bridge.h"
+#include "xmpuzzle_v3_ids.h"
 
 #include "v3_grids.h"
 #include "xmpuzzle_v3.h"
@@ -49,10 +50,10 @@
 #include <mutex>
 #include <numbers>
 #include <numeric>
-#include <iterator>
 #include <optional>
 #include <set>
 #include <sstream>
+#include <utility>
 #include <tuple>
 
 namespace v3 {
@@ -785,40 +786,255 @@ std::vector<Cell> placedCells(const NativeGrid & g, const std::vector<Cell> & sh
   return r;
 }
 
+/* ---- the poses of pieces ---- */
+
+/* Where a piece is in the v3 frame: an orientation (a number, for the cells
+ * of its shape turned some way) and a shift. Two poses of a shape are the
+ * same cells exactly when they are equal. */
+struct Pose {
+  unsigned int orientation = 0;
+  IVec3 shift = {0, 0, 0};
+
+  bool operator==(const Pose & o) const { return orientation == o.orientation && shift == o.shift; }
+};
+
+/* Converts between native placements and poses. The same shapes come in the
+ * same few orientations over and over, in every solution and after every
+ * move, so what takes going through their cells is done once for each. */
+class PoseCache {
+  public:
+    PoseCache(const NativeGrid & g, ShapeCache & sc) : grid(g), shapes(sc)
+    {
+      /* native() is not linear in the shift on every grid, but it repeats:
+       * shifting a cell by kLatticePeriod along a lattice axis shifts its
+       * native cell by the same vector wherever the cell is (rhombic cells
+       * repeat every 6 embedded units, prisms every 2 native cells). Bricks
+       * and spheres are linear, so every shift is a period there */
+      period = grid.bricks() || grid.spheres() ? 1 : kLatticePeriod;
+    }
+
+    /* the pose of a shape turned by the v3 turn of native transformation
+     * `trans`, at no shift; `cells` makes its sorted cells the first time */
+    template<typename F>
+    const Pose & turnedShape(unsigned int shape, unsigned int trans, F && cells)
+    {
+      std::optional<Pose> & p = slot(slot(byTurn, shape), trans);
+      if (!p)
+        p = add(shape, cells());
+      return *p;
+    }
+
+    /* the pose of a native placement */
+    Pose ofNative(unsigned int shape, unsigned int trans, const N3 & pos)
+    {
+      N3 whole, rest;
+      for (int a = 0; a < 3; a++) {
+        whole[a] = floorDiv(pos[a], grid.period[a]);
+        rest[a] = pos[a] - grid.period[a] * whole[a];
+      }
+      auto & known = slot(slot(byPlacement, shape), trans);
+      std::optional<Pose> & p = slot(known, (rest[0] * grid.period[1] + rest[1]) * grid.period[2] + rest[2]);
+      if (!p)
+        p = add(shape, toCells(grid, shapes.world(shape, trans, rest)));
+      Pose r = *p;
+      if (!orientations[r.orientation].cells.empty())
+        for (int a = 0; a < 3; a++)
+          for (int i = 0; i < 3; i++)
+            r.shift[i] += whole[a] * latticeStep[a][i];
+      return r;
+    }
+
+    /* a pose seen through a frame */
+    Pose through(const Frame & f, const Pose & p)
+    {
+      if (orientations[p.orientation].cells.empty())
+        return p;
+      const IVec3 at = f.vec(p.shift);
+      Pose r{p.orientation, {at[0] + f.T[0], at[1] + f.T[1], at[2] + f.T[2]}};
+      if (f.identityRotation())
+        return r;
+      std::array<int, 9> R;
+      std::copy(f.R, f.R + 9, R.begin());
+      const auto key = std::make_pair(p.orientation, R);
+      auto it = byRotation.find(key);
+      if (it == byRotation.end()) {
+        Frame rot = f;
+        rot.T = {0, 0, 0};
+        const Orientation & o = orientations[p.orientation];
+        it = byRotation.emplace(key, add(o.shape, applyFrame(rot, o.cells))).first;
+      }
+      r.orientation = it->second.orientation;
+      for (int i = 0; i < 3; i++)
+        r.shift[i] += it->second.shift[i];
+      return r;
+    }
+
+    /* refuses cells moved too far for the arithmetic of the moves after them */
+    void checkNear(const Pose & p) const
+    {
+      constexpr int kFar = 1 << 26;
+      const Orientation & o = orientations[p.orientation];
+      if (o.cells.empty())
+        return;
+      for (int a = 0; a < 3; a++)
+        if (o.lo[a] + p.shift[a] < -kFar || o.hi[a] + p.shift[a] > kFar)
+          unsupported("a piece moved more than 2^26 cells away");
+    }
+
+    /* the first cell of a pose, none for an empty shape */
+    std::optional<Cell> firstCell(const Pose & p) const
+    {
+      if (orientations[p.orientation].cells.empty())
+        return std::nullopt;
+      Cell c = orientations[p.orientation].cells[0];
+      for (int a = 0; a < 3; a++)
+        c.n[a] += p.shift[a];
+      return c;
+    }
+
+    /* the native placement of a pose, trying the transformation `prefer`
+     * first; false if there is none (see ShapeCache::solve) */
+    bool toNative(const Pose & p, unsigned int prefer, unsigned int * trans, N3 * pos)
+    {
+      Orientation & o = orientations[p.orientation];
+      IVec3 whole, rest;
+      for (int a = 0; a < 3; a++) {
+        whole[a] = floorDiv(p.shift[a], period);
+        rest[a] = p.shift[a] - period * whole[a];
+      }
+      std::vector<Placement> & known = slot(o.placements, (rest[0] * period + rest[1]) * period + rest[2]);
+      auto it = std::find_if(known.begin(), known.end(), [&](const Placement & x) { return x.prefer == prefer; });
+      if (it == known.end()) {
+        std::vector<Cell> w = o.cells;
+        shift(w, rest);
+        Placement n;
+        n.prefer = prefer;
+        if (!shapes.solve(o.shape, v3::toNative(grid, w), prefer, &n.trans, &n.pos))
+          return false;
+        known.push_back(n);
+        it = known.end() - 1;
+      }
+      *trans = it->trans;
+      *pos = it->pos;
+      if (!o.cells.empty())   // an empty shape is at the same place always
+        for (int a = 0; a < 3; a++)
+          for (int i = 0; i < 3; i++)
+            (*pos)[i] += whole[a] * nativeStep[a][i];
+      return true;
+    }
+
+  private:
+    static constexpr int kLatticePeriod = 6;
+
+    struct Placement {
+      unsigned int prefer = 0;
+      unsigned int trans = 0;
+      N3 pos = {0, 0, 0};
+    };
+    struct Orientation {
+      unsigned int shape = 0;
+      std::vector<Cell> cells;   ///< sorted, the first one at 0 0 0
+      IVec3 lo = {0, 0, 0}, hi = {0, 0, 0};
+      std::vector<std::vector<Placement>> placements;   ///< per shift within a period
+    };
+
+    template<typename T>
+    static T & slot(std::vector<T> & v, size_t i)
+    {
+      if (i >= v.size())
+        v.resize(i + 1);
+      return v[i];
+    }
+
+    static void shift(std::vector<Cell> & cells, const IVec3 & t)
+    {
+      for (auto & c : cells)   // stays sorted
+        for (int a = 0; a < 3; a++)
+          c.n[a] += t[a];
+    }
+
+    /* the pose with these sorted cells, its orientation a new one if no
+     * other has the same cells (a symmetric piece comes back to itself) */
+    Pose add(unsigned int shape, std::vector<Cell> cells)
+    {
+      Pose p;
+      if (!cells.empty()) {
+        p.shift = cells[0].n;
+        shift(cells, {-p.shift[0], -p.shift[1], -p.shift[2]});
+      }
+      for (; p.orientation < orientations.size(); p.orientation++)
+        if (orientations[p.orientation].shape == shape && orientations[p.orientation].cells == cells)
+          return p;
+      if (!cells.empty() && !stepsKnown)
+        findSteps(cells[0]);
+      Orientation o;
+      o.shape = shape;
+      for (const auto & c : cells)
+        for (int a = 0; a < 3; a++) {
+          o.lo[a] = std::min(o.lo[a], c.n[a]);
+          o.hi[a] = std::max(o.hi[a], c.n[a]);
+        }
+      o.cells = std::move(cells);
+      orientations.push_back(std::move(o));
+      return p;
+    }
+
+    /* how far a period along each axis goes on the other side */
+    void findSteps(const Cell & c)
+    {
+      const N3 at = grid.native(c);
+      std::vector<Cell> from, to;
+      grid.cells(at[0], at[1], at[2], from);
+      for (int a = 0; a < 3; a++) {
+        Cell moved = c;
+        moved.n[a] += period;
+        const N3 n = grid.native(moved);
+        N3 far = at;
+        far[a] += grid.period[a];
+        grid.cells(far[0], far[1], far[2], to);
+        for (int i = 0; i < 3; i++) {
+          nativeStep[a][i] = n[i] - at[i];
+          latticeStep[a][i] = to[0].n[i] - from[0].n[i];
+        }
+      }
+      stepsKnown = true;
+    }
+
+    const NativeGrid & grid;
+    ShapeCache & shapes;
+    int period;
+    bool stepsKnown = false;
+    std::array<N3, 3> nativeStep{};      ///< of `period` along each lattice axis
+    std::array<IVec3, 3> latticeStep{};  ///< of the grid's period along each native axis
+    std::vector<Orientation> orientations;
+    std::vector<std::vector<std::optional<Pose>>> byTurn;                     ///< shape, transformation
+    std::vector<std::vector<std::vector<std::optional<Pose>>>> byPlacement;   ///< and position in a period
+    std::map<std::pair<unsigned int, std::array<int, 9>>, Pose> byRotation;
+};
+
 /* the v3 orientation and t of a native placement */
-void toPlace(const NativeGrid & g, ShapeCache & sc, unsigned int shape, unsigned int trans, const N3 & pos, Place & out)
+void toPlace(const NativeGrid & g, ShapeCache & sc, PoseCache & poses, unsigned int shape, unsigned int trans,
+             const N3 & pos, Place & out)
 {
   const TurnMap & tm = turnMap(g);
-  const std::vector<Cell> & cells = sc.cells(shape);
-  const std::vector<Cell> w = toCells(g, sc.world(shape, trans, pos));
+  const Pose w = poses.ofNative(shape, trans, pos);
   if (g.spheres()) {
     out.q = tm.toQuat.at(trans);
     out.rot.reset();
-    if (cells.empty()) {
-      out.t = {0, 0, 0};
-      return;
-    }
-    Place probe = out;
-    probe.t = {0, 0, 0};
-    const std::vector<Cell> at0 = placedCells(g, cells, probe);
-    auto d = translationBetween(at0, w);
-    if (!d)
-      throw FormatError("a sphere placement that is no turn of its shape");
-    out.t = *d;
-    return;
+  } else {
+    out.rot = turnNames(turnGroup(g.id))[tm.toTurn.at(trans)];
+    out.q.reset();
   }
-  out.rot = turnNames(turnGroup(g.id))[tm.toTurn.at(trans)];
-  out.q.reset();
-  if (cells.empty()) {
-    out.t = {0, 0, 0};
+  out.t = {0, 0, 0};
+  const std::vector<Cell> & cells = sc.cells(shape);
+  if (cells.empty())
     return;
-  }
-  Place probe = out;
-  probe.t = {0, 0, 0};
-  auto d = translationBetween(placedCells(g, cells, probe), w);
-  if (!d)
-    throw FormatError("a placement that is no turn of its shape");
-  out.t = *d;
+  const Pose & atOrigin = poses.turnedShape(shape, trans, [&] { return placedCells(g, cells, out); });
+  if (atOrigin.orientation != w.orientation)
+    throw FormatError(g.spheres() ? "a sphere placement that is no turn of its shape"
+                                  : "a placement that is no turn of its shape");
+  for (int a = 0; a < 3; a++)
+    out.t[a] = w.shift[a] - atOrigin.shift[a];
 }
 
 /* ===================================================================== */
@@ -889,14 +1105,20 @@ std::string colorId(unsigned int i) { return "c" + std::to_string(i + 1); }     
 std::string shapeId(unsigned int i) { return "s" + std::to_string(i + 1); }
 std::string partId(unsigned int i) { return "p" + std::to_string(i + 1); }
 
-/* the piece ids of a problem, per global piece number */
-std::vector<std::string> pieceIds(const problem_c & pr)
+/* what the pieces of a problem are, per global piece number */
+struct PieceInfo {
+  std::string id;
+  std::string part;
+  unsigned int shape = 0;
+};
+
+std::vector<PieceInfo> pieceInfos(const problem_c & pr)
 {
-  std::vector<std::string> r;
+  std::vector<PieceInfo> r;
   for (unsigned int p = 0; p < pr.getNumberOfParts(); p++) {
     const unsigned int mx = pr.getPartMaximum(p);
     for (unsigned int c = 0; c < mx; c++)
-      r.push_back(mx == 1 ? partId(p) : partId(p) + "." + std::to_string(c + 1));
+      r.push_back({mx == 1 ? partId(p) : partId(p) + "." + std::to_string(c + 1), partId(p), pr.getShapeIdOfPart(p)});
   }
   return r;
 }
@@ -948,22 +1170,31 @@ Shape toShape(const NativeGrid & g, const voxel_c & v, unsigned int idx)
 
 class ToV3 {
   public:
-    ToV3(const puzzle_c & p) : puz(p), grid(p.getGridType()), shapes(p, grid) {}
+    ToV3(const puzzle_c & p) : puz(p), grid(p.getGridType()), shapes(p, grid), poses(grid, shapes) {}
     Document run(bool includeSolutions = true);
-    Solution convertSolution(const problem_c & pr, const solution_c & sol, const std::vector<std::string> & ids);
+    Solution convertSolution(const solution_c & sol, const std::vector<PieceInfo> & infos);
 
   private:
     const puzzle_c & puz;
     NativeGrid grid;
     ShapeCache shapes;
+    PoseCache poses;
 
     Problem problem(const problem_c & pr, unsigned int idx, bool includeSolutions);
-    Assembly assembly(const problem_c & pr, const assembly_c & a, const std::vector<std::string> & ids);
-    std::vector<Separation> moveList(const problem_c & pr, const assembly_c & a, const separation_c & first,
-                                     std::set<unsigned int> there, Frame F, const std::vector<std::string> & ids,
-                                     unsigned int level);
-    Separation separation(const problem_c & pr, const assembly_c & a, const separation_c & s,
-                          std::set<unsigned int> & there, Frame & F, const std::vector<std::string> & ids);
+    Assembly assembly(const assembly_c & a, const std::vector<PieceInfo> & infos);
+
+    /* The pieces a disassembly has at some point: those whose groupOf is the
+     * number. The file does not say which are there, so they must be right. */
+    struct Group {
+      unsigned int number;
+      size_t count;
+    };
+    std::vector<unsigned int> groupOf;   ///< by global piece number
+    unsigned int lastGroup = 0;
+    std::vector<Separation> moveList(const assembly_c & a, const separation_c & first, Group there, Frame F,
+                                     const std::vector<PieceInfo> & infos, unsigned int level);
+    Separation separation(const assembly_c & a, const separation_c & s, Group & there, Group & removed, Frame & F,
+                          const std::vector<PieceInfo> & infos);
 };
 
 Document ToV3::run(bool includeSolutions)
@@ -994,17 +1225,16 @@ Document ToV3::run(bool includeSolutions)
   return doc;
 }
 
-Assembly ToV3::assembly(const problem_c & pr, const assembly_c & a, const std::vector<std::string> & ids)
+Assembly ToV3::assembly(const assembly_c & a, const std::vector<PieceInfo> & infos)
 {
   Assembly r;
-  for (unsigned int i = 0; i < a.placementCount() && i < ids.size(); i++) {
+  for (unsigned int i = 0; i < a.placementCount() && i < infos.size(); i++) {
     if (!a.isPlaced(i))
       continue;
-    const unsigned int part = pr.getPartIdToPieceId(i);
     Place p;
-    p.id = ids[i];
-    p.part = partId(part);
-    toPlace(grid, shapes, pr.getShapeIdOfPart(part), a.getTransformation(i), {a.getX(i), a.getY(i), a.getZ(i)}, p);
+    p.id = infos[i].id;
+    p.part = infos[i].part;
+    toPlace(grid, shapes, poses, infos[i].shape, a.getTransformation(i), {a.getX(i), a.getY(i), a.getZ(i)}, p);
     r.places.push_back(std::move(p));
   }
   return r;
@@ -1014,56 +1244,56 @@ Assembly ToV3::assembly(const problem_c & pr, const assembly_c & a, const std::v
  * that one's) are one list; what becomes of the removed pieces is inside their
  * exit. `there` are the pieces to take apart, `level` how many separations are
  * above. */
-std::vector<Separation> ToV3::moveList(const problem_c & pr, const assembly_c & a, const separation_c & first,
-                                       std::set<unsigned int> there, Frame F, const std::vector<std::string> & ids,
-                                       unsigned int level)
+std::vector<Separation> ToV3::moveList(const assembly_c & a, const separation_c & first, Group there, Frame F,
+                                       const std::vector<PieceInfo> & infos, unsigned int level)
 {
   std::vector<Separation> list;
   for (const separation_c * s = &first; s; s = s->getLeft()) {
     if (++level > maxSeparations)
       tooManySeparations();
-    const std::set<unsigned int> before = there;
-    list.push_back(separation(pr, a, *s, there, F, ids));
-    if (s->getRemoved()) {
-      std::set<unsigned int> removed;
-      std::set_difference(before.begin(), before.end(), there.begin(), there.end(),
-                          std::inserter(removed, removed.end()));
-      list.back().inside = moveList(pr, a, *s->getRemoved(), std::move(removed), F, ids, level);
-    }
+    Group removed;
+    list.push_back(separation(a, *s, there, removed, F, infos));
+    if (s->getRemoved())
+      list.back().inside = moveList(a, *s->getRemoved(), removed, F, infos, level);
   }
   return list;
 }
 
-/* the moves and the exit of one separation; the removed pieces leave `there` */
-Separation ToV3::separation(const problem_c & pr, const assembly_c & a, const separation_c & s,
-                            std::set<unsigned int> & there, Frame & F, const std::vector<std::string> & ids)
+/* the moves and the exit of one separation, which splits `there` into the
+ * pieces that stay and `removed` */
+Separation ToV3::separation(const assembly_c & a, const separation_c & s, Group & there, Group & removed, Frame & F,
+                            const std::vector<PieceInfo> & infos)
 {
   const unsigned int np = s.getPieceNumber();
   Separation st;
   PieceList names;
-  std::set<unsigned int> own;
+  names.reserve(np);
+  const Group own{++lastGroup, np};
+  bool same = np == there.count;
   for (unsigned int j = 0; j < np; j++) {
-    names.push_back(ids.at(s.getPieceName(j)));
-    own.insert(s.getPieceName(j));
+    names.push_back(infos.at(s.getPieceName(j)).id);
+    /* a piece listed twice is in the new group the second time */
+    same = std::exchange(groupOf.at(s.getPieceName(j)), own.number) == there.number && same;
   }
-  /* the file does not say which pieces are there, so they must be right */
-  if (own != there || own.size() != np)
+  if (!same)
     throw FormatError("a separation of other pieces than the ones that are there");
+  there = own;
+  removed = {++lastGroup, 0};
 
-  auto shapeOf = [&](unsigned int j) { return pr.getShapeIdOfPart(pr.getPartIdToPieceId(s.getPieceName(j))); };
+  auto shapeOf = [&](unsigned int j) { return infos.at(s.getPieceName(j)).shape; };
   auto transOf = [&](const state_c * state, unsigned int j) {
     return state->hasTrans() ? state->getTrans(j) : (unsigned int)a.getTransformation(s.getPieceName(j));
   };
-  /* the master world cells and the v3 cells of every piece in a state */
-  auto masterCells = [&](unsigned int i, unsigned int j) {
+  /* the pose of a piece in a state, in the master frame */
+  auto masterPose = [&](unsigned int i, unsigned int j) {
     const state_c * state = s.getState(i);
-    return toCells(grid, shapes.world(shapeOf(j), transOf(state, j), {state->getX(j), state->getY(j), state->getZ(j)}));
+    return poses.ofNative(shapeOf(j), transOf(state, j), {state->getX(j), state->getY(j), state->getZ(j)});
   };
 
   const unsigned int moves = s.getMoves();
-  std::vector<std::vector<Cell>> cur(np);
+  std::vector<Pose> cur(np), now(np);   // v3 frame
   for (unsigned int j = 0; j < np; j++)
-    cur[j] = applyFrame(F, masterCells(0, j));
+    cur[j] = poses.through(F, masterPose(0, j));
 
   for (unsigned int i = 0; i + 1 < moves; i++) {
     const state_c * next = s.getState(i + 1);
@@ -1120,23 +1350,21 @@ Separation ToV3::separation(const problem_c & pr, const assembly_c & a, const se
       doubledPivot(v, &vx, &vy, &vz);
       const Frame v3turn = quarterTurnFrame(v.axis, vx, vy, vz, v.angle > 0 ? 0 : 1);
       for (unsigned int j = 0; j < np; j++) {
-        const std::vector<Cell> now = applyFrame(Fnext, masterCells(i + 1, j));
-        const std::vector<Cell> expect = movedV3[j] ? applyFrame(v3turn, cur[j]) : cur[j];
-        if (now != expect)
+        const Pose next = poses.through(Fnext, masterPose(i + 1, j));
+        if (!(next == (movedV3[j] ? poses.through(v3turn, cur[j]) : cur[j])))
           throw FormatError("a turn in a disassembly does not match its states");
-        cur[j] = now;
+        cur[j] = next;
       }
     } else {
-      std::vector<std::vector<Cell>> now(np);
       std::vector<IVec3> delta(np);
       bool stays = false;
       for (unsigned int j = 0; j < np; j++) {
-        now[j] = applyFrame(F, masterCells(i + 1, j));
-        std::optional<IVec3> d = translationBetween(cur[j], now[j]);
-        if (!d)
+        now[j] = poses.through(F, masterPose(i + 1, j));
+        if (now[j].orientation != cur[j].orientation)
           throw FormatError("a piece that changes shape between two states of a disassembly");
-        delta[j] = *d;
-        stays = stays || *d == IVec3{0, 0, 0};
+        for (int c = 0; c < 3; c++)
+          delta[j][c] = now[j].shift[c] - cur[j].shift[c];
+        stays = stays || delta[j] == IVec3{0, 0, 0};
       }
       /* when every piece moved (older files move both halves apart), the
        * first piece's motion is the frame's: the others move relative to it */
@@ -1146,14 +1374,14 @@ Separation ToV3::separation(const problem_c & pr, const assembly_c & a, const se
         for (unsigned int j = 0; j < np; j++) {
           for (int c = 0; c < 3; c++)
             delta[j][c] -= d0[c];
-          now[j] = applyFrame(Fnext, masterCells(i + 1, j));
+          now[j] = poses.through(Fnext, masterPose(i + 1, j));
         }
       }
       std::map<IVec3, PieceList> byDelta;
       for (unsigned int j = 0; j < np; j++) {
         if (delta[j] != IVec3{0, 0, 0})
           byDelta[delta[j]].push_back(names[j]);
-        cur[j] = std::move(now[j]);
+        cur[j] = now[j];
       }
       if (byDelta.size() > 1) {
         CoordinatedStep cs;
@@ -1232,7 +1460,9 @@ Separation ToV3::separation(const problem_c & pr, const assembly_c & a, const se
       for (int a = 0; a < 3; a++)
         (*dn)[a] /= g;
       byDir[*dn].push_back(names[j]);
-      there.erase(s.getPieceName(j));
+      groupOf[s.getPieceName(j)] = removed.number;
+      removed.count++;
+      there.count--;
     }
     if (byDir.size() != 1)
       throw FormatError("a separation that removes nothing or in several directions");
@@ -1322,7 +1552,7 @@ Problem ToV3::problem(const problem_c & pr, unsigned int idx, bool includeSoluti
     p.solveStatus = s;
   }
 
-  const std::vector<std::string> ids = pieceIds(pr);
+  const std::vector<PieceInfo> infos = pieceInfos(pr);
 
   if (st == SS_SOLVING) {
     Resume r;
@@ -1332,7 +1562,7 @@ Problem ToV3::problem(const problem_c & pr, unsigned int idx, bool includeSoluti
       r.state = state;
     }
     for (const auto & a : BridgeAccess::stash(pr))
-      r.pending.push_back({assembly(pr, *a, ids)});
+      r.pending.push_back({assembly(*a, infos)});
     if (r.state || !r.pending.empty()) {
       if (r.engine.empty())
         r.engine = "assembler";
@@ -1343,12 +1573,12 @@ Problem ToV3::problem(const problem_c & pr, unsigned int idx, bool includeSoluti
 
   if (includeSolutions) {
     for (unsigned int i = 0; i < pr.getNumberOfSavedSolutions(); i++)
-      p.solutions.push_back(convertSolution(pr, *pr.getSavedSolution(i), ids));
+      p.solutions.push_back(convertSolution(*pr.getSavedSolution(i), infos));
   }
   return p;
 }
 
-Solution ToV3::convertSolution(const problem_c & pr, const solution_c & sol, const std::vector<std::string> & ids)
+Solution ToV3::convertSolution(const solution_c & sol, const std::vector<PieceInfo> & infos)
 {
   Solution s;
   if (sol.getAssemblyNumber())
@@ -1362,14 +1592,17 @@ Solution ToV3::convertSolution(const problem_c & pr, const solution_c & sol, con
       c.bevel = BevelBound{pl->bevelLower, pl->bevelUpper, pl->bevelPlay};
     s.clearance = c;
   }
-  s.assembly = assembly(pr, *sol.getAssembly(), ids);
+  s.assembly = assembly(*sol.getAssembly(), infos);
   if (const separation_c * d = sol.getDisassembly()) {
     Disassembly dis;
-    std::set<unsigned int> placed;
-    for (unsigned int i = 0; i < sol.getAssembly()->placementCount() && i < ids.size(); i++)
-      if (sol.getAssembly()->isPlaced(i))
-        placed.insert(i);
-    dis.separations = moveList(pr, *sol.getAssembly(), *d, std::move(placed), Frame(), ids, 0);
+    groupOf.assign(infos.size(), 0);
+    Group placed{lastGroup = 1, 0};
+    for (unsigned int i = 0; i < sol.getAssembly()->placementCount() && i < infos.size(); i++)
+      if (sol.getAssembly()->isPlaced(i)) {
+        groupOf[i] = placed.number;
+        placed.count++;
+      }
+    dis.separations = moveList(*sol.getAssembly(), *d, placed, Frame(), infos, 0);
     s.disassembly = std::move(dis);
   } else if (const auto * info = dynamic_cast<const separationInfo_c *>(sol.getDisassemblyInfo())) {
     DisassemblySummary sum;
@@ -1386,159 +1619,10 @@ Solution ToV3::convertSolution(const problem_c & pr, const solution_c & sol, con
 /* fromV3                                                                 */
 /* ===================================================================== */
 
-/* The native placements of the pieces of a file. The same shapes come in
- * the same few orientations over and over, in every solution and after every
- * move, so a piece is an orientation (a number, the cells of its shape
- * turned about the origin) and a shift, and what it takes to find its native
- * placement is done once per orientation. */
-class PlacementCache {
-  public:
-    PlacementCache(const NativeGrid & g, ShapeCache & sc) : grid(g), shapes(sc)
-    {
-      /* native() is not linear in the shift on every grid, but it repeats:
-       * shifting a cell by kPeriod along a lattice axis shifts its native
-       * cell by the same vector wherever the cell is (rhombic cells repeat
-       * every 6 embedded units, prisms every 2 native cells). Bricks and
-       * spheres are linear, so every shift is a period there */
-      period = grid.bricks() || grid.spheres() ? 1 : kPeriod;
-    }
-
-    /* the number of a shape placed with native transformation `trans` at no
-     * shift; `cells` makes its cells when it is new */
-    template<typename F>
-    unsigned int placed(unsigned int shape, unsigned int trans, F && cells)
-    {
-      const auto key = std::make_pair(shape, trans);
-      auto it = byTrans.find(key);
-      if (it == byTrans.end())
-        it = byTrans.emplace(key, add(shape, cells())).first;
-      return it->second;
-    }
-
-    /* the number of an orientation turned about the origin by f's rotation */
-    unsigned int turned(unsigned int o, const Frame & f)
-    {
-      if (f.identityRotation())
-        return o;
-      std::array<int, 9> R;
-      std::copy(f.R, f.R + 9, R.begin());
-      const auto key = std::make_pair(o, R);
-      auto it = byTurn.find(key);
-      if (it == byTurn.end()) {
-        Frame rot = f;
-        rot.T = {0, 0, 0};
-        it = byTurn.emplace(key, add(orientations[o].shape, applyFrame(rot, orientations[o].cells))).first;
-      }
-      return it->second;
-    }
-
-    /* refuses cells moved too far for the arithmetic of the moves after them */
-    void checkNear(unsigned int o, const IVec3 & t) const
-    {
-      constexpr int kFar = 1 << 26;
-      if (orientations[o].cells.empty())
-        return;
-      for (int a = 0; a < 3; a++)
-        if (orientations[o].lo[a] + t[a] < -kFar || orientations[o].hi[a] + t[a] > kFar)
-          unsupported("a piece moved more than 2^26 cells away");
-    }
-
-    /* the first cell of an orientation, none for an empty shape */
-    std::optional<Cell> firstCell(unsigned int o) const
-    {
-      if (orientations[o].cells.empty())
-        return std::nullopt;
-      return orientations[o].cells[0];
-    }
-
-    /* the native placement of orientation o shifted by t, trying `prefer`
-     * first; false if there is none (see ShapeCache::solve) */
-    bool solve(unsigned int o, const IVec3 & t, unsigned int prefer, unsigned int * trans, N3 * pos)
-    {
-      const Orientation & ori = orientations[o];
-      IVec3 whole, rest;
-      for (int a = 0; a < 3; a++) {
-        whole[a] = floorDiv(t[a], period);
-        rest[a] = t[a] - period * whole[a];
-      }
-      const auto key = std::make_tuple(o, prefer, rest);
-      auto it = solved.find(key);
-      if (it == solved.end()) {
-        std::vector<Cell> w = ori.cells;
-        shift(w, rest);
-        std::pair<unsigned int, N3> p;
-        if (!shapes.solve(ori.shape, toNative(grid, w), prefer, &p.first, &p.second))
-          return false;
-        it = solved.emplace(key, p).first;
-      }
-      *trans = it->second.first;
-      *pos = it->second.second;
-      if (!ori.cells.empty())   // an empty shape is at the same place always
-        for (int a = 0; a < 3; a++)
-          for (int i = 0; i < 3; i++)
-            (*pos)[i] += whole[a] * ori.step[a][i];
-      return true;
-    }
-
-  private:
-    static constexpr int kPeriod = 6;
-
-    struct Orientation {
-      unsigned int shape = 0;
-      std::vector<Cell> cells;             ///< sorted
-      IVec3 lo = {0, 0, 0}, hi = {0, 0, 0};
-      std::array<N3, 3> step{};            ///< the native shift of a period along each axis
-    };
-
-    static void shift(std::vector<Cell> & cells, const IVec3 & t)
-    {
-      for (auto & c : cells)   // stays sorted
-        for (int a = 0; a < 3; a++)
-          c.n[a] += t[a];
-    }
-
-    unsigned int add(unsigned int shape, std::vector<Cell> cells)
-    {
-      /* turns about the origin lead back to the same few cell sets */
-      for (unsigned int i = 0; i < orientations.size(); i++)
-        if (orientations[i].shape == shape && orientations[i].cells == cells)
-          return i;
-      Orientation o;
-      o.shape = shape;
-      if (!cells.empty()) {
-        o.lo = o.hi = cells[0].n;
-        for (const auto & c : cells)
-          for (int a = 0; a < 3; a++) {
-            o.lo[a] = std::min(o.lo[a], c.n[a]);
-            o.hi[a] = std::max(o.hi[a], c.n[a]);
-          }
-        const N3 at = grid.native(cells[0]);
-        for (int a = 0; a < 3; a++) {
-          Cell c = cells[0];
-          c.n[a] += period;
-          const N3 n = grid.native(c);
-          o.step[a] = {n[0] - at[0], n[1] - at[1], n[2] - at[2]};
-        }
-      }
-      o.cells = std::move(cells);
-      orientations.push_back(std::move(o));
-      return static_cast<unsigned int>(orientations.size() - 1);
-    }
-
-    const NativeGrid & grid;
-    ShapeCache & shapes;
-    int period;
-    std::vector<Orientation> orientations;
-    std::map<std::pair<unsigned int, unsigned int>, unsigned int> byTrans;
-    std::map<std::pair<unsigned int, std::array<int, 9>>, unsigned int> byTurn;
-    std::map<std::tuple<unsigned int, unsigned int, IVec3>, std::pair<unsigned int, N3>> solved;
-};
-
 struct PieceState {
-  unsigned int orientation = 0;   ///< of the PlacementCache, v3 frame
-  IVec3 shift = {0, 0, 0};        ///< v3 frame
-  unsigned int trans = 0;         ///< master
-  N3 pos = {0, 0, 0};             ///< master
+  Pose pose;                ///< v3 frame
+  unsigned int trans = 0;   ///< master
+  N3 pos = {0, 0, 0};       ///< master
 };
 
 /* the cells of a document shape one by one, however it is divided into areas */
@@ -1596,7 +1680,8 @@ class FromV3 {
   public:
     FromV3() = default;
     void initBase(const Document & headerDoc);
-    std::unique_ptr<solution_c> convertSolution(const Problem & p, const Solution & sol);
+    /* `problem` is the number of p in the document */
+    std::unique_ptr<solution_c> convertSolution(const Problem & p, size_t problem, const Solution & sol);
     std::unique_ptr<puzzle_c> finish(const Document & fullDoc,
                                      std::map<size_t, std::vector<std::unique_ptr<solution_c>>> * streamedSolutions);
 
@@ -1604,26 +1689,38 @@ class FromV3 {
     std::unique_ptr<puzzle_c> puz;
     std::unique_ptr<NativeGrid> grid;
     std::unique_ptr<ShapeCache> shapes;
-    std::unique_ptr<PlacementCache> placements;
+    std::unique_ptr<PoseCache> poses;
     std::map<std::string, unsigned int> colorIdx;   ///< 1-based
     std::map<std::string, unsigned int> shapeIdx;
     std::map<std::string, size_t> docShapeIdx;
     std::vector<std::vector<Cell>> docCells;         ///< the document's cells of each shape
 
-    void problem(const Problem & p, std::vector<std::unique_ptr<solution_c>> * preloadedSolutions);
+    void problem(const Problem & p, size_t idx, std::vector<std::unique_ptr<solution_c>> * preloadedSolutions);
 
-    /* per solution */
+    /* The pieces of the assembly converted last, numbered as it lists them.
+     * Nearly always the next solution of the problem places the same ones,
+     * and then only `state` is new. */
     struct Pieces {
-      std::map<std::string, unsigned int> global;   ///< place id -> global piece number
-      std::map<unsigned int, PieceState> state;
+      size_t problem = ~size_t(0);           ///< whose pieces these are
+      unsigned int total = 0;                ///< global piece numbers of the problem
+      std::vector<unsigned int> firstOfPart; ///< the first global piece number of each part
+      IdTable parts;
+      IdTable places;
+      std::vector<unsigned int> part;        ///< of each place
+      std::vector<unsigned int> global;      ///< the global piece number of each place
+      std::vector<unsigned int> order;       ///< the places by part
+      bool known = false;                    ///< the places are numbered
+      std::vector<PieceState> state;
       bool anyTurn = false;
     };
-    std::unique_ptr<assembly_c> assembly(const Problem & p, const Assembly & a, Pieces & pcs);
+    Pieces pcs;
+    void numberPieces(const Problem & p, size_t problem, const Assembly & a);
+    std::unique_ptr<assembly_c> assembly(const Problem & p, size_t problem, const Assembly & a);
     std::unique_ptr<separation_c> moveList(const std::vector<Separation> & list, std::vector<unsigned int> there,
-                                           Frame G, Pieces & pcs, unsigned int level);
-    std::vector<state_c> separation(const Separation & s, const std::vector<unsigned int> & glob, Frame & G,
-                                    Pieces & pcs);
-    void solveMaster(Pieces & pcs, unsigned int g, const Frame & G);
+                                           Frame G, unsigned int level);
+    std::vector<state_c> separation(const Separation & s, const std::vector<unsigned int> & mine,
+                                    const std::vector<bool> & removed, Frame & G);
+    void solveMaster(PieceState & ps, const Frame & G);
     void move(PieceState & ps, const Frame & X);
 };
 
@@ -1752,7 +1849,7 @@ void FromV3::initBase(const Document & doc)
     docCells.push_back(shapeCells(s));
   }
   shapes = std::make_unique<ShapeCache>(*puz, *grid);
-  placements = std::make_unique<PlacementCache>(*grid, *shapes);
+  poses = std::make_unique<PoseCache>(*grid, *shapes);
 }
 
 std::unique_ptr<puzzle_c> FromV3::finish(
@@ -1772,19 +1869,17 @@ std::unique_ptr<puzzle_c> FromV3::finish(
       if (it != streamedSolutions->end())
         pre = &it->second;
     }
-    problem(p, pre);
+    problem(p, pi, pre);
   }
 
   return std::move(puz);
 }
 
-void FromV3::solveMaster(Pieces & pcs, unsigned int g, const Frame & G)
+void FromV3::solveMaster(PieceState & ps, const Frame & G)
 {
-  PieceState & ps = pcs.state.at(g);
-  const Frame at = G * Frame::translation(ps.shift);
   unsigned int t;
   N3 pos;
-  if (!placements->solve(placements->turned(ps.orientation, G), at.T, ps.trans, &t, &pos))
+  if (!poses->toNative(poses->through(G, ps.pose), ps.trans, &t, &pos))
     throw FormatError("a disassembly step that changes a piece's shape");
   ps.trans = t;
   ps.pos = pos;
@@ -1794,39 +1889,59 @@ void FromV3::solveMaster(Pieces & pcs, unsigned int g, const Frame & G)
  * on vectors and pivots): checked after every one, the sums cannot overflow */
 void FromV3::move(PieceState & ps, const Frame & X)
 {
-  ps.shift = (X * Frame::translation(ps.shift)).T;
-  ps.orientation = placements->turned(ps.orientation, X);
-  placements->checkNear(ps.orientation, ps.shift);
+  ps.pose = poses->through(X, ps.pose);
+  poses->checkNear(ps.pose);
 }
 
-std::unique_ptr<assembly_c> FromV3::assembly(const Problem & p, const Assembly & a, Pieces & pcs)
+/* finds the global piece number of every place */
+void FromV3::numberPieces(const Problem & p, size_t problem, const Assembly & a)
 {
-  unsigned long long pieceSum = 0;
-  for (const auto & part : p.parts)
-    pieceSum += part.max;
-  if (pieceSum > 10000)
-    unsupported("a problem of more than 10000 pieces");
-
-  std::vector<unsigned int> first;
-  unsigned int total = 0;
-  for (const auto & part : p.parts) {
-    first.push_back(total);
-    total += part.max;
+  if (pcs.problem != problem) {
+    pcs = Pieces();
+    unsigned long long pieceSum = 0;
+    for (const auto & part : p.parts)
+      pieceSum += part.max;
+    if (pieceSum > 10000)
+      unsupported("a problem of more than 10000 pieces");
+    for (const auto & part : p.parts) {
+      pcs.firstOfPart.push_back(pcs.total);
+      pcs.total += part.max;
+      pcs.parts.insert(part.id);
+    }
+    pcs.problem = problem;
   }
-  std::vector<std::optional<std::pair<unsigned int, N3>>> placed(total);
 
-  for (size_t pi = 0; pi < p.parts.size(); pi++) {
-    const Part & part = p.parts[pi];
-    std::vector<const Place *> mine;
-    for (const auto & pl : a.places)
-      if (pl.part == part.id)
-        mine.push_back(&pl);
+  bool same = pcs.known && pcs.places.size() == a.places.size();
+  for (size_t i = 0; same && i < a.places.size(); i++)
+    same = pcs.places[i] == a.places[i].id && pcs.parts[pcs.part[i]] == a.places[i].part;
+  if (same)
+    return;
+
+  pcs.known = false;
+  pcs.places.clear();
+  pcs.part.clear();
+  pcs.order.clear();
+  pcs.global.assign(a.places.size(), 0);
+  for (const auto & pl : a.places) {
+    pcs.places.insert(pl.id);
+    pcs.part.push_back(pcs.parts.find(pl.part));
+    pcs.order.push_back(static_cast<unsigned int>(pcs.order.size()));
+  }
+  std::stable_sort(pcs.order.begin(), pcs.order.end(),
+                   [&](unsigned int x, unsigned int y) { return pcs.part[x] < pcs.part[y]; });
+
+  for (size_t at = 0; at < pcs.order.size();) {
+    const unsigned int pi = pcs.part[pcs.order[at]];
+    const Part & part = p.parts.at(pi);
+    size_t end = at;
+    while (end < pcs.order.size() && pcs.part[pcs.order[end]] == pi)
+      end++;
     /* copies by the id convention (p2.3 is the third), else in order */
-    std::vector<unsigned int> copy(mine.size());
+    std::vector<unsigned int> copy(end - at);
     bool conv = true;
     std::set<unsigned int> used;
-    for (size_t i = 0; i < mine.size() && conv; i++) {
-      const std::string & id = mine[i]->id;
+    for (size_t i = 0; i < copy.size() && conv; i++) {
+      const std::string & id = a.places[pcs.order[at + i]].id;
       unsigned int c = 0;
       if (part.max == 1 && id == part.id) {
         c = 0;
@@ -1847,76 +1962,88 @@ std::unique_ptr<assembly_c> FromV3::assembly(const Problem & p, const Assembly &
         conv = false;
       copy[i] = c;
     }
-    if (!conv)
-      for (size_t i = 0; i < mine.size(); i++)
-        copy[i] = static_cast<unsigned int>(i);
+    for (size_t i = 0; i < copy.size(); i++)
+      pcs.global[pcs.order[at + i]] = pcs.firstOfPart[pi] + (conv ? copy[i] : static_cast<unsigned int>(i));
+    at = end;
+  }
+  pcs.known = true;
+}
 
-    const unsigned int sh = shapeIdx.at(part.shape);
-    const size_t docShape = docShapeIdx.at(part.shape);
-    const TurnMap & tm = turnMap(*grid);
-    for (size_t i = 0; i < mine.size(); i++) {
-      const Place & pl = *mine[i];
-      const unsigned int g = first[pi] + copy[i];
-      unsigned int prefer;
-      if (grid->spheres()) {
-        auto it = tm.quatToTrans.find(*pl.q);
-        if (it == tm.quatToTrans.end())
-          unsupported("a sphere turn outside the 120 turns of the spheres grid");
-        prefer = it->second;
-      } else {
-        prefer = tm.toTrans.at(*grids::turnIndex(grid->id, *pl.rot));
-      }
-      PieceState ps;
-      ps.orientation = placements->placed(sh, prefer, [&] {
-        Place atOrigin = pl;
-        atOrigin.t = {0, 0, 0};
-        return placedCells(*grid, docCells[docShape], atOrigin);
-      });
-      ps.shift = pl.t;
-      if (!placements->solve(ps.orientation, ps.shift, prefer, &ps.trans, &ps.pos))
-        throw FormatError("a placement that is no turn of its shape");
-      if (std::abs(ps.pos[0]) > 30000 || std::abs(ps.pos[1]) > 30000 || std::abs(ps.pos[2]) > 30000)
-        unsupported("a piece placed more than 30000 cells away");
-      placed[g] = std::make_pair(ps.trans, ps.pos);
-      pcs.global[pl.id] = g;
-      pcs.state[g] = std::move(ps);
+std::unique_ptr<assembly_c> FromV3::assembly(const Problem & p, size_t problem, const Assembly & a)
+{
+  numberPieces(p, problem, a);
+  pcs.state.assign(a.places.size(), PieceState());
+
+  constexpr unsigned int nowhere = ~0u;
+  std::vector<unsigned int> placed(pcs.total, nowhere);
+  const TurnMap & tm = turnMap(*grid);
+  for (unsigned int i : pcs.order) {
+    const Place & pl = a.places[i];
+    const std::string & shape = p.parts[pcs.part[i]].shape;
+    unsigned int prefer;
+    if (grid->spheres()) {
+      auto it = tm.quatToTrans.find(*pl.q);
+      if (it == tm.quatToTrans.end())
+        unsupported("a sphere turn outside the 120 turns of the spheres grid");
+      prefer = it->second;
+    } else {
+      prefer = tm.toTrans.at(*grids::turnIndex(grid->id, *pl.rot));
     }
+    PieceState & ps = pcs.state[i];
+    ps.pose = poses->turnedShape(shapeIdx.at(shape), prefer, [&] {
+      Place atOrigin = pl;
+      atOrigin.t = {0, 0, 0};
+      return placedCells(*grid, docCells[docShapeIdx.at(shape)], atOrigin);
+    });
+    ps.pose = poses->through(Frame::translation(pl.t), ps.pose);
+    if (!poses->toNative(ps.pose, prefer, &ps.trans, &ps.pos))
+      throw FormatError("a placement that is no turn of its shape");
+    if (std::abs(ps.pos[0]) > 30000 || std::abs(ps.pos[1]) > 30000 || std::abs(ps.pos[2]) > 30000)
+      unsupported("a piece placed more than 30000 cells away");
+    placed[pcs.global[i]] = i;
   }
 
   auto r = std::make_unique<assembly_c>(puz->getGridType());
-  for (unsigned int g = 0; g < total; g++) {
-    if (placed[g])
-      r->addPlacement(static_cast<unsigned char>(placed[g]->first), placed[g]->second[0], placed[g]->second[1],
-                      placed[g]->second[2]);
-    else
+  for (unsigned int i : placed) {
+    if (i == nowhere) {
       r->addNonPlacement();
+      continue;
+    }
+    const PieceState & ps = pcs.state[i];
+    r->addPlacement(static_cast<unsigned char>(ps.trans), ps.pos[0], ps.pos[1], ps.pos[2]);
   }
   return r;
 }
 
-/* `there` are the pieces to take apart, `level` how many separations are above */
+/* `there` are the pieces to take apart (numbers of places), `level` how many
+ * separations are above */
 std::unique_ptr<separation_c> FromV3::moveList(const std::vector<Separation> & list, std::vector<unsigned int> there,
-                                               Frame G, Pieces & pcs, unsigned int level)
+                                               Frame G, unsigned int level)
 {
   struct Part {
-    std::vector<unsigned int> pieces;
+    std::vector<unsigned int> pieces;   ///< global piece numbers
     std::vector<state_c> states;
     std::unique_ptr<separation_c> removed;
   };
   std::vector<Part> parts;
+  parts.reserve(list.size());
   for (const auto & s : list) {
     if (++level > maxSeparations)
       tooManySeparations();
     std::vector<unsigned int> leaving;
-    for (const auto & id : s.exit.pieces)
-      leaving.push_back(pcs.global.at(id));
-    Part p;
-    p.states = separation(s, there, G, pcs);
-    p.pieces = there;
+    std::vector<bool> removed(pcs.state.size(), false);
+    for (const auto & id : s.exit.pieces) {
+      leaving.push_back(pcs.places.find(id));
+      removed[leaving.back()] = true;
+    }
+    Part & p = parts.emplace_back();
+    p.pieces.reserve(there.size());
+    for (unsigned int i : there)
+      p.pieces.push_back(pcs.global[i]);
+    p.states = separation(s, there, removed, G);
     if (!s.inside.empty())
-      p.removed = moveList(s.inside, leaving, G, pcs, level);
-    parts.push_back(std::move(p));
-    std::erase_if(there, [&](unsigned int g) { return std::find(leaving.begin(), leaving.end(), g) != leaving.end(); });
+      p.removed = moveList(s.inside, std::move(leaving), G, level);
+    std::erase_if(there, [&](unsigned int i) { return removed[i]; });
   }
   /* each is the left part of the one before */
   std::unique_ptr<separation_c> sep;
@@ -1927,52 +2054,52 @@ std::unique_ptr<separation_c> FromV3::moveList(const std::vector<Separation> & l
   return sep;
 }
 
-/* the states of one separation. `glob` are the pieces that are there
- * (master's local numbers are their places in it) */
-std::vector<state_c> FromV3::separation(const Separation & s, const std::vector<unsigned int> & glob, Frame & G,
-                                        Pieces & pcs)
+/* the states of one separation. `mine` are the pieces that are there
+ * (master's local numbers are their places in it), `removed` says of every
+ * placed piece whether it leaves. */
+std::vector<state_c> FromV3::separation(const Separation & s, const std::vector<unsigned int> & mine,
+                                        const std::vector<bool> & removed, Frame & G)
 {
-  const unsigned int np = static_cast<unsigned int>(glob.size());
-  std::map<unsigned int, unsigned int> local;
-  for (unsigned int j = 0; j < np; j++)
-    local[glob[j]] = j;
+  const unsigned int np = static_cast<unsigned int>(mine.size());
   /* the piece a turn keeps in place: when it turns, master turns the
    * others the other way (stateRotation_t::inverse) */
-  const unsigned int zero = glob[0];
+  const unsigned int zero = mine[0];
 
-  std::vector<std::unique_ptr<state_c>> states;
+  std::vector<state_c> states;
+  states.reserve(s.moves.size() + 2);
   auto snapshot = [&](const stateRotation_t * rot) {
-    auto st = std::make_unique<state_c>(np);
+    state_c & st = states.emplace_back(np);
     for (unsigned int j = 0; j < np; j++) {
-      const PieceState & ps = pcs.state.at(glob[j]);
-      st->set(j, ps.pos[0], ps.pos[1], ps.pos[2]);
+      const PieceState & ps = pcs.state[mine[j]];
+      st.set(j, ps.pos[0], ps.pos[1], ps.pos[2]);
       if (pcs.anyTurn)
-        st->setTrans(j, ps.trans);
+        st.setTrans(j, ps.trans);
     }
     if (rot)
-      st->setRotation(*rot);
-    return st;
+      st.setRotation(*rot);
   };
-  states.push_back(snapshot(nullptr));
+  snapshot(nullptr);
+  std::vector<unsigned int> moving;
 
   for (const Move & mo : s.moves) {
     if (const auto * cs = std::get_if<CoordinatedStep>(&mo)) {
       for (const auto & sl : cs->moves) {
         const Frame X = Frame::translation(sl.dn);
-        for (const auto & id : sl.pieces)
-          move(pcs.state.at(pcs.global.at(id)), X);
+        for (const auto & id : sl.pieces) {
+          PieceState & ps = pcs.state[pcs.places.find(id)];
+          move(ps, X);
+          solveMaster(ps, G);
+        }
       }
-      for (unsigned int g : glob)
-        solveMaster(pcs, g, G);
-      states.push_back(snapshot(nullptr));
+      snapshot(nullptr);
       continue;
     }
-    std::vector<unsigned int> moving;
+    moving.clear();
     Frame X;
     std::optional<TurnDesc> turn;
     if (const auto * sl = std::get_if<Slide>(&mo)) {
       for (const auto & id : sl->pieces)
-        moving.push_back(pcs.global.at(id));
+        moving.push_back(pcs.places.find(id));
       X = Frame::translation(sl->dn);
     } else {
       const auto * t = &std::get<Turn>(mo);
@@ -1981,7 +2108,7 @@ std::vector<state_c> FromV3::separation(const Separation & s, const std::vector<
       if (t->angle != 90 && t->angle != -90)
         unsupported("turns other than quarter turns");
       for (const auto & id : t->pieces)
-        moving.push_back(pcs.global.at(id));
+        moving.push_back(pcs.places.find(id));
       TurnDesc d;
       d.axis = t->axis;
       d.pivotU = t->pivotU;
@@ -1993,8 +2120,8 @@ std::vector<state_c> FromV3::separation(const Separation & s, const std::vector<
       X = quarterTurnFrame(d.axis, hx, hy, hz, d.angle > 0 ? 0 : 1);
       turn = d;
     }
-    for (unsigned int g : moving)
-      move(pcs.state.at(g), X);
+    for (unsigned int i : moving)
+      move(pcs.state[i], X);
 
     const bool zeroMoves = turn && std::find(moving.begin(), moving.end(), zero) != moving.end();
     const Frame Gold = G;
@@ -2003,8 +2130,9 @@ std::vector<state_c> FromV3::separation(const Separation & s, const std::vector<
       if (std::abs(G.T[0]) > (1 << 26) || std::abs(G.T[1]) > (1 << 26) || std::abs(G.T[2]) > (1 << 26))
         unsupported("a piece moved more than 2^26 cells away");
     }
-    for (unsigned int g : glob)
-      solveMaster(pcs, g, G);
+    /* the others stay where they are, unless the frame moves */
+    for (unsigned int i : zeroMoves ? mine : moving)
+      solveMaster(pcs.state[i], G);
 
     std::optional<stateRotation_t> rot;
     if (turn) {
@@ -2026,70 +2154,57 @@ std::vector<state_c> FromV3::separation(const Separation & s, const std::vector<
         r.path.waypoints.back() = {(r.path.sense == 0 ? 0.5 : -0.5) * std::numbers::pi, 0, 0};
       }
       for (unsigned int j = 0; j < np; j++) {
-        const bool inMoving = std::find(moving.begin(), moving.end(), glob[j]) != moving.end();
+        const bool inMoving = std::find(moving.begin(), moving.end(), mine[j]) != moving.end();
         if (inMoving != zeroMoves)
           r.pieces.push_back(j);
       }
       r.inverse = zeroMoves;
       rot = r;
     }
-    states.push_back(snapshot(rot ? &*rot : nullptr));
+    snapshot(rot ? &*rot : nullptr);
   }
 
   /* the separation into the exit and the rest */
   const Exit & ex = s.exit;
-  std::set<unsigned int> exitSet;
-  for (const auto & id : ex.pieces)
-    exitSet.insert(pcs.global.at(id));
-  std::set<unsigned int> rest;
-  for (unsigned int g : glob)
-    if (!exitSet.count(g))
-      rest.insert(g);
-  if (rest.empty())
+  if (ex.pieces.size() >= np)
     throw FormatError("an exit of every piece that is there");   // the reader refuses it
-  const std::set<unsigned int> & removed = exitSet;
   const IVec3 dm = G.vec(ex.dn);
   IVec3 dnat = dm;
   if (!grid->bricks()) {
-    bool found = false;
-    for (unsigned int g : removed) {
-      const PieceState & ps = pcs.state.at(g);
-      const std::optional<Cell> cell = placements->firstCell(ps.orientation);
-      if (!cell)
+    /* from the first piece (by number) that has cells */
+    std::optional<Cell> cell;
+    unsigned int number = 0;
+    for (const auto & id : ex.pieces) {
+      const unsigned int i = pcs.places.find(id);
+      if (cell && pcs.global[i] > number)
         continue;
-      const Cell from = (G * Frame::translation(ps.shift))(*cell);   // G only shifts, off bricks
-      Cell moved = from;
-      for (int a = 0; a < 3; a++)
-        moved.n[a] += dm[a];
-      const N3 a0 = grid->native(from), a1 = grid->native(moved);
-      dnat = {a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2]};
-      found = true;
-      break;
+      if (const auto c = poses->firstCell(poses->through(G, pcs.state[i].pose))) {
+        cell = c;
+        number = pcs.global[i];
+      }
     }
-    if (!found)
+    if (!cell)
       throw FormatError("a separation of empty pieces");
+    Cell moved = *cell;
+    for (int a = 0; a < 3; a++)
+      moved.n[a] += dm[a];
+    const N3 a0 = grid->native(*cell), a1 = grid->native(moved);
+    dnat = {a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2]};
   }
   // 20000 times the direction below: what the old format can hold
   if (std::abs(dnat[0]) > 10000 || std::abs(dnat[1]) > 10000 || std::abs(dnat[2]) > 10000)
     unsupported("an exit direction longer than 10000 cells");
-  {
-    auto st = snapshot(nullptr);
-    for (unsigned int g : removed) {
-      const unsigned int j = local[g];
-      const PieceState & ps = pcs.state.at(g);
-      st->set(j, ps.pos[0] + 20000 * dnat[0], ps.pos[1] + 20000 * dnat[1], ps.pos[2] + 20000 * dnat[2]);
+  snapshot(nullptr);
+  for (unsigned int j = 0; j < np; j++)
+    if (removed[mine[j]]) {
+      const PieceState & ps = pcs.state[mine[j]];
+      states.back().set(j, ps.pos[0] + 20000 * dnat[0], ps.pos[1] + 20000 * dnat[1], ps.pos[2] + 20000 * dnat[2]);
     }
-    states.push_back(std::move(st));
-  }
 
-  std::vector<state_c> stateVec;
-  stateVec.reserve(states.size());
-  for (auto & st : states)
-    stateVec.push_back(std::move(*st));
-  return stateVec;
+  return states;
 }
 
-std::unique_ptr<solution_c> FromV3::convertSolution(const Problem & p, const Solution & sol)
+std::unique_ptr<solution_c> FromV3::convertSolution(const Problem & p, size_t problem, const Solution & sol)
 {
   auto seq = [](const std::optional<std::uint64_t> & v) -> unsigned int {
     if (!v) return 0;
@@ -2097,15 +2212,13 @@ std::unique_ptr<solution_c> FromV3::convertSolution(const Problem & p, const Sol
     return static_cast<unsigned int>(*v);
   };
 
-  Pieces pcs;
-  auto assm = assembly(p, sol.assembly, pcs);
+  auto assm = assembly(p, problem, sol.assembly);
   std::unique_ptr<solution_c> s;
   if (sol.disassembly && !sol.disassembly->separations.empty()) {
     pcs.anyTurn = hasTurn(sol.disassembly->separations);
-    std::vector<unsigned int> placed;
-    for (const auto & pl : sol.assembly.places)
-      placed.push_back(pcs.global.at(pl.id));
-    auto sep = moveList(sol.disassembly->separations, std::move(placed), Frame(), pcs, 0);
+    std::vector<unsigned int> placed(sol.assembly.places.size());
+    std::iota(placed.begin(), placed.end(), 0);
+    auto sep = moveList(sol.disassembly->separations, std::move(placed), Frame(), 0);
     s = std::make_unique<solution_c>(std::move(assm), seq(sol.assemblySeq), std::move(sep), seq(sol.solutionSeq));
   } else if (sol.summary && !sol.summary->exits.empty()) {
     std::vector<unsigned int> v, rot;
@@ -2138,7 +2251,7 @@ std::unique_ptr<solution_c> FromV3::convertSolution(const Problem & p, const Sol
   return s;
 }
 
-void FromV3::problem(const Problem & p, std::vector<std::unique_ptr<solution_c>> * preloadedSolutions)
+void FromV3::problem(const Problem & p, size_t idx, std::vector<std::unique_ptr<solution_c>> * preloadedSolutions)
 {
   problem_c & pr = *puz->getProblem(puz->addProblem());
   if (p.name)
@@ -2220,13 +2333,11 @@ void FromV3::problem(const Problem & p, std::vector<std::unique_ptr<solution_c>>
       BridgeAccess::addSolution(pr, std::move(s));
   }
   for (const auto & sol : p.solutions)
-    BridgeAccess::addSolution(pr, convertSolution(p, sol));
+    BridgeAccess::addSolution(pr, convertSolution(p, idx, sol));
 
   if (p.resume) {
-    for (const auto & it : p.resume->pending) {
-      Pieces pcs;
-      BridgeAccess::addStash(pr, assembly(p, it.assembly, pcs));
-    }
+    for (const auto & it : p.resume->pending)
+      BridgeAccess::addStash(pr, assembly(p, idx, it.assembly));
     if (p.resume->state)
       BridgeAccess::setResume(pr, p.resume->engine, *p.resume->state);
   }
@@ -2280,9 +2391,9 @@ void writeV3(const puzzle_c & puzzle, std::ostream & out, Envelope envelope)
   };
   auto emitSolutions = [&](size_t pi, const std::function<void(const Solution &)> & emit) {
     const problem_c & pr = *puzzle.getProblem(static_cast<unsigned int>(pi));
-    const std::vector<std::string> ids = pieceIds(pr);
+    const std::vector<PieceInfo> infos = pieceInfos(pr);
     for (unsigned int i = 0; i < pr.getNumberOfSavedSolutions(); i++)
-      emit(conv.convertSolution(pr, *pr.getSavedSolution(i), ids));
+      emit(conv.convertSolution(*pr.getSavedSolution(i), infos));
   };
   writeStreaming(doc, out, solutionCount, emitSolutions, envelope);
 }
@@ -2306,7 +2417,7 @@ std::unique_ptr<puzzle_c> loadStreaming(std::string_view initial, std::istream &
           conv.initBase(hdr);
           baseInit = true;
         }
-        streamed[pidx].push_back(conv.convertSolution(hdr.problems[pidx], sol));
+        streamed[pidx].push_back(conv.convertSolution(hdr.problems[pidx], pidx, sol));
       });
   if (!baseInit)
     conv.initBase(doc);

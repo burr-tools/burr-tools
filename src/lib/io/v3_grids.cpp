@@ -27,6 +27,8 @@
 #include <mutex>
 #include <numbers>
 #include <stdexcept>
+#include <string_view>
+#include <vector>
 
 namespace v3::grids {
 
@@ -371,7 +373,15 @@ Cell turnCell(GridId g, unsigned int turn, const Cell & c)
 
 std::optional<unsigned int> turnIndex(GridId g, std::string_view rot)
 {
-  auto names = turnNames(turnGroup(g));
+  /* with the lengths, since this is called for every piece of a solution */
+  auto lengths = [](TurnGroup group) {
+    const auto names = turnNames(group);
+    return std::vector<std::string_view>(names.begin(), names.end());
+  };
+  static const std::vector<std::string_view> byGroup[] = {
+      lengths(TurnGroup::O), lengths(TurnGroup::D6), {}};
+  const TurnGroup group = turnGroup(g);
+  const auto & names = byGroup[group == TurnGroup::O ? 0 : group == TurnGroup::D6 ? 1 : 2];
   for (unsigned int i = 0; i < names.size(); i++)
     if (rot == names[i])
       return i;
