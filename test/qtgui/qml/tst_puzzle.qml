@@ -57,6 +57,38 @@ TestCase {
         tryVerify(() => (o = findChild(win.contentItem, name)) !== null, 2000, "no item " + name)
         return o
     }
+    // a question of the window's, answered with a click (`button` is cancel or confirm)
+    function answer(name, button) {
+        let dialog = null
+        tryVerify(() => (dialog = findChild(win, name)) !== null && dialog.opened, 3000, "no dialog " + name)
+        mouseClick(findChild(dialog.footer, name + "." + button))
+        tryVerify(() => !dialog.opened, 3000)
+    }
+
+    // both questions about dropped turns open and are answered (review of #247, 2026-12-22:
+    // they never opened, and the tests answered for them)
+    function test_lessPlayAndUndoAskBeforeTheyDropTurns() {
+        App.document.openFile(Qt.resolvedUrl("../../data/turning-disassembly.xmpuzzle"))
+        App.layout.workspace = LayoutController.Puzzle
+        tryCompare(App.puzzle, "rotationPlay", 0.002)
+        const bevel = App.puzzle.rotationBevel
+        // more play starts the search over: asked, and Cancel changes nothing
+        App.puzzle.setRotationModel(0.081, 0.032)
+        answer("puzzle.rotationDropDialog", "cancel")
+        compare(App.puzzle.rotationPlay, 0.002)
+        App.puzzle.setRotationModel(0.081, 0.032)
+        answer("puzzle.rotationDropDialog", "confirm")
+        tryCompare(App.puzzle, "rotationPlay", 0.081)
+        // undo brings back less play, which drops the turning disassembly
+        App.document.undo()
+        answer("shell.turnsDropDialog", "cancel")
+        compare(App.puzzle.rotationPlay, 0.081)
+        App.document.undo()
+        answer("shell.turnsDropDialog", "confirm")
+        tryCompare(App.puzzle, "rotationPlay", 0.002)
+        compare(App.puzzle.rotationBevel, bevel)
+    }
+
     function addColours() {
         for (let i = 0; i < 3; i++)
             App.colours.addColour()

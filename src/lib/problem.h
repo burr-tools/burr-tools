@@ -473,7 +473,10 @@ public:
    *  for the whole puzzle: it becomes this problem's, and the pieces may
    *  rotate when a solve already turned them (a disassembly or a measured
    *  play) or a search state was found with turns, unless the file says
-   *  whether they may (rotations="0", which save writes for that case). */
+   *  whether they may (rotations="0", which save writes for that case).
+   *  Without a model anywhere such a file's turns were checked for
+   *  slideModel, which is stored; a file that says whether the pieces may
+   *  rotate is newer, and its problem keeps the default. */
   void adoptPuzzleRotationModel(const std::optional<rotationGeometry::model_t> & model);
   //@}
 
