@@ -1859,7 +1859,8 @@ TEST_CASE("a slow solve of a puzzle that needs turns stops within a bound", "[ro
   // the next run disassembles it, as one that was never stopped
   solveThread_c again(problem, flags, s);
   REQUIRE(again.start());
-  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+  // some 20 s here; a slow CI runner needed over 120 s under coverage (2026-12-22)
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(400);
   while (again.currentAction() != solveThread_c::ACT_FINISHED && again.currentAction() != solveThread_c::ACT_PAUSING
          && std::chrono::steady_clock::now() < until)
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
