@@ -44,7 +44,7 @@
     "LibraryChip.qml": 2,
     "Main.qml": 83,
     "MatrixToggle.qml": 0,
-    "MovementsPanel.qml": 17,
+    "MovementsPanel.qml": 19,
     "NewFileDialog.qml": 8,
     "NumberEntry.qml": 8,
     "NumberField.qml": 5,
@@ -79,5 +79,5 @@
     "WorkspaceRail.qml": 10
   },
   "qt": "6.11",
-  "total": 1043
+  "total": 1045
 }
