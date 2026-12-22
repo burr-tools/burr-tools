@@ -2493,7 +2493,7 @@ Assemblies/Solutions counters rise while running; **Solutions** reads "—" in A
 
 ## 5. Step-by-step explorer (advanced)
 Section label "Step-by-step explorer — advanced"; legacy's three buttons, of which Movements is left (below) + a one-line note:
-* **Placements** — enabled in *ready* or *paused*; toggles the **explorer drawer** (C21) in Placements mode. *Removed (product decision 2026-12-10): legacy's placement browser is not ported; the row has Movements and Step.*
+* **Placements** — enabled in *ready* or *paused*; toggles the **explorer drawer** (C21) in Placements mode. *Removed (product decision 2026-12-10): legacy's placement browser is not ported.*
 * **Movements** — enabled when a solution is selected, its disassembly stored or not; opens the Movements explorer in the right card, below the solutions (design/2026-12-10-qtgui-movements-explorer.md). A stored disassembly is marked as the solution path. It closes when the selection goes or a search starts.
 * **Step** — *Removed (product decision 2026-12-12): the row has Movements only.* Legacy's Step advanced the assembler one step in an assembler-state mode (C21).
 *Replaces legacy:* Placements / Movements / Step (L126), which opened separate windows.
@@ -2503,7 +2503,7 @@ Section label "Step-by-step explorer — advanced"; legacy's three buttons, of w
 * AC-C19-02 The two radio cards map to the legacy Disassemble check box; "Don't keep the disassemblies" (a Search options row since 2026-12-10) is enabled only with disassembly and implies it.
 * AC-C19-03 Search options are collapsed by default with a "n changed" hint; defaults and help texts as tabulated; Level/Moves sort options are disabled with "(needs disassembly)" in Assemblies mode and fall back to Search order.
 * AC-C19-04 Run buttons are enabled exactly as the state table says; the progress bar, counters, activity text and time estimates update while running; results appear incrementally.
-* AC-C19-05 Placements/Movements/Step have the stated enabling rules; Movements closes itself when the selection has no stored disassembly.
+* AC-C19-05 Movements is the row's only button and has the stated enabling rule: any selected solution, its disassembly stored or not. The explorer closes itself when the selection goes or a search starts.
 
 
 ---
@@ -2598,8 +2598,8 @@ The slider and seekbar **override their native arrow behaviour** with this map. 
 * **Motion frame follows shape weight (Shapes ▸ W+/W−):** during the disassembly animation **heavier shapes stay in place and lighter shapes move** relative to them (e.g. a tray stays still while the pieces leave it), instead of letting every piece fly back and forth. The player's move sequence is the same; only which piece is shown as stationary changes.
 * **Piece states** come from the Piece display (C20): *solid* (shaded faces), *wireframe*, *hidden* (not drawn).
 * **Wireframe rendering:** a wireframe piece draws **every edge of its hull — back edges as well as front (back edges slightly fainter)** — with a very faint (≈ 6 %) face tint. **Display ▸ "Show through solid pieces"** (menu section *Wireframe pieces*, **on by default**) draws wireframe pieces **on top** of the solids (X-ray) so a buried piece stays readable; when **off**, solid pieces in front hide the wireframe like any other geometry.
-* **Assembler-state mode** (entered by **Step** in C19): shows the pieces placed so far in their assembled positions, with the caption "Assembler state — k of n pieces placed" (accent, top centre); leaves the mode when a solution is selected.
-* **Explorer drawer** (below) may dock over the lower part of the viewport; the 3D view stays interactive above it.
+* **Assembler-state mode** — *removed with Step (product decision 2026-12-12).* It was entered by **Step** in C19: shows the pieces placed so far in their assembled positions, with the caption "Assembler state — k of n pieces placed" (accent, top centre); leaves the mode when a solution is selected.
+* **Explorer drawer** (below) — *removed (product decision 2026-12-10): the Movements explorer is in the right card (C19).*
 * **Empty scene messages:** "Run the solver to see solutions here" · "Searching…" · "No assembly can be taken apart — nothing to show".
 * **Read-only:** no Edit button, edit cursors, voxel modifiers, layer slab, dim, axes/bounds overlays; keys `1–4`, `E` are ignored; hover does nothing.
 * **Viewport tag** (top-left): P-chip + problem label + "· Solution 3 of 5". **Hint:** the navigation line only ("Drag orbit · Shift/middle-drag pan · Wheel zoom"). **Toolbar:** Orbit, Pan, Display, Focus. **Display menu:** *Wireframe pieces ▸ Show through solid pieces*, *Projection*, *Voxel colour* (the Show ▸ items are hidden).
@@ -2607,15 +2607,17 @@ The slider and seekbar **override their native arrow behaviour** with this map. 
 * **Voxel types:** the scene uses the voxel geometry of the file's type (C14), like the Entities and Puzzle views.
 
 ## Explorer drawer (Placements / Movements) — layout only
+*Removed (product decision 2026-12-10): there is no drawer. Movements is in the right card, below the solutions (design/2026-12-10-qtgui-movements-explorer.md); Placements is not ported. Kept below for reference.*
+
 Replaces the two legacy browser windows. A **docked panel over the bottom of the viewport**: height **250 dp**, 12 dp inset left/right/bottom, radius 14, shadow; header: segmented **Placements | Movements**, a muted caption ("Assembly search tree" / "Disassembly search (breadth-first)"), spacer, close ×. Body: left list (230 dp; rows with a label and a count, selected row accent) and a right pane with the controls **◀ Back · Step ▶ (primary) · Run ▶▶ · Reset**, an info paragraph describing the current depth/state, and a row of numbered **depth chips** (reached ones filled). *Placements* lists, per piece, the number of possible placements and the depth of the assembly search; *Movements* lists the breadth-first levels of the disassembly search with their state counts, and the 3D view shows a representative position of the selected state. **The contents of the legacy windows are not specified yet `[OQ-28]`**; this section fixes only where they live and how they are operated. The drawer can be open while the player and lists are used.
 
 ## Acceptance criteria
 * AC-C21-01 The scene shows the selected solution at the player's move position with the whole assembly rotating as one object; piece states (solid/wireframe/hidden) are honoured.
 * AC-C21-02 Wireframe pieces show all hull edges (back edges fainter) with a ≈ 6 % tint; the Display option "Show through solid pieces" (default on) toggles X-ray vs normal occlusion.
-* AC-C21-03 Step shows assembler-state mode with the caption and the placed pieces; selecting a solution leaves it.
+* AC-C21-03 *Removed with Step (product decision 2026-12-12).*
 * AC-C21-06 With unequal shape weights, heavier shapes stay stationary and lighter ones move during playback.
 * AC-C21-04 The Solver viewport has no editing affordances; toolbar and Display menu are as listed; tag, hint and status text as specified.
-* AC-C21-05 The explorer drawer docks over the viewport (250 dp) with the specified header, list, controls and depth chips; opening/closing never changes the card layouts.
+* AC-C21-05 *Removed with the drawer (product decision 2026-12-10); the Movements explorer opens in the right card, below the solutions.*
 
 
 ---
@@ -3019,7 +3021,7 @@ IDs map to acceptance criteria (AC) in the component specs.
 * **T-C19-1** Selecting each radio card toggles disassembly; "Don't keep the disassemblies" is enabled only with disassembly and turns disassembly on if enabled. (AC-C19-02)
 * **T-C19-2** Search options collapsed by default; change one → header shows "· 1 changed"; in Assemblies mode the Level and Moves sort options are disabled "(needs disassembly)" and the effective sort is Search order. (AC-C19-03)
 * **T-C19-3** Run states: idle → Prepare (preparing → ready) → Start (running: only Stop enabled, progress and counters rise, results appear incrementally) → finished; Stop → paused (Continue enabled) → Continue. (AC-C19-04)
-* **T-C19-4** Placements/Movements/Step enabling; Movements closes when the selected solution has no disassembly; Step shows the assembler-state caption and cycles 0…n. (AC-C19-05, AC-C21-03)
+* **T-C19-4** Movements enabling: a selected solution with and without a stored disassembly; the explorer closes when the selection goes and when a search starts. (AC-C19-05)
 * **T-C20-1** Fixture with 12 assemblies / 5 disassemblable: Disassembly mode lists 5, Assemblies mode lists 12; fixture with 0 disassemblable shows the empty state and the "Show the assemblies" shortcut. (AC-C20-03)
 * **T-C20-2** List: header click sorts, second click reverses (▲▼), arrows/Home/End/PageUp/PageDown move selection, double-click plays; 100 rows scroll smoothly. (AC-C20-01)
 * **T-C20-3** Slider: drag across all solutions — the slider DOM element is never replaced and the 3D/labels update at least once per frame; Prev/Next buttons disable at the ends. (AC-C20-02)
@@ -3028,7 +3030,7 @@ IDs map to acceptance criteria (AC) in the component specs.
 * **T-C20-6** Piece display: fixed 104 dp (76 in Minimal) with 6 or 7 chips; click cycles solid → dotted-border → greyed-out; no state words; Show all resets; S5.1/S5.2 naming. (AC-C20-06)
 * **T-C21-1** Wireframe piece: all hull edges drawn (back fainter) with ≈ 6 % tint; Display ▸ "Show through solid pieces" on → visible through solids, off → occluded. (AC-C21-02)
 * **T-C21-2** Solver viewport has no Edit button, modifiers or overlays; `1–4`/`E` do nothing; Display menu shows Wireframe pieces, Projection, Voxel colour only. (AC-C21-04)
-* **T-C21-3** Explorer drawer docks (250 dp) over the viewport, switches Placements ⁄ Movements, closes with ×; the sidebars do not change. (AC-C21-05)
+* **T-C21-3** *Removed with the drawer (product decision 2026-12-10).*
 
 ### Rev 5.2 additions
 * **T-C11-5** In each workspace collapse the left, then the right card: the centre grows to the freed width (Standard 864 → 1156 → ≈ 1410 dp at 1600 dp; Minimal 970 → 1250 → ≈ 1460), nothing overlaps, the rails show the expand button and a vertical title; switch workspaces and back — each workspace restored its own collapse state. (AC-C11-02, AC-C11-04)
