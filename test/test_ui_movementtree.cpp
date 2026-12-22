@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -608,6 +609,48 @@ TEST_CASE("the rows draw a directory tree, the solution's line marked, a loop's 
   // collapsed, a node's children are not rows
   t->setExpanded(one, false);
   CHECK(t->rows().size() < rows.size());
+}
+
+TEST_CASE("the column in the middle of the view follows the rows there", "[ui][movements]") {
+  const auto rowsAt = [](const std::vector<int> & columns) {
+    std::vector<MoveRow> rows;
+    for (int c : columns) {
+      rows.emplace_back();
+      rows.back().column = c;
+    }
+    return rows;
+  };
+  CHECK(btui::viewColumn({}, 0, 10) == 0);
+  // a path, a column deeper a row: the middle row's, towards the ends the end rows'
+  std::vector<int> path(100);
+  std::iota(path.begin(), path.end(), 0);
+  const std::vector<MoveRow> deep = rowsAt(path);
+  CHECK(btui::viewColumn(deep, 0, 0) == 0);
+  CHECK(btui::viewColumn(deep, 0, 10) < 2);
+  CHECK(btui::viewColumn(deep, 90, 10) > 97);
+  CHECK(std::abs(btui::viewColumn(deep, 40, 10) - 44.5) < 1e-9);
+  CHECK(btui::viewColumn(deep, 90, 10) == btui::viewColumn(deep, 500, 10));
+  CHECK(btui::viewColumn(deep, -3, 10) == btui::viewColumn(deep, 0, 10));
+  CHECK(std::abs(btui::viewColumn(deep, 0, 1000) - 49.5) < 1e-9);
+  // scrolled by a little it moves by a little, down or up
+  double before = btui::viewColumn(deep, 0, 13.5);
+  for (double top = 0.05; top < 86.5; top += 0.05) {
+    const double now = btui::viewColumn(deep, top, 13.5);
+    REQUIRE(now >= before - 1e-9);
+    REQUIRE(now - before < 0.2);
+    before = now;
+  }
+  // where a deep branch ends beside shallow ones: with most of the rows, never between
+  std::vector<int> broken = path;
+  broken.insert(broken.end(), 100, 1);
+  const std::vector<MoveRow> jump = rowsAt(broken);
+  for (double top = 88; top <= 102; top += 0.25) {
+    const double c = btui::viewColumn(jump, top, 12);
+    INFO("top " << top << ": " << c);
+    CHECK((c >= 85 || c == 1));
+  }
+  CHECK(btui::viewColumn(jump, 88, 12) > 85);
+  CHECK(btui::viewColumn(jump, 100, 12) == 1);
 }
 
 TEST_CASE("positions: the assembly at the root, a move shifts its pieces, a part shows only its own", "[ui][movements]") {

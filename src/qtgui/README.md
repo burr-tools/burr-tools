@@ -1356,6 +1356,10 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
     right of its parent, so a pruned tree keeps its columns and lines;
     Analyze finds the pruned moves again. No Undo and
     no up/down buttons (product feedback 2026-12-10): the keys move.
+    A tree deeper than the card is wide goes sideways by itself as it is
+    scrolled or grows: the rows in the middle of the view stay in the middle
+    of the card. Rows that go by under the pointer meanwhile are not
+    hovered (2026-12-23).
   - A row is the move first, then the pieces that make it. A move back to
     a state already in the tree is a loop: solid lines on the right to the
     state it reaches, faint until the row or its target is hovered or
