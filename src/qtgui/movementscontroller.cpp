@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <exception>
 #include <mutex>
@@ -258,6 +259,8 @@ void MovementsController::close(void) {
   m_rows->setRows({});
   m_lanes = 0;
   m_maxColumn = 0;
+  m_rowData.clear();
+  placeView();
   m_crowded = false;
   m_hovered = -1;
   m_note.clear();
@@ -577,10 +580,35 @@ void MovementsController::refreshRows(void) {
                      QVariant::fromValue(loops), turn });
   }
   m_rows->setRows(std::move(rows));
+  placeView();
   m_crowded = crowded;
   m_lanes = lanes + (crowded ? 1 : 0);
   // the lit arrow's rows moved
   emit hoverChanged();
+}
+
+void MovementsController::setView(double top, double rows, bool scrolled) {
+  m_viewTop = top;
+  if (scrolled)
+    m_viewHolds = false;
+  if (rows != m_viewRows) {
+    m_viewRows = rows;
+    emit viewRowsChanged();
+  }
+  placeView();
+}
+
+void MovementsController::placeView(void) {
+  double column = btui::viewColumn(m_rowData, m_viewTop, m_viewRows);
+  // the row just picked, a shallow one beside deep ones, say: it is what to show
+  if (m_viewHolds)
+    if (const int row = selectedRow(); row >= 0 && row >= m_viewTop - 1 && row <= m_viewTop + m_viewRows
+        && std::abs(m_rowData[size_t(row)].column - column) > m_viewRows / 2)
+      column = m_rowData[size_t(row)].column;
+  if (column == m_viewColumn)
+    return;
+  m_viewColumn = column;
+  emit viewColumnChanged();
 }
 
 void MovementsController::setNote(const QString & text, bool announce) {
@@ -610,6 +638,7 @@ void MovementsController::selectNow(int id, bool animate) {
     }
   }
   m_selected = id;
+  m_viewHolds = true;
   // its row shows
   bool hidden = false;
   for (int p = m_tree->node(id).parent; p >= 0; p = m_tree->node(p).parent)
@@ -635,6 +664,7 @@ void MovementsController::selectNow(int id, bool animate) {
   if (highlighted() != lit)
     emit sceneChanged();
   emit selectionChanged();
+  placeView();
   emit hoverChanged();
 }
 
