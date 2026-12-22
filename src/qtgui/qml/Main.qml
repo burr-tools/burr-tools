@@ -903,7 +903,8 @@ ApplicationWindow {
     Connections {
         target: App.puzzle
         function onRotationDropRequested(title: string, text: string, confirm: string) {
-            rotationDropDialog.active = true
+            // the semicolon: a line that starts with ( goes on from the one before
+            rotationDropDialog.active = true;
             (rotationDropDialog.item as ConfirmDialog).ask(title, text, confirm)
         }
     }
@@ -911,7 +912,7 @@ ApplicationWindow {
     Connections {
         target: App.document
         function onTurnsDropRequested(title: string, text: string) {
-            turnsDropDialog.active = true
+            turnsDropDialog.active = true;
             (turnsDropDialog.item as ConfirmDialog).ask(title, text, qsTr("Drop"))
         }
         function onSolutionsWarningRequested(tooBigToKeep: bool) {

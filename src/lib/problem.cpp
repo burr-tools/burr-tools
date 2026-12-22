@@ -1309,8 +1309,10 @@ void problem_c::adoptPuzzleRotationModel(const std::optional<rotationGeometry::m
   if (!rotations && !rotationsStated)
     rotations = turnedBefore();
   /* turns found before a model was stored at all were checked for the
-   * default of then, the pieces of slides (turnModel came 2026-12-21) */
-  if (!rotationModel && turnedBefore())
+   * default of then, the pieces of slides (turnModel came 2026-12-21). A
+   * file that says whether the pieces may turn is newer: none stored is
+   * today's default there */
+  if (!rotationModel && !rotationsStated && turnedBefore())
     rotationModel = slideModel;
 }
 

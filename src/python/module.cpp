@@ -119,7 +119,8 @@ PYBIND11_MODULE(burrtools, m) {
                   "(play, bevel) of the pieces as printed, in cube sizes, saved with the problem: the gap "
                   "between cubes and the length a 45 degree bevel cuts off each face. Rotation moves are "
                   "checked against it. Reads the default while none is set, (0.02, 0.05) while the pieces may "
-                  "turn and (0.002, 0.03) when they never do; set None to go back to it. Cube grids only")
+                  "turn and (0.002, 0.03) when they never do; set None to go back to it. solve(rotations=...) lets them "
+                  "turn: it checks for (0.02, 0.05) while none is set, and stores that. Cube grids only")
     .def("solve", &PyProblem::solve,
          py::arg("disassemble") = true,
          py::arg("reduce") = false,

@@ -444,7 +444,7 @@ void mainWindow_c::cb_RotationModel(void) {
   problem_c * pr = puzzle->getProblem(problemSelector->getSelection());
 
   const rotationGeometry::model_t model = { RotationPlay->value(), RotationBevel->value() };
-  const rotationGeometry::model_t now = rotationModelOf(*pr);
+  const rotationGeometry::model_t now = rotationModelInUse(*pr);
   if (model.play == now.play && model.chamfer == now.chamfer)
     return;
 
@@ -483,6 +483,11 @@ static const rotationMode_e rotationModes[] = { ROTATION_OFF, ROTATION_FAST, ROT
 rotationMode_e mainWindow_c::rotationMode(void) const {
   const int v = RotationMoves->value();
   return (v >= 0 && v < (int)std::size(rotationModes)) ? rotationModes[v] : ROTATION_OFF;
+}
+
+rotationGeometry::model_t mainWindow_c::rotationModelInUse(const problem_c & problem) const {
+  return problem.getRotationModel().value_or(
+    defaultRotationModel(problem.getRotations() || rotationMode() != ROTATION_OFF));
 }
 
 static void cb_RotationMode_stub(Fl_Widget* /*o*/, void* v) { static_cast<mainWindow_c*>(v)->cb_RotationMode(); }
@@ -3009,7 +3014,7 @@ void mainWindow_c::updateInterface(void) {
     /* the problem's pieces, else the default; cube grids only, not while a
      * solve reads them */
     {
-      const rotationGeometry::model_t model = pr ? rotationModelOf(*pr) : slideModel;
+      const rotationGeometry::model_t model = pr ? rotationModelInUse(*pr) : slideModel;
       RotationPlay->value(model.play);
       RotationBevel->value(model.chamfer);
       if (pr && ggt->getGridType()->getType() == gridType_c::GT_BRICKS && !assmThread) {
