@@ -47,15 +47,28 @@ Item {
     readonly property int kLoop: MovementsController.Loop
     readonly property int kPart: MovementsController.Part
     /* a column of the tree: its markers' centres, an indent apart, the first
-     * one's marker inside the selected row's frame. A deep tree (a burr's
-     * path is dozens of moves) narrows it to fit the deepest column shown,
-     * keeping room for the rows' words; 4 px at the least */
+     * one's marker inside the selected row's frame. The indent narrows until
+     * the deepest column fits, words and all, but no more than a path of as
+     * many rows as show needs: a row is at most a column right of the one
+     * above. A deeper tree (a burr's path is dozens of moves) is drawn as
+     * wide as it is and goes sideways by itself: `shift` keeps the rows in
+     * the middle of the view in the middle of the card, wherever it is
+     * scrolled to. */
     readonly property real fullIndent: Math.round(Theme.movementRow * 0.75)
     readonly property real firstColumn: 6 + root.markerSize / 2
-    readonly property real indent: Math.max(4, Math.min(root.fullIndent,
-        Math.floor((tree.width - tree.lanesWidth - 120 - root.firstColumn) / Math.max(1, root.mv.maxColumn))))
+    readonly property real lastX: Math.max(root.firstColumn, tree.width - tree.lanesWidth - 120)
+    readonly property real indent: Math.max(6, Math.min(root.fullIndent,
+        Math.floor((root.lastX - root.firstColumn) / Math.max(1, Math.min(root.mv.maxColumn, root.mv.viewRows)))))
     readonly property real markerSize: Math.round(Theme.movementRow * 0.66)
     readonly property real laneGap: Math.round(Theme.movementRow * 0.3)
+    readonly property real shiftTo: Math.round(Math.max(0, Math.min(
+        root.firstColumn + root.mv.maxColumn * root.indent - root.lastX,
+        root.firstColumn + root.mv.viewColumn * root.indent - (root.firstColumn + root.lastX) / 2)))
+    property real shift: root.shiftTo
+    Behavior on shift {
+        enabled: Theme.durCollapse > 0
+        SmoothedAnimation { duration: Theme.durCollapse; velocity: -1 }
+    }
     function columnX(column: int): real { return root.firstColumn + column * root.indent }
     /* A click on an action button leaves the keyboard in the tree, where its
      * keys (A, Shift+A, P) work: a button kept it, and P went to the 3D view
@@ -294,12 +307,36 @@ Item {
             // the space at the right the loops' arrows take
             readonly property real lanesWidth: root.mv.lanes > 0 ? 6 + root.mv.lanes * root.laneGap : 0
             readonly property bool ring: tree.activeFocus && App.keyboardCues.navigating
+            // the rows shown: which column is in the middle follows (root.shift)
+            function sayView(scrolled: bool): void {
+                root.mv.setView((tree.contentY - tree.originY) / Theme.movementRow, tree.height / Theme.movementRow, scrolled)
+            }
+            /* rows going by under the pointer are not hovered: each would draw
+             * the 3D view again. The one it rests on is, when they stand still. */
+            property bool scrolling: false
+            property bool showingRow: false      // moved to show the selected row, not by hand
+            Timer {
+                id: scrollEnd
+                interval: 150
+                onTriggered: tree.scrolling = false
+            }
+            onContentYChanged: {
+                tree.sayView(!tree.showingRow)
+                tree.scrolling = true
+                scrollEnd.restart()
+            }
+            onOriginYChanged: tree.sayView(false)
+            onHeightChanged: tree.sayView(false)
+            Component.onCompleted: tree.sayView(false)
 
             Connections {
                 target: root.mv
                 function onSelectionChanged() {
-                    if (root.mv.selectedRow >= 0)
-                        tree.positionViewAtIndex(root.mv.selectedRow, ListView.Contain)
+                    if (root.mv.selectedRow < 0)
+                        return
+                    tree.showingRow = true
+                    tree.positionViewAtIndex(root.mv.selectedRow, ListView.Contain)
+                    tree.showingRow = false
                 }
             }
             // the tree's keys before the window's shortcuts (Esc, the arrows, A and P)
@@ -388,7 +425,14 @@ Item {
                 width: tree.width
                 height: Theme.movementRow
                 readonly property bool selected: row.key === root.mv.selected
-                readonly property real markerX: root.columnX(row.column)
+                readonly property real markerX: root.columnX(row.column)      // on the strip
+                readonly property bool lit: rowHover.hovered && !tree.scrolling
+                onLitChanged: {
+                    if (row.lit)
+                        root.mv.hovered = row.key
+                    else if (root.mv.hovered === row.key)
+                        root.mv.hovered = -1
+                }
                 readonly property real middle: Math.round(row.height / 2)
 
                 Accessible.role: Accessible.TreeItem
@@ -409,19 +453,11 @@ Item {
                     objectName: "solver.movements.row." + row.index + ".back"
                     anchors { fill: parent; leftMargin: 2; rightMargin: tree.lanesWidth + 4 }
                     radius: Theme.radiusChip
-                    color: row.selected ? Theme.accentSoft : rowHover.hovered ? Theme.panel2 : "transparent"
+                    color: row.selected ? Theme.accentSoft : row.lit ? Theme.panel2 : "transparent"
                     border.width: row.selected ? 1 : 0
                     border.color: Theme.accent
                 }
-                HoverHandler {
-                    id: rowHover
-                    onHoveredChanged: {
-                        if (rowHover.hovered)
-                            root.mv.hovered = row.key
-                        else if (root.mv.hovered === row.key)
-                            root.mv.hovered = -1
-                    }
-                }
+                HoverHandler { id: rowHover }
                 TapHandler {
                     // a tap on the marker is the marker's only: it opens or
                     // analyzes, and leaves the selection, the scene and the
@@ -441,218 +477,150 @@ Item {
                     }
                 }
 
-                // the tree's lines: per column the half above and below the middle, and an elbow
-                Repeater {
-                    model: row.lines.length / 5
-                    delegate: Item {
-                        id: seg
-                        required property int index
-                        readonly property int column: row.lines[seg.index * 5]
-                        readonly property int above: row.lines[seg.index * 5 + 1]
-                        readonly property int below: row.lines[seg.index * 5 + 2]
-                        readonly property int elbowTo: row.lines[seg.index * 5 + 3]
-                        readonly property bool elbowPath: row.lines[seg.index * 5 + 4] !== 0
-                        readonly property real cx: root.columnX(seg.column)
-                        Rectangle {
-                            visible: seg.above > 0
-                            x: seg.cx - width / 2
-                            width: seg.above === 2 ? 2 : 1
-                            height: row.middle + (seg.elbowTo >= 0 ? width / 2 : 0)
-                            color: seg.above === 2 ? Theme.accent : Theme.line2
-                        }
-                        Rectangle {
-                            visible: seg.below > 0
-                            x: seg.cx - width / 2
-                            y: row.middle
-                            width: seg.below === 2 ? 2 : 1
-                            height: row.height - row.middle
-                            color: seg.below === 2 ? Theme.accent : Theme.line2
-                        }
-                        Rectangle {
-                            visible: seg.elbowTo >= 0
-                            x: seg.cx
-                            y: row.middle - height / 2
-                            width: Math.max(0, root.columnX(seg.elbowTo) - seg.cx)
-                            height: seg.elbowPath ? 2 : 1
-                            color: seg.elbowPath ? Theme.accent : Theme.line2
-                        }
-                    }
-                }
-
-                // the loops' arrows, in lanes at the right: solid, faint until lit
-                Repeater {
-                    model: row.loops.length / 5
-                    delegate: Item {
-                        id: lane
-                        required property int index
-                        readonly property int laneNo: row.loops[lane.index * 5]
-                        readonly property int loop: row.loops[lane.index * 5 + 1]
-                        readonly property bool up: row.loops[lane.index * 5 + 2] !== 0
-                        readonly property bool down: row.loops[lane.index * 5 + 3] !== 0
-                        readonly property int arm: row.loops[lane.index * 5 + 4]
-                        readonly property bool lit: root.mv.litLoop === lane.loop
-                        readonly property real lx: row.width - tree.lanesWidth + 4 + lane.laneNo * root.laneGap
-                        readonly property real armLength: lane.lx - (row.width - tree.lanesWidth - 2)
-                        readonly property real stroke: lane.lit ? 2 : 1.5
-                        opacity: lane.lit ? 1 : 0.4
-                        Rectangle {
-                            visible: lane.up
-                            x: lane.lx - width / 2
-                            width: lane.stroke
-                            height: row.middle + width / 2
-                            color: Theme.accent
-                        }
-                        Rectangle {
-                            visible: lane.down
-                            x: lane.lx - width / 2
-                            y: row.middle - width / 2
-                            width: lane.stroke
-                            height: row.height - row.middle + width / 2
-                            color: Theme.accent
-                        }
-                        // the arm from the loop's row, or into the state it returns to
-                        Rectangle {
-                            visible: lane.arm > 0
-                            x: lane.lx - width
-                            y: row.middle - height / 2
-                            width: lane.armLength + lane.stroke / 2
-                            height: lane.stroke
-                            color: Theme.accent
-                        }
-                        // the arrowhead, pointing at the state
-                        Item {
-                            visible: lane.arm === 2
-                            x: lane.lx - lane.armLength
-                            y: row.middle
-                            Rectangle {
-                                width: 6; height: lane.stroke
-                                color: Theme.accent
-                                transformOrigin: Item.Left
-                                rotation: -40
-                            }
-                            Rectangle {
-                                width: 6; height: lane.stroke
-                                color: Theme.accent
-                                transformOrigin: Item.Left
-                                rotation: 40
-                                y: -lane.stroke
-                            }
-                        }
-                    }
-                }
-
-                // the marker: a toggle, a button that analyzes, or a dot
-                Rectangle {
-                    id: markerBox
-                    objectName: "solver.movements.row." + row.index + ".marker"
-                    visible: row.marker !== root.kLeaf
-                    x: row.markerX - width / 2
-                    y: row.middle - height / 2
-                    width: root.markerSize
-                    height: root.markerSize
-                    radius: Theme.radiusChip / 2
-                    color: markerTap.hovered ? Theme.accent : Theme.panel
-                    border.width: 1.5
-                    border.color: markerTap.hovered ? Theme.accent : row.onPath ? Theme.accent : Theme.muted
-                    Accessible.ignored: true      // the row says it and does it (toggle action)
-                    Icon {
-                        objectName: "solver.movements.row." + row.index + ".marker.icon"
-                        anchors.centerIn: parent
-                        size: parent.width - 4
-                        name: row.marker === root.kToggle ? "chevD" : "plus"
-                        color: markerTap.hovered ? Theme.onAccent : row.onPath ? Theme.accent : Theme.text
-                        rotation: row.marker === root.kToggle && !row.expanded ? -90 : 0
-                    }
-                    HoverHandler { id: markerTap; cursorShape: Qt.PointingHandCursor }
-                    TapHandler {
-                        onTapped: {
-                            root.markerAction(row.key, row.marker)
-                            tree.forceActiveFocus()
-                        }
-                    }
-                    BtToolTip {
-                        shown: markerTap.hovered
-                        text: row.marker === root.kToggle ? (row.expanded ? qsTr("Collapse") : qsTr("Expand"))
-                                                                        : qsTr("Not analyzed yet: find the moves from here")
-                    }
-                }
-                Rectangle {
-                    objectName: "solver.movements.row." + row.index + ".dot"
-                    visible: row.marker === root.kLeaf
-                    x: row.markerX - width / 2
-                    y: row.middle - height / 2
-                    width: Math.round(root.markerSize / 2)
-                    height: width
-                    radius: width / 2
-                    color: row.onPath ? Theme.accent : Theme.line2
-                }
-
-                // the move, then the pieces
-                Row {
-                    x: row.markerX + root.markerSize / 2 + 5
-                    width: row.width - x - tree.lanesWidth - 8
+                // what is as wide as the tree: the lines, the marker and the words, sideways together
+                Item {
+                    x: -root.shift
                     height: row.height
-                    spacing: 5
-                    clip: true
-                    // a turn's arrow: the bundled fonts have no ↺ ↻
-                    Icon {
-                        objectName: "solver.movements.row." + row.index + ".turn"
-                        visible: row.turn !== MovementsController.NoTurn
-                        anchors.verticalCenter: parent.verticalCenter
-                        name: row.turn === MovementsController.Clockwise ? "turn-cw" : "turn-ccw"
-                        size: 14
-                        color: Theme.text
+                    MoveLines {
+                        height: row.height
+                        lines: row.lines
+                        first: root.firstColumn
+                        gap: root.indent
+                        color: Theme.line2
+                        pathColor: Theme.accent
                     }
-                    Text {
-                        objectName: "solver.movements.row." + row.index + ".move"
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: row.moveText
-                        color: Theme.text
-                        font.pixelSize: row.kind === root.kRoot ? Theme.fontBody : Theme.fontSecondary
-                        font.family: row.kind === root.kRoot || row.kind === root.kPart
-                                     ? Qt.application.font.family : Theme.monoFamily
-                        font.weight: row.kind === root.kPart ? Font.Normal : Font.Bold
-                        textFormat: Text.PlainText
-                        Accessible.ignored: true
-                    }
-                    Repeater {
-                        model: row.chipTexts.length
-                        delegate: Row {
-                            id: chip
-                            required property int index
-                            objectName: "solver.movements.row." + row.index + ".chip." + chip.index
-                            // the row's middle (a Repeater's delegate has no parent while it is made)
-                            y: (row.height - chip.height) / 2
-                            spacing: 3
-                            Rectangle {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 9
-                                height: 9
-                                radius: 2
-                                color: row.chipColors[chip.index]
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: row.chipTexts[chip.index]
-                                color: Theme.text
-                                font.pixelSize: Theme.fontSecondary
-                                font.weight: Font.DemiBold
-                                textFormat: Text.PlainText
-                                Accessible.ignored: true
+
+                    // the marker: a toggle, a button that analyzes, or a dot
+                    Rectangle {
+                        id: markerBox
+                        objectName: "solver.movements.row." + row.index + ".marker"
+                        visible: row.marker !== root.kLeaf
+                        x: row.markerX - width / 2
+                        y: row.middle - height / 2
+                        width: root.markerSize
+                        height: root.markerSize
+                        radius: Theme.radiusChip / 2
+                        color: markerTap.hovered ? Theme.accent : Theme.panel
+                        border.width: 1.5
+                        border.color: markerTap.hovered ? Theme.accent : row.onPath ? Theme.accent : Theme.muted
+                        Accessible.ignored: true      // the row says it and does it (toggle action)
+                        Icon {
+                            objectName: "solver.movements.row." + row.index + ".marker.icon"
+                            anchors.centerIn: parent
+                            size: parent.width - 4
+                            name: row.marker === root.kToggle ? "chevD" : "plus"
+                            color: markerTap.hovered ? Theme.onAccent : row.onPath ? Theme.accent : Theme.text
+                            rotation: row.marker === root.kToggle && !row.expanded ? -90 : 0
+                        }
+                        HoverHandler { id: markerTap; cursorShape: Qt.PointingHandCursor }
+                        TapHandler {
+                            onTapped: {
+                                root.markerAction(row.key, row.marker)
+                                tree.forceActiveFocus()
                             }
                         }
+                        BtToolTip {
+                            shown: markerTap.hovered
+                            text: row.marker === root.kToggle ? (row.expanded ? qsTr("Collapse") : qsTr("Expand"))
+                                                                            : qsTr("Not analyzed yet: find the moves from here")
+                        }
                     }
-                    Text {
-                        objectName: "solver.movements.row." + row.index + ".tag"
-                        visible: row.tag.length > 0
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: row.tag
-                        color: Theme.muted
-                        font.pixelSize: Theme.fontMicro
-                        font.weight: row.kind === root.kRemoval ? Font.Bold : Font.Normal
-                        textFormat: Text.PlainText
-                        Accessible.ignored: true
+                    Rectangle {
+                        objectName: "solver.movements.row." + row.index + ".dot"
+                        visible: row.marker === root.kLeaf
+                        x: row.markerX - width / 2
+                        y: row.middle - height / 2
+                        width: Math.round(root.markerSize / 2)
+                        height: width
+                        radius: width / 2
+                        color: row.onPath ? Theme.accent : Theme.line2
                     }
+
+                    // the move, then the pieces
+                    Row {
+                        x: row.markerX + root.markerSize / 2 + 5
+                        height: row.height
+                        spacing: 5
+                        // a turn's arrow: the bundled fonts have no ↺ ↻
+                        Icon {
+                            objectName: "solver.movements.row." + row.index + ".turn"
+                            visible: row.turn !== MovementsController.NoTurn
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: row.turn === MovementsController.Clockwise ? "turn-cw" : "turn-ccw"
+                            size: 14
+                            color: Theme.text
+                        }
+                        Text {
+                            objectName: "solver.movements.row." + row.index + ".move"
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: row.moveText
+                            color: Theme.text
+                            font.pixelSize: row.kind === root.kRoot ? Theme.fontBody : Theme.fontSecondary
+                            font.family: row.kind === root.kRoot || row.kind === root.kPart
+                                         ? Qt.application.font.family : Theme.monoFamily
+                            font.weight: row.kind === root.kPart ? Font.Normal : Font.Bold
+                            textFormat: Text.PlainText
+                            Accessible.ignored: true
+                        }
+                        Repeater {
+                            model: row.chipTexts.length
+                            delegate: Row {
+                                id: chip
+                                required property int index
+                                objectName: "solver.movements.row." + row.index + ".chip." + chip.index
+                                // the row's middle (a Repeater's delegate has no parent while it is made)
+                                y: (row.height - chip.height) / 2
+                                spacing: 3
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 9
+                                    height: 9
+                                    radius: 2
+                                    // none for a moment as the row is reused for a move of fewer pieces
+                                    color: row.chipColors[chip.index] ?? "transparent"
+                                }
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: row.chipTexts[chip.index]
+                                    color: Theme.text
+                                    font.pixelSize: Theme.fontSecondary
+                                    font.weight: Font.DemiBold
+                                    textFormat: Text.PlainText
+                                    Accessible.ignored: true
+                                }
+                            }
+                        }
+                        Text {
+                            objectName: "solver.movements.row." + row.index + ".tag"
+                            visible: row.tag.length > 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: row.tag
+                            color: Theme.muted
+                            font.pixelSize: Theme.fontMicro
+                            font.weight: row.kind === root.kRemoval ? Font.Bold : Font.Normal
+                            textFormat: Text.PlainText
+                            Accessible.ignored: true
+                        }
+                    }
+                }
+
+                // the loops' arrows, in lanes at the right, the words ending there: faint until lit
+                Rectangle {
+                    visible: root.mv.lanes > 0
+                    x: row.width - tree.lanesWidth - 3
+                    y: 1
+                    width: tree.lanesWidth + 3
+                    height: row.height - 2
+                    color: Theme.panel
+                }
+                MoveLines {
+                    x: row.width - tree.lanesWidth - 2
+                    height: row.height
+                    loops: row.loops
+                    first: 6
+                    gap: root.laneGap
+                    pathColor: Theme.accent
+                    litLoop: root.mv.litLoop
                 }
             }
         }

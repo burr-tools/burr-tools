@@ -190,6 +190,16 @@ namespace btui {
    * their texts are (Analyse can replace one with another) */
   std::string separationText(const separation_c & s);
 
+  /* The column a view of the rows shows in its middle, `count` rows from
+   * `top` on (both may be fractions of a row): where its middle rows are. A
+   * deep tree is wider than any view, so the view goes sideways as it goes
+   * down. The mean of the rows' columns, the middle ones counting most, so it
+   * moves evenly while rows scroll by; where a deep branch ends beside a
+   * shallow one, of the side with most of the rows only: between the two there
+   * is nothing to show. Towards the first and the last row, which never reach
+   * the middle, the rows at that end count most. */
+  double viewColumn(const std::vector<MoveRow> & rows, double top, double count);
+
   class MovementTree {
   public:
 

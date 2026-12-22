@@ -762,6 +762,14 @@ TEST_CASE("problem: a file with the play and bevel on the puzzle gives them to e
   CHECK(none->getProblem(0)->getRotations());
   CHECK_FALSE(none->getProblem(1)->getRotationModel());
 
+  /* a file that says whether the pieces may turn is of today: a problem
+   * without a model that turned has none after a save either */
+  f.puzzle->getProblem(0)->setRotations(true);
+  auto today = reloadEdited(*f.puzzle, [](std::string & text) { CHECK(text.find(" rotations=\"1\"") != std::string::npos); });
+  CHECK(today->getProblem(0)->getRotations());
+  CHECK_FALSE(today->getProblem(0)->getRotationModel());
+  CHECK(rotationModelOf(*today->getProblem(0)).play == turnModel.play);
+
   /* saved again: on the problems, no longer on the puzzle */
   reloadEdited(*p, [](std::string & text) {
     CHECK(text.find("<puzzle version=\"2\">") != std::string::npos);

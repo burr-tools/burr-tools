@@ -610,6 +610,96 @@ TestCase {
         hint.opacity = Qt.binding(() => App.viewport.hintCovered ? 0 : 1)
     }
 
+    // a deep tree goes sideways by itself (review of #246, 2026-12-22: its rows were off the card)
+    function test_aDeepMovementsTreeGoesSidewaysByItself() {
+        App.solver.toggleExplorer("movements")
+        const panel = item("solver.movements")
+        tryVerify(() => panel.visible)
+        const tree = item("solver.movements.tree")
+        const mv = App.solver.movements
+        const row = 24    // Theme.movementRow here
+        compare(Theme.movementRow, row)
+        // glided to its place
+        const settle = (where) => tryVerify(() => panel.shift === panel.shiftTo, 3000, where)
+        const xOf = (r) => r.markerX - panel.shift
+        const shows = (r, where) => {
+            verify(r !== null, where + ": no row")
+            const x = xOf(r)
+            verify(x >= 0 && x + 60 <= tree.width - tree.lanesWidth, where + ": " + r.objectName + " at " + x)
+        }
+        compare(panel.shift, 0)
+        for (const step of [4, 30, 60, 103]) {
+            App.solver.position = step
+            wait(60)
+            settle("step " + step)
+            shows(item("solver.movements.row." + mv.selectedRow), "step " + step)
+        }
+        verify(mv.maxColumn > 90)
+        verify(panel.shift > 0, "gone sideways")
+        // wherever it is scrolled to, the rows in the middle are in the middle of the card,
+        // and every row is drawn at its own column
+        const at = (y) => tree.itemAt(20, tree.contentY + y)
+        const centre = (panel.firstColumn + panel.lastX) / 2
+        for (const top of [60, 45, 30]) {
+            tree.contentY = tree.originY + top * row
+            wait(60)
+            settle("scrolled to " + top)
+            const mid = at(tree.height / 2)
+            verify(Math.abs(xOf(mid) - centre) <= 2 * panel.indent, "row " + top + ": " + xOf(mid) + ", " + centre)
+            shows(mid, "scrolled to " + top)
+            for (const y of [tree.height / 4, tree.height * 3 / 4]) {
+                const other = at(y)
+                compare(xOf(other) - xOf(mid), (other.column - mid.column) * panel.indent)
+                verify(other.column !== mid.column)
+            }
+        }
+        // up again: the assembly at the left
+        tree.positionViewAtBeginning()
+        wait(60)
+        settle("scrolled to the top")
+        compare(panel.shift, 0)
+        // the assembly's other moves come after the deep path: one that is picked shows at once
+        mv.select(0)
+        mv.analyze()
+        tryVerify(() => !mv.busy && mv.rows.count > 108)
+        const last = mv.rows.count - 1
+        mv.select(mv.rows.value(last - 3, "key"))
+        wait(60)
+        settle("a shallow row beside deep ones")
+        shows(item("solver.movements.row." + (last - 3)), "a shallow row beside deep ones")
+        // and the deep one before it
+        const deep = last - 9
+        mv.select(mv.rows.value(deep, "key"))
+        wait(60)
+        settle("a deep row beside shallow ones")
+        shows(item("solver.movements.row." + deep), "a deep row beside shallow ones")
+    }
+
+    // rows that scroll by under the pointer are not hovered: only the one it rests on
+    function test_aScrolledMovementsTreeIsNotHovered() {
+        App.solver.toggleExplorer("movements")
+        const tree = item("solver.movements.tree")
+        const mv = App.solver.movements
+        App.solver.position = 60
+        tryVerify(() => mv.rows.count > 50)
+        tryCompare(tree, "scrolling", false)
+        tree.positionViewAtBeginning()
+        tryCompare(tree, "scrolling", false)
+        mouseMove(tree, 100, 100)
+        mouseMove(tree, 102, 100)
+        tryVerify(() => mv.hovered >= 0)
+        for (let i = 0; i < 6; i++) {
+            tree.contentY += 30
+            verify(tree.scrolling)
+            compare(mv.hovered, -1)
+            wait(20)
+            compare(mv.hovered, -1)
+        }
+        tryCompare(tree, "scrolling", false)
+        mouseMove(tree, 104, 100)
+        tryCompare(mv, "hovered", tree.itemAt(20, tree.contentY + 100).key)
+    }
+
     function test_theMovementsTreeWalksAndCloses() {
         // Placements is gone for good (product decision 2026-12-10)
         compare(findChild(win.contentItem, "solver.explorer.placements"), null)

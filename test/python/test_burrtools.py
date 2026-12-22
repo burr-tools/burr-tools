@@ -95,6 +95,17 @@ class TestBurrTools(unittest.TestCase):
         prob.rotation_model = None
         self.assertEqual(prob.rotation_model, (0.02, 0.05))   # its pieces may turn
 
+        # still the default in the file, though solved with turns: not taken
+        # for one from before a model was stored
+        turned = burrtools.load(os.path.join(os.path.dirname(__file__), "..", "data", "turning-disassembly.xmpuzzle"))
+        turned.problems[0].rotation_model = None
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = os.path.join(tmp, "none.xmpuzzle")
+            turned.save(saved)
+            loaded = burrtools.load(saved).problems[0]
+            self.assertTrue(loaded.rotations)
+            self.assertEqual(loaded.rotation_model, (0.02, 0.05))
+
     def test_rotations_need_the_cube_grid(self):
         # a file with turns on another grid does not load: the setters refuse
         prisgon = os.path.join(os.path.dirname(__file__), "..", "..", "examples", "Prisgon.xmpuzzle")

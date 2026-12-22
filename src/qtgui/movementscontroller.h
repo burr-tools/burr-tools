@@ -89,8 +89,13 @@ private:
    * flattened, so they stay typed -- and turn (Turn, its arrow) */
   Q_PROPERTY(RowsModel * rows READ rows CONSTANT FINAL)
   Q_PROPERTY(int lanes READ lanes NOTIFY changed FINAL)
-  /* the deepest column of the rows shown: the view narrows its indent to fit */
-  Q_PROPERTY(int maxColumn READ maxColumn NOTIFY changed FINAL)
+  /* the deepest column of all the rows (a double: the view does its sums with it) */
+  Q_PROPERTY(double maxColumn READ maxColumn NOTIFY changed FINAL)
+  /* how many rows the view shows (setView), and the column to have in its
+   * middle where it is scrolled to: it goes sideways by itself as it goes
+   * down (btui::viewColumn) */
+  Q_PROPERTY(double viewRows READ viewRows NOTIFY viewRowsChanged FINAL)
+  Q_PROPERTY(double viewColumn READ viewColumn NOTIFY viewColumnChanged FINAL)
   Q_PROPERTY(int selected READ selected NOTIFY selectionChanged FINAL)
   Q_PROPERTY(int selectedRow READ selectedRow NOTIFY selectionChanged FINAL)
   Q_PROPERTY(QString selectedLabel READ selectedLabel NOTIFY selectionChanged FINAL)
@@ -143,7 +148,9 @@ public:
   QString title(void) const;
   RowsModel * rows(void) const { return m_rows; }
   int lanes(void) const { return m_lanes; }
-  int maxColumn(void) const { return m_maxColumn; }
+  double maxColumn(void) const { return m_maxColumn; }
+  double viewRows(void) const { return m_viewRows; }
+  double viewColumn(void) const { return m_viewColumn; }
   int selected(void) const { return m_selected; }
   int selectedRow(void) const;
   QString selectedLabel(void) const;
@@ -195,12 +202,18 @@ public:
   /* the search under way gives up at its next look; busy until it has
    * (stepDone). Nothing when none runs */
   void stopSearch(void);
+  /* the view says what it shows: the first row and how many, in fractions of
+   * a row; `scrolled` by hand, not to show the selected row, which else stays
+   * in sight sideways too */
+  Q_INVOKABLE void setView(double top, double rows, bool scrolled);
 
 signals:
 
   void changed(void);
   void selectionChanged(void);
   void hoverChanged(void);
+  void viewRowsChanged(void);
+  void viewColumnChanged(void);
   /* the scene is to be drawn again: positions or highlight changed */
   void sceneChanged(void);
   /* the user picked a state: the player stops */
@@ -214,6 +227,7 @@ private:
 
   void selectNow(int id, bool animate);
   void refreshRows(void);
+  void placeView(void);
   void takeColours(const std::vector<btui::PieceChip> & chips, const std::vector<QColor> & colours);
   void setNote(const QString & text, bool announce);
   // a state's search: a step on the worker, its end here (stepDone)
@@ -251,6 +265,8 @@ private:
   bool m_crowded = false;        ///< a loop shown has no lane: the last lane is the lit one's
   int m_shownChanges = 0;        ///< the tree's shownChanges() at the last refreshRows
   int m_maxColumn = 0;
+  double m_viewTop = 0, m_viewRows = 0, m_viewColumn = 0;
+  bool m_viewHolds = true;       ///< the view shows the selected row: not scrolled since it was picked
   int m_selected = 0;
   int m_hovered = -1;
   QString m_note;

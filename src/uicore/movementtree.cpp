@@ -1414,4 +1414,46 @@ namespace btui {
     for (unsigned p : n.pieces)
       out.turning[p] = 1;
   }
+
+  double viewColumn(const std::vector<MoveRow> & rows, double top, double count) {
+    if (rows.empty() || !(count > 0))
+      return 0;
+    // the view kept on the rows
+    count = std::min(count, double(rows.size()));
+    top = std::clamp(top, 0.0, double(rows.size()) - count);
+    const double half = count / 2, under = double(rows.size()) - top - count;
+    const double middle = top + half - std::max(0.0, half - top) + std::max(0.0, half - under);
+    const size_t first = size_t(top);
+    const size_t last = std::min(rows.size(), size_t(std::ceil(top + count)));
+    /* how much a row counts: from the middle down to nothing just past the
+     * edge, and by how much of it shows, or the view would jump as a row near
+     * the list's end, where the middle is close to the edge, goes out of it */
+    const auto weight = [&](size_t i) {
+      const double shown = std::min(double(i) + 1, top + count) - std::max(double(i), top);
+      return std::max(0.0, half + 0.5 - std::abs(double(i) + 0.5 - middle)) * std::max(0.0, shown);
+    };
+
+    std::vector<std::pair<int, double>> at;       // column, weight
+    double all = 0;
+    for (size_t i = first; i < last; i++) {
+      at.emplace_back(rows[i].column, weight(i));
+      all += at.back().second;
+    }
+    std::sort(at.begin(), at.end());
+    int median = at.back().first;
+    double below = 0;
+    for (const auto & [column, w] : at)
+      if ((below += w) >= all / 2) {
+        median = column;
+        break;
+      }
+
+    double sum = 0, weights = 0;
+    for (const auto & [column, w] : at)
+      if (std::abs(column - median) <= half + 1) {
+        sum += column * w;
+        weights += w;
+      }
+    return weights > 0 ? sum / weights : median;
+  }
 }

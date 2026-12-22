@@ -169,6 +169,9 @@ class mainWindow_c : public LFl_Double_Window {
   Fl_Choice *RotationMoves;
   /* the mode RotationMoves chooses, ROTATION_OFF for off */
   rotationMode_e rotationMode(void) const;
+  /* the play and bevel a solve of the problem with this mode checks turns
+   * for: its own, else the default of pieces that turn or do not */
+  rotationGeometry::model_t rotationModelInUse(const problem_c & problem) const;
   /* the selected problem's model for rotation moves: play and bevel of its pieces */
   Fl_Value_Input *RotationPlay, *RotationBevel;
 
