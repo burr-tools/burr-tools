@@ -628,7 +628,15 @@ void TestSolver::theExplorerKeepsTheDeepestPathAndItsMoves() {
   m->deepest();
   QVERIFY(m->busy());
   QVERIFY(!m->canDeepest());
-  QTest::qWait(50);
+  // stopped once it is a few moves deep, however long that takes here: then
+  // there is something below the moves beside the path
+  const auto deepestColumn = [m] {
+    int c = 0;
+    for (int r = 0; r < m->rows()->count(); r++)
+      c = std::max(c, m->rows()->value(r, QStringLiteral("column")).toInt());
+    return c;
+  };
+  QTRY_VERIFY_WITH_TIMEOUT(!m->busy() || deepestColumn() >= 4, 60000);
   if (m->busy())
     m->analyzeAll();                               // Stop
   QVERIFY(settled(m));
@@ -646,10 +654,7 @@ void TestSolver::theExplorerKeepsTheDeepestPathAndItsMoves() {
   QVERIFY(m->leadsScene());
   QVERIFY(m->selectedRow() > 0);
   // the moves beside the path have nothing below them
-  int deepest = 0;
-  for (int r = 0; r < m->rows()->count(); r++)
-    deepest = std::max(deepest, m->rows()->value(r, QStringLiteral("column")).toInt());
-  QVERIFY(m->rows()->value(m->selectedRow(), QStringLiteral("column")).toInt() >= deepest - 1);
+  QVERIFY(m->rows()->value(m->selectedRow(), QStringLiteral("column")).toInt() >= deepestColumn() - 1);
   // again: the same path, nothing left to prune
   const int kept = m->rows()->count(), end = m->selected();
   m->select(0);
