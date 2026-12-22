@@ -488,6 +488,7 @@ QVariantList CommandController::shortcutHelp(void) const {
     row(tr("Analyze: every move from the selected state") + singleOff, { QVariant(alt({ QStringLiteral("A") })) }),
     row(tr("Analyze all from it; again to stop") + singleOff, { QVariant(alt({ shift, QStringLiteral("A") })) }),
     row(tr("Prune: keep only the path from the assembly") + singleOff, { QVariant(alt({ QStringLiteral("P") })) }),
+    row(tr("Deepest: keep the longest path and the moves beside it") + singleOff, { QVariant(alt({ shift, QStringLiteral("P") })) }),
     row(tr("Go to the state a loop returns to"),
         { QVariant(alt({ QStringLiteral("Enter") })), QVariant(alt({}, tr("Double-click the loop"))) }),
     row(tr("A move's pieces solid, the others as wireframe"), { QVariant(alt({}, tr("Hover a move below the selected state"))) }),

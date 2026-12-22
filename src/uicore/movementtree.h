@@ -143,6 +143,11 @@ namespace btui {
     bool done = false;      ///< a removal that leaves only single pieces: nothing below
     bool expanded = false;
     bool gone = false;      ///< pruned
+    /* A move that was a loop until its state was pruned: that state's depth,
+     * when it was nearer the assembly than this one is; -1 else. The way
+     * here is the long way round, so deepest() does not go on from it until
+     * it is analyzed, and a shorter way found to it takes the state over. */
+    int nearer = -1;
     /* The analysator's node for the move (Move, Loop, Removal), which tells
      * siblings apart; and the node's state in its own part (Root, Move, Part,
      * a removal into one part of more than one piece), which is analyzed. A
@@ -272,6 +277,27 @@ namespace btui {
      * do not change. The number of branches removed. */
     int prune(int id);
 
+    /* The way that goes the deepest in the tree as it is: the most moves
+     * from the assembly, each to a state new on the way (a loop leads
+     * nowhere new). A removal into two parts goes on in both, one after the
+     * other as the player takes them, so their moves add up. Of ways of as
+     * many moves, one that takes every piece apart, then the stored
+     * disassembly's, then the first. */
+    struct Deepest {
+      std::vector<int> nodes;   ///< the way's, from the assembly down; both parts' of a split
+      int end = root;           ///< the deepest node of it
+      int moves = 0;
+      bool apart = false;       ///< every piece out at its end
+    };
+    Deepest deepest(void) const;
+    /* Keep only what shows that way: its nodes and every move from them,
+     * with nothing below the moves that are not on it. A loop to a state that
+     * went becomes a move again, as in prune(). The way, opened; `removed`
+     * the number of nodes that went. */
+    Deepest pruneToDeepest(int * removed = nullptr);
+    /* whether a state's moves were ever looked for in this tree */
+    bool explored(void) const { return m_explored; }
+
     // --- the stored disassembly -----------------------------------------------------------
     /* whether `solution` is the one the tree marks (null: none), move for
      * move: Analyse can replace a disassembly with another */
@@ -381,6 +407,7 @@ namespace btui {
     bool m_budgetReached = false;
     std::unique_ptr<Search> m_search;
     int m_shownChanges = 0;
+    bool m_explored = false;
   };
 }
 

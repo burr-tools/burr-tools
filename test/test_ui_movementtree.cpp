@@ -419,6 +419,128 @@ TEST_CASE("a removal into single pieces is done, into one bigger part it is that
   CHECK(sawPartState);
 }
 
+namespace {
+
+  /* the most moves below `id`, by plain recursion: what deepest() must find */
+  int longest(const MovementTree & t, int id) {
+    const MoveNode & n = t.node(id);
+    int best = 0;
+    const bool split = n.kind == MoveKind::Removal && !n.children.empty()
+                       && t.node(n.children.front()).kind == MoveKind::Part;
+    for (int c : n.children) {
+      const MoveNode & k = t.node(c);
+      if (k.kind == MoveKind::Loop || (k.nearer >= 0 && !k.analyzed))
+        continue;
+      const int below = longest(t, c) + (k.kind == MoveKind::Part ? 0 : 1);
+      best = split ? best + below : std::max(best, below);
+    }
+    return best;
+  }
+
+  void analyzeAll(MovementTree & t, int budget) {
+    t.startAll(MovementTree::root, budget);
+    while (t.analyzeNext()) {}
+  }
+}
+
+TEST_CASE("the deepest path keeps the moves beside it and nothing below them", "[ui][movements]") {
+  // without its disassembly, as an assembly nobody took apart yet
+  auto t = treeOf(pelikan(), false);
+  CHECK_FALSE(t->explored());
+  CHECK(t->deepest().moves == 0);
+  analyzeAll(*t, 3000);
+  CHECK(t->explored());
+  const MovementTree::Deepest d = t->deepest();
+  CHECK(d.moves > 3);
+  CHECK(d.moves == longest(*t, MovementTree::root));
+  REQUIRE(d.nodes.front() == MovementTree::root);
+  CHECK(t->node(d.end).depth == d.moves);             // no split on the way: one line
+  REQUIRE(d.nodes.size() == size_t(d.moves) + 1);
+  std::map<int, size_t> beside;
+  for (size_t i = 0; i < d.nodes.size(); i++) {
+    CHECK(t->node(d.nodes[i]).kind != MoveKind::Loop);
+    if (i > 0)
+      CHECK(t->node(d.nodes[i]).parent == d.nodes[i - 1]);
+    beside[d.nodes[i]] = t->node(d.nodes[i]).children.size();
+  }
+
+  const int before = t->size();
+  int removed = 0;
+  const MovementTree::Deepest kept = t->pruneToDeepest(&removed);
+  CHECK(kept.nodes == d.nodes);
+  CHECK(removed > 0);
+  CHECK(t->size() == before - removed);
+  const std::set<int> on(d.nodes.begin(), d.nodes.end());
+  size_t shown = 1;
+  for (int id : d.nodes) {
+    REQUIRE(t->valid(id));
+    CHECK(t->node(id).children.size() == beside[id]);   // every move from the path's states stays
+    shown += beside[id];
+    for (int c : t->node(id).children) {
+      REQUIRE(t->valid(c));
+      if (!on.count(c))
+        for (int part : t->node(c).children) {          // a removal into two parts keeps them, bare
+          CHECK(t->node(part).kind == MoveKind::Part);
+          CHECK(t->node(part).children.empty());
+        }
+      if (t->node(c).kind == MoveKind::Loop)
+        CHECK(t->valid(t->node(c).loopTarget));
+    }
+  }
+  CHECK(t->rows().size() == shown);                     // the whole of it open
+
+  // again: nothing more to prune, the same way -- a loop to a state that
+  // went is a move again, but not a way deeper
+  const MovementTree::Deepest again = t->pruneToDeepest(&removed);
+  CHECK(removed == 0);
+  CHECK(again.nodes == d.nodes);
+}
+
+TEST_CASE("analyzed again after a prune to the deepest path, the tree is as deep as before", "[ui][movements]") {
+  // the turning puzzle only slid: its whole tree is some fifty nodes
+  auto t = turningTree(false);
+  analyzeAll(*t, 5000);
+  REQUIRE_FALSE(t->budgetReached());
+  const int size = t->size(), moves = t->deepest().moves;
+  CHECK(moves > 1);
+  int removed = 0;
+  t->pruneToDeepest(&removed);
+  REQUIRE(removed > 0);
+  analyzeAll(*t, 5000);
+  CHECK(t->size() == size);
+  CHECK(t->deepest().moves == moves);
+  CHECK(longest(*t, MovementTree::root) == moves);
+
+  // a burr's, as far as a budget goes: a state's depth is again the fewest
+  // moves to it, though the prune left some held the long way round
+  auto b = treeOf(pelikan(), false);
+  analyzeAll(*b, 1500);
+  const int deep = b->deepest().moves;
+  b->pruneToDeepest();
+  analyzeAll(*b, 1500);
+  CHECK(b->deepest().moves <= deep + 1);
+  for (int id = 0; id < b->idLimit(); id++)
+    if (b->valid(id) && b->node(id).kind == MoveKind::Loop && b->valid(b->node(id).loopTarget)
+        && b->node(b->node(id).loopTarget).nearer < 0)
+      CHECK(b->node(b->node(id).loopTarget).depth <= b->node(id).depth);
+}
+
+TEST_CASE("the deepest path goes on in both parts of a split, their moves added", "[ui][movements]") {
+  // along the stored disassembly, which comes apart: only its own states are in the tree
+  auto t = treeOf(pelikan());
+  for (int g = 1; g <= t->solutionMoves(); g++)
+    REQUIRE(t->nodeForStep(g) >= 0);
+  bool split = false;
+  for (int id = 0; id < t->idLimit(); id++)
+    split = split || (t->valid(id) && t->node(id).kind == MoveKind::Part);
+  const MovementTree::Deepest d = t->deepest();
+  CHECK(d.moves == longest(*t, MovementTree::root));
+  CHECK(d.moves == t->solutionMoves());
+  CHECK(d.apart);
+  CHECK(split);
+  CHECK(d.nodes.size() == size_t(t->size()));
+}
+
 TEST_CASE("Analyze all goes breadth first until nothing is left or the budget is reached", "[ui][movements]") {
   auto t = treeOf(pelikan());
   t->startAll(MovementTree::root, 40);

@@ -20,7 +20,7 @@ import BurrTools.Ui
 //
 //   ├────────────────────────────────────────────┤
 //   │ MOVEMENTS  Assembly #3                ① [×] │
-//   │ ② [Analyze] [Analyze all] [Prune]          │
+//   │ ② [Analyze] [Analyze all] [Prune] [Deepest]│
 //   │ ③ SOLUTION PATH  4 of 8 moves  24 states · │
 //   │   ▓▓▓▓▓▓▓▓░░░░░░░░    (no stored one: said) │
 //   ├────────────────────────────────────────────┤
@@ -181,6 +181,20 @@ Item {
                 onClicked: {
                     root.mv.prune()
                     root.treeFocusAfterClick(pruneButton)
+                }
+            }
+            BtButton {
+                id: deepestButton
+                objectName: "solver.movements.deepest"
+                small: true
+                text: qsTr("Deepest")
+                enabled: root.mv.canDeepest
+                Accessible.description: qsTr("Keep the longest path without loops, and the moves beside it with nothing below them (Shift+P)")
+                BtToolTip { shown: deepestButton.hovered || deepestButton.visualFocus; text: deepestButton.Accessible.description }
+                focusPolicy: Qt.TabFocus
+                onClicked: {
+                    root.mv.deepest()
+                    root.treeFocusAfterClick(deepestButton)
                 }
             }
             Item { Layout.fillWidth: true }

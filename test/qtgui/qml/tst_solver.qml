@@ -669,6 +669,13 @@ TestCase {
         mouseClick(item("solver.movements.prune"))
         verify(tree.activeFocus)
         verify(App.solver.movements.note.startsWith("Pruned"))
+        // Deepest: what is left is one path and its moves; the row of buttons fits the card
+        const deep = item("solver.movements.deepest")
+        const actions = item("solver.movements.actions")
+        verify(deep.mapToItem(actions, deep.width, 0).x <= actions.width + 0.5, "the four buttons on the card")
+        mouseClick(deep)
+        verify(tree.activeFocus)
+        verify(App.solver.movements.note.startsWith("Deepest path"), App.solver.movements.note)
         // the counts stay on the card, on a line of their own when the row is full (item 5)
         const meter = item("solver.movements.meter")
         const counts = item("solver.movements.meter.counts")

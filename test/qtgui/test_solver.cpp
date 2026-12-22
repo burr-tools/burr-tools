@@ -617,6 +617,51 @@ void TestSolver::theExplorerAnalyzesJumpsALoopAndPrunes() {
   QCOMPARE(m->rows()->value(1, QStringLiteral("column")).toInt(), 1);   // it keeps its column
 }
 
+void TestSolver::theExplorerKeepsTheDeepestPathAndItsMoves() {
+  SolverFixture f(false);
+  SolverController * s = f.solver();
+  MovementsController * m = s->movements();
+  QVERIFY(!m->canDeepest());
+  s->toggleExplorer(QStringLiteral("movements"));
+  QVERIFY(m->canDeepest());
+  // nothing looked for yet: everything first, and stopped it prunes nothing
+  m->deepest();
+  QVERIFY(m->busy());
+  QVERIFY(!m->canDeepest());
+  QTest::qWait(50);
+  if (m->busy())
+    m->analyzeAll();                               // Stop
+  QVERIFY(settled(m));
+  if (!m->note().startsWith(QStringLiteral("Analyze all stopped")))
+    QSKIP("the whole tree was analyzed before the stop");
+  QVERIFY(m->rows()->count() > 1);
+
+  // from what was found: the path to its end, which is selected and leads the scene
+  const int before = m->rows()->count();
+  QVERIFY(m->key(Qt::Key_P, true));
+  QVERIFY(!m->busy());
+  QVERIFY(m->rows()->count() < before);
+  QVERIFY2(m->note().startsWith(QStringLiteral("Deepest path: ")), qPrintable(m->note()));
+  QVERIFY(m->note().contains(QStringLiteral("below the other moves")));
+  QVERIFY(m->leadsScene());
+  QVERIFY(m->selectedRow() > 0);
+  // the moves beside the path have nothing below them
+  int deepest = 0;
+  for (int r = 0; r < m->rows()->count(); r++)
+    deepest = std::max(deepest, m->rows()->value(r, QStringLiteral("column")).toInt());
+  QVERIFY(m->rows()->value(m->selectedRow(), QStringLiteral("column")).toInt() >= deepest - 1);
+  // again: the same path, nothing left to prune
+  const int kept = m->rows()->count(), end = m->selected();
+  m->select(0);
+  m->deepest();
+  QCOMPARE(m->rows()->count(), kept);
+  QCOMPARE(m->selected(), end);
+  QVERIFY(!m->note().contains(QStringLiteral("Pruned")));
+  // off with the single-key shortcuts, as P
+  f.app->settings()->setSingleKeyShortcuts(false);
+  QVERIFY(!m->key(Qt::Key_P, true));
+}
+
 void TestSolver::theExplorerFollowsThePlayerAndAPickedRowStopsIt() {
   SolverFixture f(false);
   SolverController * s = f.solver();

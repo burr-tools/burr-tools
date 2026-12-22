@@ -106,6 +106,7 @@ private:
   Q_PROPERTY(bool canAnalyze READ canAnalyze NOTIFY changed FINAL)
   Q_PROPERTY(bool canAnalyzeAll READ canAnalyzeAll NOTIFY changed FINAL)
   Q_PROPERTY(bool canPrune READ canPrune NOTIFY changed FINAL)
+  Q_PROPERTY(bool canDeepest READ canDeepest NOTIFY changed FINAL)
   Q_PROPERTY(int pathFound READ pathFound NOTIFY changed FINAL)
   Q_PROPERTY(int pathTotal READ pathTotal NOTIFY changed FINAL)
   Q_PROPERTY(QString countsText READ countsText NOTIFY changed FINAL)
@@ -156,6 +157,7 @@ public:
   bool canAnalyze(void) const;
   bool canAnalyzeAll(void) const;
   bool canPrune(void) const;
+  bool canDeepest(void) const { return m_tree && !busy(); }
   int pathFound(void) const { return m_tree ? m_tree->solutionMovesFound() : 0; }
   int pathTotal(void) const { return m_tree ? m_tree->solutionMoves() : 0; }
   QString countsText(void) const;
@@ -181,6 +183,11 @@ public:
   /* Analyze all from the selection, or Stop the search under way */
   Q_INVOKABLE void analyzeAll(void);
   Q_INVOKABLE void prune(void);
+  /* Keep the deepest way from the assembly, and beside it the moves its
+   * states offer with nothing below them (MovementTree::pruneToDeepest); a
+   * tree nobody analyzed yet is analyzed first, as Analyze all does --
+   * stopped, it is left as it is. The way's end is selected. */
+  Q_INVOKABLE void deepest(void);
   /* a loop row: select the state it returns to */
   Q_INVOKABLE void jump(int id);
   /* the tree's keys, with the tree focused; true when the key was the tree's */
@@ -215,6 +222,8 @@ private:
   /* the step under way cut short and waited for, before the tree goes */
   void waitForSearch(void);
   void searchEnded(void);
+  void startSearchAll(int from);
+  void showDeepest(void);
   int highlighted(void) const;
   QString moveText(const btui::MoveNode & n) const;
   /* a move as a screen reader says it: a turn in words */
@@ -259,6 +268,7 @@ private:
   // Analyze's state (-1: Analyze all) and its children before
   std::shared_ptr<rotationContext_c> m_context;
   int m_one = -1;
+  bool m_thenDeepest = false;   ///< deepest() waits for the Analyze all under way
   std::vector<int> m_had;
   bool m_stepping = false;
   bool m_stopping = false;
