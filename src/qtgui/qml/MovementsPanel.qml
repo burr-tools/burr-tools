@@ -562,7 +562,8 @@ Item {
                                     width: 9
                                     height: 9
                                     radius: 2
-                                    color: row.chipColors[chip.index]
+                                    // none for a moment as the row is reused for a move of fewer pieces
+                                    color: row.chipColors[chip.index] ?? "transparent"
                                 }
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
