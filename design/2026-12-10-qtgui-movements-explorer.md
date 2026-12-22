@@ -190,7 +190,23 @@ Built from the Sliding and Turns mock's explorer and the product feedback of
   - Following the player adds only the path's states, each built from the
     stored move (`addPathStep`), not by analyzing every state on the way
     (step 48 went from 15 s and 180,000 nodes to 0.1 ms and 51).
-  - The indent narrows (to 4 px at least) so the deepest column shown fits.
+  - The indent narrows until the deepest column fits, but no more than a
+    path of as many rows as show needs (6 px at least). A deeper tree is
+    drawn as wide as it is and goes sideways by itself (2026-12-23, review
+    of #246: from about 80 moves on the rows were off the card): the rows
+    in the middle of the view stay in the middle of the card, wherever it
+    is scrolled to or grows (`btui::viewColumn`,
+    `MovementsController::viewColumn`). No scroll bar and nothing to drag.
+    The selected row stays in sight until the tree is scrolled by hand.
+    Where a deep branch ends beside a shallow one the view goes with most
+    of its rows.
+  - Rows going by under the pointer while the tree scrolls are not hovered:
+    each would light its pieces and draw the 3D view again.
+  - A row's lines are one item (`MoveLines`, `movelinesitem.cpp`), not a
+    Rectangle each, and a row's lines, marker and words sit on one strip, so
+    going sideways moves one item per row. Scrolling 20,007 open rows on
+    Direct3D (RTX 3080 Ti, 5 rows a frame): 30 ms a frame before, 67 ms at
+    worst; 7 ms now, 13 ms at worst.
 
 ## 7. Status (2026-12-13)
 
@@ -230,8 +246,8 @@ Open, not blocking:
 - ~~A click on a row's marker probably selects the row too.~~ It did
   (review of #246, item 8). Decided 2026-12-21: a marker click only opens,
   closes or analyzes; the selection, the scene and the player stay.
-- A deep row draws its lines and loop lanes with a Rectangle each; profile
-  a deep tree, and draw a row's lines in one item if it shows.
+- ~~A deep row draws its lines and loop lanes with a Rectangle each.~~ It
+  showed (2026-12-23): a row's lines are one item now, section 6.
 - The right card's width is the mouse's only (no keys); the README says so.
 - Focus inside the tree when the controller closes Movements (a search
   starts, the document changes) goes nowhere.
