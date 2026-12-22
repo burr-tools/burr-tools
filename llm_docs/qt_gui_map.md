@@ -17,6 +17,7 @@
 | `solvercontroller` | the Solver workspace (C19–C21): the solver thread and the background analysis, polled; the solutions, the player, the piece chips, Manage; the busy gate it sets on the document (`App.solver`) |
 | `movementscontroller` | the Movements explorer (C21, `App.solver.movements`): `btui::MovementTree` as tree rows with their lines and loop lanes, the selection and the scene it leads, the hover highlight, following the player, Analyze and Analyze all on a worker thread (Stop cuts a planner run short); drawn by `MovementsPanel.qml`, the lower part of `SolverRightCard.qml` while open |
 | `optimizecontroller` | Optimize turns (`App.solver.optimize`): `btui::TurnOptimizer` polled, its progress and report worded; Keep goes through `SolverController::keepOptimizedTurns`; drawn by `OptimizeTurnsDialog.qml` |
+| `movelinesitem` | a Movements row's tree lines or loop lanes, one scene graph item (`MoveLines` in QML) |
 | `inspectorcontroller` | the inspector (C03–C05): sections' open state, each voxel type's Transform buttons, whether an operation may run and why not, running it through `btui::shapeops`, its 3D preview |
 | `voxelviewport`, `viewcubeitem`, `scenerenderer`, `offscreenrenderer`, `pipelinecache`, `earlydevice`, `shaders/` | the 3D view on QRhi: render thread, offscreen renders, pipeline cache, shaders compiled by `qsb` |
 | `theme.{h,cpp}`, `resources/design-tokens.json` | every colour, size and duration of the spec, light and dark, Standard and Minimal |
