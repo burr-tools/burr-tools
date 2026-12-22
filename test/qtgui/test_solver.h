@@ -31,6 +31,7 @@ private slots:
   void movementsOpensASolutionWithOrWithoutItsDisassembly();
   void theMovementsExplorerFoldsTheLeftCardAndWidensTheRight();
   void theExplorerAnalyzesJumpsALoopAndPrunes();
+  void theExplorerKeepsTheDeepestPathAndItsMoves();
   void theExplorerFollowsThePlayerAndAPickedRowStopsIt();
   void hoveringAMoveBelowTheSelectionLightsItsPieces();
   void theExplorersWordsCountAsThePlayerDoes();

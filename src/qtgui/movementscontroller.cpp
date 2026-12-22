@@ -861,20 +861,23 @@ void MovementsController::analyzeAll(void) {
       stopSearch();
       return;
     }
-    if (!canAnalyzeAll())
-      return;
-    m_tree->startAll(m_selected);
-    m_tree->setExpanded(m_selected, true);
-    m_rowsClock.start();
-    m_rowsCost = 0;
-    m_one = -1;
-    if (m_tree->beginNext()) {
-      runStep();
-      setNote(tr("Analyzing…"), true);
-    } else
-      searchEnded();
-    emit changed();
+    if (canAnalyzeAll())
+      startSearchAll(m_selected);
   });
+}
+
+void MovementsController::startSearchAll(int from) {
+  m_tree->startAll(from);
+  m_tree->setExpanded(from, true);
+  m_rowsClock.start();
+  m_rowsCost = 0;
+  m_one = -1;
+  if (m_tree->beginNext()) {
+    runStep();
+    setNote(tr("Analyzing…"), true);
+  } else
+    searchEnded();
+  emit changed();
 }
 
 void MovementsController::runStep(void) {
@@ -904,7 +907,7 @@ void MovementsController::waitForSearch(void) {
     m_context->stop();
   m_searcher->wait();
   // the queued stepDone finds nothing to do
-  m_stepping = m_stopping = false;
+  m_stepping = m_stopping = m_thenDeepest = false;
   if (m_tree)
     m_tree->dropSearch();
   if (m_context)
@@ -950,6 +953,7 @@ bool MovementsController::takeStep(void) {
         m_context->resume();
       const bool all = m_one < 0;
       m_one = -1;
+      m_thenDeepest = false;
       m_stepping = m_stopping = false;
       emit busyChanged();
       refreshRows();
@@ -1007,6 +1011,7 @@ bool MovementsController::takeStep(void) {
     if (m_context)
       m_context->resume();
     m_one = -1;
+    m_thenDeepest = false;
     m_stepping = m_stopping = false;
     emit busyChanged();
     emit changed();
@@ -1017,6 +1022,12 @@ bool MovementsController::takeStep(void) {
 void MovementsController::searchEnded(void) {
   // Analyze all is over: nothing left, or as far as it goes
   const bool was = std::exchange(m_stepping, false);
+  if (std::exchange(m_thenDeepest, false)) {
+    if (was)
+      emit busyChanged();
+    showDeepest();
+    return;
+  }
   refreshRows();
   setNote(m_tree->budgetReached()
             ? tr("Analyze all stopped at %1, the most it explores").arg(countsText())
@@ -1037,6 +1048,43 @@ void MovementsController::prune(void) {
     emit changed();
     emit selectionChanged();
   });
+}
+
+void MovementsController::deepest(void) {
+  guarded([&] {
+    if (!canDeepest())
+      return;
+    if (m_tree->explored()) {
+      showDeepest();
+      emit changed();
+      return;
+    }
+    // nobody looked for a move yet: everything first, as Analyze all does
+    m_thenDeepest = true;
+    startSearchAll(btui::MovementTree::root);
+  });
+}
+
+void MovementsController::showDeepest(void) {
+  // before pruneToDeepest: it ends the run
+  const bool partly = m_tree->budgetReached();
+  int removed = 0;
+  const btui::MovementTree::Deepest d = m_tree->pruneToDeepest(&removed);
+  refreshRows();
+  const QString moves = d.moves == 1 ? tr("1 move") : tr("%1 moves").arg(d.moves);
+  const QString found = d.moves == 0 ? tr("No move from the assembly was found")
+                        //: %1: "12 moves"
+                        : d.apart ? tr("Deepest path: %1, to every piece apart").arg(moves)
+                        : partly  ? tr("Deepest path of what was explored: %1").arg(moves)
+                                  : tr("Deepest path: %1").arg(moves);
+  setNote(removed == 0   ? found
+          //: %1: "Deepest path: 12 moves"
+          : removed == 1 ? tr("%1. Pruned 1 state below the other moves").arg(found)
+                         : tr("%1. Pruned %2 states below the other moves").arg(found).arg(removed), true);
+  // its end, the scene there: picked, as a click on its row
+  const bool lead = std::exchange(m_leads, true);
+  selectNow(d.end, lead);
+  emit userSelected();
 }
 
 void MovementsController::jump(int id) {
@@ -1106,9 +1154,12 @@ bool MovementsController::key(int key, bool shift) {
         analyze();
       return true;
     case Qt::Key_P:
-      if (!letters || shift)
+      if (!letters)
         return false;
-      prune();
+      if (shift)
+        deepest();
+      else
+        prune();
       return true;
     default:
       return false;
