@@ -41,6 +41,7 @@ private slots:
   void analyzeAllRunsInSlicesAndStops();
   void analyzeAllTakesManyStatesACall();
   void moreLoopsThanLanesDrawTheLitOneAlone();
+  void theLinesBesideTheCardAreNotDrawn();
   void theExplorerOpensEmptyAndFollowsFromThePlayersNextMove();
   void optionsArePerProblemAndCountTheirChanges();
   void aSolutionExportsEachPlacedShapeOnce();

@@ -21,6 +21,7 @@
 #include "test_builds.h"
 
 #include "buildqueue.h"
+#include "lazyrowsmodel.h"
 #include "rowsmodel.h"
 
 #include <QAbstractItemModelTester>
@@ -373,6 +374,64 @@ void TestBuilds::keyedRowsInsertAndRemoveWhereTheyStand() {
   QCOMPARE(m.count(), 0);
   m.setRows(rowsOf({ 4, 7 }));
   QCOMPARE(namesIn(m), QStringList({ "S4", "S7" }));
+}
+
+void TestBuilds::lazyRowsAreMadeWhenAskedFor() {
+  std::vector<int> keys;
+  int made = 0;
+  LazyRowsModel m({ "key", "name" }, [&](int row) -> QVariantList {
+    made++;
+    return { keys[size_t(row)], QStringLiteral("S%1").arg(keys[size_t(row)]) };
+  });
+  QAbstractItemModelTester tester(&m, QAbstractItemModelTester::FailureReportingMode::QtTest);
+  QSignalSpy inserted(&m, &QAbstractItemModel::rowsInserted);
+  QSignalSpy removed(&m, &QAbstractItemModel::rowsRemoved);
+  QSignalSpy count(&m, &LazyRowsModel::countChanged);
+  const auto set = [&](const std::vector<int> & k, int anchor = -1) {
+    inserted.clear();
+    removed.clear();
+    keys = k;
+    m.setKeys(k, anchor);
+    if (m.count() != int(k.size()))
+      return false;
+    for (int i = 0; i < m.count(); i++)
+      if (m.value(i, QStringLiteral("key")).toInt() != k[size_t(i)])
+        return false;
+    return true;
+  };
+  const auto span = [](const QSignalSpy & spy, int i) { return QPoint(spy.at(i).at(1).toInt(), spy.at(i).at(2).toInt()); };
+  QVERIFY(set({ 1, 2, 3 }));
+  // a row opened, and shut: one insertion, one removal, where they stand
+  QVERIFY(set({ 1, 2, 7, 8, 9, 3 }));
+  QCOMPARE(inserted.count(), 1);
+  QCOMPARE(span(inserted, 0), QPoint(2, 4));
+  QVERIFY(set({ 1, 2, 3 }));
+  QCOMPARE(removed.count(), 1);
+  QCOMPARE(span(removed, 0), QPoint(2, 4));
+  // changed all over: the anchor's row moves with it, the others are told as changed
+  QVERIFY(set({ 1, 10, 2, 11, 12, 3, 13 }, 2));
+  QCOMPARE(inserted.count(), 2);
+  QCOMPARE(span(inserted, 1), QPoint(1, 1));           // one row before it
+  QVERIFY(set({ 10, 2, 3 }, 2));
+  QCOMPARE(removed.count(), 2);
+  // the anchor gone, or none
+  QVERIFY(set({ 5, 3, 6, 1 }, 2));
+  QVERIFY(set({}));
+  QCOMPARE(m.count(), 0);
+  QVERIFY(!m.value(0, QStringLiteral("name")).isValid());
+  QVERIFY(set({ 4 }));
+  // the same again: no row comes or goes
+  count.clear();
+  QVERIFY(set({ 4 }));
+  QCOMPARE(count.count(), 0);
+  QCOMPARE(inserted.count() + removed.count(), 0);
+  // a row is made once for all its roles, and only a row asked for
+  made = 0;
+  QVERIFY(set(range(0, 1000)));
+  made = 0;
+  QCOMPARE(m.value(500, QStringLiteral("key")).toInt(), 500);
+  QCOMPARE(m.value(500, QStringLiteral("name")).toString(), QStringLiteral("S500"));
+  QCOMPARE(made, 1);
 }
 
 void TestBuilds::keyedRowsOutOfOrderFallBackToPositions() {
