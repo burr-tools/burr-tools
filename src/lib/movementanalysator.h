@@ -116,7 +116,7 @@ class movementAnalysator_c {
     bool skipPartialRemovals = false;
     std::vector<unsigned int> slidScratch;
     disassemblerNodePtr newNode(unsigned int amount);
-    disassemblerNodePtr newNodeMerge(const disassemblerNode_c *n0, const disassemblerNode_c *n1);
+    bool mergeMovement(const disassemblerNode_c *n0, const disassemblerNode_c *n1);
 
   public:
 
