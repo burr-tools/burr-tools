@@ -658,15 +658,19 @@ disassemblerNodePtr movementAnalysator_c::newNode(unsigned int amount) {
   return n;
 }
 
-/* creates a new node that contains the merged movements of the given 2 nodes
+/* sets up the movement array with the merged movements of the given 2 nodes,
+ * for newNode to create the merged node from
  * merged movement means that a piece is moved the maximum amount specified in
  * both nodes. But only one direction is allowed, so if one piece moves this
- * way and another piece that way 0 is returned
- * the function also returns zero, if the new node would be identical to n1 or n0
+ * way and another piece that way false is returned
+ * the function also returns false, if the new node would be identical to n1 or n0
  * also the amount must be identical in both nodes, so if piece a moves 1 unit
- * in node n0 and another piece move 2 units in node n1 0 is returned
+ * in node n0 and another piece move 2 units in node n1 false is returned
+ *
+ * most pairs do not merge, so this must not touch any node handle: find()
+ * calls it for every pair
  */
-disassemblerNodePtr movementAnalysator_c::newNodeMerge(const disassemblerNode_c *n0, const disassemblerNode_c *n1) {
+bool movementAnalysator_c::mergeMovement(const disassemblerNode_c *n0, const disassemblerNode_c *n1) {
 
   // assert that direction are along the same axis
   bt_assert((nextdir | 1) == (n0->getDirection() | 1));
@@ -675,9 +679,9 @@ disassemblerNodePtr movementAnalysator_c::newNodeMerge(const disassemblerNode_c 
   bool invert0 = (nextdir != n0->getDirection());
   bool invert1 = (nextdir != n1->getDirection());
 
-  // both nodes need to have the same movement amount, if not return 0
+  // both nodes need to have the same movement amount
   int amount = n0->getAmount();
-  if (amount != n1->getAmount()) return nullptr;
+  if (amount != n1->getAmount()) return false;
 
   /* we need to make sure the new node is different from n0 and n1
    */
@@ -712,12 +716,10 @@ disassemblerNodePtr movementAnalysator_c::newNodeMerge(const disassemblerNode_c 
   }
 
   // if no or all pieces are moved, exit, this created degenerated nodes
-  if (moved == 0 || moved == next_pn) return nullptr;
+  if (moved == 0 || moved == next_pn) return false;
 
   // if the new node is equal to n0 or n1, exit
-  if (!different0 || !different1) return nullptr;
-
-  return newNode(amount);
+  return different0 && different1;
 }
 
 
@@ -756,81 +758,80 @@ void movementAnalysator_c::init_find(const disassemblerNodePtr & nd, const std::
  */
 disassemblerNodePtr movementAnalysator_c::find(void) {
 
-  disassemblerNodePtr n;
+  // go on to the next piece, or the next direction after the last piece;
+  // true when that was the last direction too
+  auto advance = [this]() {
+    nextpiece++;
+    if (nextpiece < next_pn)
+      return false;
+    nextpiece = 0;
+    nextdir++;
+    return nextdir >= 2*cache->numDirections();
+  };
 
-  // repeat until we either find a movement or have checked everything
-  while (!n) {
+  // end a step of the removal states 0 and 1
+  auto endRemovalStep = [this](bool lastDirection) {
+    if (lastDirection) {
+      nextdir = 0;
+      if (nextstate == 1)
+        nodes->clear();
+      nextstate++;
+    }
+  };
+
+  // repeat until we either find a movement or have checked everything. Most
+  // steps find nothing, so node handles exist only where there is a node: one
+  // that lives across the loop is written and tested in every step
+  for (;;) {
 
     switch (nextstate) {
       case 0:
-        // check, if a single piece can be removed
-        if (checkmovement(1, 30000))
-          n = newNode(30000);
-
-        nextpiece++;
-        if (nextpiece >= next_pn) {
-          nextpiece = 0;
-          nextdir++;
-          if (nextdir >= 2*cache->numDirections()) {
-            nextstate++;
-            nextdir = 0;
-          }
-        }
-        break;
       case 1:
-        // check, if a group of pieces can be removed
-        if (checkmovement(next_pn/2, 30000))
-          n = newNode(30000);
-
-        nextpiece++;
-        if (nextpiece >= next_pn) {
-          nextpiece = 0;
-          nextdir++;
-          if (nextdir >= 2*cache->numDirections()) {
-            nextstate++;
-            nextdir = 0;
-            nodes->clear();
+        {
+          // check, if a single piece (state 0) or a group of pieces (state 1)
+          // can be removed
+          if (checkmovement(nextstate == 0 ? 1 : next_pn/2, 30000)) {
+            disassemblerNodePtr n = newNode(30000);
+            endRemovalStep(advance());
+            stats.nodesReturned++;
+            return n;
           }
+          endRemovalStep(advance());
         }
         break;
       case 2:
         // check, if pieces can be moved
         if ((nextstep <= maxstep) && checkmovement(next_pn/2, nextstep)) {
-          n = newNode(nextstep);
+          disassemblerNodePtr n = newNode(nextstep);
           bt_assert(n);
+
+          // if we can move something, we try larger steps
+          nextstep++;
 
           // we need to merge the gained node with all already found
           // nodes with the same step and if that leads to valid new nodes
           // we also need to return those
 
           // but first we check, if we have this node already found (maybe via a merger)
-          // and if so we delete it
-          if (nodes->insert(n)) {
-            n.reset();
-
-          } else {
-
+          // and if so we drop it
+          if (!nodes->insert(n)) {
             nextstate = 99;
             state99node = n;
             nodes->initScan();
             state99nextState = 2;
+            stats.nodesReturned++;
+            return n;
           }
-
-          // if we can move something, we try larger steps
-          nextstep++;
 
         } else {
 
           // if not, lets try the next piece
           nextstep = 1;
-          nextpiece++;
-          if (nextpiece >= next_pn) {
-            nextpiece = 0;
-            nextdir++;
+          const bool lastDirection = advance();
+          if (nextpiece == 0) {
             nodes->clear();
-            if (nextdir >= 2*cache->numDirections()) {
+            if (lastDirection)
               nextstate++;
-            }
           }
         }
         break;
@@ -851,17 +852,18 @@ disassemblerNodePtr movementAnalysator_c::find(void) {
         {
           const disassemblerNode_c * nd2 = nodes->nextScan();
 
-          if (nd2) {
-            n = newNodeMerge(state99node.get(), nd2);
-
-            // if the node is valid check if we already know that node, if so
-            // drop it
-            if (n && nodes->insert(n)) {
-              n.reset();
-            }
-
-          } else
+          if (!nd2)
             nextstate = state99nextState;
+
+          else if (mergeMovement(state99node.get(), nd2)) {
+            disassemblerNodePtr n = newNode(state99node->getAmount());
+
+            // return the node, unless we already know it
+            if (!nodes->insert(n)) {
+              stats.nodesReturned++;
+              return n;
+            }
+          }
         }
 
         break;
@@ -878,10 +880,11 @@ disassemblerNodePtr movementAnalysator_c::find(void) {
         }
 
         if (nextRotation < rotationNodes.size()) {
-          n = std::move(rotationNodes[nextRotation++]);
-        } else
-          nextstate++;
+          stats.nodesReturned++;
+          return std::move(rotationNodes[nextRotation++]);
+        }
 
+        nextstate++;
         break;
 
       default:
@@ -889,9 +892,6 @@ disassemblerNodePtr movementAnalysator_c::find(void) {
         return nullptr;
     }
   }
-
-  stats.nodesReturned++;
-  return n;
 }
 
 /*

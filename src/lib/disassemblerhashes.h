@@ -26,11 +26,16 @@
 #include <unordered_set>
 #include <vector>
 
-/** transparent hash/equality for node pointers: hash and compare by node value */
+/**
+ * transparent hash/equality for node pointers: hash and compare by node value
+ *
+ * The hash is deliberately not noexcept: only then does libstdc++ keep the hash
+ * values in the table, instead of reading them from every node of a bucket
+ */
 struct disassemblerNodePtrHash {
   using is_transparent = void;
-  size_t operator()(const disassemblerNode_c * n) const noexcept;
-  size_t operator()(const disassemblerNodePtr & n) const noexcept { return (*this)(n.get()); }
+  size_t operator()(const disassemblerNode_c * n) const;
+  size_t operator()(const disassemblerNodePtr & n) const { return (*this)(n.get()); }
 };
 
 struct disassemblerNodePtrEqual {

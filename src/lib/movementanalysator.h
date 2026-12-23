@@ -109,7 +109,7 @@ class movementAnalysator_c {
     void prepareIncremental(const std::vector<unsigned int> & moved);
     bool checkmovement(unsigned int maxPieces, unsigned int nextstep);
     disassemblerNodePtr newNode(unsigned int amount);
-    disassemblerNodePtr newNodeMerge(const disassemblerNode_c *n0, const disassemblerNode_c *n1);
+    bool mergeMovement(const disassemblerNode_c *n0, const disassemblerNode_c *n1);
 
   public:
 
