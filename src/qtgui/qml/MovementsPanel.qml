@@ -197,7 +197,7 @@ Item {
                 text: root.mv.busy ? qsTr("Stop") : qsTr("Analyze all")
                 enabled: root.mv.canAnalyzeAll
                 Accessible.description: root.mv.busy ? qsTr("Stop analyzing (Shift+A)")
-                                                     : qsTr("Keep analyzing from the selected state until nothing new is found (Shift+A)")
+                                                     : qsTr("Keep analyzing from the selected state until each group has something that comes off, and then its parts; again to go on past that (Shift+A)")
                 BtToolTip { shown: allButton.hovered || allButton.visualFocus; text: allButton.Accessible.description }
                 focusPolicy: Qt.TabFocus
                 onClicked: {

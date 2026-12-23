@@ -276,6 +276,12 @@ namespace btui {
     int analyze(int id);
     /* Analyze all: from `id` down, breadth first, until no state is left to
      * analyze or the tree holds `budget` nodes.
+     * Each group of pieces is searched as deep as the first state something
+     * comes off, every state that deep included, and then its parts are.
+     * Past there a loose piece can be almost anywhere: PelikanBurr has 6,314
+     * states before it, then 3 to 6 times as many with each move. A run that
+     * finds nothing left to search this side of it goes on past it,
+     * everywhere: Analyze all again.
      * It opens each state it analyzes, and each analyzed one it passes: the
      * whole tree shows (user feedback 2026-12-13; the rows of a burr's
      * nodes are drawn only where they show). */
@@ -298,6 +304,9 @@ namespace btui {
     bool analyzeNext(int finds = std::numeric_limits<int>::max());
     void stopAll(void);
     bool budgetReached(void) const { return m_budgetReached; }
+    /* the last run ended with states not analyzed as they lie past a first
+     * removal; startAll() from the same node goes on with them */
+    bool stoppedAtRemovals(void) const { return m_stoppedAtRemovals; }
     /* the run under way ends at `budget` nodes, if it does not sooner: at the
      * next state when the tree holds that many */
     void lowerBudget(int budget) { m_budget = std::min(m_budget, budget); }
@@ -404,6 +413,7 @@ namespace btui {
       std::vector<unsigned> solutionIndex;       ///< a piece's index in `solution`, by its index here
       std::vector<int> stepNode;                 ///< the node of each of `solution`'s states, -1 not found yet
       std::unordered_multimap<unsigned, int> states;   ///< the part's live states, by hash
+      int outAt = -1;                            ///< least depth of a state something comes off, -1 none known
     };
 
     int addNode(MoveNode n);
@@ -474,6 +484,16 @@ namespace btui {
     bool m_allRunning = false;
     bool m_alongPath = false;       ///< startPath's run: only the states queued, whatever the budget
     bool m_budgetReached = false;
+    /* where the run stops: past the first removal of a state's part, as deep
+     * as Part::outAt -- in the part it began in, when it began past that, the
+     * first removal the run meets (m_runOut) */
+    void noteRemoval(int id);
+    bool pastRemoval(int id) const;
+    bool m_past = false;            ///< the run goes on past the removals
+    int m_from = -1, m_runOut = -1;
+    int m_searched = 0;             ///< states the run searched
+    std::vector<int> m_held;        ///< the states it left, past a removal
+    bool m_stoppedAtRemovals = false;
     std::unique_ptr<Search> m_search;
     int m_shownChanges = 0;
     bool m_explored = false;

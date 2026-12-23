@@ -40,6 +40,7 @@ private slots:
   void theExplorersKeysWalkTheTree();
   void analyzeAllRunsInSlicesAndStops();
   void analyzeAllTakesManyStatesACall();
+  void analyzeAllFinishesAtTheFirstRemovals();
   void moreLoopsThanLanesDrawTheLitOneAlone();
   void theLinesBesideTheCardAreNotDrawn();
   void theExplorerOpensEmptyAndFollowsFromThePlayersNextMove();
