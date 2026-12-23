@@ -368,6 +368,44 @@ TEST_CASE("on the triangular grid a removal along x is the stored one, never add
   CHECK(removals > 0);
 }
 
+TEST_CASE("a removal stored by an older version is the one Analyze finds, never added twice", "[ui][movements]") {
+  // as the files have them, not solved again: 30000 a unit, not today's 20000
+  for (const char * file : { "examples/PelikanBurr.xmpuzzle", "examples/CubeInCage.xmpuzzle" }) {
+    INFO(file);
+    std::unique_ptr<puzzle_c> p = puzzle_c::load(file);
+    REQUIRE(p);
+    const problem_c & prob = *p->getProblem(0);
+    REQUIRE(prob.getNumberOfSavedSolutions() > 0);
+    REQUIRE(prob.getSavedSolution(0)->getDisassembly());
+    auto t = treeOf(prob);
+    // the player's step first here, the analysis first in t
+    auto u = treeOf(prob);
+    int removals = 0;
+    for (int g = 0; g < t->solutionMoves(); g++) {
+      const int id = t->nodeForStep(g);
+      REQUIRE(id >= 0);
+      if (!t->isState(id))
+        continue;
+      t->analyze(id);
+      const int size = t->size();
+      const int next = t->nodeForStep(g + 1);
+      REQUIRE(next >= 0);
+      CHECK(t->size() == size);
+      CHECK(t->node(next).onPath);
+      if (t->node(next).kind != MoveKind::Removal)
+        continue;
+      removals++;
+      for (const auto & v : t->node(next).shift)
+        CHECK(std::abs(v[0]) + std::abs(v[1]) + std::abs(v[2]) == 1);
+      REQUIRE(u->nodeForStep(g + 1) >= 0);
+      u->analyze(u->nodeForStep(g));
+      CHECK(u->node(u->nodeForStep(g)).children.size() == t->node(id).children.size());
+    }
+    CHECK(removals > 1);
+    CHECK(t->solutionMovesFound() == t->solutionMoves());
+  }
+}
+
 TEST_CASE("the tree knows the disassembly it marks, move for move", "[ui][movements]") {
   const problem_c & prob = pelikan();
   const separation_c * d = prob.getSavedSolution(0)->getDisassembly();

@@ -52,11 +52,19 @@ namespace btui {
       return std::find(v.begin(), v.end(), x) != v.end();
     }
 
-    /* a removed piece's state holds how far it went (20000 a unit of
-     * direction, disassembler_a_c): the direction, which need not be a unit
-     * (the triangular grid's x is 2, movementcache_1.cpp) */
-    int unitOf(int removed, int before) {
-      return int(std::lround(double(removed - before) / 20000.0));
+    /* The direction piece j leaves in, as the analysator gives it, from a
+     * stored removal's state and the one before. The state holds how far the
+     * piece went: 20000 a unit of direction (disassembler_a_c), in older
+     * files 30000 (the examples' PelikanBurr). The direction need not be a
+     * unit: the triangular grid's x is 2 (movementcache_1.cpp), so 20000,
+     * 40000, 30000 and 60000 all occur, each of one scale only. */
+    std::array<int, 3> removalDirection(const state_c & removed, const state_c & before, unsigned j) {
+      const std::array<int, 3> d = { removed.getX(j) - before.getX(j), removed.getY(j) - before.getY(j),
+                                     removed.getZ(j) - before.getZ(j) };
+      const int far = std::max({ std::abs(d[0]), std::abs(d[1]), std::abs(d[2]) });
+      const bool old = std::abs(far - 30000) < 5000 || std::abs(far - 60000) < 5000;
+      const double scale = old ? 30000.0 : 20000.0;
+      return { int(std::lround(d[0] / scale)), int(std::lround(d[1] / scale)), int(std::lround(d[2] / scale)) };
     }
   }
 
@@ -281,8 +289,7 @@ namespace btui {
       const bool gone = last->pieceRemoved(j);
       if (gone != f.is_piece_removed(i))
         return -1;
-      if (gone && (unitOf(last->getX(j), prev->getX(j)) != f.getX(i) || unitOf(last->getY(j), prev->getY(j)) != f.getY(i)
-                   || unitOf(last->getZ(j), prev->getZ(j)) != f.getZ(i)))
+      if (gone && removalDirection(*last, *prev, j) != std::array<int, 3>{ f.getX(i), f.getY(i), f.getZ(i) })
         return -1;
     }
     return m_base.at(s) + int(m);
@@ -1007,9 +1014,10 @@ namespace btui {
     uint32_t group = 0;
     for (unsigned i = 0; i < p.pieces.size(); i++) {
       const unsigned j = p.solutionIndex[i];
-      if (to->pieceRemoved(j))
-        f->setRemove(i, unitOf(to->getX(j), from->getX(j)), unitOf(to->getY(j), from->getY(j)), unitOf(to->getZ(j), from->getZ(j)));
-      else
+      if (to->pieceRemoved(j)) {
+        const std::array<int, 3> v = removalDirection(*to, *from, j);
+        f->setRemove(i, v[0], v[1], v[2]);
+      } else
         f->set(i, before->getX(i) + to->getX(j) - from->getX(j), before->getY(i) + to->getY(j) - from->getY(j),
                before->getZ(i) + to->getZ(j) - from->getZ(j), to->hasTrans() ? to->getTrans(j) : before->getTrans(i));
       if (r && r->turns(j))
