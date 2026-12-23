@@ -1054,6 +1054,13 @@ bool MovementsController::takeStep(void) {
 }
 
 void MovementsController::searchEnded(void) {
+  /* Deepest: the stored disassembly's way to its end too, with the moves
+   * beside it -- Analyze all stops long before a burr's */
+  if (m_thenDeepest && m_tree->startPath() && m_tree->beginNext()) {
+    runStep();
+    setNote(tr("Analyzing…"), false);
+    return;
+  }
   // Analyze all is over: nothing left, or as far as it goes
   const bool was = std::exchange(m_stepping, false);
   if (std::exchange(m_thenDeepest, false)) {
@@ -1088,14 +1095,17 @@ void MovementsController::deepest(void) {
   guarded([&] {
     if (!canDeepest())
       return;
-    if (m_tree->explored()) {
-      showDeepest();
-      emit changed();
+    m_thenDeepest = true;
+    if (!m_tree->explored()) {
+      // nobody looked for a move yet: everything first, as Analyze all does
+      startSearchAll(btui::MovementTree::root);
       return;
     }
-    // nobody looked for a move yet: everything first, as Analyze all does
-    m_thenDeepest = true;
-    startSearchAll(btui::MovementTree::root);
+    m_rowsClock.start();
+    m_rowsCost = 0;
+    m_one = -1;
+    searchEnded();
+    emit changed();
   });
 }
 

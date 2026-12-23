@@ -207,7 +207,8 @@ public:
   Q_INVOKABLE void analyzeAll(void);
   Q_INVOKABLE void prune(void);
   /* Keep the deepest way from the assembly, and beside it the moves its
-   * states offer with nothing below them (MovementTree::pruneToDeepest); a
+   * states offer with nothing below them (MovementTree::pruneToDeepest). The
+   * stored disassembly's way counts to its end, however far was explored; a
    * tree nobody analyzed yet is analyzed first, as Analyze all does --
    * stopped, it is left as it is. The way's end is selected. */
   Q_INVOKABLE void deepest(void);
