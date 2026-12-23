@@ -194,12 +194,9 @@ namespace btui {
   int MovementTree::addNode(MoveNode n) {
     m_nodes.push_back(std::move(n));
     m_live++;
+    if (m_nodes.back().kind == MoveKind::Loop)
+      m_loops++;
     return int(m_nodes.size()) - 1;
-  }
-
-  int MovementTree::loops(void) const {
-    return int(std::count_if(m_nodes.begin(), m_nodes.end(),
-                             [](const MoveNode & n) { return !n.gone && n.kind == MoveKind::Loop; }));
   }
 
   const std::vector<unsigned> & MovementTree::partPieces(int id) const {
@@ -347,6 +344,7 @@ namespace btui {
             || m_nodes[size_t(x)].part != n.movePart || stepOf(n.movePart, *n.found) != p.step + 1)
           return;
         n.kind = MoveKind::Move;
+        m_loops--;
         n.loopTarget = -1;
         n.part = n.movePart;
         n.state = n.found;
@@ -565,8 +563,13 @@ namespace btui {
      * it, and the other becomes the loop (takeOver) */
     const int existing = findState(partIndex, *f);
     const MoveNode & p = m_nodes[size_t(parentId)];
-    const bool takes = existing >= 0 && p.onPath && !m_nodes[size_t(existing)].onPath
-                       && m_nodes[size_t(existing)].kind == MoveKind::Move && stepOf(partIndex, *f) == p.step + 1;
+    const bool onto = existing >= 0 && p.onPath && !m_nodes[size_t(existing)].onPath
+                      && m_nodes[size_t(existing)].kind == MoveKind::Move && stepOf(partIndex, *f) == p.step + 1;
+    /* or the state is held the long way round since a prune (nearer), and
+     * this is a shorter way to it */
+    const bool shorter = existing >= 0 && !m_nodes[size_t(existing)].onPath && m_nodes[size_t(existing)].kind == MoveKind::Move
+                         && m_nodes[size_t(existing)].nearer >= 0 && c.depth < m_nodes[size_t(existing)].depth;
+    const bool takes = onto || shorter;
     if (existing >= 0 && !takes) {
       c.kind = MoveKind::Loop;
       c.loopTarget = existing;
@@ -632,11 +635,13 @@ namespace btui {
     // x: a move back to the state, as if it had come second; its node is its
     // `found`, which it keeps
     from.kind = MoveKind::Loop;
+    m_loops++;
     from.loopTarget = y;
     from.part = -1;
     from.state = nullptr;
     from.step = -1;
     from.onPath = false;
+    from.nearer = -1;
     registerState(y);
     std::vector<int> todo = m_nodes[size_t(y)].children;
     for (int c : todo)
@@ -656,6 +661,9 @@ namespace btui {
     if (m_search && m_search->id == x)
       m_search->id = y;
     std::replace(m_queue.begin(), m_queue.end(), x, y);
+    std::replace(m_held.begin(), m_held.end(), x, y);
+    if (m_from == x)
+      m_from = y;
     if (m_nodes[size_t(x)].parent >= 0)
       sortChildren(m_nodes[size_t(x)].parent);
     if (relinkAfter)
@@ -664,13 +672,27 @@ namespace btui {
 
   void MovementTree::beginSearch(int id) {
     finishSearch();
+    beginSearch(id, m_nodes[size_t(id)].part, m_nodes[size_t(id)].state);
+  }
+
+  void MovementTree::beginSearch(int id, int part, disassemblerNode_c * state) {
     auto s = std::make_unique<Search>();
     s->id = id;
-    s->before = m_nodes[size_t(id)].state;
+    s->before = state;
     s->before->incRefCount();
-    s->pieces = unsigned(m_parts[size_t(m_nodes[size_t(id)].part)].pieces.size());
-    m_analysator->init_find(m_nodes[size_t(id)].state, m_parts[size_t(m_nodes[size_t(id)].part)].pieces);
+    s->pieces = unsigned(m_parts[size_t(part)].pieces.size());
+    m_analysator->init_find(state, m_parts[size_t(part)].pieces);
     m_search = std::move(s);
+  }
+
+  void MovementTree::beginProbe(int id, disassemblerNode_c * state) {
+    finishSearch();
+    beginSearch(id, m_nodes[size_t(id)].part, state);
+  }
+
+  std::vector<disassemblerNode_c *> MovementTree::endProbe(void) {
+    const std::unique_ptr<Search> s = std::move(m_search);
+    return std::exchange(s->found, {});
   }
 
   namespace {
@@ -767,6 +789,8 @@ namespace btui {
     }
     MoveNode & n = m_nodes[size_t(id)];
     n.analyzed = true;
+    m_explored = true;
+    noteRemoval(id);
     sortChildren(id);
     bool shown = true;
     for (int p = n.parent; shown && p >= 0; p = m_nodes[size_t(p)].parent)
@@ -777,9 +801,10 @@ namespace btui {
     if (m_allRunning) {
       if (!n.children.empty())
         n.expanded = true;
-      for (int c : n.children)
-        if (valid(c) && m_nodes[size_t(c)].kind != MoveKind::Loop)
-          m_queue.push_back(c);
+      if (!m_alongPath)
+        for (int c : n.children)
+          if (valid(c) && m_nodes[size_t(c)].kind != MoveKind::Loop)
+            m_queue.push_back(c);
     }
     return added;
   }
@@ -804,18 +829,61 @@ namespace btui {
   void MovementTree::startAll(int id, int budget) {
     m_search.reset();
     m_queue.clear();
-    m_budgetReached = false;
+    m_budgetReached = m_stoppedAtRemovals = false;
+    m_alongPath = m_past = false;
+    m_held.clear();
+    m_from = id;
+    m_runOut = -1;
+    m_searched = 0;
     m_budget = budget;
     m_allRunning = valid(id);
     if (m_allRunning)
       m_queue.push_back(id);
   }
 
+  bool MovementTree::startPath(void) {
+    stopAll();
+    // the way first: what the searches find on it is known then
+    for (int g = 0; g <= solutionMoves(); g++) {
+      const int id = nodeForStep(g);
+      if (id < 0)
+        break;
+      if (isState(id) && !m_nodes[size_t(id)].analyzed)
+        m_queue.push_back(id);
+      // both parts of a split start at the removal
+      for (int c : m_nodes[size_t(id)].children)
+        if (m_nodes[size_t(c)].kind == MoveKind::Part && isState(c) && !m_nodes[size_t(c)].analyzed)
+          m_queue.push_back(c);
+    }
+    m_allRunning = m_alongPath = !m_queue.empty();
+    return m_allRunning;
+  }
+
   void MovementTree::stopAll(void) {
     // a state half searched stays not analyzed
     m_search.reset();
     m_queue.clear();
-    m_allRunning = false;
+    m_held.clear();
+    m_allRunning = m_alongPath = false;
+  }
+
+  void MovementTree::noteRemoval(int id) {
+    const MoveNode & n = m_nodes[size_t(id)];
+    if (n.part < 0 || std::none_of(n.children.begin(), n.children.end(),
+                                   [&](int c) { return valid(c) && m_nodes[size_t(c)].kind == MoveKind::Removal; }))
+      return;
+    int & out = m_parts[size_t(n.part)].outAt;
+    out = out < 0 ? n.depth : std::min(out, n.depth);
+    if (m_allRunning && valid(m_from) && n.part == m_nodes[size_t(m_from)].part && n.depth >= m_nodes[size_t(m_from)].depth)
+      m_runOut = m_runOut < 0 ? n.depth : std::min(m_runOut, n.depth);
+  }
+
+  bool MovementTree::pastRemoval(int id) const {
+    const MoveNode & n = m_nodes[size_t(id)];
+    int out = m_parts[size_t(n.part)].outAt;
+    if (valid(m_from) && n.part == m_nodes[size_t(m_from)].part && m_nodes[size_t(m_from)].depth > out)
+      out = m_runOut;
+    return out >= 0 && n.depth > out;
   }
 
   bool MovementTree::analyzeNext(int finds) {
@@ -836,21 +904,39 @@ namespace btui {
   bool MovementTree::beginNext(void) {
     if (!m_allRunning)
       return false;
-    while (!m_queue.empty()) {
+    while (!m_queue.empty() || !m_held.empty()) {
+      if (m_queue.empty()) {
+        // up to the first removals all is known: done, unless it was before
+        if (m_searched > 0) {
+          m_stoppedAtRemovals = true;
+          break;
+        }
+        m_past = true;
+        m_queue.assign(m_held.begin(), m_held.end());
+        m_held.clear();
+      }
       const int id = m_queue.front();
       m_queue.pop_front();
       if (!valid(id))
         continue;
       if (isState(id) && !m_nodes[size_t(id)].analyzed) {
-        if (m_live >= m_budget) {
+        if (!m_alongPath && !m_past && pastRemoval(id)) {
+          m_held.push_back(id);
+          continue;
+        }
+        if (!m_alongPath && m_live >= m_budget) {
           m_budgetReached = true;
           stopAll();
           return false;
         }
         beginSearch(id);
+        m_searched++;
         return true;
       }
+      if (m_alongPath)
+        continue;
       // analyzed already: opened, and on below it
+      noteRemoval(id);
       MoveNode & n = m_nodes[size_t(id)];
       if (!n.children.empty() && !n.expanded) {
         n.expanded = true;
@@ -860,7 +946,8 @@ namespace btui {
         if (valid(c) && m_nodes[size_t(c)].kind != MoveKind::Loop)
           m_queue.push_back(c);
     }
-    m_allRunning = false;
+    m_held.clear();
+    m_allRunning = m_alongPath = false;
     return false;
   }
 
@@ -888,27 +975,37 @@ namespace btui {
       n.children.clear();
       n.gone = true;
       m_live--;
+      if (n.kind == MoveKind::Loop)
+        m_loops--;
     }
   }
 
   void MovementTree::retargetLoops(void) {
-    for (size_t i = 0; i < m_nodes.size(); i++) {
-      MoveNode & n = m_nodes[i];
-      if (n.gone || n.kind != MoveKind::Loop || valid(n.loopTarget))
-        continue;
+    // of several loops to one state that went, the nearest the assembly holds it
+    std::vector<int> orphans;
+    for (size_t i = 0; i < m_nodes.size(); i++)
+      if (const MoveNode & n = m_nodes[i]; !n.gone && n.kind == MoveKind::Loop && !valid(n.loopTarget))
+        orphans.push_back(int(i));
+    std::stable_sort(orphans.begin(), orphans.end(),
+                     [&](int a, int b) { return m_nodes[size_t(a)].depth < m_nodes[size_t(b)].depth; });
+    for (const int i : orphans) {
+      MoveNode & n = m_nodes[size_t(i)];
       const int other = findState(n.movePart, *n.found);
       if (other >= 0) {
         n.loopTarget = other;
         continue;
       }
       // its state left the tree: it is a move to a new state again
+      const int was = m_nodes[size_t(n.loopTarget)].depth;
+      n.nearer = was < n.depth ? was : -1;
       n.kind = MoveKind::Move;
+      m_loops--;
       n.loopTarget = -1;
       n.part = n.movePart;
       n.state = n.found;
       n.analyzed = false;
-      registerState(int(i));
-      setPathOf(int(i));
+      registerState(i);
+      setPathOf(i);
     }
   }
 
@@ -937,6 +1034,119 @@ namespace btui {
     if (removed)
       retargetLoops();
     return removed;
+  }
+
+  // --- the deepest path ---------------------------------------------------------------------------
+
+  namespace {
+    /* the best way on from a node, its own move counted */
+    struct Way {
+      int moves = 0;
+      bool apart = false;
+      bool onPath = false;
+      int next = -1;            // the child it goes on with; -1 the end, or a split (every child)
+      bool betterThan(const Way & o) const {
+        return moves != o.moves ? moves > o.moves : apart != o.apart ? apart : onPath && !o.onPath;
+      }
+    };
+  }
+
+  MovementTree::Deepest MovementTree::deepest(void) const {
+    const bool solved = solutionMoves() > 0 && solutionMovesFound() == solutionMoves();
+    // the nodes parents first, then judged from the leaves up (a tree can be
+    // thousands of moves deep: no recursion)
+    std::vector<int> order{ root };
+    for (size_t i = 0; i < order.size(); i++)
+      for (int c : m_nodes[size_t(order[i])].children) {
+        const MoveNode & k = m_nodes[size_t(c)];
+        if (k.kind != MoveKind::Loop && (k.nearer < 0 || k.analyzed))
+          order.push_back(c);
+      }
+    std::vector<Way> way(m_nodes.size());
+    std::vector<char> in(m_nodes.size(), 0);
+    for (size_t i = order.size(); i-- > 0;) {
+      const int id = order[i];
+      const MoveNode & n = m_nodes[size_t(id)];
+      Way w;
+      if (n.kind == MoveKind::Removal && !n.children.empty() && m_nodes[size_t(n.children.front())].kind == MoveKind::Part) {
+        // both parts, one after the other
+        w.apart = w.onPath = true;
+        for (int c : n.children) {
+          w.moves += way[size_t(c)].moves;
+          w.apart = w.apart && way[size_t(c)].apart;
+          w.onPath = w.onPath && way[size_t(c)].onPath;
+        }
+      } else {
+        w.apart = n.done;
+        w.onPath = n.onPath;
+        bool first = true;
+        for (int c : n.children)
+          if (in[size_t(c)] && (first || (solved && way[size_t(c)].onPath != w.onPath ? way[size_t(c)].onPath
+                                                                                     : way[size_t(c)].betterThan(w)))) {
+            w = way[size_t(c)];
+            w.next = c;
+            first = false;
+          }
+      }
+      if (n.kind == MoveKind::Move || n.kind == MoveKind::Removal)
+        w.moves++;
+      way[size_t(id)] = w;
+      in[size_t(id)] = 1;
+    }
+
+    Deepest d;
+    d.moves = way[size_t(root)].moves;
+    d.apart = way[size_t(root)].apart;
+    std::vector<int> todo{ root };
+    while (!todo.empty()) {
+      const int id = todo.back();
+      todo.pop_back();
+      d.nodes.push_back(id);
+      const MoveNode & n = m_nodes[size_t(id)];
+      // a split's parts come one after the other: the last move is the end
+      if (n.kind != MoveKind::Part)
+        d.end = id;
+      if (way[size_t(id)].next >= 0)
+        todo.push_back(way[size_t(id)].next);
+      else if (n.kind == MoveKind::Removal)
+        todo.insert(todo.end(), n.children.rbegin(), n.children.rend());
+    }
+    return d;
+  }
+
+  MovementTree::Deepest MovementTree::pruneToDeepest(int * removed) {
+    finishSearch();
+    stopAll();
+    const Deepest d = deepest();
+    std::vector<char> on(m_nodes.size(), 0);
+    for (int id : d.nodes)
+      on[size_t(id)] = 1;
+    const int before = m_live;
+    for (int id : d.nodes) {
+      const std::vector<int> kids = m_nodes[size_t(id)].children;
+      for (int k : kids) {
+        MoveNode & n = m_nodes[size_t(k)];
+        if (on[size_t(k)] || n.children.empty())
+          continue;
+        // a removal into two parts keeps them: they are what it leaves
+        const bool split = m_nodes[size_t(n.children.front())].kind == MoveKind::Part;
+        const std::vector<int> tops = split ? n.children : std::vector<int>{ k };
+        for (int t : tops) {
+          for (int c : std::exchange(m_nodes[size_t(t)].children, {}))
+            removeSubtree(c);
+          // Analyze finds the pruned moves again
+          m_nodes[size_t(t)].analyzed = false;
+          m_nodes[size_t(t)].expanded = false;
+        }
+        n.expanded = false;
+      }
+      m_nodes[size_t(id)].expanded = !kids.empty();
+    }
+    if (removed)
+      *removed = before - m_live;
+    if (m_live != before)
+      retargetLoops();
+    return d;
   }
 
   // --- the stored disassembly ---------------------------------------------------------------------
@@ -1039,6 +1249,7 @@ namespace btui {
     const int c = addChild(prevId, f, r ? &r->path : nullptr);
     MoveNode & n = m_nodes[size_t(prevId)];
     n.children.push_back(c);
+    noteRemoval(prevId);
     sortChildren(prevId);
   }
 
@@ -1062,127 +1273,133 @@ namespace btui {
       m_nodes[size_t(p)].expanded = true;
   }
 
-  std::vector<MoveRow> MovementTree::rows(int * lanes, bool * crowded) const {
-    std::vector<MoveRow> out;
-    std::vector<int> rowOf(m_nodes.size(), -1);
+  MoveRows MovementTree::rows(void) const {
+    MoveRows out;
+    std::vector<MoveRow> & rows = out.m_rows;
+    std::vector<int> & rowOf = out.m_rowOf;
+    rowOf.assign(m_nodes.size(), -1);
 
     // the rows, depth first; a child a column right of its parent (a prune
     // leaves every row where it was)
-    struct Item { int id, column, level; };
-    std::vector<Item> stack{ { root, 0, 1 } };
+    struct Item { int id, parent; };
+    std::vector<Item> stack{ { root, -1 } };
     while (!stack.empty()) {
       const Item it = stack.back();
       stack.pop_back();
       const MoveNode & n = m_nodes[size_t(it.id)];
+      const int row = int(rows.size());
       MoveRow r;
       r.id = it.id;
-      r.level = it.level;
-      r.column = it.column;
+      r.parent = it.parent;
+      if (it.parent >= 0) {
+        MoveRow & p = rows[size_t(it.parent)];
+        r.level = p.level + 1;
+        r.column = p.column + 1;
+        p.last = row;                            // the children come in order
+      }
       r.hasChildren = !n.children.empty();
-      rowOf[size_t(it.id)] = int(out.size());
-      out.push_back(std::move(r));
+      r.expanded = n.expanded;
+      r.onPath = n.onPath;
+      rowOf[size_t(it.id)] = row;
+      out.m_maxColumn = std::max(out.m_maxColumn, r.column);
+      rows.push_back(r);
       if (!n.expanded)
         continue;
-      const int col = it.column + 1;
       for (auto c = n.children.rbegin(); c != n.children.rend(); ++c)
         if (valid(*c))
-          stack.push_back({ *c, col, it.level + 1 });
-    }
-
-    auto line = [&](int row, int column) -> MoveLine & {
-      auto & ls = out[size_t(row)].lines;
-      for (MoveLine & l : ls)
-        if (l.column == column)
-          return l;
-      ls.push_back({});
-      ls.back().column = column;
-      return ls.back();
-    };
-
-    // the tree's lines: a trunk from each open node down to its last child,
-    // an elbow into each child that indents
-    for (size_t pr = 0; pr < out.size(); pr++) {
-      const MoveNode & p = m_nodes[size_t(out[pr].id)];
-      if (!p.expanded)
-        continue;
-      int last = -1;
-      for (int c : p.children)
-        if (valid(c) && rowOf[size_t(c)] >= 0)
-          last = std::max(last, rowOf[size_t(c)]);
-      if (last < 0)
-        continue;
-      const int pc = out[pr].column;
-      bool first = true;
-      for (int c : p.children) {
-        if (!valid(c) || rowOf[size_t(c)] < 0)
-          continue;
-        const int kr = rowOf[size_t(c)];
-        const bool path = p.onPath && m_nodes[size_t(c)].onPath;
-        if (first)
-          line(int(pr), pc).bottom = path ? 2 : 1;
-        MoveLine & kl = line(kr, pc);
-        kl.top = path && first ? 2 : std::max(kl.top, 1);
-        if (out[size_t(kr)].column != pc) {
-          kl.elbowTo = out[size_t(kr)].column;
-          kl.elbowOnPath = path;
-        }
-        first = false;
-      }
-      for (int r = int(pr) + 1; r < last; r++) {
-        MoveLine & l = line(r, pc);
-        l.top = std::max(l.top, 1);
-        l.bottom = std::max(l.bottom, 1);
-      }
+          stack.push_back({ *c, row });
     }
 
     // the loops' arrows: the shortest in the innermost lane, two arrows that
     // share a row never in one lane, at most maxLanes lanes. A loop that
-    // finds no lane has no arrow here (`*crowded`): the view draws the lit
+    // finds no lane has no arrow here (crowded): the view draws the lit
     // one alone. A lane keeps its arrows' disjoint row spans by their first
-    // row, so a span is placed in O(maxLanes log n) and each row holds at
-    // most maxLanes pieces of arrows.
-    struct Span { int loop, from, to, lo, hi; };
+    // row, so a span is placed in O(maxLanes log n).
+    struct Span { int loop, from, lo, hi; };
     std::vector<Span> spans;
-    for (const MoveRow & r : out) {
-      const MoveNode & n = m_nodes[size_t(r.id)];
+    for (size_t a = 0; a < rows.size(); a++) {
+      const MoveNode & n = m_nodes[size_t(rows[a].id)];
       if (n.kind != MoveKind::Loop || !valid(n.loopTarget) || rowOf[size_t(n.loopTarget)] < 0)
         continue;
-      const int a = rowOf[size_t(r.id)], b = rowOf[size_t(n.loopTarget)];
-      spans.push_back({ r.id, a, b, std::min(a, b), std::max(a, b) });
+      const int b = rowOf[size_t(n.loopTarget)];
+      spans.push_back({ rows[a].id, int(a), std::min(int(a), b), std::max(int(a), b) });
     }
     std::stable_sort(spans.begin(), spans.end(), [](const Span & x, const Span & y) { return x.hi - x.lo < y.hi - y.lo; });
-    std::vector<std::map<int, int>> taken;
-    bool full = false;
     for (const Span & s : spans) {
       size_t k = 0;
-      for (; k < taken.size(); k++) {
+      for (; k < out.m_lanes.size(); k++) {
         // the one span that could overlap: the last that starts at or before s.hi
-        const auto next = taken[k].upper_bound(s.hi);
-        if (next == taken[k].begin() || std::prev(next)->second < s.lo)
+        const auto next = out.m_lanes[k].upper_bound(s.hi);
+        if (next == out.m_lanes[k].begin() || std::prev(next)->second.to < s.lo)
           break;
       }
-      if (k == taken.size()) {
-        if (taken.size() >= size_t(maxLanes)) {
-          full = true;
+      if (k == out.m_lanes.size()) {
+        if (k >= size_t(maxLanes)) {
+          out.m_crowded = true;
           continue;
         }
-        taken.emplace_back();
+        out.m_lanes.emplace_back();
       }
-      taken[k].emplace(s.lo, s.hi);
-      for (int r = s.lo; r <= s.hi; r++) {
-        MoveLoopLine l;
-        l.lane = int(k);
-        l.loop = s.loop;
-        l.up = r > s.lo;
-        l.down = r < s.hi;
-        l.arm = r == s.from ? 1 : r == s.to ? 2 : 0;
-        out[size_t(r)].loops.push_back(l);
-      }
+      out.m_lanes[k].emplace(s.lo, MoveRows::Arrow{ s.hi, s.loop, s.from });
     }
-    if (lanes)
-      *lanes = int(taken.size());
-    if (crowded)
-      *crowded = full;
+    return out;
+  }
+
+  std::vector<MoveLine> MoveRows::lines(size_t row) const {
+    /* the tree's lines: a trunk from each open node down to its last child,
+     * an elbow into each child. So a row has its own trunk's start, its
+     * parent's trunk with its elbow, and a piece of each trunk further out
+     * that goes on below it */
+    std::vector<MoveLine> out;
+    const MoveRow & r = m_rows[row];
+    if (r.last >= 0) {
+      MoveLine own;
+      own.column = r.column;
+      // the path's child comes first
+      own.bottom = r.onPath && m_rows[row + 1].onPath ? 2 : 1;
+      out.push_back(own);
+    }
+    if (r.parent >= 0) {
+      const MoveRow & p = m_rows[size_t(r.parent)];
+      const bool path = p.onPath && r.onPath;
+      MoveLine up;
+      up.column = p.column;
+      up.top = path && size_t(r.parent) + 1 == row ? 2 : 1;
+      up.bottom = size_t(p.last) > row ? 1 : 0;
+      up.elbowTo = r.column;
+      up.elbowOnPath = path;
+      out.push_back(up);
+      for (int a = p.parent; a >= 0; a = m_rows[size_t(a)].parent)
+        if (size_t(m_rows[size_t(a)].last) > row) {
+          MoveLine trunk;
+          trunk.column = m_rows[size_t(a)].column;
+          trunk.top = trunk.bottom = 1;
+          out.push_back(trunk);
+        }
+    }
+    std::reverse(out.begin(), out.end());
+    return out;
+  }
+
+  std::vector<MoveLoopLine> MoveRows::loops(size_t row) const {
+    std::vector<MoveLoopLine> out;
+    const int r = int(row);
+    for (size_t k = 0; k < m_lanes.size(); k++) {
+      const auto next = m_lanes[k].upper_bound(r);
+      if (next == m_lanes[k].begin())
+        continue;
+      const auto & [first, a] = *std::prev(next);
+      if (a.to < r)
+        continue;
+      MoveLoopLine l;
+      l.lane = int(k);
+      l.loop = a.loop;
+      l.up = r > first;
+      l.down = r < a.to;
+      // the loop's row is one end, the state's the other
+      l.arm = r == a.from ? 1 : r == first || r == a.to ? 2 : 0;
+      out.push_back(l);
+    }
     return out;
   }
 

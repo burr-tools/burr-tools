@@ -5,6 +5,7 @@
  */
 #include "test_solver.h"
 
+#include "movelinesitem.h"
 #include "app.h"
 #include "layoutcontroller.h"
 #include "movementscontroller.h"
@@ -617,6 +618,119 @@ void TestSolver::theExplorerAnalyzesJumpsALoopAndPrunes() {
   QCOMPARE(m->rows()->value(1, QStringLiteral("column")).toInt(), 1);   // it keeps its column
 }
 
+void TestSolver::theExplorerKeepsTheDeepestPathAndItsMoves() {
+  SolverFixture f(false);
+  SolverController * s = f.solver();
+  MovementsController * m = s->movements();
+  QVERIFY(!m->canDeepest());
+  s->toggleExplorer(QStringLiteral("movements"));
+  QVERIFY(m->canDeepest());
+  // the stored disassembly's, to its end, which is selected and leads the scene
+  QVERIFY(m->key(Qt::Key_P, true));
+  QVERIFY(settled(m));
+  QCOMPARE(m->pathTotal(), 108);
+  QCOMPARE(m->pathFound(), 108);
+  QCOMPARE(m->selectedLabel(), QStringLiteral("Step 108"));
+  QVERIFY2(m->note().startsWith(QStringLiteral("Deepest path: 108 moves, to every piece apart")), qPrintable(m->note()));
+  QVERIFY(m->leadsScene());
+  QVERIFY(m->rows()->count() > 109);               // the moves beside it, too
+  // again: the same path, nothing left to prune
+  const int kept = m->rows()->count(), end = m->selected();
+  m->select(0);
+  m->deepest();
+  QCOMPARE(m->rows()->count(), kept);
+  QCOMPARE(m->selected(), end);
+  QVERIFY(!m->note().contains(QStringLiteral("Pruned")));
+
+  // without one, nothing looked for yet: everything first, and stopped it prunes nothing
+  s->deleteDisassembly(false);
+  QCOMPARE(m->pathTotal(), 0);
+  QCOMPARE(m->rows()->count(), 1);
+  m->deepest();
+  QVERIFY(m->busy());
+  QVERIFY(!m->canDeepest());
+  // stopped once it is a few moves deep, however long that takes here: then
+  // there is something below the moves beside the path
+  QTRY_VERIFY_WITH_TIMEOUT(!m->busy() || m->maxColumn() >= 4, 60000);
+  if (m->busy())
+    m->analyzeAll();                               // Stop
+  QVERIFY(settled(m));
+  if (!m->note().startsWith(QStringLiteral("Analyze all stopped")))
+    QSKIP("the whole tree was analyzed before the stop");
+  QVERIFY(m->rows()->count() > 1);
+  // from what was found
+  m->deepest();
+  QVERIFY(settled(m));
+  QVERIFY2(m->note().startsWith(QStringLiteral("Deepest path")), qPrintable(m->note()));
+  QVERIFY(m->note().contains(QStringLiteral("below the other moves")));
+  QVERIFY(m->selectedRow() > 0);
+  // off with the single-key shortcuts, as P
+  f.app->settings()->setSingleKeyShortcuts(false);
+  QVERIFY(!m->key(Qt::Key_P, true));
+}
+
+void TestSolver::rateSaysWhatTheMovesFeelLikeAndKeepsItWithTheSolution() {
+  SolverFixture f(false);
+  // a quicker one than Pelikan Burr: under a second
+  QVERIFY(f.app->document()->loadPath(QStringLiteral("examples/BigMazeNCubes.xmpuzzle")));
+  SolverController * s = f.solver();
+  MovementsController * m = s->movements();
+  QVERIFY(!m->canRate());
+  s->toggleExplorer(QStringLiteral("movements"));
+  QVERIFY(m->canRate());
+  QVERIFY(m->ratingText().isEmpty());
+  QVERIFY(!f.app->document()->modified());
+  const int rows = m->rows()->count();
+
+  // Stop drops it: nothing shown, nothing to save
+  m->rate();
+  QVERIFY(m->busy());
+  QVERIFY(!m->canRate());
+  QVERIFY(!m->canAnalyze());
+  QVERIFY(f.app->document()->busy());
+  m->analyzeAll();                                 // the button that is Stop meanwhile
+  QVERIFY(settled(m));
+  QCOMPARE(m->note(), QStringLiteral("Rating stopped"));
+  QVERIFY(m->ratingText().isEmpty());
+  QVERIFY(!f.problem().getSavedSolution(0)->getDifficulty());
+  QVERIFY(!f.app->document()->modified());
+
+  QSignalSpy heard(m, &MovementsController::announceRequested);
+  m->rate();
+  QVERIFY(settled(m));
+  QCOMPARE(m->ratingText(), QStringLiteral("76 moves, feels like 112"));
+  QCOMPARE(heard.last().first().toString(), m->ratingText());
+  QVERIFY2(m->ratingDetail().contains(QStringLiteral("Hardest: stage 1 of 2")), qPrintable(m->ratingDetail()));
+  QCOMPARE(m->rows()->count(), rows);              // the tree shown is not the one searched
+  QVERIFY(s->movements()->active());
+  // kept with the solution: unsaved, no undo step
+  QVERIFY(f.problem().getSavedSolution(0)->getDifficulty().has_value());
+  QVERIFY(f.app->document()->modified());
+  QVERIFY(!f.app->document()->canUndo());
+  QVERIFY(!f.app->document()->busy());
+
+  // closed and opened again it is there; and from the file
+  s->closeExplorer();
+  QVERIFY(m->ratingText().isEmpty());
+  s->toggleExplorer(QStringLiteral("movements"));
+  QCOMPARE(m->ratingText(), QStringLiteral("76 moves, feels like 112"));
+  const QString file = f.dir.filePath(QStringLiteral("rated.xmpuzzle"));
+  f.app->document()->saveAsFile(QUrl::fromLocalFile(file));
+  QVERIFY(!f.app->document()->modified());
+  QVERIFY(f.app->document()->loadPath(file));
+  s->toggleExplorer(QStringLiteral("movements"));
+  QCOMPARE(m->ratingText(), QStringLiteral("76 moves, feels like 112"));
+  // rated again to the same, the file has nothing new
+  m->rate();
+  QVERIFY(settled(m));
+  QVERIFY(!f.app->document()->modified());
+  // closing it while it rates ends it
+  m->rate();
+  s->closeExplorer();
+  QVERIFY(!m->busy());
+  QVERIFY(!f.app->document()->busy());
+}
+
 void TestSolver::theExplorerFollowsThePlayerAndAPickedRowStopsIt() {
   SolverFixture f(false);
   SolverController * s = f.solver();
@@ -827,17 +941,61 @@ void TestSolver::analyzeAllRunsInSlicesAndStops() {
   QVERIFY(m->pathFound() >= 1);
   // it opens what it analyzed: the whole tree shows (user feedback 2026-12-13)
   int open = 0;
-  for (int r = 1; r < m->rows()->count(); r++)
-    if (m->rows()->value(r, QStringLiteral("expanded")).toBool())
+  const int every = std::max(1, m->rows()->count() / 2000);     // there can be hundreds of thousands
+  for (int r = 1; r < m->rows()->count(); r += every)
+    if (m->rows()->value(r, QStringLiteral("marker")).toInt() == MovementsController::Toggle) {
       open++;
-  QVERIFY(open > 0);
-  for (int r = 0; r < m->rows()->count(); r++)
-    if (m->rows()->value(r, QStringLiteral("marker")).toInt() == MovementsController::Toggle)
       QVERIFY(m->rows()->value(r, QStringLiteral("expanded")).toBool());
+    }
+  QVERIFY(open > 0);
   // closing the explorer mid-run ends it
   m->analyzeAll();
   s->closeExplorer();
   QVERIFY(!m->busy());
+}
+
+void TestSolver::analyzeAllFinishesAtTheFirstRemovals() {
+  SolverFixture f(false);
+  MovementsController * m = f.solver()->movements();
+  f.solver()->toggleExplorer(QStringLiteral("movements"));
+  m->analyzeAll();
+  QTRY_VERIFY_WITH_TIMEOUT(!m->busy(), 60000);
+  if (m->note().contains(QStringLiteral("seconds")))
+    QSKIP("too slow here to finish");
+  QVERIFY2(m->note().startsWith(QStringLiteral("Complete up to the first removal")), qPrintable(m->note()));
+  QCOMPARE(m->pathFound(), m->pathTotal());
+  const int rows = m->rows()->count();
+  // again: on past them
+  m->analyzeAll();
+  QVERIFY(QTest::qWaitFor([&] { return m->rows()->count() > rows || !m->busy(); }, 20000));
+  if (m->busy())
+    m->analyzeAll();                               // Stop
+  QVERIFY(settled(m));
+  QVERIFY(m->rows()->count() > rows);
+}
+
+void TestSolver::theLinesBesideTheCardAreNotDrawn() {
+  MoveLinesItem item;
+  item.setHeight(24);
+  item.setFirst(10);
+  item.setGap(10);
+  // forty trunks that pass, the parent's with the row's elbow, the row's own
+  QList<int> lines;
+  for (int c = 0; c < 40; c++)
+    lines << c << 1 << 1 << -1 << 0;
+  lines << 40 << 1 << 0 << 41 << 0 << 41 << 0 << 1 << -1 << 0;
+  item.setLines(lines);
+  QCOMPARE(item.bars().size(), 43);                // a trunk is one bar
+  QCOMPARE(item.bars().first().rect, QRectF(9.5, 0, 1, 24));
+  item.setSeenFrom(300);
+  item.setSeenTo(405);
+  // the columns at 300 to 400, and not the parent's at 410
+  QCOMPARE(item.bars().size(), 11);
+  QCOMPARE(item.bars().first().rect.center().x(), 300.0);
+  // an elbow from beside the card into it
+  item.setSeenFrom(415);
+  item.setSeenTo(600);
+  QCOMPARE(item.bars().size(), 3);
 }
 
 void TestSolver::moreLoopsThanLanesDrawTheLitOneAlone() {

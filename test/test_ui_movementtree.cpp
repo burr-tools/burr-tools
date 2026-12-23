@@ -229,7 +229,7 @@ TEST_CASE("following the player adds only the path's states; Analyze adds the re
   CHECK(t->node(MovementTree::root).children.size() == 1);
   // shown, each step a column right of the one before, as Analyze would show it
   t->reveal(three);
-  const std::vector<MoveRow> rows = t->rows();
+  const btui::MoveRows rows = t->rows();
   REQUIRE(rows.size() == 4);
   for (int i = 0; i < 4; i++)
     CHECK(rows[size_t(i)].column == i);
@@ -457,6 +457,168 @@ TEST_CASE("a removal into single pieces is done, into one bigger part it is that
   CHECK(sawPartState);
 }
 
+namespace {
+
+  /* the most moves below `id`, by plain recursion: what deepest() must find */
+  int longest(const MovementTree & t, int id) {
+    const MoveNode & n = t.node(id);
+    int best = 0;
+    const bool split = n.kind == MoveKind::Removal && !n.children.empty()
+                       && t.node(n.children.front()).kind == MoveKind::Part;
+    for (int c : n.children) {
+      const MoveNode & k = t.node(c);
+      if (k.kind == MoveKind::Loop || (k.nearer >= 0 && !k.analyzed))
+        continue;
+      const int below = longest(t, c) + (k.kind == MoveKind::Part ? 0 : 1);
+      best = split ? best + below : std::max(best, below);
+    }
+    return best;
+  }
+
+  void analyzeAll(MovementTree & t, int budget) {
+    t.startAll(MovementTree::root, budget);
+    while (t.analyzeNext()) {}
+  }
+}
+
+TEST_CASE("the deepest path keeps the moves beside it and nothing below them", "[ui][movements]") {
+  // without its disassembly, as an assembly nobody took apart yet
+  auto t = treeOf(pelikan(), false);
+  CHECK_FALSE(t->explored());
+  CHECK(t->deepest().moves == 0);
+  analyzeAll(*t, 3000);
+  CHECK(t->explored());
+  const MovementTree::Deepest d = t->deepest();
+  CHECK(d.moves > 3);
+  CHECK(d.moves == longest(*t, MovementTree::root));
+  REQUIRE(d.nodes.front() == MovementTree::root);
+  CHECK(t->node(d.end).depth == d.moves);             // no split on the way: one line
+  REQUIRE(d.nodes.size() == size_t(d.moves) + 1);
+  std::map<int, size_t> beside;
+  for (size_t i = 0; i < d.nodes.size(); i++) {
+    CHECK(t->node(d.nodes[i]).kind != MoveKind::Loop);
+    if (i > 0)
+      CHECK(t->node(d.nodes[i]).parent == d.nodes[i - 1]);
+    beside[d.nodes[i]] = t->node(d.nodes[i]).children.size();
+  }
+
+  const int before = t->size();
+  int removed = 0;
+  const MovementTree::Deepest kept = t->pruneToDeepest(&removed);
+  CHECK(kept.nodes == d.nodes);
+  CHECK(removed > 0);
+  CHECK(t->size() == before - removed);
+  const std::set<int> on(d.nodes.begin(), d.nodes.end());
+  size_t shown = 1;
+  for (int id : d.nodes) {
+    REQUIRE(t->valid(id));
+    CHECK(t->node(id).children.size() == beside[id]);   // every move from the path's states stays
+    shown += beside[id];
+    for (int c : t->node(id).children) {
+      REQUIRE(t->valid(c));
+      if (!on.count(c))
+        for (int part : t->node(c).children) {          // a removal into two parts keeps them, bare
+          CHECK(t->node(part).kind == MoveKind::Part);
+          CHECK(t->node(part).children.empty());
+        }
+      if (t->node(c).kind == MoveKind::Loop)
+        CHECK(t->valid(t->node(c).loopTarget));
+    }
+  }
+  CHECK(t->rows().size() == shown);                     // the whole of it open
+
+  // again: nothing more to prune, the same way -- a loop to a state that
+  // went is a move again, but not a way deeper
+  const MovementTree::Deepest again = t->pruneToDeepest(&removed);
+  CHECK(removed == 0);
+  CHECK(again.nodes == d.nodes);
+}
+
+TEST_CASE("analyzed again after a prune to the deepest path, the tree is as deep as before", "[ui][movements]") {
+  // the turning puzzle only slid: its whole tree is some fifty nodes
+  auto t = turningTree(false);
+  analyzeAll(*t, 5000);
+  REQUIRE_FALSE(t->budgetReached());
+  const int size = t->size(), moves = t->deepest().moves;
+  CHECK(moves > 1);
+  int removed = 0;
+  t->pruneToDeepest(&removed);
+  REQUIRE(removed > 0);
+  analyzeAll(*t, 5000);
+  CHECK(t->size() == size);
+  CHECK(t->deepest().moves == moves);
+  CHECK(longest(*t, MovementTree::root) == moves);
+
+  // a burr's, as far as a budget goes: a state's depth is again the fewest
+  // moves to it, though the prune left some held the long way round
+  auto b = treeOf(pelikan(), false);
+  analyzeAll(*b, 1500);
+  const int deep = b->deepest().moves;
+  b->pruneToDeepest();
+  analyzeAll(*b, 1500);
+  CHECK(b->deepest().moves <= deep + 1);
+  for (int id = 0; id < b->idLimit(); id++)
+    if (b->valid(id) && b->node(id).kind == MoveKind::Loop && b->valid(b->node(id).loopTarget)
+        && b->node(b->node(id).loopTarget).nearer < 0)
+      CHECK(b->node(b->node(id).loopTarget).depth <= b->node(id).depth);
+}
+
+TEST_CASE("the deepest path goes on in both parts of a split, their moves added", "[ui][movements]") {
+  // along the stored disassembly, which comes apart: only its own states are in the tree
+  auto t = treeOf(pelikan());
+  for (int g = 1; g <= t->solutionMoves(); g++)
+    REQUIRE(t->nodeForStep(g) >= 0);
+  bool split = false;
+  for (int id = 0; id < t->idLimit(); id++)
+    split = split || (t->valid(id) && t->node(id).kind == MoveKind::Part);
+  const MovementTree::Deepest d = t->deepest();
+  CHECK(d.moves == longest(*t, MovementTree::root));
+  CHECK(d.moves == t->solutionMoves());
+  CHECK(d.apart);
+  CHECK(split);
+  CHECK(d.nodes.size() == size_t(t->size()));
+}
+
+TEST_CASE("the stored disassembly's way is analyzed to its end past Analyze all's limit, and is the deepest", "[ui][movements]") {
+  auto t = treeOf(pelikan());
+  t->startAll(MovementTree::root, 500);
+  while (t->analyzeNext()) {}
+  CHECK(t->budgetReached());
+  CHECK(t->deepest().moves < t->solutionMoves());
+  REQUIRE(t->startPath());
+  while (t->analyzeNext()) {}
+  CHECK_FALSE(t->allRunning());
+  CHECK(t->budgetReached());                 // the rest is as far as it was
+  CHECK_FALSE(t->startPath());               // nothing left on it
+  CHECK(t->solutionMovesFound() == t->solutionMoves());
+  const MovementTree::Deepest d = t->pruneToDeepest();
+  CHECK(d.moves == t->solutionMoves());
+  CHECK(d.apart);
+  CHECK(d.end == t->nodeForStep(t->solutionMoves()));
+  for (int id : d.nodes) {
+    CHECK(t->node(id).onPath);
+    // every move beside the way is there, too
+    if (t->isState(id))
+      CHECK(t->node(id).analyzed);
+  }
+  // without a stored one there is no such way
+  CHECK_FALSE(treeOf(pelikan(), false)->startPath());
+  CHECK_FALSE(treeOf(pelikan(), false)->followSolution());
+
+  /* explored further there is a longer one: in the last split a piece slides
+   * once before it comes out, though it could at once. That is no deeper */
+  auto u = treeOf(pelikan());
+  CHECK(u->followSolution());
+  for (int run = 0; run < 2; run++) {          // up to the first removals, then past them
+    u->startAll(MovementTree::root, 250000);
+    while (u->analyzeNext()) {}
+  }
+  while (u->startPath() && u->analyzeNext()) {}
+  CHECK(longest(*u, MovementTree::root) > u->solutionMoves());
+  CHECK(u->deepest().moves == u->solutionMoves());
+  CHECK(u->deepest().end == u->nodeForStep(u->solutionMoves()));
+}
+
 TEST_CASE("Analyze all goes breadth first until nothing is left or the budget is reached", "[ui][movements]") {
   auto t = treeOf(pelikan());
   t->startAll(MovementTree::root, 40);
@@ -479,6 +641,55 @@ TEST_CASE("Analyze all goes breadth first until nothing is left or the budget is
         CHECK(n.expanded);
     }
   CHECK(t->rows().size() == live);
+}
+
+TEST_CASE("Analyze all takes each group to where something first comes off, and again goes on past it", "[ui][movements]") {
+  auto t = treeOf(pelikan());
+  t->startAll(MovementTree::root);
+  while (t->analyzeNext()) {}
+  // the whole burr, which has no end past there (design 2026-12-10 section 9)
+  CHECK_FALSE(t->budgetReached());
+  CHECK(t->stoppedAtRemovals());
+  CHECK(t->size() < MovementTree::defaultBudget / 2);
+  CHECK(t->solutionMovesFound() == t->solutionMoves());
+  // where each part first has something come off: every state that near is
+  // analyzed, and none further
+  std::map<int, int> out;
+  for (int id = 0; id < t->idLimit(); id++)
+    if (childOfKind(*t, id, MoveKind::Removal) >= 0) {
+      const MoveNode & n = t->node(id);
+      const auto [it, added] = out.emplace(n.part, n.depth);
+      it->second = std::min(it->second, n.depth);
+    }
+  CHECK(out.size() > 1);
+  int held = -1, wrong = 0;
+  for (int id = 0; id < t->idLimit(); id++)
+    if (t->isState(id)) {
+      const MoveNode & n = t->node(id);
+      const auto it = out.find(n.part);
+      const bool past = it != out.end() && n.depth > it->second;
+      if (n.analyzed == past)
+        wrong++;
+      if (past && held < 0)
+        held = id;
+    }
+  CHECK(wrong == 0);
+  REQUIRE(held >= 0);
+
+  // from a state past the removal the run searches on, up to its own
+  const int size = t->size();
+  t->startAll(held);
+  while (t->analyzeNext()) {}
+  CHECK(t->node(held).analyzed);
+  CHECK(t->size() > size);
+
+  // again from the assembly: past them, to the limit
+  const int more = t->size() + 3000;
+  t->startAll(MovementTree::root, more);
+  while (t->analyzeNext()) {}
+  CHECK(t->budgetReached());
+  CHECK_FALSE(t->stoppedAtRemovals());
+  CHECK(t->size() >= more);
 }
 
 TEST_CASE("Analyze all opens the states analyzed before it passes them", "[ui][movements]") {
@@ -552,17 +763,16 @@ TEST_CASE("the loops' arrows take at most maxLanes lanes, however many loops sho
   while (t->analyzeNext()) {}
   for (int id = 0; id < t->idLimit(); id++)
     t->setExpanded(id, true);
-  int lanes = -1;
-  bool crowded = false;
-  const std::vector<MoveRow> rows = t->rows(&lanes, &crowded);
+  const btui::MoveRows rows = t->rows();
   REQUIRE(t->loops() > MovementTree::maxLanes);
-  CHECK(lanes == MovementTree::maxLanes);
-  CHECK(crowded);
+  CHECK(rows.lanes() == MovementTree::maxLanes);
+  CHECK(rows.crowded());
   std::map<int, int> arrows;                 // loop -> its lane
-  for (const MoveRow & r : rows) {
-    CHECK(r.loops.size() <= size_t(MovementTree::maxLanes));
+  for (size_t i = 0; i < rows.size(); i++) {
+    const std::vector<MoveLoopLine> loops = rows.loops(i);
+    CHECK(loops.size() <= size_t(MovementTree::maxLanes));
     std::set<int> used;
-    for (const MoveLoopLine & l : r.loops) {
+    for (const MoveLoopLine & l : loops) {
       CHECK(l.lane < MovementTree::maxLanes);
       CHECK(used.insert(l.lane).second);     // two arrows in a row never share a lane
       const auto [it, added] = arrows.emplace(l.loop, l.lane);
@@ -576,7 +786,7 @@ TEST_CASE("the loops' arrows take at most maxLanes lanes, however many loops sho
   for (const auto & [loop, lane] : arrows) {
     const int a = rowOf[loop], b = rowOf[t->node(loop).loopTarget];
     for (int r = std::min(a, b); r <= std::max(a, b); r++) {
-      const auto & ls = rows[size_t(r)].loops;
+      const auto ls = rows.loops(size_t(r));
       CHECK(std::any_of(ls.begin(), ls.end(), [&](const MoveLoopLine & l) { return l.loop == loop; }));
     }
   }
@@ -680,54 +890,113 @@ TEST_CASE("the rows draw a directory tree, the solution's line marked, a loop's 
   t->analyze(one);
   t->reveal(one);
   t->setExpanded(one, true);
-  int lanes = -1;
-  const std::vector<MoveRow> rows = t->rows(&lanes);
+  const btui::MoveRows rows = t->rows();
   REQUIRE(rows.size() > 2);
   CHECK(rows[0].id == MovementTree::root);
   CHECK(rows[0].level == 1);
   // the first child is the path's, its line marked from the assembly down
   CHECK(rows[1].id == one);
   CHECK(rows[1].level == 2);
-  const auto at = [](const MoveRow & r, int column) {
-    for (const MoveLine & l : r.lines)
+  const auto at = [&](size_t row, int column) {
+    for (const MoveLine & l : rows.lines(row))
       if (l.column == column)
         return l;
     return MoveLine{ -1 };
   };
-  CHECK(at(rows[0], 0).bottom == 2);
-  CHECK(at(rows[1], 0).top == 2);
-  CHECK(at(rows[1], 0).elbowTo == rows[1].column);
-  CHECK(at(rows[1], 0).elbowOnPath);
+  CHECK(at(0, 0).bottom == 2);
+  CHECK(at(1, 0).top == 2);
+  CHECK(at(1, 0).elbowTo == rows[1].column);
+  CHECK(at(1, 0).elbowOnPath);
   CHECK(rows[1].column == 1);                // the assembly had several moves: its children indent
 
   // the loop back to the assembly: an arm from its row, an arrow into the assembly's
-  CHECK(lanes >= 1);
+  CHECK(rows.lanes() >= 1);
   int loopRow = -1;
   for (size_t i = 0; i < rows.size(); i++)
     if (t->node(rows[i].id).kind == MoveKind::Loop && t->node(rows[i].id).loopTarget == MovementTree::root)
       loopRow = int(i);
   REQUIRE(loopRow > 0);
   const int loop = rows[size_t(loopRow)].id;
-  auto armOf = [&](const MoveRow & r) {
-    for (const MoveLoopLine & l : r.loops)
+  auto armOf = [&](size_t row) {
+    for (const MoveLoopLine & l : rows.loops(row))
       if (l.loop == loop)
         return l;
     return MoveLoopLine{};
   };
-  CHECK(armOf(rows[size_t(loopRow)]).arm == 1);
-  CHECK(armOf(rows[size_t(loopRow)]).up);
-  CHECK_FALSE(armOf(rows[size_t(loopRow)]).down);
-  CHECK(armOf(rows[0]).arm == 2);
-  CHECK(armOf(rows[0]).down);
+  CHECK(armOf(size_t(loopRow)).arm == 1);
+  CHECK(armOf(size_t(loopRow)).up);
+  CHECK_FALSE(armOf(size_t(loopRow)).down);
+  CHECK(armOf(0).arm == 2);
+  CHECK(armOf(0).down);
   for (int i = 1; i < loopRow; i++) {
-    CHECK(armOf(rows[size_t(i)]).up);
-    CHECK(armOf(rows[size_t(i)]).down);
-    CHECK(armOf(rows[size_t(i)]).arm == 0);
+    CHECK(armOf(size_t(i)).up);
+    CHECK(armOf(size_t(i)).down);
+    CHECK(armOf(size_t(i)).arm == 0);
   }
 
   // collapsed, a node's children are not rows
   t->setExpanded(one, false);
   CHECK(t->rows().size() < rows.size());
+}
+
+TEST_CASE("a row's lines are the trunks drawn from each open node to its last child", "[ui][movements]") {
+  auto t = treeOf(pelikan());
+  t->startAll(MovementTree::root, 3000);
+  while (t->analyzeNext()) {}
+  t->reveal(t->nodeForStep(t->solutionMoves()));      // past what was explored, a deep path and its split
+  t->setExpanded(t->nodeForStep(2), false);
+  const btui::MoveRows rows = t->rows();
+  // node by node, each into every row it touches
+  std::vector<std::map<int, MoveLine>> drawn(rows.size());
+  const auto line = [&](int row, int column) -> MoveLine & {
+    MoveLine & l = drawn[size_t(row)][column];
+    l.column = column;
+    return l;
+  };
+  for (size_t i = 0; i < rows.size(); i++) {
+    const MoveNode & p = t->node(rows[i].id);
+    CHECK(rows.rowOf(rows[i].id) == int(i));
+    CHECK(rows[i].hasChildren == !p.children.empty());
+    if (!p.expanded || p.children.empty())
+      continue;
+    const int column = rows[i].column;
+    line(int(i), column).bottom = p.onPath && t->node(p.children.front()).onPath ? 2 : 1;
+    for (int c : p.children) {
+      const int row = rows.rowOf(c);
+      REQUIRE(row > int(i));
+      const bool path = p.onPath && t->node(c).onPath;
+      MoveLine & l = line(row, column);
+      l.top = path && c == p.children.front() ? 2 : 1;
+      l.elbowTo = rows[size_t(row)].column;
+      l.elbowOnPath = path;
+    }
+    const int last = rows.rowOf(p.children.back());
+    for (int r = int(i) + 1; r < last; r++) {
+      MoveLine & l = line(r, column);
+      l.top = std::max(l.top, 1);
+      l.bottom = 1;
+    }
+  }
+  int deepest = 0;
+  for (size_t i = 0; i < rows.size(); i++) {
+    std::vector<MoveLine> want;
+    for (const auto & [column, l] : drawn[i])
+      want.push_back(l);
+    INFO("row " << i);
+    REQUIRE(rows.lines(i) == want);
+    deepest = std::max(deepest, rows[i].column);
+  }
+  CHECK(rows.maxColumn() == deepest);
+  int loops = 0;
+  for (int id = 0; id < t->idLimit(); id++)
+    loops += t->valid(id) && t->node(id).kind == MoveKind::Loop ? 1 : 0;
+  CHECK(t->loops() == loops);
+  // counted through a prune, which makes some of them moves again
+  t->pruneToDeepest();
+  loops = 0;
+  for (int id = 0; id < t->idLimit(); id++)
+    loops += t->valid(id) && t->node(id).kind == MoveKind::Loop ? 1 : 0;
+  CHECK(t->loops() == loops);
 }
 
 TEST_CASE("the column in the middle of the view follows the rows there", "[ui][movements]") {

@@ -20,7 +20,8 @@ import BurrTools.Ui
 //
 //   ├────────────────────────────────────────────┤
 //   │ MOVEMENTS  Assembly #3                ① [×] │
-//   │ ② [Analyze] [Analyze all] [Prune]          │
+//   │ ② [Analyze][Analyze all][Prune][Deepest] [Rate]
+//   │   108 moves, feels like 273     (once rated)
 //   │ ③ SOLUTION PATH  4 of 8 moves  24 states · │
 //   │   ▓▓▓▓▓▓▓▓░░░░░░░░    (no stored one: said) │
 //   ├────────────────────────────────────────────┤
@@ -69,6 +70,9 @@ Item {
         enabled: Theme.durCollapse > 0
         SmoothedAnimation { duration: Theme.durCollapse; velocity: -1 }
     }
+    // the part of the rows' lines that is drawn, a step at a time as they go sideways
+    readonly property real linesStep: 100
+    readonly property real linesFrom: Math.floor(root.shift / root.linesStep) * root.linesStep
     function columnX(column: int): real { return root.firstColumn + column * root.indent }
     /* A click on an action button leaves the keyboard in the tree, where its
      * keys (A, Shift+A, P) work: a button kept it, and P went to the 3D view
@@ -146,16 +150,32 @@ Item {
         }
 
         RowLayout { // ②
+            id: actions
             objectName: "solver.movements.actions"
             Layout.fillWidth: true
-            Layout.leftMargin: 8
-            Layout.rightMargin: 8
+            Layout.leftMargin: 6
+            Layout.rightMargin: 6
             Layout.bottomMargin: 4
-            spacing: 6
+            spacing: 4
+            /* the five fit the narrowest card: the space beside their words
+             * is what it leaves (5 gaps, the spacer's two among them), up to a
+             * button's usual 12 */
+            readonly property real side: Math.max(5, Math.min(12, Math.floor((root.width - 12 - 5 * actions.spacing
+                - analyzeButton.wordsWidth - allWords.implicitWidth - pruneButton.wordsWidth
+                - deepestButton.wordsWidth - rateButton.wordsWidth) / 10)))
+            Text { // measured only: the button's own words change to Stop
+                id: allWords
+                visible: false
+                text: qsTr("Analyze all")
+                font.pixelSize: Theme.fontBody
+                font.weight: Font.DemiBold
+            }
             BtButton {
                 id: analyzeButton
                 objectName: "solver.movements.analyze"
                 small: true
+                side: actions.side
+                minWidth: 0
                 primary: true
                 text: qsTr("Analyze")
                 enabled: root.mv.canAnalyze
@@ -171,10 +191,13 @@ Item {
                 id: allButton
                 objectName: "solver.movements.all"
                 small: true
+                side: actions.side
+                // Stop as wide as Analyze all: the others stay where they are
+                minWidth: allWords.implicitWidth + 2 * actions.side
                 text: root.mv.busy ? qsTr("Stop") : qsTr("Analyze all")
                 enabled: root.mv.canAnalyzeAll
                 Accessible.description: root.mv.busy ? qsTr("Stop analyzing (Shift+A)")
-                                                     : qsTr("Keep analyzing from the selected state until nothing new is found (Shift+A)")
+                                                     : qsTr("Keep analyzing from the selected state until each group has something that comes off, and then its parts; again to go on past that (Shift+A)")
                 BtToolTip { shown: allButton.hovered || allButton.visualFocus; text: allButton.Accessible.description }
                 focusPolicy: Qt.TabFocus
                 onClicked: {
@@ -186,6 +209,8 @@ Item {
                 id: pruneButton
                 objectName: "solver.movements.prune"
                 small: true
+                side: actions.side
+                minWidth: 0
                 text: qsTr("Prune")
                 enabled: root.mv.canPrune
                 Accessible.description: qsTr("Keep only the moves on the path from the assembly to the selected state (P)")
@@ -196,7 +221,60 @@ Item {
                     root.treeFocusAfterClick(pruneButton)
                 }
             }
+            BtButton {
+                id: deepestButton
+                objectName: "solver.movements.deepest"
+                small: true
+                side: actions.side
+                minWidth: 0
+                text: qsTr("Deepest")
+                enabled: root.mv.canDeepest
+                Accessible.description: qsTr("Keep the solution's path, or without one the longest path without loops, and the moves beside it (Shift+P)")
+                BtToolTip { shown: deepestButton.hovered || deepestButton.visualFocus; text: deepestButton.Accessible.description }
+                focusPolicy: Qt.TabFocus
+                onClicked: {
+                    root.mv.deepest()
+                    root.treeFocusAfterClick(deepestButton)
+                }
+            }
             Item { Layout.fillWidth: true }
+            BtButton {
+                id: rateButton
+                objectName: "solver.movements.rate"
+                small: true
+                side: actions.side
+                minWidth: 0
+                text: qsTr("Rate")
+                enabled: root.mv.canRate
+                Accessible.description: qsTr("How hard is it to take apart? Looks at the moves and the wrong ways, for up to 20 seconds")
+                BtToolTip { shown: rateButton.hovered || rateButton.visualFocus; text: rateButton.Accessible.description }
+                focusPolicy: Qt.TabFocus
+                onClicked: {
+                    root.mv.rate()
+                    root.treeFocusAfterClick(rateButton)
+                }
+            }
+        }
+
+        Text { // what Rate said
+            id: rating
+            objectName: "solver.movements.rating"
+            visible: text.length > 0
+            Layout.fillWidth: true
+            Layout.leftMargin: 12
+            Layout.rightMargin: 12
+            Layout.bottomMargin: 6
+            text: root.mv.ratingText
+            color: Theme.text
+            font.pixelSize: Theme.fontSecondary
+            font.weight: Font.DemiBold
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+            Accessible.description: root.mv.ratingDetail
+            HoverHandler { id: ratingHover }
+            BtToolTip { shown: ratingHover.hovered; text: root.mv.ratingDetail }
         }
 
         Item { // ③
@@ -419,6 +497,11 @@ Item {
                     else if (root.mv.hovered === row.key)
                         root.mv.hovered = -1
                 }
+                // another row's now, under a pointer that rests
+                onKeyChanged: {
+                    if (row.lit)
+                        root.mv.hovered = row.key
+                }
                 readonly property real middle: Math.round(row.height / 2)
 
                 Accessible.role: Accessible.TreeItem
@@ -470,6 +553,8 @@ Item {
                     MoveLines {
                         height: row.height
                         lines: row.lines
+                        seenFrom: root.linesFrom
+                        seenTo: root.linesFrom + tree.width + root.linesStep
                         first: root.firstColumn
                         gap: root.indent
                         color: Theme.line2

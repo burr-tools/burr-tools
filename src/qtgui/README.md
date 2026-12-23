@@ -128,7 +128,7 @@ editor); it is not a stable interface yet.
 | `ViewportController` (a `SceneController`) | the 3D view: camera, gestures, display options, the frame to draw (the slab from the editor's plane and layer, the ghosts, a Transform button's preview) |
 | `PuzzleController` | the Puzzle workspace (C16, C17): the selected problem and piece, the lists as `RowsModel`s, every change to a problem through `btui::problemlist` as one undo step, the status sentence |
 | `SolverController` | the Solver workspace (C19–C21): the problem and its search options, the one `solveThread_c` (polled ten times a second for the counters and the bar; legacy's `update()` runs once a second), the background analysis, the solutions as the list shows them (`btui::SolutionList`: a read during a solve takes only the new solutions and inserts their rows where they belong, five times a second, twice past 2,000 solutions, and not while another workspace shows), the player, the piece chips, Manage, the scene of the selected solution (`btui::SolutionScene`); the rules are `btui::solver`'s. Results change the puzzle through `DocumentController::editResults` (unsaved, no undo step); while it runs the document is busy |
-| `MovementsController` | the Movements explorer (C21, `App.solver.movements`): the selected solution's moves as a tree (`btui::MovementTree`, legacy's movement analysis without its window): Analyze a state, Analyze all in 8 ms slices on the GUI thread, Prune; loops point back to the state they reach; the solution's path in the accent. A picked row leads the 3D scene (eased over the move); the player playing leads it back and the tree follows its step |
+| `MovementsController` | the Movements explorer (C21, `App.solver.movements`): the selected solution's moves as a tree (`btui::MovementTree`, legacy's movement analysis without its window): Analyze a state, Analyze all (each state's search on a worker), Prune, Deepest, Rate; loops point back to the state they reach; the solution's path in the accent. A picked row leads the 3D scene (eased over the move); the player playing leads it back and the tree follows its step |
 | `RowsModel` | a list of rows handed over whole, keeping delegates through a change; what a controller works out from the puzzle |
 | `InspectorController` | the inspector: its sections' open state, the voxel type's Transform buttons, whether each operation may run and why not, running it (one undo step) through `btui::shapeops`, the 3D preview of a Transform button |
 | `StlExportController`, `ImageExportController`, `ToolsController` | the export dialogs and the puzzle tools |
@@ -1340,12 +1340,19 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
   2026-12-10 it was a drawer of its own between the left card and the 3D
   view, which folded the left card.)
   It is legacy's movement analysis (`movementAnalysator_c`) as a tree:
-  - Analyze finds a state's moves, Analyze all every state's to 20,000
-    (a state's search on a worker thread, its rows added on the GUI
-    thread; Stop ends it, cutting a planner run short) and opens each, so the
-    whole tree shows (2026-12-13; from 2026-12-11 it left them shut).
-    Twenty thousand rows take ~100 ms to lay out, so while it runs the rows
-    come at most every 150 ms or four times what the last layout took.
+  - Analyze finds a state's moves, Analyze all every state's, each group
+    of pieces up to where something first comes off, then its parts
+    (2026-12-24: PelikanBurr whole in 112,552 rows); again, past that. To 500,000
+    rows, or for 20 seconds if it has 20,000 by then (a state's search on a
+    worker thread, its rows added on the GUI thread, as many states a call
+    as fit in 8 ms; Stop ends it, cutting a planner run short) and opens
+    each, so the whole tree shows (2026-12-13; from 2026-12-11 it left them
+    shut). The limit was 20,000 until 2026-12-23, for the list's sake: the
+    rows are a `LazyRowsModel` now, made as they come into view, their lines
+    too (`btui::MoveRows`). PelikanBurr's 500,000 take ~1 s to search and
+    0.2 s to put in order, and ~330 MB; its whole tree is far larger (14
+    million rows held 15 % of its states analyzed). While it runs the rows
+    come at most every 150 ms or four times what the last refresh took.
     A group that can come out is one removal row: the analysator's slides
     of that group partway out the same way (one per unit, to ~10,000 for a
     free piece) are left out (`movementAnalysator_c::setSkipPartialRemovals`,
@@ -1357,6 +1364,18 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
     right of its parent, so a pruned tree keeps its columns and lines;
     Analyze finds the pruned moves again. No Undo and
     no up/down buttons (product feedback 2026-12-10): the keys move.
+    Deepest (Shift+P, 2026-12-22) keeps the way with the most moves that
+    never comes back to a state, and every move beside it, with nothing
+    below those; its end is selected. Where a disassembly is stored that is
+    its way, to its end, whatever was explored (`MovementTree::startPath`);
+    a longer one only makes a detour or ends in a dead end. Without, on a
+    tree nobody analyzed it runs Analyze all from the assembly first.
+    Rate (2026-12-23) says how hard the assembly is to take apart ("108
+    moves, feels like 273"; "feels like" only more than 10 % above the
+    moves): `btui::MoveDifficulty`, on a worker and a tree of its own, for
+    at most 20 seconds, with the same Stop. The result is kept with the
+    solution, in the file too (`solution_c::setDifficulty`); see
+    `design/2026-12-22-movements-difficulty.md`.
     A tree deeper than the card is wide goes sideways by itself as it is
     scrolled or grows: the rows in the middle of the view stay in the middle
     of the card. Rows that go by under the pointer meanwhile are not

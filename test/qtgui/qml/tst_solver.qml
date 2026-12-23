@@ -759,6 +759,36 @@ TestCase {
         mouseClick(item("solver.movements.prune"))
         verify(tree.activeFocus)
         verify(App.solver.movements.note.startsWith("Pruned"))
+        // Deepest: what is left is one path and its moves; the row of buttons fits the card
+        const deep = item("solver.movements.deepest")
+        // against the card, in both densities: the row itself grows with what is in it
+        const rate = item("solver.movements.rate")
+        for (const density of ["minimal", "standard"]) {
+            App.settings.density = density
+            // the card's width follows the density a frame later
+            const beside = () => panel.width - rate.mapToItem(panel, rate.width, 0).x
+            tryVerify(() => beside() >= 4 && beside() <= 12, 5000, density + ": Rate at the right of the card")
+            compare(rate.mapToItem(panel, 0, 0).y, deep.mapToItem(panel, 0, 0).y)
+            verify(rate.mapToItem(panel, 0, 0).x > deep.mapToItem(panel, deep.width, 0).x)
+        }
+        mouseClick(deep)
+        verify(tree.activeFocus)
+        tryVerify(() => !App.solver.movements.busy, 20000)
+        verify(App.solver.movements.note.startsWith("Deepest path"), App.solver.movements.note)
+        // Rate, stopped: no result shown, and the button is there again
+        const rated = item("solver.movements.rating")
+        verify(!rated.visible)
+        const deepAt = deep.mapToItem(panel, 0, 0).x
+        mouseClick(rate)
+        verify(tree.activeFocus)
+        verify(App.solver.movements.busy)
+        verify(!rate.enabled)
+        compare(deep.mapToItem(panel, 0, 0).x, deepAt)      // Stop moves no button
+        mouseClick(item("solver.movements.all"))
+        tryVerify(() => !App.solver.movements.busy, 20000)
+        compare(App.solver.movements.note, "Rating stopped")
+        verify(rate.enabled)
+        verify(!rated.visible)
         // the counts stay on the card, on a line of their own when the row is full (item 5)
         const meter = item("solver.movements.meter")
         const counts = item("solver.movements.meter.counts")
@@ -773,6 +803,7 @@ TestCase {
         else
             verify(c.y >= words.mapToItem(meter, 0, 0).y + words.height)
         // a click picks a row; Esc closes, the keys go back to the button
+        tree.positionViewAtBeginning()                // Deepest left it at the path's end
         mouseClick(item("solver.movements.row.0"))
         compare(App.solver.movements.selected, 0)
         tree.forceActiveFocus()

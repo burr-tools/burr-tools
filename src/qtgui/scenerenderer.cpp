@@ -557,13 +557,19 @@ bool SceneRenderer::render(QRhiCommandBuffer * cb, QRhiRenderTarget * rt, const 
     d->meshUploaded = f.mesh;
     d->edgesStale = true;
     d->opaqueCount = d->translucentCount = 0;
-    d->meshVbuf.reset();
-    if (f.mesh && !f.mesh->empty()) {
+    if (!f.mesh || f.mesh->empty())
+      d->meshVbuf.reset();
+    else {
       const auto & o = f.mesh->opaque;
       const auto & t = f.mesh->translucent;
       const quint32 bytes = quint32((o.size() + t.size()) * kMeshStride);
-      d->meshVbuf.reset(rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, bytes));
-      d->meshVbuf->create();
+      /* the buffer kept while the mesh fits it and fills a quarter: a move
+       * eased or a stroke drawn brings a mesh of much the same size every frame */
+      if (!d->meshVbuf || d->meshVbuf->size() < bytes || d->meshVbuf->size() / 4 > bytes) {
+        // room to grow: a stroke adds a few faces at a time
+        d->meshVbuf.reset(rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, bytes + bytes / 8));
+        d->meshVbuf->create();
+      }
       if (!o.empty())
         u->uploadStaticBuffer(d->meshVbuf.get(), 0, quint32(o.size() * kMeshStride), o.data());
       if (!t.empty())

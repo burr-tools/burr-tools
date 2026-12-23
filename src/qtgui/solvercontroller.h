@@ -524,6 +524,8 @@ private:
   /* the selected solution's tree into the explorer; false if it has none */
   bool openMovements(void);
   bool sameMovementsPath(void);
+  /* Movements rated its solution: kept with it */
+  void keepRating(void);
   /* the selected solution, under the problem's lockSolutions; null if gone */
   const solution_c * selectedSolution(const problem_c & pr) const;
   /* the player plays the disassembly stored now, not the one before an
@@ -556,6 +558,7 @@ private:
   // the scene
   btui::SolutionScene m_scene;
   std::shared_ptr<btui::ShapeMesh> m_sceneMesh;
+  btui::MeshPool m_meshPool;
   quint64 m_sceneRevision = 0;
   quint64 m_framing = 0;
   std::vector<btui::LineSeg> m_wire;

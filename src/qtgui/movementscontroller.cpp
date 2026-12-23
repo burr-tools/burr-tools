@@ -25,13 +25,16 @@
 #include "theme.h"
 
 #include "../lib/assembly.h"
+#include "../lib/disassembly.h"
 #include "../lib/rotationtables.h"
+#include "../lib/solver_config.h"
 
 #include <QEasingCurve>
 #include <QStringList>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <exception>
@@ -41,7 +44,11 @@
 
 namespace {
 
+  constexpr qint64 kSliceMs = 8;     // Analyze all: at most this long a call, so the window keeps its frames
+  constexpr qint64 kAllMs = 20000;   // Analyze all: past this long it stops,
+  constexpr int kAllLeast = 20000;   // but not before it has this many rows
   constexpr qint64 kRowsMs = 150;    // Analyze all: the rows at most this often while it runs
+  constexpr int kRateMs = 200;       // Rate: how often it says how far it is
   constexpr int kFinds = 256;        // moves between looks at Stop: a burr's state has thousands, ~0.02 ms each
 
   bool contains(const std::vector<unsigned> & v, unsigned x) {
@@ -89,7 +96,8 @@ struct MovementsController::TablesBuild {
 
 /* The worker a state's search runs on (MovementTree::searchStep), one
  * thread for the controller's life: the step loop posts a job, the worker
- * runs the search to its end or a Stop and hands back by a queued call.
+ * runs the search to its end or a Stop and hands back by a queued call, or
+ * to the loop itself while that waits (doneWithin).
  * Meanwhile the GUI thread uses the tree only as searchStep allows. */
 struct MovementsController::Searcher {
   std::mutex mutex;
@@ -98,12 +106,14 @@ struct MovementsController::Searcher {
   bool job = false;                      // under mutex
   bool quit = false;                     // under mutex
   bool done = false;                     // the search ended; under mutex
+  bool call = false;                     // hands back by a call: nobody waits in doneWithin; under mutex
   std::exception_ptr error;              // what it threw; under mutex
   std::atomic<bool> cancel{ false };
+  MovementsController * const owner;
   std::jthread worker;
 
-  explicit Searcher(MovementsController * owner) {
-    worker = std::jthread([this, owner] {
+  explicit Searcher(MovementsController * o) : owner(o) {
+    worker = std::jthread([this] {
       for (;;) {
         btui::MovementTree * t = nullptr;
         {
@@ -125,10 +135,11 @@ struct MovementsController::Searcher {
           job = false;
           done = finished;
           error = e;
+          // the owner joins this thread before it goes: it is alive here
+          if (std::exchange(call, false))
+            handBack();
         }
         cv.notify_all();
-        // the owner joins this thread before it goes: `owner` is alive here
-        QMetaObject::invokeMethod(owner, [owner] { owner->stepDone(); }, Qt::QueuedConnection);
       }
     });
   }
@@ -142,12 +153,19 @@ struct MovementsController::Searcher {
     cv.notify_all();
   }
 
-  void post(btui::MovementTree * t) {
+  void handBack(void) {
+    QMetaObject::invokeMethod(owner, [o = owner] { o->stepDone(); }, Qt::QueuedConnection);
+  }
+
+  /* `calls`: the job hands back by a queued call; else the poster asks
+   * doneWithin for it */
+  void post(btui::MovementTree * t, bool calls) {
     cancel = false;
     {
       std::lock_guard<std::mutex> lock(mutex);
       tree = t;
       job = true;
+      call = calls;
       done = false;
       error = nullptr;
     }
@@ -158,14 +176,38 @@ struct MovementsController::Searcher {
     std::unique_lock<std::mutex> lock(mutex);
     cv.wait(lock, [this] { return !job; });
   }
+
+  /* whether the job posted without a call is over within `ms`; if not, or
+   * with no time left, it hands back by a queued call after all */
+  bool doneWithin(qint64 ms) {
+    std::unique_lock<std::mutex> lock(mutex);
+    if (ms > 0 && cv.wait_for(lock, std::chrono::milliseconds(ms), [this] { return !job; }))
+      return true;
+    if (job)
+      call = true;
+    else
+      handBack();
+    return false;
+  }
+};
+
+/* A rating on its worker; the result is handed over by a queued call
+ * (rateDone), after which the worker touches nothing here */
+struct MovementsController::Rater {
+  btui::MoveDifficulty difficulty;
+  std::optional<solutionDifficulty_t> result;
+  std::exception_ptr error;
+  std::jthread worker;
+
+  explicit Rater(std::unique_ptr<btui::MovementTree> tree) : difficulty(std::move(tree)) {}
 };
 
 MovementsController::MovementsController(SettingsController * settings, QObject * parent) :
   QObject(parent), m_settings(settings),
-  m_rows(new RowsModel({ "key", "level", "column", "kind", "marker", "expanded", "onPath", "moveText",
-                         "chipTexts", "chipColors", "tag", "name", "lines", "loops", "turn" }, this))
+  m_rows(new LazyRowsModel({ "key", "level", "column", "kind", "marker", "expanded", "onPath", "moveText",
+                         "chipTexts", "chipColors", "tag", "name", "lines", "loops", "turn" },
+                           [this](int row) { return rowAt(row); }, this))
 {
-  m_rows->setKeyed(true);
   m_ease.setStartValue(0.0);
   m_ease.setEndValue(1.0);
   m_ease.setEasingCurve(QEasingCurve::InOutQuad);
@@ -185,26 +227,40 @@ MovementsController::MovementsController(SettingsController * settings, QObject 
     emit sceneChanged();
   });
   m_searcher = std::make_unique<Searcher>(this);
+  m_rateTimer.setInterval(kRateMs);
+  connect(&m_rateTimer, &QTimer::timeout, this, &MovementsController::rateTick);
 }
 
 MovementsController::~MovementsController() {
   // a planner run under way is cut short: the worker's join does not wait for it
-  if (m_stepping) {
+  if (m_stepping)
     m_searcher->cancel = true;
-    if (m_context)
-      m_context->stop();
-  }
+  if (m_rater)
+    m_rater->difficulty.halt(btui::MoveDifficulty::Halt::Drop);
+  if (busy() && m_context)
+    m_context->stop();
+  m_rater.reset();
 }
 
 void MovementsController::open(const problem_c & problem, const assembly_c & assembly, const separation_c * solution,
                                const solverSettings_t & settings, std::shared_ptr<rotationContext_c> rotation,
                                unsigned reach, int number, const std::vector<btui::PieceChip> & chips,
-                               const std::vector<QColor> & colours) {
+                               const std::vector<QColor> & colours, const solutionDifficulty_t * rating) {
   waitForSearch();
   m_ease.stop();
   m_easeTurn = -1;
   m_context = rotation;
+  /* Rate's tree is made when asked for: from copies, as the solution may be
+   * stored anew meanwhile; the problem outlives the tree shown */
+  m_freshTree = [&problem, a = std::make_shared<const assembly_c>(&assembly),
+                 s = solution ? std::make_shared<const separation_c>(solution) : nullptr, settings, reach, rotation] {
+    return std::make_unique<btui::MovementTree>(problem, *a, s.get(), settings, reach, rotation);
+  };
+  m_rating.reset();
   m_tree = std::make_unique<btui::MovementTree>(problem, assembly, solution, settings, reach, std::move(rotation));
+  // one made while the pieces turned, or did not, says nothing of this tree
+  if (rating && rating->turns == m_tree->turns())
+    m_rating = *rating;
   m_preparing = false;
   m_number = number;
   m_pieceCount = 0;
@@ -253,13 +309,12 @@ void MovementsController::close(void) {
   m_ease.stop();
   m_easeTurn = -1;
   m_tree.reset();
+  m_freshTree = nullptr;
+  m_rating.reset();
   m_context.reset();
-  m_rowData.clear();
-  m_rowOf.clear();
-  m_rows->setRows({});
+  m_rowData = {};
+  m_rows->setKeys({});
   m_lanes = 0;
-  m_maxColumn = 0;
-  m_rowData.clear();
   placeView();
   m_crowded = false;
   m_hovered = -1;
@@ -356,7 +411,7 @@ QString MovementsController::tablesErrorText(void) const {
 }
 
 int MovementsController::selectedRow(void) const {
-  return m_selected >= 0 && size_t(m_selected) < m_rowOf.size() ? m_rowOf[size_t(m_selected)] : -1;
+  return m_rowData.rowOf(m_selected);
 }
 
 // --- words ----------------------------------------------------------------------------------
@@ -527,64 +582,60 @@ QString MovementsController::countsText(void) const {
 
 void MovementsController::refreshRows(void) {
   const int lit = highlighted();
-  int lanes = 0;
-  bool crowded = false;
-  m_rowData = m_tree->rows(&lanes, &crowded);
+  m_rowData = m_tree->rows();
   m_shownChanges = m_tree->shownChanges();
-  m_rowOf.assign(size_t(m_tree->idLimit()), -1);
-  m_maxColumn = 0;
-  for (size_t i = 0; i < m_rowData.size(); i++) {
-    m_rowOf[size_t(m_rowData[i].id)] = int(i);
-    m_maxColumn = std::max(m_maxColumn, m_rowData[i].column);
-  }
   /* a row that went (folded up, pruned) is hovered no more: the pointer
    * left it without saying so, and the scene would stay in wireframe */
-  if (m_hovered >= 0 && (size_t(m_hovered) >= m_rowOf.size() || m_rowOf[size_t(m_hovered)] < 0))
+  if (m_hovered >= 0 && m_rowData.rowOf(m_hovered) < 0)
     m_hovered = -1;
   if (highlighted() != lit)
     emit sceneChanged();
-  std::vector<RowsModel::Row> rows;
-  rows.reserve(m_rowData.size());
-  for (const btui::MoveRow & r : m_rowData) {
-    const btui::MoveNode & n = m_tree->node(r.id);
-    const Marker marker = r.hasChildren ? Toggle : m_tree->isState(r.id) && !n.analyzed ? Analyze : Leaf;
-    QStringList texts;
-    QList<QColor> colours;
-    if (n.kind != btui::MoveKind::Root)
-      for (unsigned p : n.pieces) {
-        texts << (p < m_pieceNames.size() ? m_pieceNames[p] : QString());
-        colours << (p < m_pieceColours.size() ? m_pieceColours[p] : QColor());
-      }
-    QString tag;
-    switch (n.kind) {
-      case btui::MoveKind::Root:    tag = m_pieceCount == 1 ? tr("1 piece") : tr("%1 pieces").arg(m_pieceCount); break;
-      case btui::MoveKind::Removal: tag = n.pieces.size() > 1 ? tr("removed together") : tr("removed"); break;
-      // where it goes, also when there are more loops than lanes for arrows
-      case btui::MoveKind::Loop:
-        tag = loopTargetText(n);
-        break;
-      case btui::MoveKind::Move:    if (n.turn) tag = tr("turn"); break;
-      case btui::MoveKind::Part:    break;
-    }
-    QList<int> lines, loops;
-    for (const btui::MoveLine & l : r.lines)
-      lines << l.column << l.top << l.bottom << l.elbowTo << int(l.elbowOnPath);
-    for (const btui::MoveLoopLine & l : r.loops)
-      loops << l.lane << l.loop << int(l.up) << int(l.down) << l.arm;
-    // a turn: its arrow an icon, then its axis
-    const bool turns = n.turn && (n.kind == btui::MoveKind::Move || n.kind == btui::MoveKind::Loop);
-    const int turn = !turns ? NoTurn : n.turn->turnSense() == 0 ? Counterclockwise : Clockwise;
-    rows.push_back({ r.id, r.level, r.column, int(kindOf(n.kind)), int(marker), n.expanded, n.onPath,
-                     turns ? QString(QLatin1String(kAxes[n.turn->axis])) : moveText(n),
-                     texts, QVariant::fromValue(colours), tag, nameOf(r.id), QVariant::fromValue(lines),
-                     QVariant::fromValue(loops), turn });
-  }
-  m_rows->setRows(std::move(rows));
+  std::vector<int> keys;
+  keys.reserve(m_rowData.size());
+  for (const btui::MoveRow & r : m_rowData)
+    keys.push_back(r.id);
+  m_rows->setKeys(std::move(keys), m_selected);
   placeView();
-  m_crowded = crowded;
-  m_lanes = lanes + (crowded ? 1 : 0);
+  m_crowded = m_rowData.crowded();
+  m_lanes = m_rowData.lanes() + (m_crowded ? 1 : 0);
   // the lit arrow's rows moved
   emit hoverChanged();
+}
+
+QVariantList MovementsController::rowAt(int row) const {
+  if (!m_tree || row < 0 || size_t(row) >= m_rowData.size())
+    return {};
+  const btui::MoveRow & r = m_rowData[size_t(row)];
+  const btui::MoveNode & n = m_tree->node(r.id);
+  const Marker marker = r.hasChildren ? Toggle : m_tree->isState(r.id) && !n.analyzed ? Analyze : Leaf;
+  QStringList texts;
+  QList<QColor> colours;
+  if (n.kind != btui::MoveKind::Root)
+    for (unsigned p : n.pieces) {
+      texts << (p < m_pieceNames.size() ? m_pieceNames[p] : QString());
+      colours << (p < m_pieceColours.size() ? m_pieceColours[p] : QColor());
+    }
+  QString tag;
+  switch (n.kind) {
+    case btui::MoveKind::Root:    tag = m_pieceCount == 1 ? tr("1 piece") : tr("%1 pieces").arg(m_pieceCount); break;
+    case btui::MoveKind::Removal: tag = n.pieces.size() > 1 ? tr("removed together") : tr("removed"); break;
+    // where it goes, also when there are more loops than lanes for arrows
+    case btui::MoveKind::Loop:    tag = loopTargetText(n); break;
+    case btui::MoveKind::Move:    if (n.turn) tag = tr("turn"); break;
+    case btui::MoveKind::Part:    break;
+  }
+  QList<int> lines, loops;
+  for (const btui::MoveLine & l : m_rowData.lines(size_t(row)))
+    lines << l.column << l.top << l.bottom << l.elbowTo << int(l.elbowOnPath);
+  for (const btui::MoveLoopLine & l : m_rowData.loops(size_t(row)))
+    loops << l.lane << l.loop << int(l.up) << int(l.down) << l.arm;
+  // a turn: its arrow an icon, then its axis
+  const bool turns = n.turn && (n.kind == btui::MoveKind::Move || n.kind == btui::MoveKind::Loop);
+  const int turn = !turns ? NoTurn : n.turn->turnSense() == 0 ? Counterclockwise : Clockwise;
+  return { r.id, r.level, r.column, int(kindOf(n.kind)), int(marker), r.expanded, r.onPath,
+           turns ? QString(QLatin1String(kAxes[n.turn->axis])) : moveText(n),
+           texts, QVariant::fromValue(colours), tag, nameOf(r.id), QVariant::fromValue(lines),
+           QVariant::fromValue(loops), turn };
 }
 
 void MovementsController::setView(double top, double rows, bool scrolled) {
@@ -599,7 +650,7 @@ void MovementsController::setView(double top, double rows, bool scrolled) {
 }
 
 void MovementsController::placeView(void) {
-  double column = btui::viewColumn(m_rowData, m_viewTop, m_viewRows);
+  double column = btui::viewColumn(m_rowData.list(), m_viewTop, m_viewRows);
   // the row just picked, a shallow one beside deep ones, say: it is what to show
   if (m_viewHolds)
     if (const int row = selectedRow(); row >= 0 && row >= m_viewTop - 1 && row <= m_viewTop + m_viewRows
@@ -727,15 +778,15 @@ void MovementsController::setHovered(int id) {
 
 QList<int> MovementsController::litArrow(void) const {
   const int loop = litLoop();
-  if (!m_crowded || loop < 0 || size_t(loop) >= m_rowOf.size())
+  if (!m_crowded || loop < 0)
     return {};
   const int target = m_tree->node(loop).loopTarget;
-  const int from = m_rowOf[size_t(loop)];
-  const int to = m_tree->valid(target) && size_t(target) < m_rowOf.size() ? m_rowOf[size_t(target)] : -1;
+  const int from = m_rowData.rowOf(loop);
+  const int to = m_tree->valid(target) ? m_rowData.rowOf(target) : -1;
   if (from < 0 || to < 0)
     return {};
   // drawn in its lane already
-  for (const btui::MoveLoopLine & l : m_rowData[size_t(from)].loops)
+  for (const btui::MoveLoopLine & l : m_rowData.loops(size_t(from)))
     if (l.loop == loop)
       return {};
   return { from, to };
@@ -835,35 +886,42 @@ void MovementsController::analyzeAll(void) {
       stopSearch();
       return;
     }
-    if (!canAnalyzeAll())
-      return;
-    m_tree->startAll(m_selected);
-    m_tree->setExpanded(m_selected, true);
-    m_rowsClock.start();
-    m_rowsCost = 0;
-    m_one = -1;
-    if (m_tree->beginNext()) {
-      runStep();
-      setNote(tr("Analyzing…"), true);
-    } else
-      searchEnded();
-    emit changed();
+    if (canAnalyzeAll())
+      startSearchAll(m_selected);
   });
+}
+
+void MovementsController::startSearchAll(int from) {
+  m_tree->startAll(from);
+  m_allClock.start();
+  m_tree->setExpanded(from, true);
+  m_rowsClock.start();
+  m_rowsCost = 0;
+  m_one = -1;
+  if (m_tree->beginNext()) {
+    runStep();
+    setNote(tr("Analyzing…"), true);
+  } else
+    searchEnded();
+  emit changed();
 }
 
 void MovementsController::runStep(void) {
   const bool was = std::exchange(m_stepping, true);
-  m_searcher->post(m_tree.get());
+  m_searcher->post(m_tree.get(), !m_inSlice);
   if (!was)
     emit busyChanged();
 }
 
 void MovementsController::stopSearch(void) {
-  if (!m_stepping || m_stopping)
+  if (!busy() || m_stopping)
     return;
   // the worker gives up at its next look, a planner run at once
   m_stopping = true;
-  m_searcher->cancel = true;
+  if (m_rater)
+    m_rater->difficulty.halt(btui::MoveDifficulty::Halt::Drop);
+  else
+    m_searcher->cancel = true;
   if (m_context)
     m_context->stop();
   setNote(tr("Stopping…"), true);
@@ -871,6 +929,7 @@ void MovementsController::stopSearch(void) {
 }
 
 void MovementsController::waitForSearch(void) {
+  dropRating();
   if (!m_stepping)
     return;
   m_searcher->cancel = true;
@@ -878,7 +937,7 @@ void MovementsController::waitForSearch(void) {
     m_context->stop();
   m_searcher->wait();
   // the queued stepDone finds nothing to do
-  m_stepping = m_stopping = false;
+  m_stepping = m_stopping = m_thenDeepest = false;
   if (m_tree)
     m_tree->dropSearch();
   if (m_context)
@@ -887,14 +946,29 @@ void MovementsController::waitForSearch(void) {
 }
 
 void MovementsController::stepDone(void) {
+  /* most states take microseconds, a trip through the event queue up to a
+   * frame: Analyze all takes as many as fit in a slice, and a long one
+   * hands back by its call */
+  QElapsedTimer slice;
+  slice.start();
+  do {
+    m_inSlice = true;
+    const bool more = takeStep();
+    m_inSlice = false;
+    if (!more)
+      return;
+  } while (m_searcher->doneWithin(kSliceMs - slice.elapsed()));
+}
+
+bool MovementsController::takeStep(void) {
   if (!m_stepping)
-    return;
+    return false;
   bool done = false;
   std::exception_ptr error;
   {
     std::lock_guard<std::mutex> lock(m_searcher->mutex);
     if (m_searcher->job)
-      return;     // a later job's: it hands back on its own
+      return false;     // a later job's: it hands back on its own
     done = m_searcher->done;
     error = m_searcher->error;
   }
@@ -909,6 +983,7 @@ void MovementsController::stepDone(void) {
         m_context->resume();
       const bool all = m_one < 0;
       m_one = -1;
+      m_thenDeepest = false;
       m_stepping = m_stopping = false;
       emit busyChanged();
       refreshRows();
@@ -934,14 +1009,16 @@ void MovementsController::stepDone(void) {
       emit changed();
       return true;
     }
-    // Analyze all: on to the next state
+    // Analyze all: on to the next state; a slow puzzle's ends by the clock
+    if (m_allClock.elapsed() >= kAllMs)
+      m_tree->lowerBudget(kAllLeast);
     if (m_tree->beginNext()) {
       runStep();
       if (m_rowsClock.elapsed() >= std::max<qint64>(kRowsMs, 4 * m_rowsCost)) {
         /* the rows only when one shown changed; the counts every time. The
-         * whole tree opens as it grows: twenty thousand rows take ~100 ms to
-         * lay out, so they come less often the more there are, the window
-         * keeping most of its frames */
+         * whole tree opens as it grows: half a million rows take ~0.2 s to
+         * put in order, so they come less often the more there are, the
+         * window keeping most of its frames */
         if (m_tree->shownChanges() != m_shownChanges) {
           QElapsedTimer cost;
           cost.start();
@@ -966,19 +1043,40 @@ void MovementsController::stepDone(void) {
     if (m_context)
       m_context->resume();
     m_one = -1;
+    m_thenDeepest = false;
     m_stepping = m_stopping = false;
     emit busyChanged();
     emit changed();
   }
+  return m_stepping;
 }
 
 void MovementsController::searchEnded(void) {
+  /* Deepest: the stored disassembly's way to its end, with the moves beside
+   * it -- Analyze all stops long before a burr's */
+  if (m_thenDeepest && m_tree->startPath() && m_tree->beginNext()) {
+    runStep();
+    setNote(tr("Analyzing…"), false);
+    return;
+  }
   // Analyze all is over: nothing left, or as far as it goes
   const bool was = std::exchange(m_stepping, false);
+  if (std::exchange(m_thenDeepest, false)) {
+    if (was)
+      emit busyChanged();
+    showDeepest();
+    return;
+  }
   refreshRows();
   setNote(m_tree->budgetReached()
-            ? tr("Analyze all stopped at %1, the most it explores").arg(countsText())
-            : tr("Analyze all finished: %1. Loops point back instead of expanding.").arg(countsText()), true);
+            ? (m_tree->size() < btui::MovementTree::defaultBudget
+                 //: %1: "24 states · 6 loops"; %2: a number of seconds
+                 ? tr("Analyze all stopped at %1 after %2 seconds").arg(countsText()).arg(m_allClock.elapsed() / 1000)
+                 : tr("Analyze all stopped at %1, the most it explores").arg(countsText()))
+            : m_tree->stoppedAtRemovals()
+                 //: %1: "24 states · 6 loops"; a removal: a piece or a group comes off
+                 ? tr("Complete up to the first removal of each group: %1. Analyze all again goes on past it.").arg(countsText())
+                 : tr("Analyze all finished: %1. Loops point back instead of expanding.").arg(countsText()), true);
   if (was)
     emit busyChanged();
 }
@@ -995,6 +1093,177 @@ void MovementsController::prune(void) {
     emit changed();
     emit selectionChanged();
   });
+}
+
+void MovementsController::deepest(void) {
+  guarded([&] {
+    if (!canDeepest())
+      return;
+    m_thenDeepest = true;
+    if (!m_tree->followSolution() && !m_tree->explored()) {
+      // no way known and no move looked for yet: everything first, as Analyze all does
+      startSearchAll(btui::MovementTree::root);
+      return;
+    }
+    m_rowsClock.start();
+    m_rowsCost = 0;
+    m_one = -1;
+    searchEnded();
+    emit changed();
+  });
+}
+
+void MovementsController::showDeepest(void) {
+  // before pruneToDeepest: it ends the run
+  const bool partly = m_tree->budgetReached() || m_tree->stoppedAtRemovals();
+  int removed = 0;
+  const btui::MovementTree::Deepest d = m_tree->pruneToDeepest(&removed);
+  refreshRows();
+  const QString moves = d.moves == 1 ? tr("1 move") : tr("%1 moves").arg(d.moves);
+  const QString found = d.moves == 0 ? tr("No move from the assembly was found")
+                        //: %1: "12 moves"
+                        : d.apart ? tr("Deepest path: %1, to every piece apart").arg(moves)
+                        : partly  ? tr("Deepest path of what was explored: %1").arg(moves)
+                                  : tr("Deepest path: %1").arg(moves);
+  setNote(removed == 0   ? found
+          //: %1: "Deepest path: 12 moves"
+          : removed == 1 ? tr("%1. Pruned 1 state below the other moves").arg(found)
+                         : tr("%1. Pruned %2 states below the other moves").arg(found).arg(removed), true);
+  // its end, the scene there: picked, as a click on its row
+  const bool lead = std::exchange(m_leads, true);
+  selectNow(d.end, lead);
+  emit userSelected();
+}
+
+// --- Rate ---------------------------------------------------------------------------------------
+
+void MovementsController::rate(void) {
+  guarded([&] {
+    if (!canRate())
+      return;
+    auto r = std::make_unique<Rater>(m_freshTree());
+    r->worker = std::jthread([this, w = r.get(), serial = ++m_rateSerial] {
+      try {
+        w->result = w->difficulty.run();
+      } catch (...) {
+        w->error = std::current_exception();
+      }
+      // the controller joins this thread before it goes: `this` is alive here
+      QMetaObject::invokeMethod(this, [this, serial] { rateDone(serial); }, Qt::QueuedConnection);
+    });
+    m_rater = std::move(r);
+    m_rateClock.start();
+    m_rateTimer.start();
+    setNote(tr("Rating…"), true);
+    emit busyChanged();
+    emit changed();
+  });
+}
+
+void MovementsController::rateTick(void) {
+  if (!m_rater || m_stopping)
+    return;
+  /* the time is over: a planner run, which can take minutes, does not look
+   * at the clock itself */
+  if (m_rateClock.elapsed() >= btui::MoveDifficulty::kLimit.count()) {
+    m_rater->difficulty.halt(btui::MoveDifficulty::Halt::Finish);
+    if (m_context)
+      m_context->stop();
+  }
+  //: Rate, under way: how many positions it looked at so far
+  setNote(tr("Rating… %1 positions").arg(m_rater->difficulty.positions()), false);
+  emit changed();
+}
+
+void MovementsController::rateDone(int serial) {
+  // a later rating's hands back on its own; one dropped finds nothing to do
+  if (!m_rater || serial != m_rateSerial)
+    return;
+  guarded([&] {
+    m_rater->worker.join();
+    const std::unique_ptr<Rater> r = std::move(m_rater);
+    m_rateTimer.stop();
+    m_stopping = false;
+    if (m_context)
+      m_context->resume();
+    emit busyChanged();
+    if (r->error) {
+      setNote(QString(), false);
+      emit changed();
+      std::rethrow_exception(r->error);
+    }
+    if (!r->result) {
+      setNote(tr("Rating stopped"), true);
+      emit changed();
+      return;
+    }
+    m_rating = std::move(r->result);
+    setNote(QString(), false);
+    emit announceRequested(ratingText());
+    emit changed();
+    emit rated();
+  });
+}
+
+void MovementsController::dropRating(void) {
+  if (!m_rater)
+    return;
+  m_rater->difficulty.halt(btui::MoveDifficulty::Halt::Drop);
+  if (m_context)
+    m_context->stop();
+  m_rater.reset();       // joins
+  m_rateTimer.stop();
+  m_stopping = false;
+  if (m_context)
+    m_context->resume();
+  emit busyChanged();
+}
+
+QString MovementsController::ratingText(void) const {
+  if (!m_rating)
+    return QString();
+  const solutionDifficulty_t & d = *m_rating;
+  const int n = int(d.moves()), feels = int(std::lround(d.feelsLike()));
+  const bool harder = btui::feelsHarder(d);
+  if (d.apart) {
+    const QString moves = n == 1 ? tr("1 move") : tr("%1 moves").arg(n);
+    //: %1: "108 moves"; %2 as many moves as finding the way feels like
+    return harder ? tr("%1, feels like %2").arg(moves).arg(feels) : moves;
+  }
+  if (n == 0)
+    return d.complete() ? tr("Does not come apart. No piece moves") : tr("No way apart found");
+  if (d.complete())
+    return harder ? tr("Does not come apart. Deepest move %1, feels like %2").arg(n).arg(feels)
+                  : tr("Does not come apart. Deepest move %1").arg(n);
+  // not everything was searched: there may be a way
+  return harder ? tr("No way apart found. Deepest move so far %1, feels like %2").arg(n).arg(feels)
+                : tr("No way apart found. Deepest move so far %1").arg(n);
+}
+
+QString MovementsController::ratingDetail(void) const {
+  if (!m_rating)
+    return QString();
+  const solutionDifficulty_t & d = *m_rating;
+  QStringList lines;
+  if (btui::feelsHarder(d))
+    lines << tr("Feels like: the effort of someone who sees every move, but not which one is right");
+  // where most of the effort goes
+  size_t worst = 0;
+  for (size_t i = 1; i < d.stages.size(); i++)
+    if (d.stages[i].expected - d.stages[i].moves > d.stages[worst].expected - d.stages[worst].moves)
+      worst = i;
+  if (d.stages.size() > 1 && btui::feelsHarder(d.stages[worst])) {
+    const solutionDifficulty_t::stage_t & s = d.stages[worst];
+    const int n = int(s.moves);
+    //: a stage: from one piece or group coming out to the next; %3: "98 moves"
+    lines << tr("Hardest: stage %1 of %2, %3, feels like %4, about %5 choices at each")
+               .arg(worst + 1).arg(d.stages.size()).arg(n == 1 ? tr("1 move") : tr("%1 moves").arg(n))
+               .arg(int(std::lround(solutionDifficulty_t::feelsLike(s.moves, s.expected))))
+               .arg(int(std::lround(s.choices)));
+  }
+  if (!d.complete())
+    lines << tr("Not every position was searched: it may be harder");
+  return lines.join(QLatin1Char('\n'));
 }
 
 void MovementsController::jump(int id) {
@@ -1027,10 +1296,10 @@ bool MovementsController::key(int key, bool shift) {
         select(m_rowData[size_t(i + 1)].id);
       break;
     case Qt::Key_Home:
-      select(m_rowData.front().id);
+      select(m_rowData[0].id);
       break;
     case Qt::Key_End:
-      select(m_rowData.back().id);
+      select(m_rowData[size_t(count - 1)].id);
       break;
     case Qt::Key_Right:
       if (r.hasChildren && !n.expanded)
@@ -1064,9 +1333,12 @@ bool MovementsController::key(int key, bool shift) {
         analyze();
       return true;
     case Qt::Key_P:
-      if (!letters || shift)
+      if (!letters)
         return false;
-      prune();
+      if (shift)
+        deepest();
+      else
+        prune();
       return true;
     default:
       return false;

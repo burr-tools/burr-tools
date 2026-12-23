@@ -29,13 +29,17 @@ private slots:
   void movementsOpensASolutionWithOrWithoutItsDisassembly();
   void theMovementsExplorerFoldsTheLeftCardAndWidensTheRight();
   void theExplorerAnalyzesJumpsALoopAndPrunes();
+  void theExplorerKeepsTheDeepestPathAndItsMoves();
+  void rateSaysWhatTheMovesFeelLikeAndKeepsItWithTheSolution();
   void theExplorerFollowsThePlayerAndAPickedRowStopsIt();
   void hoveringAMoveBelowTheSelectionLightsItsPieces();
   void theExplorersWordsCountAsThePlayerDoes();
   void theExplorerKeepsUpWithTheColoursAndTheDisassembly();
   void theExplorersKeysWalkTheTree();
   void analyzeAllRunsInSlicesAndStops();
+  void analyzeAllFinishesAtTheFirstRemovals();
   void moreLoopsThanLanesDrawTheLitOneAlone();
+  void theLinesBesideTheCardAreNotDrawn();
   void theExplorerOpensEmptyAndFollowsFromThePlayersNextMove();
   void optionsArePerProblemAndCountTheirChanges();
   void aSolutionExportsEachPlacedShapeOnce();

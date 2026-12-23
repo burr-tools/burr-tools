@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <set>
 #include <string>
@@ -57,6 +58,47 @@ TEST_CASE("an empty shape gives an empty mesh", "[ui][scenemesh]") {
   ShapeMesh m = buildShapeMesh(*v, blue());
   CHECK(m.empty());
   CHECK(buildPickMesh(*v).empty());
+}
+
+TEST_CASE("a mesh built in used memory is the one built anew, and the pool reuses only what nobody holds", "[ui][scenemesh]") {
+  const gridType_c gt(gridType_c::GT_BRICKS);
+  auto big = bttest::makeVoxel(gt, 6, 6, 6), small = bttest::makeVoxel(gt, 3, 2, 1);
+  big->setAll(voxel_c::VX_VARIABLE);
+  small->setAll(voxel_c::VX_FILLED);
+  small->setState(1, 0, 0, voxel_c::VX_VARIABLE);
+  const MeshOptions opt;
+  const ShapeMesh fresh = buildShapeMesh(*small, opt);
+
+  MeshPool pool;
+  std::shared_ptr<ShapeMesh> a = pool.take();
+  *a = buildShapeMesh(*big, opt, std::move(*a));
+  const ShapeMesh * first = a.get();
+  std::shared_ptr<const ShapeMesh> held = a;          // the renderer's
+  a = pool.take();
+  CHECK(a.get() != first);                            // still held
+  CHECK(!held->empty());
+  held.reset();
+  std::shared_ptr<ShapeMesh> b = pool.take();
+  CHECK(b.get() == first);
+  CHECK(b->empty());
+  CHECK(b->edges.empty());
+  CHECK(b->translucent.capacity() > 0);
+
+  *b = buildShapeMesh(*small, opt, std::move(*b));
+  REQUIRE(b->opaque.size() == fresh.opaque.size());
+  REQUIRE(b->translucent.size() == fresh.translucent.size());
+  CHECK(b->edges.size() == fresh.edges.size());
+  CHECK(std::memcmp(b->opaque.data(), fresh.opaque.data(), fresh.opaque.size() * sizeof(MeshVertex)) == 0);
+  CHECK(std::memcmp(b->translucent.data(), fresh.translucent.data(), fresh.translucent.size() * sizeof(MeshVertex)) == 0);
+  CHECK(b->boundsMax.x == fresh.boundsMax.x);
+
+  // more held at once than go round: a mesh of its own, none taken away
+  std::vector<std::shared_ptr<ShapeMesh>> all{ a, b };
+  for (int i = 0; i < 4; i++) {
+    all.push_back(pool.take());
+    for (size_t k = 0; k + 1 < all.size(); k++)
+      CHECK(all[k] != all.back());
+  }
 }
 
 TEST_CASE("every grid type builds triangles inside its bounds", "[ui][scenemesh]") {

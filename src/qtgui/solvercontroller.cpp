@@ -159,6 +159,7 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
     else
       closeExplorer();
   });
+  connect(m_movements, &MovementsController::rated, this, &SolverController::keepRating);
   connect(m_movements, &MovementsController::announceRequested, this, &SolverController::announceRequested);
   // while the explorer searches on its worker, the problem it reads stays as it is
   connect(m_movements, &MovementsController::busyChanged, this, &SolverController::updateBusy);
@@ -1378,7 +1379,8 @@ bool SolverController::openMovements(void) {
       const std::vector<btui::PieceChip> chips = btui::pieceChips(*pr, s->getAssembly());
       const std::vector<QColor> colours = chipColours(chips);
       const unsigned reach = 2 * getResultShape(*pr)->getBiggestDimension();
-      m_movements->open(*pr, *s->getAssembly(), path, *settings, std::move(rotation), reach, number, chips, colours);
+      m_movements->open(*pr, *s->getAssembly(), path, *settings, std::move(rotation), reach, number, chips, colours,
+                        s->getDifficulty() ? &*s->getDifficulty() : nullptr);
       m_movementsKey = m_selected;
       m_movementsProblem = pr;
       m_movementsHasPath = path != nullptr;
@@ -1392,6 +1394,30 @@ bool SolverController::openMovements(void) {
       return true;
     }
     return false;
+  });
+}
+
+/* Movements rated its assembly: kept with the solution, in the file too --
+ * unsaved then, as a solve's results are, and no undo step */
+void SolverController::keepRating(void) {
+  guarded([&] {
+    if (!m_movements->rating())
+      return;
+    const solutionDifficulty_t d = *m_movements->rating();
+    /* the solution the tree is of; null when it went, or was rated the same
+     * before: nothing to save then */
+    const auto find = [&](puzzle_c & p) -> solution_c * {
+      for (unsigned i = 0; i < p.getNumberOfProblems(); i++)
+        if (problem_c * pr = p.getProblem(i); pr == m_movementsProblem) {
+          const int at = btui::savedIndexOf(btui::solutionKeys(*pr), m_movementsKey);
+          solution_c * s = at >= 0 ? pr->getSavedSolution(unsigned(at)) : nullptr;
+          return s && s->getDifficulty() != d ? s : nullptr;
+        }
+      return nullptr;
+    };
+    if (!find(const_cast<puzzle_c &>(m_doc->session().puzzle())))
+      return;
+    m_doc->editResults([&](puzzle_c & p) { find(p)->setDifficulty(d); });
   });
 }
 
@@ -1665,7 +1691,8 @@ void SolverController::composeScene(void) {
       positions = m_movements->scenePositions();
     m_movements->highlight(states);
   }
-  auto mesh = std::make_shared<btui::ShapeMesh>();
+  // every frame of an eased move and of the player: in memory used before
+  std::shared_ptr<btui::ShapeMesh> mesh = m_meshPool.take();
   m_scene.compose(*mesh, m_wire, positions, states, m_xray);
   m_sceneMesh = std::move(mesh);
   m_sceneRevision++;

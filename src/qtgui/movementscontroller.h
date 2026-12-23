@@ -21,8 +21,9 @@
 #ifndef BTQT_MOVEMENTSCONTROLLER_H
 #define BTQT_MOVEMENTSCONTROLLER_H
 
-#include "rowsmodel.h"
+#include "lazyrowsmodel.h"
 
+#include "../uicore/movedifficulty.h"
 #include "../uicore/movementtree.h"
 #include "../uicore/solver.h"
 
@@ -32,9 +33,11 @@
 #include <QElapsedTimer>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QVariantAnimation>
 #include <QtQml/qqmlregistration.h>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -49,13 +52,15 @@ struct solverSettings_t;
 /* The Movements explorer (C19 §5, design/2026-12-10-qtgui-movements-explorer.md):
  * the lower part of the Solver's right card while open, for the selected solution. Its
  * tree is btui::MovementTree; this adapts it to the panel -- the rows as a
- * keyed RowsModel, the selection and the hover, Analyze, Analyze all (a
+ * LazyRowsModel, the selection and the hover, Analyze, Analyze all (a
  * state's search on a worker thread, its rows added on the GUI thread),
  * Prune -- and to the scene:
  * the pieces where the selected state has them, eased there, and the pieces
  * of a move hovered below the selection solid with the rest as wireframe.
  * While the player moves, the tree follows it instead (playerAt). Owned by
  * SolverController (App.solver.movements), which opens and closes it.
+ * Rate says how hard the assembly is to take apart (btui::MoveDifficulty), on
+ * a worker and a tree of its own; SolverController keeps it with the solution.
  * Where the problem's pieces may rotate the tree turns them too, searched
  * as the solve searches: the rotation tables it needs are built first, on a
  * worker thread (prepareTables), and a turn is eased along its path
@@ -87,7 +92,7 @@ private:
    * a column: column, top, bottom, elbowTo, elbowOnPath), loops (5 ints a
    * lane: lane, loop, up, down, arm) -- MoveLine and MoveLoopLine
    * flattened, so they stay typed -- and turn (Turn, its arrow) */
-  Q_PROPERTY(RowsModel * rows READ rows CONSTANT FINAL)
+  Q_PROPERTY(LazyRowsModel * rows READ rows CONSTANT FINAL)
   Q_PROPERTY(int lanes READ lanes NOTIFY changed FINAL)
   /* the deepest column of all the rows (a double: the view does its sums with it) */
   Q_PROPERTY(double maxColumn READ maxColumn NOTIFY changed FINAL)
@@ -111,6 +116,12 @@ private:
   Q_PROPERTY(bool canAnalyze READ canAnalyze NOTIFY changed FINAL)
   Q_PROPERTY(bool canAnalyzeAll READ canAnalyzeAll NOTIFY changed FINAL)
   Q_PROPERTY(bool canPrune READ canPrune NOTIFY changed FINAL)
+  Q_PROPERTY(bool canDeepest READ canDeepest NOTIFY changed FINAL)
+  Q_PROPERTY(bool canRate READ canRate NOTIFY changed FINAL)
+  /* how hard it is to take apart, once rated ("108 moves, feels like 273"),
+   * and what that is made of; empty before */
+  Q_PROPERTY(QString ratingText READ ratingText NOTIFY changed FINAL)
+  Q_PROPERTY(QString ratingDetail READ ratingDetail NOTIFY changed FINAL)
   Q_PROPERTY(int pathFound READ pathFound NOTIFY changed FINAL)
   Q_PROPERTY(int pathTotal READ pathTotal NOTIFY changed FINAL)
   Q_PROPERTY(QString countsText READ countsText NOTIFY changed FINAL)
@@ -124,10 +135,12 @@ public:
 
   /* A tree for `assembly` (number `number` + 1 in the list's words) and its
    * stored disassembly, with turns given `rotation`; `chips` name and colour
-   * the pieces. Throws what the library throws (the caller is guarded). */
+   * the pieces; `rating` the one kept with the solution, null for none.
+   * Throws what the library throws (the caller is guarded). */
   void open(const problem_c & problem, const assembly_c & assembly, const separation_c * solution,
             const solverSettings_t & settings, std::shared_ptr<rotationContext_c> rotation, unsigned reach,
-            int number, const std::vector<btui::PieceChip> & chips, const std::vector<QColor> & colours);
+            int number, const std::vector<btui::PieceChip> & chips, const std::vector<QColor> & colours,
+            const solutionDifficulty_t * rating = nullptr);
   /* The rotation tables `job` builds, which the tree of assembly `number`
    * needs for its turns: true when they are built and held here (or none
    * are needed). Otherwise they are built on a worker thread -- a few
@@ -145,9 +158,9 @@ public:
 
   bool active(void) const { return bool(m_tree); }
   QString title(void) const;
-  RowsModel * rows(void) const { return m_rows; }
+  LazyRowsModel * rows(void) const { return m_rows; }
   int lanes(void) const { return m_lanes; }
-  double maxColumn(void) const { return m_maxColumn; }
+  double maxColumn(void) const { return m_rowData.maxColumn(); }
   double viewRows(void) const { return m_viewRows; }
   double viewColumn(void) const { return m_viewColumn; }
   int selected(void) const { return m_selected; }
@@ -158,11 +171,16 @@ public:
   void setHovered(int id);
   int litLoop(void) const;
   QList<int> litArrow(void) const;
-  /* a state's search runs (Analyze or Analyze all): the document waits */
-  bool busy(void) const { return m_stepping; }
+  /* a state's search runs (Analyze or Analyze all), or Rate: the document waits */
+  bool busy(void) const { return m_stepping || m_rater; }
   bool canAnalyze(void) const;
   bool canAnalyzeAll(void) const;
   bool canPrune(void) const;
+  bool canDeepest(void) const { return m_tree && !busy(); }
+  bool canRate(void) const { return m_tree && !busy(); }
+  const std::optional<solutionDifficulty_t> & rating(void) const { return m_rating; }
+  QString ratingText(void) const;
+  QString ratingDetail(void) const;
   int pathFound(void) const { return m_tree ? m_tree->solutionMovesFound() : 0; }
   int pathTotal(void) const { return m_tree ? m_tree->solutionMoves() : 0; }
   QString countsText(void) const;
@@ -188,6 +206,15 @@ public:
   /* Analyze all from the selection, or Stop the search under way */
   Q_INVOKABLE void analyzeAll(void);
   Q_INVOKABLE void prune(void);
+  /* Keep the deepest way from the assembly, and beside it the moves its
+   * states offer with nothing below them (MovementTree::pruneToDeepest): the
+   * stored disassembly's way, if there is one. Without, a tree nobody
+   * analyzed yet is analyzed first, as Analyze all does -- stopped, it is
+   * left as it is. The way's end is selected. */
+  Q_INVOKABLE void deepest(void);
+  /* Rate the assembly, for at most btui::MoveDifficulty::kLimit; the tree
+   * shown stays as it is. Stop drops it. */
+  Q_INVOKABLE void rate(void);
   /* a loop row: select the state it returns to */
   Q_INVOKABLE void jump(int id);
   /* the tree's keys, with the tree focused; true when the key was the tree's */
@@ -214,21 +241,31 @@ signals:
   void announceRequested(const QString & text);
   /* the tables prepareTables asked for are built: open the tree now */
   void tablesReady(void);
+  /* rating() is new: to be kept with the solution */
+  void rated(void);
   void busyChanged(void);
 
 private:
 
   void selectNow(int id, bool animate);
   void refreshRows(void);
+  QVariantList rowAt(int row) const;   // m_rows' values, made as its views ask
   void placeView(void);
   void takeColours(const std::vector<btui::PieceChip> & chips, const std::vector<QColor> & colours);
   void setNote(const QString & text, bool announce);
   // a state's search: a step on the worker, its end here (stepDone)
   void runStep(void);
   void stepDone(void);
+  bool takeStep(void);         // one state's end; whether the next one's search was posted
   /* the step under way cut short and waited for, before the tree goes */
   void waitForSearch(void);
   void searchEnded(void);
+  void startSearchAll(int from);
+  // Rate's worker: what it does so far, its end, and its end before the tree goes
+  void rateTick(void);
+  void rateDone(int serial);
+  void dropRating(void);
+  void showDeepest(void);
   int highlighted(void) const;
   QString moveText(const btui::MoveNode & n) const;
   /* a move as a screen reader says it: a turn in words */
@@ -244,18 +281,16 @@ private:
   QString loopTargetText(const btui::MoveNode & n) const;
 
   SettingsController * m_settings;
-  RowsModel * m_rows;
+  LazyRowsModel * m_rows;
   std::unique_ptr<btui::MovementTree> m_tree;
   int m_number = 0;
   int m_pieceCount = 0;
   std::vector<QString> m_pieceNames;                ///< by piece number
   std::vector<QColor> m_pieceColours;
-  std::vector<btui::MoveRow> m_rowData;
-  std::vector<int> m_rowOf;      ///< a node's row, -1 for none
+  btui::MoveRows m_rowData;
   int m_lanes = 0;
   bool m_crowded = false;        ///< a loop shown has no lane: the last lane is the lit one's
   int m_shownChanges = 0;        ///< the tree's shownChanges() at the last refreshRows
-  int m_maxColumn = 0;
   double m_viewTop = 0, m_viewRows = 0, m_viewColumn = 0;
   bool m_viewHolds = true;       ///< the view shows the selected row: not scrolled since it was picked
   int m_selected = 0;
@@ -275,9 +310,21 @@ private:
   // Analyze's state (-1: Analyze all) and its children before
   std::shared_ptr<rotationContext_c> m_context;
   int m_one = -1;
+  bool m_thenDeepest = false;   ///< deepest() waits for the Analyze all under way
   std::vector<int> m_had;
+
+  // Rate: a fresh tree of what open() was given, the worker, the result
+  std::function<std::unique_ptr<btui::MovementTree>(void)> m_freshTree;
+  std::optional<solutionDifficulty_t> m_rating;
+  QTimer m_rateTimer;
+  QElapsedTimer m_rateClock;
+  int m_rateSerial = 0;
+  struct Rater;
+  std::unique_ptr<Rater> m_rater;
   bool m_stepping = false;
+  bool m_inSlice = false;      // stepDone's loop runs: it asks for the next state itself
   bool m_stopping = false;
+  QElapsedTimer m_allClock;   // since Analyze all began
   QElapsedTimer m_rowsClock;
   qint64 m_rowsCost = 0;      // what the last refresh of the rows took, in ms, while Analyze all runs
 

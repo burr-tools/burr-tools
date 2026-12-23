@@ -17,7 +17,10 @@
 #include "../src/uicore/problemlist.h"
 #include "../src/uicore/puzzlescene.h"
 #include "../src/uicore/scenemesh.h"
+#include "../src/uicore/solutionscene.h"
 #include "../src/uicore/vectorexport.h"
+#include "../src/lib/assembly.h"
+#include "../src/lib/solution.h"
 #include "../src/tools/gzstream.h"
 #include "../src/tools/xml.h"
 
@@ -97,6 +100,35 @@ TEST_CASE("the Puzzle scene of an example", "[.][bench][puzzlescene]") {
       selected = (selected + 1) % int(p.getNumberOfShapes());
       return btui::buildPuzzleScene(p, 0, selected, btui::MeshOptions{}).objects.size();
     };
+  }
+}
+
+// what each frame of an eased move costs in the Solver: every piece's
+// vertices placed anew
+TEST_CASE("the Solver scene's frame", "[.][bench][solutionscene]") {
+  auto str = openGzFile("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(str);
+  xmlParser_c pars(*str);
+  const puzzle_c p(pars);
+  const problem_c & pr = *p.getProblem(0);
+  REQUIRE(pr.getNumberOfSavedSolutions() > 0);
+  for (const VoxelStyle style : { VoxelStyle::Flat, VoxelStyle::Legacy }) {
+    MeshOptions o;
+    o.style = style;
+    const SolutionScene scene = SolutionScene::build(pr, pr.getSavedSolution(0)->getAssembly(), o);
+    ShapeMesh kept;
+    std::vector<LineSeg> wire;
+    const std::string name = style == VoxelStyle::Flat ? "flat" : "legacy";
+    BENCHMARK("compose, a new mesh, " + name) {
+      ShapeMesh m;
+      scene.compose(m, wire, nullptr, {}, false);
+      return m.opaque.size();
+    };
+    BENCHMARK("compose, the mesh kept, " + name) {
+      scene.compose(kept, wire, nullptr, {}, false);
+      return kept.opaque.size();
+    };
+    printf("vertices %zu\n", kept.opaque.size());
   }
 }
 

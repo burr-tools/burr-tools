@@ -120,6 +120,7 @@ Built from the Sliding and Turns mock's explorer and the product feedback of
   column made a followed path look like siblings, so pruning at its end
   seemed to do nothing). No Undo, and no up/down buttons: the keys walk
   the tree.
+- **Deepest** (2026-12-22, Shift+P): see §8.
 - **No Highlight segments, Animate or Follow checks.** Hovering a move
   below the selection draws its pieces solid and the rest of its part as
   wireframes. A picked row eases the scene over the move (2 × the collapse
@@ -165,7 +166,8 @@ Built from the Sliding and Turns mock's explorer and the product feedback of
   disassembly, or with one that turns, the tree has no path and the meter
   says so; a disassembly analysed or deleted while it is open reopens it
   with or without its path. Off while a search runs, and for a voxel type
-  without a disassembler. The budget is the fixed 20 000 (question 4).
+  without a disassembler. The budget is fixed (question 4): 20 000, and
+  500 000 since 2026-12-23 (§9).
 - **Code.** `btui::MovementTree` (`src/uicore/movementtree`, tests
   `test_ui_movementtree.cpp`, `[ui][movements]`), `MovementsController`
   (`App.solver.movements`), `MovementsPanel.qml` in `SolverRightCard.qml`,
@@ -253,3 +255,110 @@ Open, not blocking:
   starts, the document changes) goes nowhere.
 - Turning disassemblies (#231): the tree searches slides, and the player
   refuses turns; the rotation work comes next, on its own branch.
+
+## 8. Deepest (2026-12-22)
+
+For an assembly with no stored disassembly, or before Analyse: one button
+finds the longest way through the tree and prunes to it.
+
+- **The way** has the most moves from the assembly, each to a state new on it:
+  a loop leads nowhere new and is not followed. When a removal splits the
+  puzzle, both parts' moves add up, as the player takes them. Of ways of the
+  same length: one that takes every piece apart, then the stored disassembly's,
+  then the first.
+- **What stays:** the way's states and every move from them. What was below
+  the moves beside the way goes. A loop to a state that went is a move again,
+  as with Prune. The end of the way is selected and shown in the scene.
+- **A stored disassembly's way is the deepest** (user feedback 2026-12-23):
+  Deepest adds it to its end, analyzes its states for the moves beside it, and
+  keeps it, whatever else was explored. Before, the deepest way of what
+  Analyze all found was taken: 59 of PelikanBurr's 108 moves with 20,000 rows,
+  and 109 moves with 250,000 -- in the last split a piece slid once before it
+  came out, though it could at once. A longer way than the solution's is such a
+  detour, or a dead end.
+- **Without one, and not analyzed yet:** Analyze all runs from the assembly
+  first, as far as it goes at first (§10); Stop ends it and leaves the tree as it is,
+  unpruned. A tree with moves in it already is taken as it is.
+- **How deep is "deep".** Analyze all goes breadth first, so every state sits
+  at its least number of moves from the assembly: the deepest way is the one to
+  the state farthest from it, not the longest walk one could make. If the tree
+  stopped at its limit the note says "of what was explored".
+- **After a prune** a loop's state may be left only by the long way round. Such
+  a move remembers how near the state was (`MoveNode::nearer`): Deepest does
+  not go on from it until it is analyzed, and a shorter way found to it takes
+  the state over. So Deepest twice, or Analyze all and Deepest again, gives the
+  same way.
+
+Code: `btui::MovementTree::deepest()` and `pruneToDeepest()`,
+`MovementsController::deepest()`.
+
+**Rate** (2026-12-23) says how hard the assembly is to take apart, "108 moves,
+feels like 273", from the moves offered on the way:
+[2026-12-22-movements-difficulty.md](2026-12-22-movements-difficulty.md).
+
+## 9. More rows (2026-12-23)
+
+Analyze all stopped at 20,000 rows, which it now reaches in a second or less.
+What kept the limit there was the list, not the search: every row was made for
+QML up front, with a line for each open state above it. Measured on
+PelikanBurr in the core:
+
+| Rows | Search | Lines of all rows | Memory |
+| ---: | ---: | ---: | ---: |
+| 20,010 | 0.04 s | 0.7 million | 17 MB |
+| 160,009 | 0.3 s | 14 million | 104 MB |
+| 640,039 | 1.4 s | 61 million | 413 MB |
+| 14,000,013 | 29 s | | 7.6 GB |
+
+- **The limit is 500,000 rows**: ~1 s and ~330 MB there. A puzzle whose states
+  take longer, one that turns pieces, say, stops after 20 seconds, but not
+  before 20,000 rows.
+- **"All" is out of reach** for a burr like this: with 14 million rows 85 % of
+  the states found were not analyzed yet, more than at one million (81 %).
+- **Rows are made as they come into view** (`LazyRowsModel`), and so are their
+  lines and arrows (`btui::MoveRows::lines`, `loops`). `MovementTree::rows()`
+  only puts them in order: 0.2 s for 500,000.
+- **Fewer lines drawn:** a trunk that passes a row is one bar, not two, and the
+  columns beside the card are left out.
+
+## 10. Up to the first removals (2026-12-24)
+
+**Analyze all takes each group of pieces to where something first comes off**,
+every state that near included, and then the parts the same way. Pressed again
+it goes on past that, everywhere, to the limit of §9. The note says which:
+"Complete up to the first removal of each group".
+
+Why there, measured on PelikanBurr:
+
+- The 97 moves before the first removal hold 6,314 states. From there each move
+  has 3 to 6 times as many as the last: a piece that could come off can be
+  almost anywhere. One group of three pieces alone passed 10 million states and
+  was still growing.
+- What is left out is moving pieces about that could have been taken off, and
+  removals that take more moves than the group's nearest one.
+
+Forgetting the states far behind the search was looked at first (user idea). It
+is sound: a move leads from a state N moves deep to one N-1, N or N+1 deep, so
+two layers are enough to know a loop. But there is little to forget. At move
+102, 651,000 of 663,000 states are in the last layers.
+
+The nine example problems with a stored disassembly, without turns:
+
+| Problem | Rows | All of it, with the solution's moves |
+| --- | ---: | --- |
+| PelikanBurr | 112,552 | yes |
+| AlPackino | 206,260 | yes |
+| BigMazeNCubes | 5,744 | yes |
+| CubeInCage | 225 | yes |
+| Dereks_Dozen | 272,656 | yes |
+| DraculasDentalDesaster | 268,292 | yes |
+| Prisgon, two problems | 13,510 and 7,001 | yes |
+| Burr-Glar | 500,000 | no, not with 5 million either |
+
+Before, all nine stopped at 500,000 rows.
+
+- **From a selected state** the same holds. One that lies past its group's
+  first removal is searched up to the first removal met below it.
+- **Deepest** without a stored disassembly works on what this finds.
+
+Code: `btui::MovementTree::pastRemoval()`, `stoppedAtRemovals()`.

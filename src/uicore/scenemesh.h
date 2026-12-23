@@ -28,7 +28,9 @@
 #include "../lib/rotationgeometry.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -140,9 +142,54 @@ namespace btui {
     std::vector<LineSeg> edges;
     Vec3 boundsMin, boundsMax;            ///< the shape's drawing-space box, [0, calculateSize]
     bool empty(void) const { return opaque.empty() && translucent.empty(); }
+    /* nothing drawn; the memory is kept */
+    void clear(void) {
+      opaque.clear();
+      translucent.clear();
+      edges.clear();
+      boundsMin = boundsMax = Vec3{};
+    }
   };
 
-  ShapeMesh buildShapeMesh(const voxel_c & shape, const MeshOptions & opt);
+  /* into `room`'s memory, its contents dropped (MeshPool), when given */
+  ShapeMesh buildShapeMesh(const voxel_c & shape, const MeshOptions & opt, ShapeMesh room = {});
+
+  /* Meshes made again every frame or so -- a move eased, a stroke drawn in
+   * the editor -- in memory used before: fresh memory costs more than the
+   * vertices written to it (a move's frame in the legacy style, 40,000
+   * vertices: 1.5 ms, 0.2 ms reused; 2026-12-22). A mesh is taken again once
+   * nobody else holds it: the view shows one, the renderer may still hold
+   * the one before, so three go round. One thread takes; the others only
+   * read and let go. */
+  class MeshPool {
+  public:
+    /* an empty mesh, with room when there is one to reuse */
+    std::shared_ptr<ShapeMesh> take(void) {
+      std::shared_ptr<ShapeMesh> * slot = nullptr;
+      for (auto & m : m_meshes)
+        if (!m || m.use_count() == 1) {
+          slot = &m;
+          if (m)
+            break;
+        }
+      if (!slot)
+        return std::make_shared<ShapeMesh>();     // more held than expected: one of its own
+      // what the last holder read of it is done before it is written
+      std::atomic_thread_fence(std::memory_order_acquire);
+      if (!*slot || oversized(**slot))
+        *slot = std::make_shared<ShapeMesh>();
+      (*slot)->clear();
+      return *slot;
+    }
+  private:
+    // room for much more than it held: a large shape's, no longer shown
+    static bool oversized(const ShapeMesh & m) {
+      constexpr size_t kKeep = 1 << 16;           // vertices, 4 MB
+      const size_t room = m.opaque.capacity() + m.translucent.capacity();
+      return room > kKeep && room / 4 > m.opaque.size() + m.translucent.size();
+    }
+    std::array<std::shared_ptr<ShapeMesh>, 3> m_meshes;
+  };
 
   /* An externally made mesh -- the STL exporter's -- the way legacy
    * voxelFrame_c::showMesh() draws it: one grey, the dark shade, no checker.
