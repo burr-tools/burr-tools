@@ -21,7 +21,7 @@
 #ifndef BTQT_MOVEMENTSCONTROLLER_H
 #define BTQT_MOVEMENTSCONTROLLER_H
 
-#include "rowsmodel.h"
+#include "lazyrowsmodel.h"
 
 #include "../uicore/movedifficulty.h"
 #include "../uicore/movementtree.h"
@@ -52,7 +52,7 @@ struct solverSettings_t;
 /* The Movements explorer (C19 §5, design/2026-12-10-qtgui-movements-explorer.md):
  * the lower part of the Solver's right card while open, for the selected solution. Its
  * tree is btui::MovementTree; this adapts it to the panel -- the rows as a
- * keyed RowsModel, the selection and the hover, Analyze, Analyze all (a
+ * LazyRowsModel, the selection and the hover, Analyze, Analyze all (a
  * state's search on a worker thread, its rows added on the GUI thread),
  * Prune -- and to the scene:
  * the pieces where the selected state has them, eased there, and the pieces
@@ -92,7 +92,7 @@ private:
    * a column: column, top, bottom, elbowTo, elbowOnPath), loops (5 ints a
    * lane: lane, loop, up, down, arm) -- MoveLine and MoveLoopLine
    * flattened, so they stay typed -- and turn (Turn, its arrow) */
-  Q_PROPERTY(RowsModel * rows READ rows CONSTANT FINAL)
+  Q_PROPERTY(LazyRowsModel * rows READ rows CONSTANT FINAL)
   Q_PROPERTY(int lanes READ lanes NOTIFY changed FINAL)
   /* the deepest column of all the rows (a double: the view does its sums with it) */
   Q_PROPERTY(double maxColumn READ maxColumn NOTIFY changed FINAL)
@@ -158,9 +158,9 @@ public:
 
   bool active(void) const { return bool(m_tree); }
   QString title(void) const;
-  RowsModel * rows(void) const { return m_rows; }
+  LazyRowsModel * rows(void) const { return m_rows; }
   int lanes(void) const { return m_lanes; }
-  double maxColumn(void) const { return m_maxColumn; }
+  double maxColumn(void) const { return m_rowData.maxColumn(); }
   double viewRows(void) const { return m_viewRows; }
   double viewColumn(void) const { return m_viewColumn; }
   int selected(void) const { return m_selected; }
@@ -207,10 +207,10 @@ public:
   Q_INVOKABLE void analyzeAll(void);
   Q_INVOKABLE void prune(void);
   /* Keep the deepest way from the assembly, and beside it the moves its
-   * states offer with nothing below them (MovementTree::pruneToDeepest). The
-   * stored disassembly's way counts to its end, however far was explored; a
-   * tree nobody analyzed yet is analyzed first, as Analyze all does --
-   * stopped, it is left as it is. The way's end is selected. */
+   * states offer with nothing below them (MovementTree::pruneToDeepest): the
+   * stored disassembly's way, if there is one. Without, a tree nobody
+   * analyzed yet is analyzed first, as Analyze all does -- stopped, it is
+   * left as it is. The way's end is selected. */
   Q_INVOKABLE void deepest(void);
   /* Rate the assembly, for at most btui::MoveDifficulty::kLimit; the tree
    * shown stays as it is. Stop drops it. */
@@ -249,6 +249,7 @@ private:
 
   void selectNow(int id, bool animate);
   void refreshRows(void);
+  QVariantList rowAt(int row) const;   // m_rows' values, made as its views ask
   void placeView(void);
   void takeColours(const std::vector<btui::PieceChip> & chips, const std::vector<QColor> & colours);
   void setNote(const QString & text, bool announce);
@@ -280,18 +281,16 @@ private:
   QString loopTargetText(const btui::MoveNode & n) const;
 
   SettingsController * m_settings;
-  RowsModel * m_rows;
+  LazyRowsModel * m_rows;
   std::unique_ptr<btui::MovementTree> m_tree;
   int m_number = 0;
   int m_pieceCount = 0;
   std::vector<QString> m_pieceNames;                ///< by piece number
   std::vector<QColor> m_pieceColours;
-  std::vector<btui::MoveRow> m_rowData;
-  std::vector<int> m_rowOf;      ///< a node's row, -1 for none
+  btui::MoveRows m_rowData;
   int m_lanes = 0;
   bool m_crowded = false;        ///< a loop shown has no lane: the last lane is the lit one's
   int m_shownChanges = 0;        ///< the tree's shownChanges() at the last refreshRows
-  int m_maxColumn = 0;
   double m_viewTop = 0, m_viewRows = 0, m_viewColumn = 0;
   bool m_viewHolds = true;       ///< the view shows the selected row: not scrolled since it was picked
   int m_selected = 0;
@@ -325,6 +324,7 @@ private:
   bool m_stepping = false;
   bool m_inSlice = false;      // stepDone's loop runs: it asks for the next state itself
   bool m_stopping = false;
+  QElapsedTimer m_allClock;   // since Analyze all began
   QElapsedTimer m_rowsClock;
   qint64 m_rowsCost = 0;      // what the last refresh of the rows took, in ms, while Analyze all runs
 

@@ -25,6 +25,7 @@
 #include "../lib/disassembly.h"
 #include "../lib/rotationtables.h"
 
+#include <algorithm>
 #include <array>
 #include <deque>
 #include <map>
@@ -182,8 +183,43 @@ namespace btui {
     int level = 1;          ///< 1 for the assembly, a child one more (a tree's level, for assistive tech)
     int column = 0;         ///< its marker's column: its parent's and one
     bool hasChildren = false;
-    std::vector<MoveLine> lines;
-    std::vector<MoveLoopLine> loops;
+    bool expanded = false;
+    bool onPath = false;
+    int parent = -1;        ///< its parent's row
+    int last = -1;          ///< its last child's row; -1 with none shown
+  };
+
+  /* The rows shown, in order. A row's part of the lines and of the loops'
+   * arrows is worked out when asked for: a deep tree has a hundred lines a
+   * row, and only the rows in view are drawn. */
+  class MoveRows {
+  public:
+    size_t size(void) const { return m_rows.size(); }
+    bool empty(void) const { return m_rows.empty(); }
+    const MoveRow & operator[](size_t row) const { return m_rows[row]; }
+    std::vector<MoveRow>::const_iterator begin(void) const { return m_rows.begin(); }
+    std::vector<MoveRow>::const_iterator end(void) const { return m_rows.end(); }
+    const std::vector<MoveRow> & list(void) const { return m_rows; }
+    /* node `id`'s row, -1 for none */
+    int rowOf(int id) const { return id >= 0 && size_t(id) < m_rowOf.size() ? m_rowOf[size_t(id)] : -1; }
+    int maxColumn(void) const { return m_maxColumn; }
+    /* the row's part of the lines, from the left */
+    std::vector<MoveLine> lines(size_t row) const;
+    /* the row's part of the arrows, by lane */
+    std::vector<MoveLoopLine> loops(size_t row) const;
+    /* the lanes the arrows take (at most MovementTree::maxLanes), and whether
+     * a loop shown found no lane and so has no arrow */
+    int lanes(void) const { return int(m_lanes.size()); }
+    bool crowded(void) const { return m_crowded; }
+
+  private:
+    friend class MovementTree;
+    struct Arrow { int to, loop, from; };        ///< its last row, the loop's node and row
+    std::vector<MoveRow> m_rows;
+    std::vector<int> m_rowOf;
+    std::vector<std::map<int, Arrow>> m_lanes;   ///< a lane's arrows, which share no row, by their first
+    bool m_crowded = false;
+    int m_maxColumn = 0;
   };
 
   /* a disassembly as its file has it: two are the same move for move when
@@ -216,7 +252,7 @@ namespace btui {
 
     static constexpr int root = 0;
     /* Analyze all stops at this many nodes: a whole burr's space can be huge */
-    static constexpr int defaultBudget = 20000;
+    static constexpr int defaultBudget = 500000;
     /* the loops' arrows take at most this many lanes at the right */
     static constexpr int maxLanes = 4;
 
@@ -226,7 +262,7 @@ namespace btui {
     int size(void) const { return m_live; }
     /* every id is below this, the pruned ones' too */
     int idLimit(void) const { return int(m_nodes.size()); }
-    int loops(void) const;
+    int loops(void) const { return m_loops; }
     /* the pieces of the part a node moves in (a Part's, its own) */
     const std::vector<unsigned> & partPieces(int id) const;
     /* a state whose moves can be looked for: not a loop, not a removal into
@@ -242,7 +278,7 @@ namespace btui {
      * analyze or the tree holds `budget` nodes.
      * It opens each state it analyzes, and each analyzed one it passes: the
      * whole tree shows (user feedback 2026-12-13; the rows of a burr's
-     * twenty thousand nodes are drawn only where they show). */
+     * nodes are drawn only where they show). */
     void startAll(int id, int budget = defaultBudget);
     bool allRunning(void) const { return m_allRunning; }
     /* The stored disassembly's way into the tree, to its end, and a run as
@@ -262,6 +298,9 @@ namespace btui {
     bool analyzeNext(int finds = std::numeric_limits<int>::max());
     void stopAll(void);
     bool budgetReached(void) const { return m_budgetReached; }
+    /* the run under way ends at `budget` nodes, if it does not sooner: at the
+     * next state when the tree holds that many */
+    void lowerBudget(int budget) { m_budget = std::min(m_budget, budget); }
 
     /* A state's search in three parts, for a caller that runs the middle
      * one on another thread: with turns searched balanced or slow, the
@@ -306,8 +345,9 @@ namespace btui {
      * from the assembly, each to a state new on the way (a loop leads
      * nowhere new). A removal into two parts goes on in both, one after the
      * other as the player takes them, so their moves add up. Of ways of as
-     * many moves, one that takes every piece apart, then the stored
-     * disassembly's, then the first. */
+     * many moves, one that takes every piece apart, then the first. The
+     * stored disassembly's, with all its moves in the tree, comes before any
+     * other: a longer one only makes a detour or ends in a dead end. */
     struct Deepest {
       std::vector<int> nodes;   ///< the way's, from the assembly down; both parts' of a split
       int end = root;           ///< its last move, as the player takes them
@@ -331,6 +371,9 @@ namespace btui {
     int solutionMoves(void) const { return int(m_steps.size()) - 1 < 0 ? 0 : int(m_steps.size()) - 1; }
     /* how many of them the tree holds */
     int solutionMovesFound(void) const;
+    /* whether there is one the tree can hold to its end, its moves added as
+     * nodeForStep does */
+    bool followSolution(void) { return solutionMoves() > 0 && nodeForStep(solutionMoves()) >= 0; }
     /* The node of the player's step `step` (0 the assembly): the path's
      * states are added as far as needed, each the stored move from the one
      * before, without analyzing (a burr's state can have ten thousand
@@ -343,9 +386,7 @@ namespace btui {
     void setExpanded(int id, bool open);
     /* every node above `id` expanded, so its row shows */
     void reveal(int id);
-    /* the rows shown, the lanes the loops' arrows take (at most maxLanes),
-     * and whether a loop shown found no lane and so has no arrow */
-    std::vector<MoveRow> rows(int * lanes = nullptr, bool * crowded = nullptr) const;
+    MoveRows rows(void) const;
     /* where `id` has every piece */
     void positions(int id, MovePositions & out) const;
     /* a fraction t (0..1) of the way along the move into `id` from its
@@ -419,6 +460,7 @@ namespace btui {
     /* a deque: the analysator keeps the address of the pieces it was given */
     std::deque<Part> m_parts;
     int m_live = 0;
+    int m_loops = 0;                ///< of these, the loops
 
     // the stored disassembly in the player's order: step -> (its part, the state)
     std::vector<std::pair<const separation_c *, unsigned>> m_steps;

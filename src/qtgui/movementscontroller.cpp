@@ -45,6 +45,8 @@
 namespace {
 
   constexpr qint64 kSliceMs = 8;     // Analyze all: at most this long a call, so the window keeps its frames
+  constexpr qint64 kAllMs = 20000;   // Analyze all: past this long it stops,
+  constexpr int kAllLeast = 20000;   // but not before it has this many rows
   constexpr qint64 kRowsMs = 150;    // Analyze all: the rows at most this often while it runs
   constexpr int kRateMs = 200;       // Rate: how often it says how far it is
   constexpr int kFinds = 256;        // moves between looks at Stop: a burr's state has thousands, ~0.02 ms each
@@ -202,10 +204,10 @@ struct MovementsController::Rater {
 
 MovementsController::MovementsController(SettingsController * settings, QObject * parent) :
   QObject(parent), m_settings(settings),
-  m_rows(new RowsModel({ "key", "level", "column", "kind", "marker", "expanded", "onPath", "moveText",
-                         "chipTexts", "chipColors", "tag", "name", "lines", "loops", "turn" }, this))
+  m_rows(new LazyRowsModel({ "key", "level", "column", "kind", "marker", "expanded", "onPath", "moveText",
+                         "chipTexts", "chipColors", "tag", "name", "lines", "loops", "turn" },
+                           [this](int row) { return rowAt(row); }, this))
 {
-  m_rows->setKeyed(true);
   m_ease.setStartValue(0.0);
   m_ease.setEndValue(1.0);
   m_ease.setEasingCurve(QEasingCurve::InOutQuad);
@@ -310,12 +312,9 @@ void MovementsController::close(void) {
   m_freshTree = nullptr;
   m_rating.reset();
   m_context.reset();
-  m_rowData.clear();
-  m_rowOf.clear();
-  m_rows->setRows({});
+  m_rowData = {};
+  m_rows->setKeys({});
   m_lanes = 0;
-  m_maxColumn = 0;
-  m_rowData.clear();
   placeView();
   m_crowded = false;
   m_hovered = -1;
@@ -412,7 +411,7 @@ QString MovementsController::tablesErrorText(void) const {
 }
 
 int MovementsController::selectedRow(void) const {
-  return m_selected >= 0 && size_t(m_selected) < m_rowOf.size() ? m_rowOf[size_t(m_selected)] : -1;
+  return m_rowData.rowOf(m_selected);
 }
 
 // --- words ----------------------------------------------------------------------------------
@@ -583,64 +582,60 @@ QString MovementsController::countsText(void) const {
 
 void MovementsController::refreshRows(void) {
   const int lit = highlighted();
-  int lanes = 0;
-  bool crowded = false;
-  m_rowData = m_tree->rows(&lanes, &crowded);
+  m_rowData = m_tree->rows();
   m_shownChanges = m_tree->shownChanges();
-  m_rowOf.assign(size_t(m_tree->idLimit()), -1);
-  m_maxColumn = 0;
-  for (size_t i = 0; i < m_rowData.size(); i++) {
-    m_rowOf[size_t(m_rowData[i].id)] = int(i);
-    m_maxColumn = std::max(m_maxColumn, m_rowData[i].column);
-  }
   /* a row that went (folded up, pruned) is hovered no more: the pointer
    * left it without saying so, and the scene would stay in wireframe */
-  if (m_hovered >= 0 && (size_t(m_hovered) >= m_rowOf.size() || m_rowOf[size_t(m_hovered)] < 0))
+  if (m_hovered >= 0 && m_rowData.rowOf(m_hovered) < 0)
     m_hovered = -1;
   if (highlighted() != lit)
     emit sceneChanged();
-  std::vector<RowsModel::Row> rows;
-  rows.reserve(m_rowData.size());
-  for (const btui::MoveRow & r : m_rowData) {
-    const btui::MoveNode & n = m_tree->node(r.id);
-    const Marker marker = r.hasChildren ? Toggle : m_tree->isState(r.id) && !n.analyzed ? Analyze : Leaf;
-    QStringList texts;
-    QList<QColor> colours;
-    if (n.kind != btui::MoveKind::Root)
-      for (unsigned p : n.pieces) {
-        texts << (p < m_pieceNames.size() ? m_pieceNames[p] : QString());
-        colours << (p < m_pieceColours.size() ? m_pieceColours[p] : QColor());
-      }
-    QString tag;
-    switch (n.kind) {
-      case btui::MoveKind::Root:    tag = m_pieceCount == 1 ? tr("1 piece") : tr("%1 pieces").arg(m_pieceCount); break;
-      case btui::MoveKind::Removal: tag = n.pieces.size() > 1 ? tr("removed together") : tr("removed"); break;
-      // where it goes, also when there are more loops than lanes for arrows
-      case btui::MoveKind::Loop:
-        tag = loopTargetText(n);
-        break;
-      case btui::MoveKind::Move:    if (n.turn) tag = tr("turn"); break;
-      case btui::MoveKind::Part:    break;
-    }
-    QList<int> lines, loops;
-    for (const btui::MoveLine & l : r.lines)
-      lines << l.column << l.top << l.bottom << l.elbowTo << int(l.elbowOnPath);
-    for (const btui::MoveLoopLine & l : r.loops)
-      loops << l.lane << l.loop << int(l.up) << int(l.down) << l.arm;
-    // a turn: its arrow an icon, then its axis
-    const bool turns = n.turn && (n.kind == btui::MoveKind::Move || n.kind == btui::MoveKind::Loop);
-    const int turn = !turns ? NoTurn : n.turn->turnSense() == 0 ? Counterclockwise : Clockwise;
-    rows.push_back({ r.id, r.level, r.column, int(kindOf(n.kind)), int(marker), n.expanded, n.onPath,
-                     turns ? QString(QLatin1String(kAxes[n.turn->axis])) : moveText(n),
-                     texts, QVariant::fromValue(colours), tag, nameOf(r.id), QVariant::fromValue(lines),
-                     QVariant::fromValue(loops), turn });
-  }
-  m_rows->setRows(std::move(rows));
+  std::vector<int> keys;
+  keys.reserve(m_rowData.size());
+  for (const btui::MoveRow & r : m_rowData)
+    keys.push_back(r.id);
+  m_rows->setKeys(std::move(keys), m_selected);
   placeView();
-  m_crowded = crowded;
-  m_lanes = lanes + (crowded ? 1 : 0);
+  m_crowded = m_rowData.crowded();
+  m_lanes = m_rowData.lanes() + (m_crowded ? 1 : 0);
   // the lit arrow's rows moved
   emit hoverChanged();
+}
+
+QVariantList MovementsController::rowAt(int row) const {
+  if (!m_tree || row < 0 || size_t(row) >= m_rowData.size())
+    return {};
+  const btui::MoveRow & r = m_rowData[size_t(row)];
+  const btui::MoveNode & n = m_tree->node(r.id);
+  const Marker marker = r.hasChildren ? Toggle : m_tree->isState(r.id) && !n.analyzed ? Analyze : Leaf;
+  QStringList texts;
+  QList<QColor> colours;
+  if (n.kind != btui::MoveKind::Root)
+    for (unsigned p : n.pieces) {
+      texts << (p < m_pieceNames.size() ? m_pieceNames[p] : QString());
+      colours << (p < m_pieceColours.size() ? m_pieceColours[p] : QColor());
+    }
+  QString tag;
+  switch (n.kind) {
+    case btui::MoveKind::Root:    tag = m_pieceCount == 1 ? tr("1 piece") : tr("%1 pieces").arg(m_pieceCount); break;
+    case btui::MoveKind::Removal: tag = n.pieces.size() > 1 ? tr("removed together") : tr("removed"); break;
+    // where it goes, also when there are more loops than lanes for arrows
+    case btui::MoveKind::Loop:    tag = loopTargetText(n); break;
+    case btui::MoveKind::Move:    if (n.turn) tag = tr("turn"); break;
+    case btui::MoveKind::Part:    break;
+  }
+  QList<int> lines, loops;
+  for (const btui::MoveLine & l : m_rowData.lines(size_t(row)))
+    lines << l.column << l.top << l.bottom << l.elbowTo << int(l.elbowOnPath);
+  for (const btui::MoveLoopLine & l : m_rowData.loops(size_t(row)))
+    loops << l.lane << l.loop << int(l.up) << int(l.down) << l.arm;
+  // a turn: its arrow an icon, then its axis
+  const bool turns = n.turn && (n.kind == btui::MoveKind::Move || n.kind == btui::MoveKind::Loop);
+  const int turn = !turns ? NoTurn : n.turn->turnSense() == 0 ? Counterclockwise : Clockwise;
+  return { r.id, r.level, r.column, int(kindOf(n.kind)), int(marker), r.expanded, r.onPath,
+           turns ? QString(QLatin1String(kAxes[n.turn->axis])) : moveText(n),
+           texts, QVariant::fromValue(colours), tag, nameOf(r.id), QVariant::fromValue(lines),
+           QVariant::fromValue(loops), turn };
 }
 
 void MovementsController::setView(double top, double rows, bool scrolled) {
@@ -655,7 +650,7 @@ void MovementsController::setView(double top, double rows, bool scrolled) {
 }
 
 void MovementsController::placeView(void) {
-  double column = btui::viewColumn(m_rowData, m_viewTop, m_viewRows);
+  double column = btui::viewColumn(m_rowData.list(), m_viewTop, m_viewRows);
   // the row just picked, a shallow one beside deep ones, say: it is what to show
   if (m_viewHolds)
     if (const int row = selectedRow(); row >= 0 && row >= m_viewTop - 1 && row <= m_viewTop + m_viewRows
@@ -783,15 +778,15 @@ void MovementsController::setHovered(int id) {
 
 QList<int> MovementsController::litArrow(void) const {
   const int loop = litLoop();
-  if (!m_crowded || loop < 0 || size_t(loop) >= m_rowOf.size())
+  if (!m_crowded || loop < 0)
     return {};
   const int target = m_tree->node(loop).loopTarget;
-  const int from = m_rowOf[size_t(loop)];
-  const int to = m_tree->valid(target) && size_t(target) < m_rowOf.size() ? m_rowOf[size_t(target)] : -1;
+  const int from = m_rowData.rowOf(loop);
+  const int to = m_tree->valid(target) ? m_rowData.rowOf(target) : -1;
   if (from < 0 || to < 0)
     return {};
   // drawn in its lane already
-  for (const btui::MoveLoopLine & l : m_rowData[size_t(from)].loops)
+  for (const btui::MoveLoopLine & l : m_rowData.loops(size_t(from)))
     if (l.loop == loop)
       return {};
   return { from, to };
@@ -898,6 +893,7 @@ void MovementsController::analyzeAll(void) {
 
 void MovementsController::startSearchAll(int from) {
   m_tree->startAll(from);
+  m_allClock.start();
   m_tree->setExpanded(from, true);
   m_rowsClock.start();
   m_rowsCost = 0;
@@ -1013,14 +1009,16 @@ bool MovementsController::takeStep(void) {
       emit changed();
       return true;
     }
-    // Analyze all: on to the next state
+    // Analyze all: on to the next state; a slow puzzle's ends by the clock
+    if (m_allClock.elapsed() >= kAllMs)
+      m_tree->lowerBudget(kAllLeast);
     if (m_tree->beginNext()) {
       runStep();
       if (m_rowsClock.elapsed() >= std::max<qint64>(kRowsMs, 4 * m_rowsCost)) {
         /* the rows only when one shown changed; the counts every time. The
-         * whole tree opens as it grows: twenty thousand rows take ~100 ms to
-         * lay out, so they come less often the more there are, the window
-         * keeping most of its frames */
+         * whole tree opens as it grows: half a million rows take ~0.2 s to
+         * put in order, so they come less often the more there are, the
+         * window keeping most of its frames */
         if (m_tree->shownChanges() != m_shownChanges) {
           QElapsedTimer cost;
           cost.start();
@@ -1054,8 +1052,8 @@ bool MovementsController::takeStep(void) {
 }
 
 void MovementsController::searchEnded(void) {
-  /* Deepest: the stored disassembly's way to its end too, with the moves
-   * beside it -- Analyze all stops long before a burr's */
+  /* Deepest: the stored disassembly's way to its end, with the moves beside
+   * it -- Analyze all stops long before a burr's */
   if (m_thenDeepest && m_tree->startPath() && m_tree->beginNext()) {
     runStep();
     setNote(tr("Analyzing…"), false);
@@ -1071,7 +1069,10 @@ void MovementsController::searchEnded(void) {
   }
   refreshRows();
   setNote(m_tree->budgetReached()
-            ? tr("Analyze all stopped at %1, the most it explores").arg(countsText())
+            ? (m_tree->size() < btui::MovementTree::defaultBudget
+                 //: %1: "24 states · 6 loops"; %2: a number of seconds
+                 ? tr("Analyze all stopped at %1 after %2 seconds").arg(countsText()).arg(m_allClock.elapsed() / 1000)
+                 : tr("Analyze all stopped at %1, the most it explores").arg(countsText()))
             : tr("Analyze all finished: %1. Loops point back instead of expanding.").arg(countsText()), true);
   if (was)
     emit busyChanged();
@@ -1096,8 +1097,8 @@ void MovementsController::deepest(void) {
     if (!canDeepest())
       return;
     m_thenDeepest = true;
-    if (!m_tree->explored()) {
-      // nobody looked for a move yet: everything first, as Analyze all does
+    if (!m_tree->followSolution() && !m_tree->explored()) {
+      // no way known and no move looked for yet: everything first, as Analyze all does
       startSearchAll(btui::MovementTree::root);
       return;
     }
@@ -1292,10 +1293,10 @@ bool MovementsController::key(int key, bool shift) {
         select(m_rowData[size_t(i + 1)].id);
       break;
     case Qt::Key_Home:
-      select(m_rowData.front().id);
+      select(m_rowData[0].id);
       break;
     case Qt::Key_End:
-      select(m_rowData.back().id);
+      select(m_rowData[size_t(count - 1)].id);
       break;
     case Qt::Key_Right:
       if (r.hasChildren && !n.expanded)

@@ -135,8 +135,8 @@ Whether people agree is not known; that is step D3.
 ## 5. The search
 
 The moves of a state are what Analyze finds, but one Analyze all is not enough.
-It stops at 20,000 rows for the whole tree, breadth first and through every
-removal, and none of the seven puzzles above was finished within that, nor
+It stops at 20,000 rows (500,000 since 2026-12-23) for the whole tree, breadth
+first and through every removal, and none of the seven puzzles above was finished within that, nor
 within 100,000. DraculasDentalDesaster's later stages then have nothing but the
 stored way and rate as 37 instead of 60.
 

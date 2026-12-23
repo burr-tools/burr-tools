@@ -1340,15 +1340,17 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
   2026-12-10 it was a drawer of its own between the left card and the 3D
   view, which folded the left card.)
   It is legacy's movement analysis (`movementAnalysator_c`) as a tree:
-  - Analyze finds a state's moves, Analyze all every state's to 20,000
-    (a state's search on a worker thread, its rows added on the GUI
-    thread, as many states a call as fit in 8 ms, since a trip through the
-    event queue each took 24 s for 20,000 rows in the QML tests' window,
-    now 0.7 s, 2026-12-23; Stop ends it,
-    cutting a planner run short) and opens each, so the
-    whole tree shows (2026-12-13; from 2026-12-11 it left them shut).
-    Twenty thousand rows take ~100 ms to lay out, so while it runs the rows
-    come at most every 150 ms or four times what the last layout took.
+  - Analyze finds a state's moves, Analyze all every state's to 500,000
+    rows, or for 20 seconds if it has 20,000 by then (a state's search on a
+    worker thread, its rows added on the GUI thread, as many states a call
+    as fit in 8 ms; Stop ends it, cutting a planner run short) and opens
+    each, so the whole tree shows (2026-12-13; from 2026-12-11 it left them
+    shut). The limit was 20,000 until 2026-12-23, for the list's sake: the
+    rows are a `LazyRowsModel` now, made as they come into view, their lines
+    too (`btui::MoveRows`). PelikanBurr's 500,000 take ~1 s to search and
+    0.2 s to put in order, and ~330 MB; its whole tree is far larger (14
+    million rows held 15 % of its states analyzed). While it runs the rows
+    come at most every 150 ms or four times what the last refresh took.
     A group that can come out is one removal row: the analysator's slides
     of that group partway out the same way (one per unit, to ~10,000 for a
     free piece) are left out (`movementAnalysator_c::setSkipPartialRemovals`,
@@ -1362,10 +1364,10 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
     no up/down buttons (product feedback 2026-12-10): the keys move.
     Deepest (Shift+P, 2026-12-22) keeps the way with the most moves that
     never comes back to a state, and every move beside it, with nothing
-    below those; its end is selected. On a tree nobody analyzed it runs
-    Analyze all from the assembly first. It needs no stored disassembly;
-    where there is one, its way counts to its end, however far was explored
-    (`MovementTree::startPath`).
+    below those; its end is selected. Where a disassembly is stored that is
+    its way, to its end, whatever was explored (`MovementTree::startPath`);
+    a longer one only makes a detour or ends in a dead end. Without, on a
+    tree nobody analyzed it runs Analyze all from the assembly first.
     Rate (2026-12-23) says how hard the assembly is to take apart ("108
     moves, feels like 273"; "feels like" only more than 10 % above the
     moves): `btui::MoveDifficulty`, on a worker and a tree of its own, for

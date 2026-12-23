@@ -166,7 +166,8 @@ Built from the Sliding and Turns mock's explorer and the product feedback of
   disassembly, or with one that turns, the tree has no path and the meter
   says so; a disassembly analysed or deleted while it is open reopens it
   with or without its path. Off while a search runs, and for a voxel type
-  without a disassembler. The budget is the fixed 20 000 (question 4).
+  without a disassembler. The budget is fixed (question 4): 20 000, and
+  500 000 since 2026-12-23 (§9).
 - **Code.** `btui::MovementTree` (`src/uicore/movementtree`, tests
   `test_ui_movementtree.cpp`, `[ui][movements]`), `MovementsController`
   (`App.solver.movements`), `MovementsPanel.qml` in `SolverRightCard.qml`,
@@ -268,15 +269,16 @@ finds the longest way through the tree and prunes to it.
 - **What stays:** the way's states and every move from them. What was below
   the moves beside the way goes. A loop to a state that went is a move again,
   as with Prune. The end of the way is selected and shown in the scene.
-- **Not analyzed yet:** Analyze all runs from the assembly first, to its usual
-  20,000; Stop ends it and leaves the tree as it is, unpruned. A tree with
-  moves in it already is taken as it is, but for the next point.
-- **The stored disassembly's way counts to its end** (user feedback
-  2026-12-23): Analyze all's 20,000 rows end after 59 of PelikanBurr's 108
-  moves, and the deepest way with them. So Deepest adds the rest of the stored
-  way, analyzes its states for the moves beside it, and then looks for the
-  deepest. Pruned off that way before, the tree has it again. Without a stored
-  disassembly the limit holds.
+- **A stored disassembly's way is the deepest** (user feedback 2026-12-23):
+  Deepest adds it to its end, analyzes its states for the moves beside it, and
+  keeps it, whatever else was explored. Before, the deepest way of what
+  Analyze all found was taken: 59 of PelikanBurr's 108 moves with 20,000 rows,
+  and 109 moves with 250,000 -- in the last split a piece slid once before it
+  came out, though it could at once. A longer way than the solution's is such a
+  detour, or a dead end.
+- **Without one, and not analyzed yet:** Analyze all runs from the assembly
+  first, to its usual limit; Stop ends it and leaves the tree as it is,
+  unpruned. A tree with moves in it already is taken as it is.
 - **How deep is "deep".** Analyze all goes breadth first, so every state sits
   at its least number of moves from the assembly: the deepest way is the one to
   the state farthest from it, not the longest walk one could make. If the tree
@@ -293,3 +295,28 @@ Code: `btui::MovementTree::deepest()` and `pruneToDeepest()`,
 **Rate** (2026-12-23) says how hard the assembly is to take apart, "108 moves,
 feels like 273", from the moves offered on the way:
 [2026-12-22-movements-difficulty.md](2026-12-22-movements-difficulty.md).
+
+## 9. More rows (2026-12-23)
+
+Analyze all stopped at 20,000 rows, which it now reaches in a second or less.
+What kept the limit there was the list, not the search: every row was made for
+QML up front, with a line for each open state above it. Measured on
+PelikanBurr in the core:
+
+| Rows | Search | Lines of all rows | Memory |
+| ---: | ---: | ---: | ---: |
+| 20,010 | 0.04 s | 0.7 million | 17 MB |
+| 160,009 | 0.3 s | 14 million | 104 MB |
+| 640,039 | 1.4 s | 61 million | 413 MB |
+| 14,000,013 | 29 s | | 7.6 GB |
+
+- **The limit is 500,000 rows**: ~1 s and ~330 MB there. A puzzle whose states
+  take longer, one that turns pieces, say, stops after 20 seconds, but not
+  before 20,000 rows.
+- **"All" is out of reach** for a burr like this: with 14 million rows 85 % of
+  the states found were not analyzed yet, more than at one million (81 %).
+- **Rows are made as they come into view** (`LazyRowsModel`), and so are their
+  lines and arrows (`btui::MoveRows::lines`, `loops`). `MovementTree::rows()`
+  only puts them in order: 0.2 s for 500,000.
+- **Fewer lines drawn:** a trunk that passes a row is one bar, not two, and the
+  columns beside the card are left out.

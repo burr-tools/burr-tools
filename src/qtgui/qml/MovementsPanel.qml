@@ -70,6 +70,9 @@ Item {
         enabled: Theme.durCollapse > 0
         SmoothedAnimation { duration: Theme.durCollapse; velocity: -1 }
     }
+    // the part of the rows' lines that is drawn, a step at a time as they go sideways
+    readonly property real linesStep: 100
+    readonly property real linesFrom: Math.floor(root.shift / root.linesStep) * root.linesStep
     function columnX(column: int): real { return root.firstColumn + column * root.indent }
     /* A click on an action button leaves the keyboard in the tree, where its
      * keys (A, Shift+A, P) work: a button kept it, and P went to the 3D view
@@ -226,7 +229,7 @@ Item {
                 minWidth: 0
                 text: qsTr("Deepest")
                 enabled: root.mv.canDeepest
-                Accessible.description: qsTr("Keep the longest path without loops, and the moves beside it with nothing below them (Shift+P)")
+                Accessible.description: qsTr("Keep the solution's path, or without one the longest path without loops, and the moves beside it (Shift+P)")
                 BtToolTip { shown: deepestButton.hovered || deepestButton.visualFocus; text: deepestButton.Accessible.description }
                 focusPolicy: Qt.TabFocus
                 onClicked: {
@@ -494,6 +497,11 @@ Item {
                     else if (root.mv.hovered === row.key)
                         root.mv.hovered = -1
                 }
+                // another row's now, under a pointer that rests
+                onKeyChanged: {
+                    if (row.lit)
+                        root.mv.hovered = row.key
+                }
                 readonly property real middle: Math.round(row.height / 2)
 
                 Accessible.role: Accessible.TreeItem
@@ -545,6 +553,8 @@ Item {
                     MoveLines {
                         height: row.height
                         lines: row.lines
+                        seenFrom: root.linesFrom
+                        seenTo: root.linesFrom + tree.width + root.linesStep
                         first: root.firstColumn
                         gap: root.indent
                         color: Theme.line2
