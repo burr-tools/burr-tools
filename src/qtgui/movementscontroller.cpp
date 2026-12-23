@@ -1073,7 +1073,10 @@ void MovementsController::searchEnded(void) {
                  //: %1: "24 states · 6 loops"; %2: a number of seconds
                  ? tr("Analyze all stopped at %1 after %2 seconds").arg(countsText()).arg(m_allClock.elapsed() / 1000)
                  : tr("Analyze all stopped at %1, the most it explores").arg(countsText()))
-            : tr("Analyze all finished: %1. Loops point back instead of expanding.").arg(countsText()), true);
+            : m_tree->stoppedAtRemovals()
+                 //: %1: "24 states · 6 loops"; a removal: a piece or a group comes off
+                 ? tr("Complete up to the first removal of each group: %1. Analyze all again goes on past it.").arg(countsText())
+                 : tr("Analyze all finished: %1. Loops point back instead of expanding.").arg(countsText()), true);
   if (was)
     emit busyChanged();
 }
@@ -1112,7 +1115,7 @@ void MovementsController::deepest(void) {
 
 void MovementsController::showDeepest(void) {
   // before pruneToDeepest: it ends the run
-  const bool partly = m_tree->budgetReached();
+  const bool partly = m_tree->budgetReached() || m_tree->stoppedAtRemovals();
   int removed = 0;
   const btui::MovementTree::Deepest d = m_tree->pruneToDeepest(&removed);
   refreshRows();

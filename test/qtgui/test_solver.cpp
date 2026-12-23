@@ -954,6 +954,26 @@ void TestSolver::analyzeAllRunsInSlicesAndStops() {
   QVERIFY(!m->busy());
 }
 
+void TestSolver::analyzeAllFinishesAtTheFirstRemovals() {
+  SolverFixture f(false);
+  MovementsController * m = f.solver()->movements();
+  f.solver()->toggleExplorer(QStringLiteral("movements"));
+  m->analyzeAll();
+  QTRY_VERIFY_WITH_TIMEOUT(!m->busy(), 60000);
+  if (m->note().contains(QStringLiteral("seconds")))
+    QSKIP("too slow here to finish");
+  QVERIFY2(m->note().startsWith(QStringLiteral("Complete up to the first removal")), qPrintable(m->note()));
+  QCOMPARE(m->pathFound(), m->pathTotal());
+  const int rows = m->rows()->count();
+  // again: on past them
+  m->analyzeAll();
+  QVERIFY(QTest::qWaitFor([&] { return m->rows()->count() > rows || !m->busy(); }, 20000));
+  if (m->busy())
+    m->analyzeAll();                               // Stop
+  QVERIFY(settled(m));
+  QVERIFY(m->rows()->count() > rows);
+}
+
 void TestSolver::theLinesBesideTheCardAreNotDrawn() {
   MoveLinesItem item;
   item.setHeight(24);

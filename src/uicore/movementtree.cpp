@@ -661,6 +661,9 @@ namespace btui {
     if (m_search && m_search->id == x)
       m_search->id = y;
     std::replace(m_queue.begin(), m_queue.end(), x, y);
+    std::replace(m_held.begin(), m_held.end(), x, y);
+    if (m_from == x)
+      m_from = y;
     if (m_nodes[size_t(x)].parent >= 0)
       sortChildren(m_nodes[size_t(x)].parent);
     if (relinkAfter)
@@ -787,6 +790,7 @@ namespace btui {
     MoveNode & n = m_nodes[size_t(id)];
     n.analyzed = true;
     m_explored = true;
+    noteRemoval(id);
     sortChildren(id);
     bool shown = true;
     for (int p = n.parent; shown && p >= 0; p = m_nodes[size_t(p)].parent)
@@ -825,8 +829,12 @@ namespace btui {
   void MovementTree::startAll(int id, int budget) {
     m_search.reset();
     m_queue.clear();
-    m_budgetReached = false;
-    m_alongPath = false;
+    m_budgetReached = m_stoppedAtRemovals = false;
+    m_alongPath = m_past = false;
+    m_held.clear();
+    m_from = id;
+    m_runOut = -1;
+    m_searched = 0;
     m_budget = budget;
     m_allRunning = valid(id);
     if (m_allRunning)
@@ -855,7 +863,27 @@ namespace btui {
     // a state half searched stays not analyzed
     m_search.reset();
     m_queue.clear();
+    m_held.clear();
     m_allRunning = m_alongPath = false;
+  }
+
+  void MovementTree::noteRemoval(int id) {
+    const MoveNode & n = m_nodes[size_t(id)];
+    if (n.part < 0 || std::none_of(n.children.begin(), n.children.end(),
+                                   [&](int c) { return valid(c) && m_nodes[size_t(c)].kind == MoveKind::Removal; }))
+      return;
+    int & out = m_parts[size_t(n.part)].outAt;
+    out = out < 0 ? n.depth : std::min(out, n.depth);
+    if (m_allRunning && valid(m_from) && n.part == m_nodes[size_t(m_from)].part && n.depth >= m_nodes[size_t(m_from)].depth)
+      m_runOut = m_runOut < 0 ? n.depth : std::min(m_runOut, n.depth);
+  }
+
+  bool MovementTree::pastRemoval(int id) const {
+    const MoveNode & n = m_nodes[size_t(id)];
+    int out = m_parts[size_t(n.part)].outAt;
+    if (valid(m_from) && n.part == m_nodes[size_t(m_from)].part && m_nodes[size_t(m_from)].depth > out)
+      out = m_runOut;
+    return out >= 0 && n.depth > out;
   }
 
   bool MovementTree::analyzeNext(int finds) {
@@ -876,23 +904,39 @@ namespace btui {
   bool MovementTree::beginNext(void) {
     if (!m_allRunning)
       return false;
-    while (!m_queue.empty()) {
+    while (!m_queue.empty() || !m_held.empty()) {
+      if (m_queue.empty()) {
+        // up to the first removals all is known: done, unless it was before
+        if (m_searched > 0) {
+          m_stoppedAtRemovals = true;
+          break;
+        }
+        m_past = true;
+        m_queue.assign(m_held.begin(), m_held.end());
+        m_held.clear();
+      }
       const int id = m_queue.front();
       m_queue.pop_front();
       if (!valid(id))
         continue;
       if (isState(id) && !m_nodes[size_t(id)].analyzed) {
+        if (!m_alongPath && !m_past && pastRemoval(id)) {
+          m_held.push_back(id);
+          continue;
+        }
         if (!m_alongPath && m_live >= m_budget) {
           m_budgetReached = true;
           stopAll();
           return false;
         }
         beginSearch(id);
+        m_searched++;
         return true;
       }
       if (m_alongPath)
         continue;
       // analyzed already: opened, and on below it
+      noteRemoval(id);
       MoveNode & n = m_nodes[size_t(id)];
       if (!n.children.empty() && !n.expanded) {
         n.expanded = true;
@@ -902,6 +946,7 @@ namespace btui {
         if (valid(c) && m_nodes[size_t(c)].kind != MoveKind::Loop)
           m_queue.push_back(c);
     }
+    m_held.clear();
     m_allRunning = m_alongPath = false;
     return false;
   }
@@ -1204,6 +1249,7 @@ namespace btui {
     const int c = addChild(prevId, f, r ? &r->path : nullptr);
     MoveNode & n = m_nodes[size_t(prevId)];
     n.children.push_back(c);
+    noteRemoval(prevId);
     sortChildren(prevId);
   }
 

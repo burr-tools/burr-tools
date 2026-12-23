@@ -1340,7 +1340,9 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
   2026-12-10 it was a drawer of its own between the left card and the 3D
   view, which folded the left card.)
   It is legacy's movement analysis (`movementAnalysator_c`) as a tree:
-  - Analyze finds a state's moves, Analyze all every state's to 500,000
+  - Analyze finds a state's moves, Analyze all every state's, each group
+    of pieces up to where something first comes off, then its parts
+    (2026-12-24: PelikanBurr whole in 112,552 rows); again, past that. To 500,000
     rows, or for 20 seconds if it has 20,000 by then (a state's search on a
     worker thread, its rows added on the GUI thread, as many states a call
     as fit in 8 ms; Stop ends it, cutting a planner run short) and opens

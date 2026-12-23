@@ -609,8 +609,10 @@ TEST_CASE("the stored disassembly's way is analyzed to its end past Analyze all'
    * once before it comes out, though it could at once. That is no deeper */
   auto u = treeOf(pelikan());
   CHECK(u->followSolution());
-  u->startAll(MovementTree::root, 250000);
-  while (u->analyzeNext()) {}
+  for (int run = 0; run < 2; run++) {          // up to the first removals, then past them
+    u->startAll(MovementTree::root, 250000);
+    while (u->analyzeNext()) {}
+  }
   while (u->startPath() && u->analyzeNext()) {}
   CHECK(longest(*u, MovementTree::root) > u->solutionMoves());
   CHECK(u->deepest().moves == u->solutionMoves());
@@ -639,6 +641,55 @@ TEST_CASE("Analyze all goes breadth first until nothing is left or the budget is
         CHECK(n.expanded);
     }
   CHECK(t->rows().size() == live);
+}
+
+TEST_CASE("Analyze all takes each group to where something first comes off, and again goes on past it", "[ui][movements]") {
+  auto t = treeOf(pelikan());
+  t->startAll(MovementTree::root);
+  while (t->analyzeNext()) {}
+  // the whole burr, which has no end past there (design 2026-12-10 section 9)
+  CHECK_FALSE(t->budgetReached());
+  CHECK(t->stoppedAtRemovals());
+  CHECK(t->size() < MovementTree::defaultBudget / 2);
+  CHECK(t->solutionMovesFound() == t->solutionMoves());
+  // where each part first has something come off: every state that near is
+  // analyzed, and none further
+  std::map<int, int> out;
+  for (int id = 0; id < t->idLimit(); id++)
+    if (childOfKind(*t, id, MoveKind::Removal) >= 0) {
+      const MoveNode & n = t->node(id);
+      const auto [it, added] = out.emplace(n.part, n.depth);
+      it->second = std::min(it->second, n.depth);
+    }
+  CHECK(out.size() > 1);
+  int held = -1, wrong = 0;
+  for (int id = 0; id < t->idLimit(); id++)
+    if (t->isState(id)) {
+      const MoveNode & n = t->node(id);
+      const auto it = out.find(n.part);
+      const bool past = it != out.end() && n.depth > it->second;
+      if (n.analyzed == past)
+        wrong++;
+      if (past && held < 0)
+        held = id;
+    }
+  CHECK(wrong == 0);
+  REQUIRE(held >= 0);
+
+  // from a state past the removal the run searches on, up to its own
+  const int size = t->size();
+  t->startAll(held);
+  while (t->analyzeNext()) {}
+  CHECK(t->node(held).analyzed);
+  CHECK(t->size() > size);
+
+  // again from the assembly: past them, to the limit
+  const int more = t->size() + 3000;
+  t->startAll(MovementTree::root, more);
+  while (t->analyzeNext()) {}
+  CHECK(t->budgetReached());
+  CHECK_FALSE(t->stoppedAtRemovals());
+  CHECK(t->size() >= more);
 }
 
 TEST_CASE("Analyze all opens the states analyzed before it passes them", "[ui][movements]") {

@@ -277,7 +277,7 @@ finds the longest way through the tree and prunes to it.
   came out, though it could at once. A longer way than the solution's is such a
   detour, or a dead end.
 - **Without one, and not analyzed yet:** Analyze all runs from the assembly
-  first, to its usual limit; Stop ends it and leaves the tree as it is,
+  first, as far as it goes at first (§10); Stop ends it and leaves the tree as it is,
   unpruned. A tree with moves in it already is taken as it is.
 - **How deep is "deep".** Analyze all goes breadth first, so every state sits
   at its least number of moves from the assembly: the deepest way is the one to
@@ -320,3 +320,45 @@ PelikanBurr in the core:
   only puts them in order: 0.2 s for 500,000.
 - **Fewer lines drawn:** a trunk that passes a row is one bar, not two, and the
   columns beside the card are left out.
+
+## 10. Up to the first removals (2026-12-24)
+
+**Analyze all takes each group of pieces to where something first comes off**,
+every state that near included, and then the parts the same way. Pressed again
+it goes on past that, everywhere, to the limit of §9. The note says which:
+"Complete up to the first removal of each group".
+
+Why there, measured on PelikanBurr:
+
+- The 97 moves before the first removal hold 6,314 states. From there each move
+  has 3 to 6 times as many as the last: a piece that could come off can be
+  almost anywhere. One group of three pieces alone passed 10 million states and
+  was still growing.
+- What is left out is moving pieces about that could have been taken off, and
+  removals that take more moves than the group's nearest one.
+
+Forgetting the states far behind the search was looked at first (user idea). It
+is sound: a move leads from a state N moves deep to one N-1, N or N+1 deep, so
+two layers are enough to know a loop. But there is little to forget. At move
+102, 651,000 of 663,000 states are in the last layers.
+
+The nine example problems with a stored disassembly, without turns:
+
+| Problem | Rows | All of it, with the solution's moves |
+| --- | ---: | --- |
+| PelikanBurr | 112,552 | yes |
+| AlPackino | 206,260 | yes |
+| BigMazeNCubes | 5,744 | yes |
+| CubeInCage | 225 | yes |
+| Dereks_Dozen | 272,656 | yes |
+| DraculasDentalDesaster | 268,292 | yes |
+| Prisgon, two problems | 13,510 and 7,001 | yes |
+| Burr-Glar | 500,000 | no, not with 5 million either |
+
+Before, all nine stopped at 500,000 rows.
+
+- **From a selected state** the same holds. One that lies past its group's
+  first removal is searched up to the first removal met below it.
+- **Deepest** without a stored disassembly works on what this finds.
+
+Code: `btui::MovementTree::pastRemoval()`, `stoppedAtRemovals()`.

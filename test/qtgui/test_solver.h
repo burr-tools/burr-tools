@@ -37,6 +37,7 @@ private slots:
   void theExplorerKeepsUpWithTheColoursAndTheDisassembly();
   void theExplorersKeysWalkTheTree();
   void analyzeAllRunsInSlicesAndStops();
+  void analyzeAllFinishesAtTheFirstRemovals();
   void moreLoopsThanLanesDrawTheLitOneAlone();
   void theLinesBesideTheCardAreNotDrawn();
   void theExplorerOpensEmptyAndFollowsFromThePlayersNextMove();
