@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <vector>
 
 class assembly_c;
 class separation_c;
@@ -51,6 +52,37 @@ struct solutionPlay_t {
   double bevelUpper = 0;
   double bevelLower = 0;
   double bevelPlay = 0;
+};
+
+/**
+ * How hard the assembly is to take apart, as the Movements explorer's Rate
+ * finds it (btui::MoveDifficulty; design/2026-12-22-movements-difficulty.md):
+ * per stage -- from one state to the next piece or group out -- the moves the
+ * shortest way takes and the moves someone needs on average who sees every
+ * choice but does not know which is right.
+ */
+struct solutionDifficulty_t {
+  struct stage_t {
+    unsigned int moves = 0;      ///< the shortest way to a removal; without one, to the state farthest away
+    double expected = 0;         ///< the moves of someone who has to find the way; at least `moves`
+    double choices = 0;          ///< how many moves to choose from at a step of the shortest way, on average
+    unsigned int positions = 0;  ///< the states whose moves were looked for
+    bool complete = false;       ///< every state was; else wrong ways may be missing
+    bool operator==(const stage_t &) const = default;
+  };
+  bool apart = false;            ///< every stage ends with something out
+  bool turns = false;            ///< the pieces could turn, not only slide
+  std::vector<stage_t> stages;   ///< in the order the player takes them
+
+  unsigned int moves(void) const;
+  double expected(void) const;
+  bool complete(void) const;
+  /** What `moves` moves feel like: they, times 1 + log10(expected / moves).
+   *  Without a choice exactly the moves; ten times the moves to find the way
+   *  feel like twice as many. */
+  static double feelsLike(unsigned int moves, double expected);
+  double feelsLike(void) const { return feelsLike(moves(), expected()); }
+  bool operator==(const solutionDifficulty_t &) const = default;
 };
 
 /**
@@ -85,6 +117,9 @@ class solution_c
 
   /* the play the disassembly was measured to need, if it was */
   std::optional<solutionPlay_t> play;
+
+  /* how hard it is to take apart, if it was rated */
+  std::optional<solutionDifficulty_t> difficulty;
 
 public:
 
@@ -134,13 +169,21 @@ public:
    *  and with hasBevel 0 <= bevelLower <= bevelUpper < 0.5, 0 < bevelPlay < 1 */
   void setPlay(const solutionPlay_t & p);
 
+  /** how hard the assembly is to take apart, if it was rated */
+  const std::optional<solutionDifficulty_t> & getDifficulty(void) const { return difficulty; }
+  /** record it; throws without a stage, or with one whose numbers cannot be
+   *  (expected below the moves, not finite). No change of changeCount(): it
+   *  moves nothing in a list */
+  void setDifficulty(solutionDifficulty_t d);
+
   /** about how many bytes this solution, its assembly and its disassembly take in memory */
   size_t memoryBytes(void) const;
 
   /** remove an existing disassembly, and replace it by disassembly information */
   void removeDisassembly(void);
   /** add a new disassembly to this solution, deleting an old one, in
-   * case such an old exists; a measured play goes with the old one
+   * case such an old exists; a measured play and the difficulty go with the
+   * old one
    */
   void setDisassembly(separation_c * sep);
   void setDisassembly(std::unique_ptr<separation_c> sep);

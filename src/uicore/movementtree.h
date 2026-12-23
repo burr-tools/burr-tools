@@ -280,6 +280,15 @@ namespace btui {
     int endSearch(void);
     void dropSearch(void);
 
+    /* A state's moves without adding them to the tree, for a caller that
+     * keeps its own books (MoveDifficulty: a stage's tens of thousands of
+     * states would fill a tree with millions of rows). beginProbe(id, state)
+     * searches `state`, a state of the part node `id` is one of; then
+     * searchStep(), and endProbe() for the moves found, each state once.
+     * dropSearch() drops it. */
+    void beginProbe(int id, const disassemblerNodePtr & state);
+    std::vector<disassemblerNodePtr> endProbe(void);
+
     /* Keep only the path from the assembly to `id`: every sibling of a node
      * on it goes, with what is below; `id`'s own children stay, and so does
      * the other part of a removal into two parts. A loop whose state went
@@ -383,6 +392,7 @@ namespace btui {
     // a state's search, in pieces (analyzeNext) or whole (analyze)
     struct Search;
     void beginSearch(int id);
+    void beginSearch(int id, int part, const disassemblerNodePtr & state);
     bool stepSearch(int finds);
     /* `f`, found by the search under way, slides the very group one of its
      * removals takes out, the same way: the removal partway (the analysator

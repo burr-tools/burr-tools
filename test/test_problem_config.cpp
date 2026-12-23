@@ -1073,6 +1073,31 @@ TEST_CASE("undo: only a restore that changes a problem's pieces takes its search
   }
 }
 
+TEST_CASE("solution: how hard it is to take apart goes with its disassembly", "[problem][difficulty]") {
+  SolvingFixture f = makeSolvingFixture(1, 1);
+  const gridType_c & gt = *f.puzzle->getGridType();
+  f.problem->addSolution(assemblyAtX(gt, { 0, 1 }));
+  f.problem->addSolution(assemblyAtX(gt, { 3, 0 }));
+  f.problem->finishedSolving();
+
+  solution_c * s = f.problem->getSavedSolution(0);
+  CHECK_FALSE(s->getDifficulty());
+  CHECK_THROWS(s->setDifficulty({}));                                              // no stage
+  CHECK_THROWS(s->setDifficulty({ true, false, { { 10, 9.5, 2, 5, true } } }));    // fewer moves than the shortest way
+  CHECK_FALSE(s->getDifficulty());
+  const solutionDifficulty_t d = { true, false, { { 98, 3617.25, 13.08, 20000, false }, { 10, 12.5, 4, 87, true } } };
+  CHECK(d.moves() == 108);
+  CHECK(d.expected() == 3629.75);
+  CHECK_FALSE(d.complete());
+  const uint64_t changes = solution_c::changeCount();
+  s->setDifficulty(d);
+  CHECK(solution_c::changeCount() == changes);      // no list is sorted by it
+
+  /* a new disassembly drops it: it was another way */
+  s->setDisassembly(std::unique_ptr<separation_c>());
+  CHECK_FALSE(s->getDifficulty());
+}
+
 TEST_CASE("solution: the measured play is saved with the solution", "[problem][rotations]") {
   SolvingFixture f = makeSolvingFixture(1, 1);
   const gridType_c & gt = *f.puzzle->getGridType();
