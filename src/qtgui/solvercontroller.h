@@ -524,6 +524,8 @@ private:
   /* the selected solution's tree into the explorer; false if it has none */
   bool openMovements(void);
   bool sameMovementsPath(void);
+  /* Movements rated its solution: kept with it */
+  void keepRating(void);
   /* the selected solution, under the problem's lockSolutions; null if gone */
   const solution_c * selectedSolution(const problem_c & pr) const;
   /* the player plays the disassembly stored now, not the one before an

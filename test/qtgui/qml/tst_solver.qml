@@ -761,11 +761,30 @@ TestCase {
         verify(App.solver.movements.note.startsWith("Pruned"))
         // Deepest: what is left is one path and its moves; the row of buttons fits the card
         const deep = item("solver.movements.deepest")
-        const actions = item("solver.movements.actions")
-        verify(deep.mapToItem(actions, deep.width, 0).x <= actions.width + 0.5, "the four buttons on the card")
+        // against the card, in both densities: the row itself grows with what is in it
+        for (const density of ["minimal", "standard"]) {
+            App.settings.density = density
+            waitForRendering(panel)
+            const end = deep.mapToItem(panel, deep.width, 0).x
+            verify(end <= panel.width - 4, density + ": the four buttons on the card: " + end + " of " + panel.width)
+        }
         mouseClick(deep)
         verify(tree.activeFocus)
         verify(App.solver.movements.note.startsWith("Deepest path"), App.solver.movements.note)
+        // Rate, stopped: no result shown, and the button is there again
+        const rate = item("solver.movements.rate")
+        const rated = item("solver.movements.rating")
+        verify(!rated.known)
+        verify(rated.mapToItem(panel, rated.width, 0).x <= panel.width)
+        mouseClick(rate)
+        verify(tree.activeFocus)
+        verify(App.solver.movements.busy)
+        verify(!rate.enabled)
+        mouseClick(item("solver.movements.all"))
+        tryVerify(() => !App.solver.movements.busy, 20000)
+        compare(App.solver.movements.note, "Rating stopped")
+        verify(rate.enabled)
+        verify(!rated.known)
         // the counts stay on the card, on a line of their own when the row is full (item 5)
         const meter = item("solver.movements.meter")
         const counts = item("solver.movements.meter.counts")

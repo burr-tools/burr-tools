@@ -663,13 +663,27 @@ namespace btui {
 
   void MovementTree::beginSearch(int id) {
     finishSearch();
+    beginSearch(id, m_nodes[size_t(id)].part, m_nodes[size_t(id)].state);
+  }
+
+  void MovementTree::beginSearch(int id, int part, disassemblerNode_c * state) {
     auto s = std::make_unique<Search>();
     s->id = id;
-    s->before = m_nodes[size_t(id)].state;
+    s->before = state;
     s->before->incRefCount();
-    s->pieces = unsigned(m_parts[size_t(m_nodes[size_t(id)].part)].pieces.size());
-    m_analysator->init_find(m_nodes[size_t(id)].state, m_parts[size_t(m_nodes[size_t(id)].part)].pieces);
+    s->pieces = unsigned(m_parts[size_t(part)].pieces.size());
+    m_analysator->init_find(state, m_parts[size_t(part)].pieces);
     m_search = std::move(s);
+  }
+
+  void MovementTree::beginProbe(int id, disassemblerNode_c * state) {
+    finishSearch();
+    beginSearch(id, m_nodes[size_t(id)].part, state);
+  }
+
+  std::vector<disassemblerNode_c *> MovementTree::endProbe(void) {
+    const std::unique_ptr<Search> s = std::move(m_search);
+    return std::exchange(s->found, {});
   }
 
   namespace {

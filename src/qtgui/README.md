@@ -128,7 +128,7 @@ editor); it is not a stable interface yet.
 | `ViewportController` (a `SceneController`) | the 3D view: camera, gestures, display options, the frame to draw (the slab from the editor's plane and layer, the ghosts, a Transform button's preview) |
 | `PuzzleController` | the Puzzle workspace (C16, C17): the selected problem and piece, the lists as `RowsModel`s, every change to a problem through `btui::problemlist` as one undo step, the status sentence |
 | `SolverController` | the Solver workspace (C19–C21): the problem and its search options, the one `solveThread_c` (polled ten times a second for the counters and the bar; legacy's `update()` runs once a second), the background analysis, the solutions as the list shows them (`btui::SolutionList`: a read during a solve takes only the new solutions and inserts their rows where they belong, five times a second, twice past 2,000 solutions, and not while another workspace shows), the player, the piece chips, Manage, the scene of the selected solution (`btui::SolutionScene`); the rules are `btui::solver`'s. Results change the puzzle through `DocumentController::editResults` (unsaved, no undo step); while it runs the document is busy |
-| `MovementsController` | the Movements explorer (C21, `App.solver.movements`): the selected solution's moves as a tree (`btui::MovementTree`, legacy's movement analysis without its window): Analyze a state, Analyze all (each state's search on a worker), Prune, Deepest; loops point back to the state they reach; the solution's path in the accent. A picked row leads the 3D scene (eased over the move); the player playing leads it back and the tree follows its step |
+| `MovementsController` | the Movements explorer (C21, `App.solver.movements`): the selected solution's moves as a tree (`btui::MovementTree`, legacy's movement analysis without its window): Analyze a state, Analyze all (each state's search on a worker), Prune, Deepest, Rate; loops point back to the state they reach; the solution's path in the accent. A picked row leads the 3D scene (eased over the move); the player playing leads it back and the tree follows its step |
 | `RowsModel` | a list of rows handed over whole, keeping delegates through a change; what a controller works out from the puzzle |
 | `InspectorController` | the inspector: its sections' open state, the voxel type's Transform buttons, whether each operation may run and why not, running it (one undo step) through `btui::shapeops`, the 3D preview of a Transform button |
 | `StlExportController`, `ImageExportController`, `ToolsController` | the export dialogs and the puzzle tools |
@@ -1361,6 +1361,12 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
     never comes back to a state, and every move beside it, with nothing
     below those; its end is selected. On a tree nobody analyzed it runs
     Analyze all from the assembly first. It needs no stored disassembly.
+    Rate (2026-12-23) says how hard the assembly is to take apart ("108
+    moves, feels like 273"; "feels like" only more than 10 % above the
+    moves): `btui::MoveDifficulty`, on a worker and a tree of its own, for
+    at most 20 seconds, with the same Stop. The result is kept with the
+    solution, in the file too (`solution_c::setDifficulty`); see
+    `design/2026-12-22-movements-difficulty.md`.
     A tree deeper than the card is wide goes sideways by itself as it is
     scrolled or grows: the rows in the middle of the view stay in the middle
     of the card. Rows that go by under the pointer meanwhile are not

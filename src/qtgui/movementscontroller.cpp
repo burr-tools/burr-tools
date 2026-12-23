@@ -25,7 +25,9 @@
 #include "theme.h"
 
 #include "../lib/assembly.h"
+#include "../lib/disassembly.h"
 #include "../lib/rotationtables.h"
+#include "../lib/solver_config.h"
 
 #include <QEasingCurve>
 #include <QStringList>
@@ -42,6 +44,7 @@
 namespace {
 
   constexpr qint64 kRowsMs = 150;    // Analyze all: the rows at most this often while it runs
+  constexpr int kRateMs = 200;       // Rate: how often it says how far it is
   constexpr int kFinds = 256;        // moves between looks at Stop: a burr's state has thousands, ~0.02 ms each
 
   bool contains(const std::vector<unsigned> & v, unsigned x) {
@@ -160,6 +163,17 @@ struct MovementsController::Searcher {
   }
 };
 
+/* A rating on its worker; the result is handed over by a queued call
+ * (rateDone), after which the worker touches nothing here */
+struct MovementsController::Rater {
+  btui::MoveDifficulty difficulty;
+  std::optional<solutionDifficulty_t> result;
+  std::exception_ptr error;
+  std::jthread worker;
+
+  explicit Rater(std::unique_ptr<btui::MovementTree> tree) : difficulty(std::move(tree)) {}
+};
+
 MovementsController::MovementsController(SettingsController * settings, QObject * parent) :
   QObject(parent), m_settings(settings),
   m_rows(new RowsModel({ "key", "level", "column", "kind", "marker", "expanded", "onPath", "moveText",
@@ -185,26 +199,40 @@ MovementsController::MovementsController(SettingsController * settings, QObject 
     emit sceneChanged();
   });
   m_searcher = std::make_unique<Searcher>(this);
+  m_rateTimer.setInterval(kRateMs);
+  connect(&m_rateTimer, &QTimer::timeout, this, &MovementsController::rateTick);
 }
 
 MovementsController::~MovementsController() {
   // a planner run under way is cut short: the worker's join does not wait for it
-  if (m_stepping) {
+  if (m_stepping)
     m_searcher->cancel = true;
-    if (m_context)
-      m_context->stop();
-  }
+  if (m_rater)
+    m_rater->difficulty.halt(btui::MoveDifficulty::Halt::Drop);
+  if (busy() && m_context)
+    m_context->stop();
+  m_rater.reset();
 }
 
 void MovementsController::open(const problem_c & problem, const assembly_c & assembly, const separation_c * solution,
                                const solverSettings_t & settings, std::shared_ptr<rotationContext_c> rotation,
                                unsigned reach, int number, const std::vector<btui::PieceChip> & chips,
-                               const std::vector<QColor> & colours) {
+                               const std::vector<QColor> & colours, const solutionDifficulty_t * rating) {
   waitForSearch();
   m_ease.stop();
   m_easeTurn = -1;
   m_context = rotation;
+  /* Rate's tree is made when asked for: from copies, as the solution may be
+   * stored anew meanwhile; the problem outlives the tree shown */
+  m_freshTree = [&problem, a = std::make_shared<const assembly_c>(&assembly),
+                 s = solution ? std::make_shared<const separation_c>(solution) : nullptr, settings, reach, rotation] {
+    return std::make_unique<btui::MovementTree>(problem, *a, s.get(), settings, reach, rotation);
+  };
+  m_rating.reset();
   m_tree = std::make_unique<btui::MovementTree>(problem, assembly, solution, settings, reach, std::move(rotation));
+  // one made while the pieces turned, or did not, says nothing of this tree
+  if (rating && rating->turns == m_tree->turns())
+    m_rating = *rating;
   m_preparing = false;
   m_number = number;
   m_pieceCount = 0;
@@ -253,6 +281,8 @@ void MovementsController::close(void) {
   m_ease.stop();
   m_easeTurn = -1;
   m_tree.reset();
+  m_freshTree = nullptr;
+  m_rating.reset();
   m_context.reset();
   m_rowData.clear();
   m_rowOf.clear();
@@ -862,11 +892,14 @@ void MovementsController::runStep(void) {
 }
 
 void MovementsController::stopSearch(void) {
-  if (!m_stepping || m_stopping)
+  if (!busy() || m_stopping)
     return;
   // the worker gives up at its next look, a planner run at once
   m_stopping = true;
-  m_searcher->cancel = true;
+  if (m_rater)
+    m_rater->difficulty.halt(btui::MoveDifficulty::Halt::Drop);
+  else
+    m_searcher->cancel = true;
   if (m_context)
     m_context->stop();
   setNote(tr("Stopping…"), true);
@@ -874,6 +907,7 @@ void MovementsController::stopSearch(void) {
 }
 
 void MovementsController::waitForSearch(void) {
+  dropRating();
   if (!m_stepping)
     return;
   m_searcher->cancel = true;
@@ -1043,6 +1077,137 @@ void MovementsController::showDeepest(void) {
   const bool lead = std::exchange(m_leads, true);
   selectNow(d.end, lead);
   emit userSelected();
+}
+
+// --- Rate ---------------------------------------------------------------------------------------
+
+void MovementsController::rate(void) {
+  guarded([&] {
+    if (!canRate())
+      return;
+    auto r = std::make_unique<Rater>(m_freshTree());
+    r->worker = std::jthread([this, w = r.get(), serial = ++m_rateSerial] {
+      try {
+        w->result = w->difficulty.run();
+      } catch (...) {
+        w->error = std::current_exception();
+      }
+      // the controller joins this thread before it goes: `this` is alive here
+      QMetaObject::invokeMethod(this, [this, serial] { rateDone(serial); }, Qt::QueuedConnection);
+    });
+    m_rater = std::move(r);
+    m_rateClock.start();
+    m_rateTimer.start();
+    setNote(tr("Rating…"), true);
+    emit busyChanged();
+    emit changed();
+  });
+}
+
+void MovementsController::rateTick(void) {
+  if (!m_rater || m_stopping)
+    return;
+  /* the time is over: a planner run, which can take minutes, does not look
+   * at the clock itself */
+  if (m_rateClock.elapsed() >= btui::MoveDifficulty::kLimit.count()) {
+    m_rater->difficulty.halt(btui::MoveDifficulty::Halt::Finish);
+    if (m_context)
+      m_context->stop();
+  }
+  //: Rate, under way: how many positions it looked at so far
+  setNote(tr("Rating… %1 positions").arg(m_rater->difficulty.positions()), false);
+  emit changed();
+}
+
+void MovementsController::rateDone(int serial) {
+  // a later rating's hands back on its own; one dropped finds nothing to do
+  if (!m_rater || serial != m_rateSerial)
+    return;
+  guarded([&] {
+    m_rater->worker.join();
+    const std::unique_ptr<Rater> r = std::move(m_rater);
+    m_rateTimer.stop();
+    m_stopping = false;
+    if (m_context)
+      m_context->resume();
+    emit busyChanged();
+    if (r->error) {
+      setNote(QString(), false);
+      emit changed();
+      std::rethrow_exception(r->error);
+    }
+    if (!r->result) {
+      setNote(tr("Rating stopped"), true);
+      emit changed();
+      return;
+    }
+    m_rating = std::move(r->result);
+    setNote(QString(), false);
+    emit announceRequested(ratingText());
+    emit changed();
+    emit rated();
+  });
+}
+
+void MovementsController::dropRating(void) {
+  if (!m_rater)
+    return;
+  m_rater->difficulty.halt(btui::MoveDifficulty::Halt::Drop);
+  if (m_context)
+    m_context->stop();
+  m_rater.reset();       // joins
+  m_rateTimer.stop();
+  m_stopping = false;
+  if (m_context)
+    m_context->resume();
+  emit busyChanged();
+}
+
+QString MovementsController::ratingText(void) const {
+  if (!m_rating)
+    return QString();
+  const solutionDifficulty_t & d = *m_rating;
+  const int n = int(d.moves()), feels = int(std::lround(d.feelsLike()));
+  const bool harder = btui::feelsHarder(d);
+  if (d.apart) {
+    const QString moves = n == 1 ? tr("1 move") : tr("%1 moves").arg(n);
+    //: %1: "108 moves"; %2 as many moves as finding the way feels like
+    return harder ? tr("%1, feels like %2").arg(moves).arg(feels) : moves;
+  }
+  if (n == 0)
+    return d.complete() ? tr("Does not come apart. No piece moves") : tr("No way apart found");
+  if (d.complete())
+    return harder ? tr("Does not come apart. Deepest move %1, feels like %2").arg(n).arg(feels)
+                  : tr("Does not come apart. Deepest move %1").arg(n);
+  // not everything was searched: there may be a way
+  return harder ? tr("No way apart found. Deepest move so far %1, feels like %2").arg(n).arg(feels)
+                : tr("No way apart found. Deepest move so far %1").arg(n);
+}
+
+QString MovementsController::ratingDetail(void) const {
+  if (!m_rating)
+    return QString();
+  const solutionDifficulty_t & d = *m_rating;
+  QStringList lines;
+  if (btui::feelsHarder(d))
+    lines << tr("Feels like: the effort of someone who sees every move, but not which one is right");
+  // where most of the effort goes
+  size_t worst = 0;
+  for (size_t i = 1; i < d.stages.size(); i++)
+    if (d.stages[i].expected - d.stages[i].moves > d.stages[worst].expected - d.stages[worst].moves)
+      worst = i;
+  if (d.stages.size() > 1 && btui::feelsHarder(d.stages[worst])) {
+    const solutionDifficulty_t::stage_t & s = d.stages[worst];
+    const int n = int(s.moves);
+    //: a stage: from one piece or group coming out to the next; %3: "98 moves"
+    lines << tr("Hardest: stage %1 of %2, %3, feels like %4, about %5 choices at each")
+               .arg(worst + 1).arg(d.stages.size()).arg(n == 1 ? tr("1 move") : tr("%1 moves").arg(n))
+               .arg(int(std::lround(solutionDifficulty_t::feelsLike(s.moves, s.expected))))
+               .arg(int(std::lround(s.choices)));
+  }
+  if (!d.complete())
+    lines << tr("Not every position was searched: it may be harder");
+  return lines.join(QLatin1Char('\n'));
 }
 
 void MovementsController::jump(int id) {

@@ -282,5 +282,8 @@ finds the longest way through the tree and prunes to it.
   same way.
 
 Code: `btui::MovementTree::deepest()` and `pruneToDeepest()`,
-`MovementsController::deepest()`. How hard a puzzle is, from the same tree:
+`MovementsController::deepest()`.
+
+**Rate** (2026-12-23) says how hard the assembly is to take apart, "108 moves,
+feels like 273", from the moves offered on the way:
 [2026-12-22-movements-difficulty.md](2026-12-22-movements-difficulty.md).

@@ -29,6 +29,7 @@
 #include <stdlib.h>
 
 #include <atomic>
+#include <cmath>
 
 namespace {
 
@@ -39,6 +40,46 @@ bool validPlay(const solutionPlay_t & p) {
   return p.lower >= 0 && p.lower <= p.upper && p.upper < 1 && p.bevel >= 0 &&
          (!p.hasBevel || (p.bevelLower >= 0 && p.bevelLower <= p.bevelUpper && p.bevelUpper < 0.5 &&
                           p.bevelPlay > 0 && p.bevelPlay < 1));
+}
+
+bool validDifficulty(const solutionDifficulty_t & d) {
+  for (const solutionDifficulty_t::stage_t & s : d.stages)
+    if (!std::isfinite(s.expected) || s.expected < s.moves || !std::isfinite(s.choices) || s.choices < 0)
+      return false;
+  return !d.stages.empty();
+}
+
+/* a whole number of up to nine digits */
+bool parseCount(const std::string & text, unsigned int * value) {
+  if (text.empty() || text.size() > 9 || text.find_first_not_of("0123456789") != std::string::npos)
+    return false;
+  *value = unsigned(atoi(text.c_str()));
+  return true;
+}
+
+/* <difficulty apart="1" turns="0"><stage moves="98" expected="3712.5"
+ * choices="13.1" positions="10000" complete="0"/></difficulty>; the parser
+ * is on its start tag, and on its end tag after */
+solutionDifficulty_t loadDifficulty(xmlParser_c & pars) {
+  solutionDifficulty_t d;
+  d.apart = pars.getAttributeValue("apart") == "1";
+  d.turns = pars.getAttributeValue("turns") == "1";
+  while (pars.nextTag() == xmlParser_c::START_TAG) {
+    if (pars.getName() == "stage") {
+      solutionDifficulty_t::stage_t s;
+      if (!parseCount(pars.getAttributeValue("moves"), &s.moves) ||
+          !parseCount(pars.getAttributeValue("positions"), &s.positions) ||
+          !xmlParseDouble(pars.getAttributeValue("expected"), &s.expected) ||
+          !xmlParseDouble(pars.getAttributeValue("choices"), &s.choices))
+        pars.exception("a difficulty's stage needs its moves, expected, choices and positions");
+      s.complete = pars.getAttributeValue("complete") == "1";
+      d.stages.push_back(s);
+    }
+    pars.skipSubTree();
+  }
+  if (!validDifficulty(d))
+    pars.exception("a difficulty needs a stage, and expected at least the moves in each");
+  return d;
 }
 
 }
@@ -152,6 +193,11 @@ solution_c::solution_c(xmlParser_c & pars, unsigned int pieces, const gridType_c
       treeInfo = std::make_unique<separationInfo_c>(pars);
       pars.require(xmlParser_c::END_TAG, "separationInfo");
     }
+    else if (pars.getName() == "difficulty")
+    {
+      difficulty = loadDifficulty(pars);
+      pars.require(xmlParser_c::END_TAG, "difficulty");
+    }
     else
       pars.skipSubTree();
 
@@ -196,6 +242,22 @@ void solution_c::save(xmlWriter_c & xml) const
 
   if (tree) {            tree->save(xml);
   } else if (treeInfo) { treeInfo->save(xml);
+  }
+
+  if (difficulty) {
+    xml.newTag("difficulty");
+    xml.newAttrib("apart", difficulty->apart ? 1 : 0);
+    xml.newAttrib("turns", difficulty->turns ? 1 : 0);
+    for (const solutionDifficulty_t::stage_t & s : difficulty->stages) {
+      xml.newTag("stage");
+      xml.newAttrib("moves", s.moves);
+      xml.newAttrib("expected", xmlDouble(s.expected));
+      xml.newAttrib("choices", xmlDouble(s.choices));
+      xml.newAttrib("positions", s.positions);
+      xml.newAttrib("complete", s.complete ? 1 : 0);
+      xml.endTag("stage");
+    }
+    xml.endTag("difficulty");
   }
 
   xml.endTag("solution");
@@ -244,6 +306,7 @@ void solution_c::setDisassembly(separation_c * sep)
   tree.reset(sep);
   treeInfo.reset();
   play.reset();
+  difficulty.reset();
 }
 
 void solution_c::setDisassembly(std::unique_ptr<separation_c> sep)
@@ -252,6 +315,7 @@ void solution_c::setDisassembly(std::unique_ptr<separation_c> sep)
   tree = std::move(sep);
   treeInfo.reset();
   play.reset();
+  difficulty.reset();
 }
 
 void solution_c::setPlay(const solutionPlay_t & p)
@@ -262,6 +326,37 @@ void solution_c::setPlay(const solutionPlay_t & p)
   play = p;
 }
 
+unsigned int solutionDifficulty_t::moves(void) const {
+  unsigned int n = 0;
+  for (const stage_t & s : stages)
+    n += s.moves;
+  return n;
+}
+
+double solutionDifficulty_t::expected(void) const {
+  double n = 0;
+  for (const stage_t & s : stages)
+    n += s.expected;
+  return n;
+}
+
+bool solutionDifficulty_t::complete(void) const {
+  for (const stage_t & s : stages)
+    if (!s.complete)
+      return false;
+  return !stages.empty();
+}
+
+double solutionDifficulty_t::feelsLike(unsigned int moves, double expected) {
+  return moves == 0 ? 0 : moves * (1 + std::log10(expected / moves));
+}
+
+void solution_c::setDifficulty(solutionDifficulty_t d)
+{
+  if (!validDifficulty(d))
+    bt_te("solution_c::setDifficulty: needs a stage, and expected at least the moves in each");
+  difficulty = std::move(d);
+}
 
 void solution_c::removePieces(unsigned int start, unsigned int count)
 {
@@ -287,5 +382,6 @@ size_t solution_c::memoryBytes(void) const {
   if (assembly) bytes += assembly->memoryBytes();
   if (tree) bytes += tree->memoryBytes();
   if (treeInfo) bytes += treeInfo->memoryBytes();
+  if (difficulty) bytes += difficulty->stages.capacity() * sizeof(solutionDifficulty_t::stage_t);
   return bytes;
 }

@@ -1,25 +1,26 @@
 # How hard is a puzzle? One number from the movement tree
 
-**Date:** 2026-12-22
-**Status:** a proposal with a prototype's numbers; nothing of it is in the
-app. §7 lists what has to be decided first.
+**Date:** 2026-12-22, decided and built 2026-12-23
+**Status:** built as **Rate** in the Movements panel (#250). Left: the check
+against burrs of known reputation (§6, D3).
 
-## 1. The proposal
+## 1. What it says
 
-**Difficulty = the number of moves someone would need who sees every possible
-move, leans towards the right one, but does not know which it is.** It is
-computed from the puzzle's states and the moves between them, and shown beside
-the move count:
+> 108 moves, feels like 273
 
-> 108 moves · difficulty 3,900 (36 × its moves)
-
-- With only one way to go at each step it is exactly the move count (×1.0), at
-  any length: high-level but trivial to follow.
-- Every other move offered at a step adds to it, a blind branch or a loop more
-  so the longer it is.
-
-The factor (difficulty ÷ moves) answers "how much is there to get lost in"; the
-number itself also has the length in it.
+- **The effort** is the number of moves someone would need who sees every
+  possible move, leans towards the right one, but does not know which it is.
+  With only one way to go at each step it is exactly the move count, at any
+  length; every other move offered adds to it, a blind branch or a loop more so
+  the longer it is.
+- **Feels like** = moves × (1 + log10(effort ÷ moves)). Without a choice it is
+  the move count; ten times the effort feels like twice the moves, a hundred
+  times like three times. The "1 +" is there because log10(1) is 0.
+- Within 10 % of the move count it is not said: "17 moves".
+- An assembly that does not come apart, everything searched: "Does not come
+  apart. Deepest move 12, feels like 30", the effort to get to that deepest
+  position. If the search ended first: "No way apart found. Deepest move so far
+  12, feels like 30": there may be one.
 
 ## 2. What others use
 
@@ -57,8 +58,7 @@ split, both parts count.
 
 Within a stage:
 
-1. Find the states and the moves between them, breadth first from the stage's
-   start.
+1. Find the states and the moves between them (§5).
 2. *d(s)* is the fewest moves from state *s* to a removal.
 3. At each state the choices are the moves offered, slides of the same pieces
    the same way counted as one choice (a person sees one choice, not three
@@ -71,50 +71,49 @@ Within a stage:
    moves and ×2.7 at 40, which is the "trivial to follow" case that should
    score nothing.
 6. The difficulty is the expected number of moves of that walk, from solving
-   one linear equation per move by iteration. No random numbers: the same
-   puzzle always gives the same value.
+   one linear equation per move. No random numbers: the same search always
+   gives the same value.
 
 ### On made-up puzzles
 
 It answers to each of the three things asked for:
 
-| Puzzle | Moves | Published model | Proposed | Factor |
+| Puzzle | Moves | Published model | Effort | Feels like |
 | :--- | ---: | ---: | ---: | ---: |
-| No choice at any step | 10 | 14 | 10 | ×1.0 |
-| No choice at any step | 20 | 37 | 20 | ×1.0 |
-| No choice at any step | 40 | 108 | 40 | ×1.0 |
-| 1 dead end of one move at each step | 20 | 57 | 40 | ×2.0 |
-| 4 dead ends of one move at each step | 20 | 114 | 96 | ×4.8 |
-| 1 blind branch of 6 moves at each step | 20 | 70 | 112 | ×5.6 |
-| A loop of 3 moves at each step | 20 | 83 | 74 | ×3.7 |
-| A loop of 8 moves at each step | 20 | 100 | 151 | ×7.5 |
-| A loop of 16 moves at each step | 20 | 102 | 273 | ×13.6 |
-| A loop of 8 moves at every 4th step | 20 | 55 | 54 | ×2.7 |
+| No choice at any step | 10 | 13 | 10 | 10 |
+| No choice at any step | 20 | 35 | 20 | 20 |
+| No choice at any step | 40 | 100 | 40 | 40 |
+| 1 dead end of one move at each step | 20 | 51 | 37 | 25 |
+| 4 dead ends of one move at each step | 20 | 99 | 84 | 32 |
+| 1 blind branch of 6 moves at each step | 20 | 60 | 98 | 34 |
+| A loop of 3 moves at each step | 20 | 73 | 66 | 30 |
+| A loop of 8 moves at each step | 20 | 85 | 131 | 36 |
+| A loop of 16 moves at each step | 20 | 87 | 235 | 41 |
+| A loop of 8 moves at every 4th step | 20 | 49 | 49 | 28 |
+
+(Corrected 2026-12-23: the first version of this table weighed a choice by the
+distance of the state it leads to, not by *d(s)* as step 4 says and the example
+puzzles were computed.)
 
 The published model hardly tells a loop of 8 from one of 16. The change in step
 5 is what makes loop length count.
 
 ### On puzzles from `examples/`
 
-The prototype, along the stored disassembly:
+What Rate says (test build, one run):
 
-| Puzzle | Moves | Published model | Proposed | Factor | States looked at |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| AlPackino | 17 | 19 | 18 | ×1.1 | 21,012 |
-| Prisgon, problem 1 | 28 | 38 | 35 | ×1.3 | 15,077 |
-| Prisgon, problem 2 | 23 | 32 | 29 | ×1.3 | 15,049 |
-| CubeInCage | 16 | 25 | 23 | ×1.4 | 6,012 |
-| BigMazeNCubes | 76 | 312 | 228 | ×3.0 | 3,053 |
-| DraculasDentalDesaster | 37 | 143 | 153 | ×4.1 | 21,189 |
-| Dereks_Dozen | 60 | 670 | 618 | ×10.3 | 21,175 |
-| PelikanBurr | 108 | 4,337 | 3,867 | ×35.8 | 30,085 |
-
-(At most 3,000 states a stage, PelikanBurr 10,000; most puzzles had stages cut
-there, so the values are first readings. A part whose pieces may stay together
-is no stage.)
+| Puzzle | Moves | Effort | Shown as | States looked at | Time |
+| :--- | ---: | ---: | :--- | ---: | ---: |
+| AlPackino | 17 | 18 | 17 moves | 70,012 | 8.3 s |
+| Prisgon, problem 1 | 28 | 35 | 28 moves | 50,077 | 4.4 s |
+| CubeInCage | 16 | 23 | 16 moves, feels like 19 | 20,012 | 0.7 s |
+| DraculasDentalDesaster | 37 | 154 | 37 moves, feels like 60 | 70,189 | 4.7 s |
+| BigMazeNCubes | 76 | 228 | 76 moves, feels like 112 | 10,053 | 0.4 s |
+| Dereks_Dozen | 60 | 619 | 60 moves, feels like 121 | 70,175 | 12.6 s |
+| PelikanBurr | 108 | 3,651 | 108 moves, feels like 273 | 60,085 | 6.4 s |
 
 It does not just repeat the move count: Dereks_Dozen, with 60 moves, comes out
-well above BigMazeNCubes with 76, whose maze offers few choices at a time.
+above BigMazeNCubes with 76, whose maze offers few choices at a time.
 Whether people agree is not known; that is step D3.
 
 ## 4. What it does not say
@@ -129,49 +128,70 @@ Whether people agree is not known; that is step D3.
 - **One way of many.** It follows one disassembly. Another first piece out may
   be easier; step 2 takes the nearest removal, whichever it is, but the next
   stage starts from the stored one.
-- **States beyond the limit.** A stage is cut at a number of states (§5). What
-  is missing are mostly wrong ways, so its value is as a rule too low, and it
-  is marked.
+- **States beyond the limit.** What a search cut by its limits (§5) misses are
+  mostly wrong ways, so the value is as a rule too low; the tooltip says that
+  not every position was searched.
 
-## 5. Cost
+## 5. The search
 
-A state's moves are what `Analyze` finds, so the time goes into finding states:
+The moves of a state are what Analyze finds, but one Analyze all is not enough.
+It stops at 20,000 rows for the whole tree, breadth first and through every
+removal, and none of the seven puzzles above was finished within that, nor
+within 100,000. DraculasDentalDesaster's later stages then have nothing but the
+stored way and rate as 37 instead of 60.
 
-- At 3,000 states a stage: from under a second to about 40 s for a puzzle in
-  the prototype, but high-level burrs reach no removal within that.
-- At 10,000: PelikanBurr 60–100 s.
-- At 30,000: over 100 s, and its whole tree was not finished at 300,000.
+Rate searches each stage by itself, on a worker and a tree of its own (the one
+shown keeps its rows, and a pruned one gives the same number):
 
-So: in the background, with progress and Stop, never by itself for a whole list
-of solutions. A stage that is cut before a removal is found can still be scored
-along the stored disassembly, whose states are always known; it is then shown
-as "at least". The explorer's own tree is not reused as it is: it stops at
-20,000 states in all, breadth first, which seldom gets past a burr's first
-stage.
+- **From the stored way outwards**, so that the wrong ways near it come first.
+  Without a stored disassembly, breadth first to the nearest removal.
+- **In passes over all the stages:** 1,000 states each, so that every stage has
+  something, then 10,000, 20,000 and so on.
+- **Until** every state is known, another pass changed the result by no more
+  than 1 %, or **20 seconds** are over. The time cuts a planner run (turns)
+  short too. Which states are looked at then depends on the computer.
+
+The first prototype took 60–100 s for PelikanBurr. That was not the search, as
+this document said, but the sweeps that solved the walk's equations; BiCGSTAB
+does it in a hundredth of the sweeps.
 
 ## 6. Plan
 
-| | Step | Done when |
+| | Step | State |
 | :--- | :--- | :--- |
-| D1 | `btui::MoveDifficulty` in `src/uicore`: takes an assembly and its disassembly, returns per stage *moves, states, choices per step, difficulty, cut or not*. Runs in slices with stop and progress, like `MovementTree`'s Analyze all | Catch2: the made-up puzzles of §3 to the digit (the walk on a plain graph is a function of its own); an example's value is the same in every run; Stop ends within one state |
-| D2 | On a worker in `MovementsController`: **Rate** beside Deepest, result beside the panel's move count; its tooltip gives each stage's moves, choices per step and difficulty | Qt test: rate, stop, close while rating |
-| D3 | Ranking check on ~20 burrs of known reputation, against level and move count. Decides *B* and whether the number earns its place | A table in this document |
-| D4 | *If D3 holds:* kept with the solution while the app runs, a column and a sort key in the solutions list for the rated ones | List test; the file format is untouched |
-| D5 | *Later:* ask people how hard they found a puzzle and fit *B* | |
+| D1 | `btui::MoveDifficulty` (`src/uicore/movedifficulty`): the walk on a plain graph, the stages and the passes | Built; `test_ui_movedifficulty` |
+| D2 | **Rate** under the tree's buttons, the result beside it; its tooltip says which stage is the hardest | Built; `test_solver`, `tst_solver` |
+| D3 | Ranking check on ~20 burrs of known reputation, against level and move count. Decides *B* and whether the number earns its place | Open |
+| D4 | *If D3 holds:* a column and a sort key in the solutions list for the rated ones | Open |
+| D5 | *Later:* ask people how hard they found a puzzle and fit *B* | Open |
 
-D1 and D2 are one PR. D3 before D4 on purpose: a sort key says more than the
-measure can back until then.
+D3 before D4 on purpose: a sort key says more than the measure can back until
+then.
 
-## 7. To decide
+## 7. Decided (2026-12-23)
 
-| | Question | Proposed |
+| | Question | Decision |
 | :--- | :--- | :--- |
-| Q1 | The number shown: expected moves, or a 1–10 scale? | Expected moves with the factor. A scale needs D3's calibration |
-| Q2 | How many states a stage may take | 10,000 states, "at least" when cut |
-| Q3 | Where: the Movements panel only, or the solutions list too? | The panel first (D2), the list after D3 |
-| Q4 | Started by a button, or after every Analyse? | A button; it takes seconds to minutes |
-| Q5 | Kept in the puzzle file? | No: it can be computed again, and the format is shared |
-| Q6 | An assembly that never comes apart | "Does not come apart" and no number |
+| Q1 | The number shown | "X moves, feels like Y", on a log10 scale; not said within 10 % of the moves |
+| Q2 | How far the search goes | 10,000 states a stage at a time, 20 seconds in all |
+| Q3 | Where | The Movements panel only, for now |
+| Q4 | Started by | A button |
+| Q5 | Kept in the puzzle file | The result and each stage's numbers, not the tree (80–95 KB for files of 1–2 KB, and found again in a tenth of a second) |
+| Q6 | An assembly that does not come apart | "Does not come apart. Deepest move X, feels like Y" |
+
+**In the file**, inside `<solution>`:
+
+```xml
+<difficulty apart="1" turns="0">
+  <stage moves="98" expected="3617.25" choices="13.08" positions="20000" complete="0"/>
+  …
+</difficulty>
+```
+
+`expected` is the effort; "feels like" is not stored, so its scale can change.
+`turns` says whether the pieces could turn: a rating is shown only while that is
+still so. A new disassembly drops the rating. BurrTools 0.8 skips the element
+when it opens the file and leaves it out when it saves.
 
 ## Sources
 

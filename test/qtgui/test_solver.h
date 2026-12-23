@@ -30,6 +30,7 @@ private slots:
   void theMovementsExplorerFoldsTheLeftCardAndWidensTheRight();
   void theExplorerAnalyzesJumpsALoopAndPrunes();
   void theExplorerKeepsTheDeepestPathAndItsMoves();
+  void rateSaysWhatTheMovesFeelLikeAndKeepsItWithTheSolution();
   void theExplorerFollowsThePlayerAndAPickedRowStopsIt();
   void hoveringAMoveBelowTheSelectionLightsItsPieces();
   void theExplorersWordsCountAsThePlayerDoes();

@@ -21,6 +21,7 @@ import BurrTools.Ui
 //   ├────────────────────────────────────────────┤
 //   │ MOVEMENTS  Assembly #3                ① [×] │
 //   │ ② [Analyze] [Analyze all] [Prune] [Deepest]│
+//   │   [Rate] 108 moves, feels like 273         │
 //   │ ③ SOLUTION PATH  4 of 8 moves  24 states · │
 //   │   ▓▓▓▓▓▓▓▓░░░░░░░░    (no stored one: said) │
 //   ├────────────────────────────────────────────┤
@@ -151,7 +152,8 @@ Item {
             Layout.leftMargin: 8
             Layout.rightMargin: 8
             Layout.bottomMargin: 4
-            spacing: 6
+            // the four fit the narrower card of the Minimal density too
+            spacing: Theme.minimal ? 3 : 6
             BtButton {
                 id: analyzeButton
                 objectName: "solver.movements.analyze"
@@ -211,6 +213,46 @@ Item {
                 }
             }
             Item { Layout.fillWidth: true }
+        }
+
+        RowLayout { // Rate, and what it said
+            objectName: "solver.movements.rateRow"
+            Layout.fillWidth: true
+            Layout.leftMargin: 8
+            Layout.rightMargin: 12
+            Layout.bottomMargin: 6
+            spacing: 8
+            BtButton {
+                id: rateButton
+                objectName: "solver.movements.rate"
+                small: true
+                text: qsTr("Rate")
+                enabled: root.mv.canRate
+                Accessible.description: qsTr("Looks at the moves and the wrong ways, for up to 20 seconds")
+                BtToolTip { shown: rateButton.hovered || rateButton.visualFocus; text: rateButton.Accessible.description }
+                focusPolicy: Qt.TabFocus
+                onClicked: {
+                    root.mv.rate()
+                    root.treeFocusAfterClick(rateButton)
+                }
+            }
+            Text {
+                id: rating
+                objectName: "solver.movements.rating"
+                readonly property bool known: root.mv.ratingText.length > 0
+                Layout.fillWidth: true
+                text: rating.known ? root.mv.ratingText : qsTr("How hard is it to take apart?")
+                color: rating.known ? Theme.text : Theme.muted
+                font.pixelSize: Theme.fontSecondary
+                font.weight: rating.known ? Font.DemiBold : Font.Normal
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+                Accessible.description: root.mv.ratingDetail
+                HoverHandler { id: ratingHover }
+                BtToolTip { shown: ratingHover.hovered; text: root.mv.ratingDetail }
+            }
         }
 
         Item { // ③
