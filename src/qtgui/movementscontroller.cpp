@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <exception>
@@ -43,6 +44,7 @@
 
 namespace {
 
+  constexpr qint64 kSliceMs = 8;     // Analyze all: at most this long a call, so the window keeps its frames
   constexpr qint64 kRowsMs = 150;    // Analyze all: the rows at most this often while it runs
   constexpr int kRateMs = 200;       // Rate: how often it says how far it is
   constexpr int kFinds = 256;        // moves between looks at Stop: a burr's state has thousands, ~0.02 ms each
@@ -92,7 +94,8 @@ struct MovementsController::TablesBuild {
 
 /* The worker a state's search runs on (MovementTree::searchStep), one
  * thread for the controller's life: the step loop posts a job, the worker
- * runs the search to its end or a Stop and hands back by a queued call.
+ * runs the search to its end or a Stop and hands back by a queued call, or
+ * to the loop itself while that waits (doneWithin).
  * Meanwhile the GUI thread uses the tree only as searchStep allows. */
 struct MovementsController::Searcher {
   std::mutex mutex;
@@ -101,12 +104,14 @@ struct MovementsController::Searcher {
   bool job = false;                      // under mutex
   bool quit = false;                     // under mutex
   bool done = false;                     // the search ended; under mutex
+  bool call = false;                     // hands back by a call: nobody waits in doneWithin; under mutex
   std::exception_ptr error;              // what it threw; under mutex
   std::atomic<bool> cancel{ false };
+  MovementsController * const owner;
   std::jthread worker;
 
-  explicit Searcher(MovementsController * owner) {
-    worker = std::jthread([this, owner] {
+  explicit Searcher(MovementsController * o) : owner(o) {
+    worker = std::jthread([this] {
       for (;;) {
         btui::MovementTree * t = nullptr;
         {
@@ -128,10 +133,11 @@ struct MovementsController::Searcher {
           job = false;
           done = finished;
           error = e;
+          // the owner joins this thread before it goes: it is alive here
+          if (std::exchange(call, false))
+            handBack();
         }
         cv.notify_all();
-        // the owner joins this thread before it goes: `owner` is alive here
-        QMetaObject::invokeMethod(owner, [owner] { owner->stepDone(); }, Qt::QueuedConnection);
       }
     });
   }
@@ -145,12 +151,19 @@ struct MovementsController::Searcher {
     cv.notify_all();
   }
 
-  void post(btui::MovementTree * t) {
+  void handBack(void) {
+    QMetaObject::invokeMethod(owner, [o = owner] { o->stepDone(); }, Qt::QueuedConnection);
+  }
+
+  /* `calls`: the job hands back by a queued call; else the poster asks
+   * doneWithin for it */
+  void post(btui::MovementTree * t, bool calls) {
     cancel = false;
     {
       std::lock_guard<std::mutex> lock(mutex);
       tree = t;
       job = true;
+      call = calls;
       done = false;
       error = nullptr;
     }
@@ -160,6 +173,19 @@ struct MovementsController::Searcher {
   void wait(void) {
     std::unique_lock<std::mutex> lock(mutex);
     cv.wait(lock, [this] { return !job; });
+  }
+
+  /* whether the job posted without a call is over within `ms`; if not, or
+   * with no time left, it hands back by a queued call after all */
+  bool doneWithin(qint64 ms) {
+    std::unique_lock<std::mutex> lock(mutex);
+    if (ms > 0 && cv.wait_for(lock, std::chrono::milliseconds(ms), [this] { return !job; }))
+      return true;
+    if (job)
+      call = true;
+    else
+      handBack();
+    return false;
   }
 };
 
@@ -886,7 +912,7 @@ void MovementsController::startSearchAll(int from) {
 
 void MovementsController::runStep(void) {
   const bool was = std::exchange(m_stepping, true);
-  m_searcher->post(m_tree.get());
+  m_searcher->post(m_tree.get(), !m_inSlice);
   if (!was)
     emit busyChanged();
 }
@@ -924,14 +950,29 @@ void MovementsController::waitForSearch(void) {
 }
 
 void MovementsController::stepDone(void) {
+  /* most states take microseconds, a trip through the event queue up to a
+   * frame: Analyze all takes as many as fit in a slice, and a long one
+   * hands back by its call */
+  QElapsedTimer slice;
+  slice.start();
+  do {
+    m_inSlice = true;
+    const bool more = takeStep();
+    m_inSlice = false;
+    if (!more)
+      return;
+  } while (m_searcher->doneWithin(kSliceMs - slice.elapsed()));
+}
+
+bool MovementsController::takeStep(void) {
   if (!m_stepping)
-    return;
+    return false;
   bool done = false;
   std::exception_ptr error;
   {
     std::lock_guard<std::mutex> lock(m_searcher->mutex);
     if (m_searcher->job)
-      return;     // a later job's: it hands back on its own
+      return false;     // a later job's: it hands back on its own
     done = m_searcher->done;
     error = m_searcher->error;
   }
@@ -1009,9 +1050,17 @@ void MovementsController::stepDone(void) {
     emit busyChanged();
     emit changed();
   }
+  return m_stepping;
 }
 
 void MovementsController::searchEnded(void) {
+  /* Deepest: the stored disassembly's way to its end too, with the moves
+   * beside it -- Analyze all stops long before a burr's */
+  if (m_thenDeepest && m_tree->startPath() && m_tree->beginNext()) {
+    runStep();
+    setNote(tr("Analyzing…"), false);
+    return;
+  }
   // Analyze all is over: nothing left, or as far as it goes
   const bool was = std::exchange(m_stepping, false);
   if (std::exchange(m_thenDeepest, false)) {
@@ -1046,14 +1095,17 @@ void MovementsController::deepest(void) {
   guarded([&] {
     if (!canDeepest())
       return;
-    if (m_tree->explored()) {
-      showDeepest();
-      emit changed();
+    m_thenDeepest = true;
+    if (!m_tree->explored()) {
+      // nobody looked for a move yet: everything first, as Analyze all does
+      startSearchAll(btui::MovementTree::root);
       return;
     }
-    // nobody looked for a move yet: everything first, as Analyze all does
-    m_thenDeepest = true;
-    startSearchAll(btui::MovementTree::root);
+    m_rowsClock.start();
+    m_rowsCost = 0;
+    m_one = -1;
+    searchEnded();
+    emit changed();
   });
 }
 

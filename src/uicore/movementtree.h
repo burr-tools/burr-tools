@@ -245,6 +245,12 @@ namespace btui {
      * twenty thousand nodes are drawn only where they show). */
     void startAll(int id, int budget = defaultBudget);
     bool allRunning(void) const { return m_allRunning; }
+    /* The stored disassembly's way into the tree, to its end, and a run as
+     * startAll()'s over its states not analyzed yet, whatever the tree holds
+     * already: Analyze all, breadth first, seldom gets there in a burr.
+     * False when there is nothing left to analyze on it, or none is stored;
+     * budgetReached() stays as it is. */
+    bool startPath(void);
     /* counts the analyses that changed a row shown (its children came while
      * every node above it is open): Analyze all redraws only then */
     int shownChanges(void) const { return m_shownChanges; }
@@ -304,7 +310,7 @@ namespace btui {
      * disassembly's, then the first. */
     struct Deepest {
       std::vector<int> nodes;   ///< the way's, from the assembly down; both parts' of a split
-      int end = root;           ///< the deepest node of it
+      int end = root;           ///< its last move, as the player takes them
       int moves = 0;
       bool apart = false;       ///< every piece out at its end
     };
@@ -424,6 +430,7 @@ namespace btui {
     std::deque<int> m_queue;
     int m_budget = defaultBudget;
     bool m_allRunning = false;
+    bool m_alongPath = false;       ///< startPath's run: only the states queued, whatever the budget
     bool m_budgetReached = false;
     std::unique_ptr<Search> m_search;
     int m_shownChanges = 0;

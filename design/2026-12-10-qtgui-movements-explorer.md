@@ -270,7 +270,13 @@ finds the longest way through the tree and prunes to it.
   as with Prune. The end of the way is selected and shown in the scene.
 - **Not analyzed yet:** Analyze all runs from the assembly first, to its usual
   20,000; Stop ends it and leaves the tree as it is, unpruned. A tree with
-  moves in it already is taken as it is: Deepest searches nothing more.
+  moves in it already is taken as it is, but for the next point.
+- **The stored disassembly's way counts to its end** (user feedback
+  2026-12-23): Analyze all's 20,000 rows end after 59 of PelikanBurr's 108
+  moves, and the deepest way with them. So Deepest adds the rest of the stored
+  way, analyzes its states for the moves beside it, and then looks for the
+  deepest. Pruned off that way before, the tree has it again. Without a stored
+  disassembly the limit holds.
 - **How deep is "deep".** Analyze all goes breadth first, so every state sits
   at its least number of moves from the assembly: the deepest way is the one to
   the state farthest from it, not the longest walk one could make. If the tree

@@ -207,7 +207,8 @@ public:
   Q_INVOKABLE void analyzeAll(void);
   Q_INVOKABLE void prune(void);
   /* Keep the deepest way from the assembly, and beside it the moves its
-   * states offer with nothing below them (MovementTree::pruneToDeepest); a
+   * states offer with nothing below them (MovementTree::pruneToDeepest). The
+   * stored disassembly's way counts to its end, however far was explored; a
    * tree nobody analyzed yet is analyzed first, as Analyze all does --
    * stopped, it is left as it is. The way's end is selected. */
   Q_INVOKABLE void deepest(void);
@@ -254,6 +255,7 @@ private:
   // a state's search: a step on the worker, its end here (stepDone)
   void runStep(void);
   void stepDone(void);
+  bool takeStep(void);         // one state's end; whether the next one's search was posted
   /* the step under way cut short and waited for, before the tree goes */
   void waitForSearch(void);
   void searchEnded(void);
@@ -321,6 +323,7 @@ private:
   struct Rater;
   std::unique_ptr<Rater> m_rater;
   bool m_stepping = false;
+  bool m_inSlice = false;      // stepDone's loop runs: it asks for the next state itself
   bool m_stopping = false;
   QElapsedTimer m_rowsClock;
   qint64 m_rowsCost = 0;      // what the last refresh of the rows took, in ms, while Analyze all runs

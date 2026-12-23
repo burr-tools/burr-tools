@@ -791,9 +791,10 @@ namespace btui {
     if (m_allRunning) {
       if (!n.children.empty())
         n.expanded = true;
-      for (int c : n.children)
-        if (valid(c) && m_nodes[size_t(c)].kind != MoveKind::Loop)
-          m_queue.push_back(c);
+      if (!m_alongPath)
+        for (int c : n.children)
+          if (valid(c) && m_nodes[size_t(c)].kind != MoveKind::Loop)
+            m_queue.push_back(c);
     }
     return added;
   }
@@ -819,17 +820,36 @@ namespace btui {
     m_search.reset();
     m_queue.clear();
     m_budgetReached = false;
+    m_alongPath = false;
     m_budget = budget;
     m_allRunning = valid(id);
     if (m_allRunning)
       m_queue.push_back(id);
   }
 
+  bool MovementTree::startPath(void) {
+    stopAll();
+    // the way first: what the searches find on it is known then
+    for (int g = 0; g <= solutionMoves(); g++) {
+      const int id = nodeForStep(g);
+      if (id < 0)
+        break;
+      if (isState(id) && !m_nodes[size_t(id)].analyzed)
+        m_queue.push_back(id);
+      // both parts of a split start at the removal
+      for (int c : m_nodes[size_t(id)].children)
+        if (m_nodes[size_t(c)].kind == MoveKind::Part && isState(c) && !m_nodes[size_t(c)].analyzed)
+          m_queue.push_back(c);
+    }
+    m_allRunning = m_alongPath = !m_queue.empty();
+    return m_allRunning;
+  }
+
   void MovementTree::stopAll(void) {
     // a state half searched stays not analyzed
     m_search.reset();
     m_queue.clear();
-    m_allRunning = false;
+    m_allRunning = m_alongPath = false;
   }
 
   bool MovementTree::analyzeNext(int finds) {
@@ -856,7 +876,7 @@ namespace btui {
       if (!valid(id))
         continue;
       if (isState(id) && !m_nodes[size_t(id)].analyzed) {
-        if (m_live >= m_budget) {
+        if (!m_alongPath && m_live >= m_budget) {
           m_budgetReached = true;
           stopAll();
           return false;
@@ -864,6 +884,8 @@ namespace btui {
         beginSearch(id);
         return true;
       }
+      if (m_alongPath)
+        continue;
       // analyzed already: opened, and on below it
       MoveNode & n = m_nodes[size_t(id)];
       if (!n.children.empty() && !n.expanded) {
@@ -874,7 +896,7 @@ namespace btui {
         if (valid(c) && m_nodes[size_t(c)].kind != MoveKind::Loop)
           m_queue.push_back(c);
     }
-    m_allRunning = false;
+    m_allRunning = m_alongPath = false;
     return false;
   }
 
@@ -1025,7 +1047,8 @@ namespace btui {
       todo.pop_back();
       d.nodes.push_back(id);
       const MoveNode & n = m_nodes[size_t(id)];
-      if (n.depth > m_nodes[size_t(d.end)].depth)
+      // a split's parts come one after the other: the last move is the end
+      if (n.kind != MoveKind::Part)
         d.end = id;
       if (way[size_t(id)].next >= 0)
         todo.push_back(way[size_t(id)].next);

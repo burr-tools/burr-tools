@@ -645,16 +645,18 @@ void TestSolver::theExplorerKeepsTheDeepestPathAndItsMoves() {
   QVERIFY(m->rows()->count() > 1);
 
   // from what was found: the path to its end, which is selected and leads the scene
-  const int before = m->rows()->count();
+  // -- the stored disassembly's, though the search was stopped long before it
   QVERIFY(m->key(Qt::Key_P, true));
-  QVERIFY(!m->busy());
-  QVERIFY(m->rows()->count() < before);
+  QVERIFY(settled(m));
+  QVERIFY(m->pathFound() == m->pathTotal());
+  QCOMPARE(m->pathTotal(), 108);
+  QCOMPARE(m->selectedLabel(), QStringLiteral("Step 108"));
+  QVERIFY(m->note().startsWith(QStringLiteral("Deepest path: 108 moves, to every piece apart")));
   QVERIFY2(m->note().startsWith(QStringLiteral("Deepest path: ")), qPrintable(m->note()));
   QVERIFY(m->note().contains(QStringLiteral("below the other moves")));
   QVERIFY(m->leadsScene());
   QVERIFY(m->selectedRow() > 0);
   // the moves beside the path have nothing below them
-  QVERIFY(m->rows()->value(m->selectedRow(), QStringLiteral("column")).toInt() >= deepestColumn() - 1);
   // again: the same path, nothing left to prune
   const int kept = m->rows()->count(), end = m->selected();
   m->select(0);

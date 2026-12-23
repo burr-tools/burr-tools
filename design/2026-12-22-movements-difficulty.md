@@ -160,7 +160,7 @@ does it in a hundredth of the sweeps.
 | | Step | State |
 | :--- | :--- | :--- |
 | D1 | `btui::MoveDifficulty` (`src/uicore/movedifficulty`): the walk on a plain graph, the stages and the passes | Built; `test_ui_movedifficulty` |
-| D2 | **Rate** under the tree's buttons, the result beside it; its tooltip says which stage is the hardest | Built; `test_solver`, `tst_solver` |
+| D2 | **Rate** at the right of the tree's buttons, the result below them; its tooltip says which stage is the hardest | Built; `test_solver`, `tst_solver` |
 | D3 | Ranking check on ~20 burrs of known reputation, against level and move count. Decides *B* and whether the number earns its place | Open |
 | D4 | *If D3 holds:* a column and a sort key in the solutions list for the rated ones | Open |
 | D5 | *Later:* ask people how hard they found a puzzle and fit *B* | Open |

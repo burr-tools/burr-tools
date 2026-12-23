@@ -541,6 +541,32 @@ TEST_CASE("the deepest path goes on in both parts of a split, their moves added"
   CHECK(d.nodes.size() == size_t(t->size()));
 }
 
+TEST_CASE("the stored disassembly's way is analyzed to its end past Analyze all's limit, and is the deepest", "[ui][movements]") {
+  auto t = treeOf(pelikan());
+  t->startAll(MovementTree::root, 500);
+  while (t->analyzeNext()) {}
+  CHECK(t->budgetReached());
+  CHECK(t->deepest().moves < t->solutionMoves());
+  REQUIRE(t->startPath());
+  while (t->analyzeNext()) {}
+  CHECK_FALSE(t->allRunning());
+  CHECK(t->budgetReached());                 // the rest is as far as it was
+  CHECK_FALSE(t->startPath());               // nothing left on it
+  CHECK(t->solutionMovesFound() == t->solutionMoves());
+  const MovementTree::Deepest d = t->pruneToDeepest();
+  CHECK(d.moves == t->solutionMoves());
+  CHECK(d.apart);
+  CHECK(d.end == t->nodeForStep(t->solutionMoves()));
+  for (int id : d.nodes) {
+    CHECK(t->node(id).onPath);
+    // every move beside the way is there, too
+    if (t->isState(id))
+      CHECK(t->node(id).analyzed);
+  }
+  // without a stored one there is no such way
+  CHECK_FALSE(treeOf(pelikan(), false)->startPath());
+}
+
 TEST_CASE("Analyze all goes breadth first until nothing is left or the budget is reached", "[ui][movements]") {
   auto t = treeOf(pelikan());
   t->startAll(MovementTree::root, 40);

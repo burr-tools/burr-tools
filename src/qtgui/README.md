@@ -1342,7 +1342,10 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
   It is legacy's movement analysis (`movementAnalysator_c`) as a tree:
   - Analyze finds a state's moves, Analyze all every state's to 20,000
     (a state's search on a worker thread, its rows added on the GUI
-    thread; Stop ends it, cutting a planner run short) and opens each, so the
+    thread, as many states a call as fit in 8 ms, since a trip through the
+    event queue each took 24 s for 20,000 rows in the QML tests' window,
+    now 0.7 s, 2026-12-23; Stop ends it,
+    cutting a planner run short) and opens each, so the
     whole tree shows (2026-12-13; from 2026-12-11 it left them shut).
     Twenty thousand rows take ~100 ms to lay out, so while it runs the rows
     come at most every 150 ms or four times what the last layout took.
@@ -1360,7 +1363,9 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
     Deepest (Shift+P, 2026-12-22) keeps the way with the most moves that
     never comes back to a state, and every move beside it, with nothing
     below those; its end is selected. On a tree nobody analyzed it runs
-    Analyze all from the assembly first. It needs no stored disassembly.
+    Analyze all from the assembly first. It needs no stored disassembly;
+    where there is one, its way counts to its end, however far was explored
+    (`MovementTree::startPath`).
     Rate (2026-12-23) says how hard the assembly is to take apart ("108
     moves, feels like 273"; "feels like" only more than 10 % above the
     moves): `btui::MoveDifficulty`, on a worker and a tree of its own, for
