@@ -22,7 +22,7 @@
 
 #include "disassemblernode.h"
 
-size_t disassemblerNodePtrHash::operator()(const disassemblerNode_c * n) const noexcept {
+size_t disassemblerNodePtrHash::operator()(const disassemblerNode_c * n) const {
   return n->hash();
 }
 
