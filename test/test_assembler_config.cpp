@@ -3,7 +3,6 @@
 #include "test_helpers.h"
 
 #include "lib/assembler.h"
-#include "lib/assembler_0.h"
 #include "lib/assembler_1.h"
 #include "lib/assembly.h"
 #include "lib/gridtype.h"
@@ -19,8 +18,7 @@ using namespace bttest;
 
 /* The assembler's configuration and rejection surface.
  *
- * assembler_0.cpp (395 uncovered lines, 48%) and assembler_1.cpp (403,
- * 57%) are the heart of the application, and the next-phase plan puts them
+ * assembler_1.cpp is the heart of the application, and the next-phase plan puts them
  * last because covering them needs actual solves and therefore runtime.
  *
  * Most of this file needs none. createMatrix does its validation before any
@@ -72,10 +70,8 @@ Fixture bars(unsigned int resultCells, std::initializer_list<unsigned int> piece
 
   /* Both bounds, deliberately. setShapeMaximum alone creates the part with
      a MINIMUM of 0 (problem.cpp: part_c(shape, 0, count, 0)), which makes
-     it the range [0..1] rather than "exactly one" -- and assembler_0_c
-     requires max == min == 1, so every case below would have come back
-     ERR_PUZZLE_UNHANDABLE instead of the error it was probing for.
-     setShapeMinimum creates the part with min == max == count. */
+     it the range [0..1] rather than "exactly one", which is not the
+     problem the cases below probe. setShapeMinimum creates the part with min == max == count. */
   for (unsigned int s : pieceShapes) {
     f.problem->setShapeMinimum(s, 1);
     f.problem->setShapeMaximum(s, 1);
@@ -85,17 +81,11 @@ Fixture bars(unsigned int resultCells, std::initializer_list<unsigned int> piece
 }
 
 /**
- * Which implementation an assembler_c actually is.
- *
- * The obvious-looking alternative -- calling the static
- * assembler_0_c::canHandle() next to a findAssembler() call -- asks about
- * the PROBLEM, not about the object that came back, so it holds whatever
- * the factory did with the answer. A dynamic_cast is the only thing here
- * that inspects the returned object, and neither assembler exposes a name
- * or version to identify itself by.
+ * Which implementation an assembler_c actually is: a dynamic_cast inspects
+ * the object findAssembler() returned, where canHandle() would only ask
+ * about the problem.
  */
 const char * assemblerKind(const assembler_c * a) {
-  if (dynamic_cast<const assembler_0_c *>(a)) return "assembler_0";
   if (dynamic_cast<const assembler_1_c *>(a)) return "assembler_1";
   return "neither";
 }
@@ -124,9 +114,9 @@ TEST_CASE("assembler: pieces holding more cells than the result is rejected as t
   /* a four-cell result and pieces totalling five */
   Fixture f = bars(4, {3, 2});
 
-  assembler_0_c assm(*f.problem, bttest::settings());
+  assembler_1_c assm(*f.problem, bttest::settings());
 
-  REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_TOO_MANY_UNITS);
+  REQUIRE(assm.createMatrix(false) == assembler_c::ERR_TOO_MANY_UNITS);
 
   /* getErrorsParam reports the size of the mismatch, which is what the GUI
      shows the user. Asserting the value, not merely that it is non-zero:
@@ -139,9 +129,9 @@ TEST_CASE("assembler: pieces holding fewer cells than the result is rejected as 
   /* a six-cell result and pieces totalling four */
   Fixture f = bars(6, {3, 1});
 
-  assembler_0_c assm(*f.problem, bttest::settings());
+  assembler_1_c assm(*f.problem, bttest::settings());
 
-  REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_TOO_FEW_UNITS);
+  REQUIRE(assm.createMatrix(false) == assembler_c::ERR_TOO_FEW_UNITS);
   REQUIRE(assm.getErrorsParam() == 2);
 }
 
@@ -160,9 +150,9 @@ TEST_CASE("assembler: variable cells in the result absorb a shortfall rather tha
   res->setState(4, 0, 0, voxel_c::VX_VARIABLE);
   res->setState(5, 0, 0, voxel_c::VX_VARIABLE);
 
-  assembler_0_c assm(*f.problem, bttest::settings());
+  assembler_1_c assm(*f.problem, bttest::settings());
 
-  REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+  REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
 }
 
 TEST_CASE("assembler: a piece that fits nowhere in the result is rejected before any search",
@@ -197,16 +187,15 @@ TEST_CASE("assembler: a piece that fits nowhere in the result is rejected before
   problem->setShapeMinimum(single, 1);
   problem->setShapeMaximum(single, 1);
 
-  assembler_0_c assm(*problem, bttest::settings());
+  assembler_1_c assm(*problem, bttest::settings());
 
-  REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_CAN_NOT_PLACE);
+  REQUIRE(assm.createMatrix(false) == assembler_c::ERR_CAN_NOT_PLACE);
 
   /* The parameter names WHICH piece could not be placed, so the user is
      told what to change -- and it names it by SHAPE id, not by the
      problem-local part index. prepare() returns -getShapeIdOfPart(pc)
-     (assembler_0.cpp:686) and createMatrix negates it back
-     (assembler_0.cpp:748); mainwindow.cpp:3141 then feeds it straight to
-     selectShape. Asserting against getPartIdForShape here would be
+     and createMatrix negates it back; mainwindow.cpp then feeds it straight
+     to selectShape. Asserting against getPartIdForShape here would be
      asserting the wrong identifier, and the fixture above is arranged so
      that the difference is visible. */
   REQUIRE(assm.getErrorsParam() == (int)longBar);
@@ -220,89 +209,33 @@ TEST_CASE("assembler: a well-formed problem passes createMatrix", "[assembler][c
      everything. */
   Fixture f = bars(5, {3, 2});
 
-  assembler_0_c assm(*f.problem, bttest::settings());
+  assembler_1_c assm(*f.problem, bttest::settings());
 
-  REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+  REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
 }
 
 /* ------------------------------------------------------------------ */
 /* which assembler handles which problem                               */
 /* ------------------------------------------------------------------ */
 
-TEST_CASE("assembler: assembler_0 refuses piece ranges and assembler_1 accepts them",
+TEST_CASE("assembler: findAssembler picks assembler_1 for every problem",
           "[assembler][config]") {
+  /* exactly one of each piece, a range, and a fixed count above one: the
+     three kinds of problem there were once two assemblers for */
   Fixture f = bars(5, {2, 3});
-
-  /* exactly one of each piece: assembler_0's own precondition */
-  REQUIRE(assembler_0_c::canHandle(*f.problem));
-  REQUIRE(assembler_1_c::canHandle(*f.problem));
-
-  /* now allow between one and two of the first part -- a range */
-  f.problem->setShapeMinimum(0, 1);
-  f.problem->setShapeMaximum(0, 2);
-
-  REQUIRE_FALSE(assembler_0_c::canHandle(*f.problem));
-  REQUIRE(assembler_1_c::canHandle(*f.problem));
-
-  /* a fixed count above one is equally out of assembler_0's reach: its
-     rule is max == min == 1, so both halves of the condition need a case */
   Fixture g = bars(5, {2, 3});
-  g.problem->setShapeMinimum(0, 2);
+  g.problem->setShapeMinimum(0, 1);
   g.problem->setShapeMaximum(0, 2);
+  Fixture h = bars(8, {2, 4});
+  h.problem->setShapeMinimum(0, 2);
+  h.problem->setShapeMaximum(0, 2);
 
-  REQUIRE_FALSE(assembler_0_c::canHandle(*g.problem));
-  REQUIRE(assembler_1_c::canHandle(*g.problem));
-}
-
-TEST_CASE("assembler: findAssembler picks assembler_0 when it can and assembler_1 otherwise",
-          "[assembler][config]") {
-  Fixture f = bars(5, {2, 3});
-  const gridType_c & gt = *f.puzzle->getGridType();
-
-  /* Both assemblers accept a fixed-count problem, so "assembler_0 could
-     handle this" says nothing about which one the factory chose. The
-     assertions below name the object that came back; asserting
-     eligibility instead would pass even against a findAssembler that had
-     lost its assembler_0 branch altogether. */
-  {
-    std::unique_ptr<assembler_c> a = gt.findAssembler(*f.problem, bttest::settings());
+  for (Fixture * x : {&f, &g, &h}) {
+    std::unique_ptr<assembler_c> a = x->puzzle->getGridType()->findAssembler(*x->problem, bttest::settings());
     REQUIRE(a != nullptr);
-
-    REQUIRE(assembler_0_c::canHandle(*f.problem));   // both are eligible...
-    REQUIRE(assembler_1_c::canHandle(*f.problem));
-    REQUIRE(std::string(assemblerKind(a.get())) == "assembler_0");   // ...and 0 is preferred
-
-    REQUIRE(a->createMatrix(false, false, false) == assembler_c::ERR_NONE);
-  }
-
-  f.problem->setShapeMinimum(0, 1);
-  f.problem->setShapeMaximum(0, 2);
-
-  {
-    std::unique_ptr<assembler_c> a = gt.findAssembler(*f.problem, bttest::settings());
-    REQUIRE(a != nullptr);
-    REQUIRE_FALSE(assembler_0_c::canHandle(*f.problem));
-
     REQUIRE(std::string(assemblerKind(a.get())) == "assembler_1");
-
-    /* assembler_1 must accept the very problem assembler_0 refused --
-       otherwise findAssembler's fallback is decorative */
-    REQUIRE(a->createMatrix(false, false, false) == assembler_c::ERR_NONE);
+    REQUIRE(a->createMatrix(false) == assembler_c::ERR_NONE);
   }
-}
-
-TEST_CASE("assembler: createMatrix on a range problem is rejected by assembler_0 as unhandable",
-          "[assembler][config]") {
-  Fixture f = bars(5, {2, 3});
-  f.problem->setShapeMinimum(0, 1);
-  f.problem->setShapeMaximum(0, 2);
-
-  assembler_0_c assm(*f.problem, bttest::settings());
-
-  /* canHandle is consulted inside createMatrix too, so constructing
-     assembler_0 directly on an unsuitable problem fails cleanly rather
-     than misbehaving later */
-  REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_PUZZLE_UNHANDABLE);
 }
 
 TEST_CASE("assembler: every error state has a message and they are all distinct",
@@ -359,8 +292,8 @@ TEST_CASE("assembler: a one-dimensional puzzle yields the assemblies its geometr
      draft of this case asserted two and was wrong about why. */
   Fixture f = bars(6, {2, 4});
 
-  assembler_0_c assm(*f.problem, bttest::settings());
-  REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+  assembler_1_c assm(*f.problem, bttest::settings());
+  REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
 
   CountingCallback cb;
   assm.assemble(&cb);
@@ -381,8 +314,8 @@ TEST_CASE("assembler: returning false from the callback stops the search", "[ass
 
   int total = 0;
   {
-    assembler_0_c assm(*f.problem, bttest::settings());
-    REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+    assembler_1_c assm(*f.problem, bttest::settings());
+    REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
 
     CountingCallback cb;
     assm.assemble(&cb);
@@ -391,8 +324,8 @@ TEST_CASE("assembler: returning false from the callback stops the search", "[ass
 
   REQUIRE(total > 1);
 
-  assembler_0_c assm(*f.problem, bttest::settings());
-  REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+  assembler_1_c assm(*f.problem, bttest::settings());
+  REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
 
   CountingCallback cb;
   cb.stopAfter = 1;
@@ -405,8 +338,8 @@ TEST_CASE("assembler: stopped() reports idleness -- and stop() before a run is c
           "[assembler][config]") {
   Fixture f = bars(6, {1, 2, 3});
 
-  assembler_0_c assm(*f.problem, bttest::settings());
-  REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+  assembler_1_c assm(*f.problem, bttest::settings());
+  REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
 
   /* Two things here read the wrong way round from their names, and both
      are pinned rather than assumed.
@@ -416,8 +349,8 @@ TEST_CASE("assembler: stopped() reports idleness -- and stop() before a run is c
      true again once one has finished. It is an idleness flag. */
   REQUIRE(assm.stopped());
 
-  /* And stop() before assemble() does nothing: assemble() stores false
-     into the abort flag on entry (assembler_0.cpp), clearing any request
+  /* And stop() before assemble() does nothing: assemble() starts a
+     new run on entry (beginRun), clearing any request
      made beforehand. The search below runs to completion despite the
      stop().
 
@@ -440,8 +373,8 @@ TEST_CASE("assembler: stop() called from inside the callback halts the search",
 
   int total = 0;
   {
-    assembler_0_c assm(*f.problem, bttest::settings());
-    REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+    assembler_1_c assm(*f.problem, bttest::settings());
+    REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
     CountingCallback cb;
     assm.assemble(&cb);
     total = cb.assemblies;
@@ -463,8 +396,8 @@ TEST_CASE("assembler: stop() called from inside the callback halts the search",
     }
   };
 
-  assembler_0_c assm(*f.problem, bttest::settings());
-  REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+  assembler_1_c assm(*f.problem, bttest::settings());
+  REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
 
   StoppingCallback cb;
   cb.assm = &assm;
@@ -480,8 +413,8 @@ TEST_CASE("assembler: getFinished reports completion between zero and one",
           "[assembler][config]") {
   Fixture f = bars(6, {1, 2, 3});
 
-  assembler_0_c assm(*f.problem, bttest::settings());
-  REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+  assembler_1_c assm(*f.problem, bttest::settings());
+  REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
 
   REQUIRE(assm.getFinished() >= 0.0f);
   REQUIRE(assm.getFinished() <= 1.0f);
@@ -497,8 +430,7 @@ TEST_CASE("assembler: a range lets assembler_1 use a different number of pieces"
           "[assembler][config]") {
   /* A six-cell bar and a single 2-bar allowed to appear between one and
      three times. Only three copies fill it, so exactly one count works --
-     but the assembler has to consider the others to find out, which is the
-     range machinery assembler_0 cannot express at all.
+     but the assembler has to consider the others to find out.
 
      The expected assembly count is 1: three identical 2-bars in a row, and
      identical pieces make the arrangements indistinguishable. */
@@ -513,10 +445,8 @@ TEST_CASE("assembler: a range lets assembler_1 use a different number of pieces"
   problem->setShapeMinimum(piece, 1);
   problem->setShapeMaximum(piece, 3);
 
-  REQUIRE_FALSE(assembler_0_c::canHandle(*problem));
-
   assembler_1_c assm(*problem, bttest::settings());
-  REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+  REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
 
   CountingCallback cb;
   assm.assemble(&cb);
@@ -524,25 +454,18 @@ TEST_CASE("assembler: a range lets assembler_1 use a different number of pieces"
   REQUIRE(cb.assemblies == 1);
 }
 
-TEST_CASE("assembler: assembler_0 ignores the hole limit entirely",
+TEST_CASE("assembler: the hole limit changes nothing when the result is filled exactly",
           "[assembler][config]") {
-  /* Worth pinning as its own claim, because it is easy to read a passing
-     "the limit changed nothing" case as evidence that the limit was
-     honoured and happened to exclude nothing.
-
-     It was not honoured. maxHoles appears nowhere in assembler_0.cpp: the
-     setting is read only by assembler_1 (assembler_1.cpp:689-690), and
-     only on the ranged branch at that. assembler_0 requires every part to
-     have min == max == 1, so its result is always filled exactly and the
-     question never arises.
-
-     The case below is where the limit is actually exercised. */
+  /* Every part used exactly once and no variable cells: the result is
+     filled exactly and there is nowhere for a hole to be, so a limit of
+     zero must exclude nothing. The case below is where the limit is
+     actually exercised. */
   Fixture f = bars(6, {1, 2, 3});
 
   int withoutLimit = 0;
   {
-    assembler_0_c assm(*f.problem, bttest::settings());
-    REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+    assembler_1_c assm(*f.problem, bttest::settings());
+    REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
     CountingCallback cb;
     assm.assemble(&cb);
     withoutLimit = cb.assemblies;
@@ -553,8 +476,8 @@ TEST_CASE("assembler: assembler_0 ignores the hole limit entirely",
   f.problem->setMaxHoles(0);
   REQUIRE(f.problem->getMaxHoles() == 0);
 
-  assembler_0_c assm(*f.problem, bttest::settings());
-  REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+  assembler_1_c assm(*f.problem, bttest::settings());
+  REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
 
   CountingCallback cb;
   assm.assemble(&cb);
@@ -604,7 +527,7 @@ int assembliesUnderHoleLimit(int maxHoles) {
   if (maxHoles >= 0) f.problem->setMaxHoles(maxHoles);
 
   assembler_1_c assm(*f.problem, bttest::settings());
-  REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
+  REQUIRE(assm.createMatrix(false) == assembler_c::ERR_NONE);
 
   CountingCallback cb;
   assm.assemble(&cb);
@@ -657,7 +580,7 @@ struct SolveCheck {
   int found;
 };
 
-SolveCheck resolve(const char * path, unsigned int problemIdx, bool keepMirror) {
+SolveCheck resolve(const char * path, unsigned int problemIdx) {
   std::unique_ptr<puzzle_c> p = puzzle_c::load(path);
   REQUIRE(p != nullptr);
   REQUIRE(problemIdx < p->getNumberOfProblems());
@@ -675,7 +598,7 @@ SolveCheck resolve(const char * path, unsigned int problemIdx, bool keepMirror) 
 
   std::unique_ptr<assembler_c> assm = gt->findAssembler(*problem, bttest::settings());
   REQUIRE(assm != nullptr);
-  REQUIRE(assm->createMatrix(keepMirror, false, false) == assembler_c::ERR_NONE);
+  REQUIRE(assm->createMatrix(false) == assembler_c::ERR_NONE);
 
   CountingCallback cb;
   assm->assemble(&cb);
@@ -694,37 +617,32 @@ TEST_CASE("assembler: re-solving the bundled puzzles reproduces the assembly cou
      package, and the reason the expected values here did not have to be
      invented or recorded from a run.
 
-     The keepMirror column is not decoration. A problem's recorded count
-     depends on which reductions were enabled when whoever saved the file
-     ran the solver, and they did not all use the same setting. Solid Six
-     Piece Burrs records 1063, which is what the assembler produces with
-     mirror solutions KEPT; with mirror reduction on it finds 588, and
-     both are correct answers to different questions. The next case pins
-     that relationship rather than leaving this column looking arbitrary.
+     Solid Six Piece Burrs is not in the list: it records 1063, which is
+     the count with mirror solutions kept, an option the solver no longer
+     has (with mirror reduction on it finds 588).
 
      Tagged [stress] so it lands in the slow suite: `just test` stays the
      fast loop and `just test-all` -- what CI runs -- includes this. */
-  struct Case { const char * path; unsigned int problem; bool keepMirror; const char * name; };
+  struct Case { const char * path; unsigned int problem; const char * name; };
 
   const Case cases[] = {
-    { "examples/12PieceSeparation.xmpuzzle",         0, false, "12 Piece Separation" },
-    { "examples/AlPackino.xmpuzzle",                 0, false, "Al Packino" },
-    { "examples/BrokenSticks.xmpuzzle",              0, false, "Broken Sticks" },
-    { "examples/DiagonalCube.xmpuzzle",              0, false, "Diagonal Cube" },
-    { "examples/PermutatedThirdStellation.xmpuzzle", 0, false, "Permutated Third Stellation" },
-    { "examples/FourPieceTetrahedron.xmpuzzle",      0, false, "Four Piece Tetrahedron" },
-    { "examples/BallRoom.xmpuzzle",                  0, false, "Ball Room problem 0" },
-    { "examples/BallRoom.xmpuzzle",                  1, false, "Ball Room problem 1" },
-    { "examples/BallRoom.xmpuzzle",                  2, false, "Ball Room problem 2" },
-    { "examples/HexSticks.xmpuzzle",                 0, false, "Hex Sticks" },
-    { "examples/PiecesOfEight.xmpuzzle",             2, false, "Pieces of Eight problem 2" },
-    { "examples/SolidSixPieceBurrs.xmpuzzle",        0, true,  "Solid Six Piece Burrs" },
+    { "examples/12PieceSeparation.xmpuzzle",         0, "12 Piece Separation" },
+    { "examples/AlPackino.xmpuzzle",                 0, "Al Packino" },
+    { "examples/BrokenSticks.xmpuzzle",              0, "Broken Sticks" },
+    { "examples/DiagonalCube.xmpuzzle",              0, "Diagonal Cube" },
+    { "examples/PermutatedThirdStellation.xmpuzzle", 0, "Permutated Third Stellation" },
+    { "examples/FourPieceTetrahedron.xmpuzzle",      0, "Four Piece Tetrahedron" },
+    { "examples/BallRoom.xmpuzzle",                  0, "Ball Room problem 0" },
+    { "examples/BallRoom.xmpuzzle",                  1, "Ball Room problem 1" },
+    { "examples/BallRoom.xmpuzzle",                  2, "Ball Room problem 2" },
+    { "examples/HexSticks.xmpuzzle",                 0, "Hex Sticks" },
+    { "examples/PiecesOfEight.xmpuzzle",             2, "Pieces of Eight problem 2" },
   };
 
   for (const Case & c : cases) {
-    INFO(c.name << (c.keepMirror ? " (mirror solutions kept)" : ""));
+    INFO(c.name);
 
-    SolveCheck r = resolve(c.path, c.problem, c.keepMirror);
+    SolveCheck r = resolve(c.path, c.problem);
 
     /* the premise: the file records a real search, not an empty one. A
        problem recording zero assemblies would make the comparison below
@@ -735,77 +653,10 @@ TEST_CASE("assembler: re-solving the bundled puzzles reproduces the assembly cou
   }
 }
 
-TEST_CASE("assembler: relaxing a reduction reports at least as many assemblies",
-          "[assembler][stress]") {
-  /* Each reduction can only ever merge assemblies, never invent one, so
-     turning one off must report at least as many. That ordering is the
-     property, and it holds whatever the absolute figures are.
-
-     It takes two puzzles, because no single cheap one exercises both
-     flags. Solid Six Piece Burrs is where mirror reduction bites -- 588
-     with it on, 1063 with mirror solutions kept -- and that second figure
-     is what its file records, which is what makes the keepMirror column in
-     the case above a derived value rather than a magic constant. Hex
-     Sticks is where rotation reduction bites: 33 against 744.
-
-     This is also the only place createMatrix's keepMirror and
-     keepRotations arguments are exercised at all; every other case in the
-     suite passes false for both.
-
-     Solid Six Piece Burrs with keepRotations was deliberately dropped from
-     this case. It finds 12,597 assemblies, and under gcov instrumentation
-     the dancing-links inner loop in assembler_1.cpp then accumulates over
-     four billion hits -- past the threshold at which gcovr rejects the
-     counter as a parse error (gcc bug 68080) and `just coverage` fails
-     outright. Hex Sticks demonstrates the same property for a thousandth
-     of the work. */
-  auto count = [](const char * path, bool keepMirror, bool keepRotations) {
-    std::unique_ptr<puzzle_c> p = puzzle_c::load(path);
-    REQUIRE(p != nullptr);
-
-    problem_c * problem = p->getProblem(0);
-    REQUIRE(problem != nullptr);
-
-    std::unique_ptr<assembler_c> assm = p->getGridType()->findAssembler(*problem, bttest::settings());
-    REQUIRE(assm != nullptr);
-    REQUIRE(assm->createMatrix(keepMirror, keepRotations, false) == assembler_c::ERR_NONE);
-
-    CountingCallback cb;
-    assm->assemble(&cb);
-    return cb.assemblies;
-  };
-
-  const char * burrs = "examples/SolidSixPieceBurrs.xmpuzzle";
-  const char * sticks = "examples/HexSticks.xmpuzzle";
-
-  const int burrsReduced = count(burrs, false, false);
-  const int burrsMirrorKept = count(burrs, true, false);
-
-  REQUIRE(burrsReduced > 0);
-
-  /* relaxing cannot lose an assembly... */
-  REQUIRE(burrsMirrorKept >= burrsReduced);
-  /* ...and here it genuinely gains some, so the inequality is not holding
-     by equality -- which it would against an assembler ignoring the flag */
-  REQUIRE(burrsMirrorKept > burrsReduced);
-
-  /* the figure the file records is the mirror-kept one */
-  std::unique_ptr<puzzle_c> p = puzzle_c::load(burrs);
-  REQUIRE(p != nullptr);
-  REQUIRE(p->getProblem(0)->getNumAssemblies() == (unsigned int)burrsMirrorKept);
-
-  const int sticksReduced = count(sticks, false, false);
-  const int sticksRotationsKept = count(sticks, false, true);
-
-  REQUIRE(sticksReduced > 0);
-  REQUIRE(sticksRotationsKept >= sticksReduced);
-  REQUIRE(sticksRotationsKept > sticksReduced);
-}
-
-TEST_CASE("assembler: the bundled counts span both assemblers and more than one grid",
+TEST_CASE("assembler: the bundled counts span exact and ranged problems and more than one grid",
           "[assembler][stress]") {
   /* The case above would be much weaker if every puzzle in it went through
-     the same assembler on the same grid. This asserts the coverage the
+     the same kind of problem on the same grid. This asserts the coverage the
      list was chosen for, so a future edit that quietly narrows it fails
      here rather than silently reducing what the suite exercises. */
   struct Case { const char * path; unsigned int problem; };
@@ -823,7 +674,7 @@ TEST_CASE("assembler: the bundled counts span both assemblers and more than one 
     { "examples/SolidSixPieceBurrs.xmpuzzle",     0 },
   };
 
-  bool sawAssembler0 = false, sawAssembler1 = false;
+  bool sawExact = false, sawRanged = false;
   std::vector<gridType_c::gridType> grids;
 
   for (const Case & c : cases) {
@@ -833,17 +684,13 @@ TEST_CASE("assembler: the bundled counts span both assemblers and more than one 
     problem_c * problem = p->getProblem(c.problem);
     REQUIRE(problem != nullptr);
 
-    /* Ask the factory and inspect what it returned. Reading eligibility
-       off canHandle() instead would be inferring which implementation ran
-       from which one was allowed to, and the case would keep claiming
-       both were exercised however findAssembler actually chose. */
-    std::unique_ptr<assembler_c> a = p->getGridType()->findAssembler(*problem, bttest::settings());
-    REQUIRE(a != nullptr);
-
-    const std::string kind = assemblerKind(a.get());
-    if (kind == "assembler_0")      sawAssembler0 = true;
-    else if (kind == "assembler_1") sawAssembler1 = true;
-    else                            FAIL("unrecognised assembler for " << c.path);
+    /* every part exactly once (what assembler_0 took until 2026-11-16),
+       or some part with another count or a range */
+    bool exact = true;
+    for (unsigned int i = 0; i < problem->getNumberOfParts(); i++)
+      if (problem->getPartMinimum(i) != 1 || problem->getPartMaximum(i) != 1)
+        exact = false;
+    (exact ? sawExact : sawRanged) = true;
 
     gridType_c::gridType g = p->getGridType()->getType();
     bool seen = false;
@@ -851,8 +698,8 @@ TEST_CASE("assembler: the bundled counts span both assemblers and more than one 
     if (!seen) grids.push_back(g);
   }
 
-  REQUIRE(sawAssembler0);
-  REQUIRE(sawAssembler1);
+  REQUIRE(sawExact);
+  REQUIRE(sawRanged);
   REQUIRE(grids.size() >= 2);
 }
 

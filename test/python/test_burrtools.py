@@ -252,6 +252,14 @@ class TestBurrTools(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prob.solve(disassemble=False)
 
+    def test_keep_options_are_gone(self):
+        # keep_mirror= and keep_rotations= (v0.8.0) were removed: duplicates are always removed
+        puzzle = burrtools.load(self.puzzle_path)
+        prob = puzzle.problems[0]
+        for kw in ("keep_mirror", "keep_rotations"):
+            with self.assertRaises(TypeError):
+                prob.solve(disassemble=False, **{kw: False})
+
 if __name__ == "__main__":
     unittest.main()
 

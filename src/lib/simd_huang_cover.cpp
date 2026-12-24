@@ -97,6 +97,10 @@ void SimdHuangCover<BitsetType>::setColumnBounds(
      * count that search() prunes on
      */
     hole_columns.push_back(col);
+    if (is_voxel && col > 0 && (col - 1) < BitsetType::NUM_WORDS * 64)
+      hole_mask.set(col - 1);
+    else
+      holes_are_voxels = false;
   }
   if (is_voxel && min_w > 0 && col > 0 && (col - 1) < BitsetType::NUM_WORDS * 64) {
     required_voxels.set(col - 1);
@@ -698,12 +702,13 @@ void SimdHuangCover<BitsetType>::parallelSolve(
   }
 
   // Counters are in progress units (see TaskUnits). A resume keeps the
-  // paused run's counters (as the DLX path does): the seeds carry exactly
+  // paused run's counters: the seeds carry exactly
   // the units the paused run had not completed, so resetting here would
   // drop the bar back to 0.
   if (resume_seeds == nullptr || resume_seeds->empty()) {
-    total_tasks.store(tasks.size() * TaskUnits::kWhole, std::memory_order_relaxed);
+    // completed first, then the total with release: getFinished() reads them acquire, in reverse
     completed_tasks.store(0, std::memory_order_relaxed);
+    total_tasks.store(tasks.size() * TaskUnits::kWhole, std::memory_order_release);
   }
 
   if (tasks.empty() || stop.stop_requested()) {
@@ -726,7 +731,7 @@ void SimdHuangCover<BitsetType>::parallelSolve(
   pool.seed(std::move(tasks));
   pool.setBudget(budget);
 
-  // Deliver stop promptly to parked workers (see assembler_0_c): waking only,
+  // Deliver stop promptly to parked workers: waking only,
   // no state change, so in-flight tasks are unaffected.
   std::stop_callback wakeParkedOnStop(stop, [&] {
     pool.notify();
@@ -869,7 +874,7 @@ void SimdHuangCover<BitsetType>::search(
   }
 
   ctx.local_iterations++;
-  // Batched publish (DLX-worker idiom): at most one relaxed add per 256
+  // Batched publish: at most one relaxed add per 256
   // nodes; remainder flushes at solutions keep live readers advancing.
   if (ctx.local_iterations - ctx.flushed_iterations >= 256) {
     iterations.fetch_add(256, std::memory_order_relaxed);
@@ -904,7 +909,10 @@ void SimdHuangCover<BitsetType>::search(
        * has to count them itself or it hands back assemblies with more holes
        * than the puzzle allows.
        */
-      if (all_fulfilled && holes < hole_columns.size()) {
+      if (all_fulfilled && holes < hole_columns.size() && holes_are_voxels) {
+        if (ctx.placed_voxels.countMissing(hole_mask) > holes)
+          all_fulfilled = false;
+      } else if (all_fulfilled && holes < hole_columns.size()) {
         unsigned int empty_holes = 0;
         for (unsigned int hc : hole_columns) {
           if (ctx.col_weights[hc] == 0) {
@@ -942,8 +950,21 @@ void SimdHuangCover<BitsetType>::search(
     }
   }
 
-  // Hole pruning
-  if (holes < hole_columns.size()) {
+  // Hole pruning: an empty hole no active row can fill stays empty below
+  if (holes < hole_columns.size() && holes_are_voxels) {
+    if (ctx.placed_voxels.countMissing(hole_mask) > holes) {
+      unsigned int empty_holes = 0;
+      for (size_t w = 0; w < BitsetType::NUM_WORDS; ++w) {
+        uint64_t open = hole_mask.words[w] & ~ctx.placed_voxels.words[w];
+        while (open != 0) {
+          unsigned int c = static_cast<unsigned int>(w * 64 + std::countr_zero(open) + 1);
+          open &= open - 1;
+          if (ctx.col_counts[c] == 0 && ++empty_holes > holes)
+            return;
+        }
+      }
+    }
+  } else if (holes < hole_columns.size()) {
     unsigned int empty_holes = 0;
     for (unsigned int hc : hole_columns) {
       if (ctx.col_counts[hc] == 0 && ctx.col_weights[hc] == 0) {
