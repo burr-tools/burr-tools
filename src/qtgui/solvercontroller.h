@@ -22,6 +22,7 @@
 #define BTQT_SOLVERCONTROLLER_H
 
 #include "documentcontroller.h"
+#include "movementscontroller.h"
 #include "rowsmodel.h"
 
 #include "../uicore/solutionscene.h"
@@ -125,16 +126,13 @@ private:
   Q_PROPERTY(QString timeUsedText READ timeUsedText NOTIFY runChanged FINAL)
   Q_PROPERTY(QString timeLeftText READ timeLeftText NOTIFY runChanged FINAL)
 
-  // --- the step-by-step explorer (C19 §5) ------------------------------------------
-  Q_PROPERTY(bool canPlacements READ canPlacements NOTIFY runChanged FINAL)
+  // --- the Movements explorer (C19 §5), in the right card under the solutions ----------
   Q_PROPERTY(bool canMovements READ canMovements NOTIFY selectionChanged FINAL)
-  Q_PROPERTY(bool canStep READ canStep NOTIFY runChanged FINAL)
-  // the docked drawer (C21): "", "placements" or "movements"
+  /* "" or "movements". Legacy's placement browser is not ported, nor its
+   * assembler Step (product decisions 2026-12-10, 2026-12-12) */
   Q_PROPERTY(QString explorer READ explorer NOTIFY explorerChanged FINAL)
-  // Placements: each piece, how many places the search has for it, placed now
-  Q_PROPERTY(RowsModel * placements READ placements CONSTANT FINAL)
-  Q_PROPERTY(bool assemblerStateShown READ assemblerStateShown NOTIFY sceneChanged FINAL)
-  Q_PROPERTY(QString assemblerCaption READ assemblerCaption NOTIFY sceneChanged FINAL)
+  // the Movements explorer's tree, open while `explorer` is "movements"
+  Q_PROPERTY(MovementsController * movements READ movements CONSTANT FINAL)
 
   // --- the solutions (C20) ------------------------------------------------------------
   Q_PROPERTY(RowsModel * solutions READ solutions CONSTANT FINAL)
@@ -225,16 +223,12 @@ public:
   QString timeUsedText(void) const { return m_timeUsedText; }
   QString timeLeftText(void) const { return m_timeLeftText; }
 
-  bool canPlacements(void) const { return m_buttons.placements; }
   bool canMovements(void) const;
-  bool canStep(void) const { return m_buttons.step; }
-  bool assemblerStateShown(void) const { return m_assemblerState != nullptr; }
   QString explorer(void) const { return m_explorer; }
-  RowsModel * placements(void) const { return m_placements; }
-  /* a Placements or Movements button: opens its drawer, or shuts it */
+  MovementsController * movements(void) const { return m_movements; }
+  /* the Movements button: opens the tree of the selected solution, or shuts it */
   Q_INVOKABLE void toggleExplorer(const QString & kind);
   Q_INVOKABLE void closeExplorer(void);
-  QString assemblerCaption(void) const { return m_assemblerCaption; }
 
   RowsModel * solutions(void) const { return m_rows; }
   int shownCount(void) const { return int(m_list.shown().size()); }
@@ -308,7 +302,6 @@ public:
   Q_INVOKABLE void start(void);
   Q_INVOKABLE void resume(void);
   Q_INVOKABLE void stop(void);
-  Q_INVOKABLE void step(void);
 
   Q_INVOKABLE void selectRow(int row);
   /* the solution slider's drag: the selection at once, the scene at most
@@ -484,8 +477,18 @@ private:
   QString m_view = QStringLiteral("list");
   QString m_explorer;
   void keepExplorer(void);
-  RowsModel * m_placements = nullptr;
-  void refreshPlacements(void);
+  /* the selected solution's tree into the explorer; false if it has none */
+  bool openMovements(void);
+  bool sameMovementsPath(void);
+  bool movementsOpen(void) const { return m_explorer == QLatin1String("movements"); }
+  MovementsController * m_movements = nullptr;
+  btui::SolutionKey m_movementsKey;                 ///< the solution the tree is of
+  const problem_c * m_movementsProblem = nullptr;
+  bool m_movementsHasPath = false;                  ///< the tree marks a stored disassembly's path
+  uint64_t m_movementsChanges = 0;                  ///< solution_c::changeCount() when the tree last held the stored path
+  /* the selected solution has a disassembly the tree can mark: stored, slides only */
+  bool movementsPathStored(void) const;
+  int m_followedStep = -1;                          ///< the player's step the tree last followed
   int m_preview = -1;
 
   // the player
@@ -499,8 +502,6 @@ private:
 
   // the scene
   btui::SolutionScene m_scene;
-  std::unique_ptr<assembly_c> m_assemblerState;
-  QString m_assemblerCaption;
   std::shared_ptr<btui::ShapeMesh> m_sceneMesh;
   quint64 m_sceneRevision = 0;
   quint64 m_framing = 0;

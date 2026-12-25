@@ -25,6 +25,8 @@ import BurrTools.Ui
 //   └────┴──────────────────────────────────────────────────────┘
 //   ⑦ until the first frame: this outline, no text
 //   ⑧ the dialogs, each made when first opened
+//   ⑨ the Solver's right card's left edge, while Movements is open: a line
+//     on hover, dragged it widens the card (the left card a rail meanwhile)
 ApplicationWindow {
     id: win
     objectName: "shell.window"
@@ -424,6 +426,12 @@ ApplicationWindow {
                             id: centre
                             anchors { left: leftSlot.right; leftMargin: Theme.cardGap; right: rightSlot.left; rightMargin: Theme.cardGap
                                       top: parent.top; bottom: parent.bottom }
+                            // the player's Analyse gave up the keyboard: to the list, or to Manage
+                            onSolverFocusAway: (hidden) => {
+                                const card = solverRightLoader.item as SolverRightCard
+                                if (card)
+                                    card.focusAfterAnalyse(hidden)
+                            }
                         }
 
                         CardSlot { // ⑤
@@ -448,6 +456,7 @@ ApplicationWindow {
                                 sourceComponent: Component { PuzzleRightCard {} }
                             }
                             Loader {
+                                id: solverRightLoader
                                 objectName: "solver.right.loader"
                                 anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
                                 width: rightSlot.cardWidth
@@ -496,6 +505,47 @@ ApplicationWindow {
                                         visible: body.ws === LayoutController.Puzzle
                                     }
                                 ]
+                            }
+                        }
+
+                        // the right card's edge, in the gap before it
+                        Item { // ⑨
+                            id: rightEdge
+                            objectName: "workspace.right.resize"
+                            visible: App.layout.rightResizable
+                            x: rightSlot.x - Theme.cardGap / 2 - width / 2
+                            width: Theme.cardEdgeHit
+                            anchors { top: parent.top; bottom: parent.bottom }
+                            z: 1
+                            Accessible.ignored: true    // the mouse's; the card's width is no setting
+                            property real startWidth: 0
+                            // the drag's way left, read through a binding (the handler's own
+                            // signal is not named after the property)
+                            readonly property real dragX: edgeDrag.activeTranslation.x
+                            // once the start is known (set as the drag becomes active)
+                            onDragXChanged: if (rightSlot.dragging) App.layout.dragRightWidth(rightEdge.startWidth - rightEdge.dragX)
+                            Rectangle {
+                                objectName: "workspace.right.resize.line"
+                                anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; bottom: parent.bottom }
+                                width: Theme.cardEdgeLine
+                                radius: width / 2
+                                color: Theme.accent
+                                opacity: edgeDrag.active ? 1 : edgeHover.hovered ? 0.6 : 0
+                                Behavior on opacity { NumberAnimation { duration: Theme.durSwitch } }
+                            }
+                            HoverHandler { id: edgeHover; cursorShape: Qt.SplitHCursor }
+                            DragHandler {
+                                id: edgeDrag
+                                target: null
+                                yAxis.enabled: false
+                                cursorShape: Qt.SplitHCursor
+                                onActiveChanged: {
+                                    rightSlot.dragging = edgeDrag.active
+                                    if (edgeDrag.active)
+                                        rightEdge.startWidth = App.layout.rightWidth
+                                    else
+                                        App.layout.keepRightWidth()
+                                }
                             }
                         }
                     }

@@ -159,3 +159,68 @@ TEST_CASE("Minimal's metrics are density.md's narrower ones", "[ui][layout]") {
   CHECK(m.rightCard <= s.rightCard);
   CHECK(m.workspaceRail < s.workspaceRail);
 }
+
+TEST_CASE("the Movements explorer folds the Solver's left card and lets its right card widen", "[ui][layout]") {
+  LayoutModel m;
+  m.setWorkspace(Workspace::Solver);
+  // closed, the right card keeps its width, whatever was dragged before
+  m.setExploreWidth(500);
+  CHECK_FALSE(m.rightResizable());
+  CHECK_THAT(m.columns(1600, Density::Standard).right, WithinAbs(340, 0.01));
+
+  m.setExploring(true);
+  CHECK(m.leftShownAsRail());
+  CHECK_FALSE(m.leftCollapsed());            // a fold, not the remembered collapse
+  CHECK(m.rightResizable());
+  auto c = m.columns(1600, Density::Standard);
+  CHECK(c.leftIsRail);
+  CHECK_THAT(c.left, WithinAbs(48, 0.01));
+  CHECK_THAT(c.right, WithinAbs(500, 0.01));
+  CHECK_THAT(c.centre, WithinAbs(1524 - 48 - 500, 0.01));
+
+  // never narrower than the card, never leaving the 3D view less than the player needs
+  m.setExploreWidth(100);
+  CHECK_THAT(m.columns(1600, Density::Standard).right, WithinAbs(340, 0.01));
+  m.setExploreWidth(5000);
+  CHECK_THAT(m.columns(1600, Density::Standard).right, WithinAbs(1524 - 48 - kMinExploreCentre, 0.01));
+  CHECK_THAT(m.columns(1600, Density::Standard).centre, WithinAbs(kMinExploreCentre, 0.01));
+
+  // only the Solver's: the other workspaces keep their cards
+  m.setWorkspace(Workspace::Puzzle);
+  CHECK_FALSE(m.leftShownAsRail());
+  CHECK_FALSE(m.rightResizable());
+  m.setWorkspace(Workspace::Solver);
+  CHECK(m.leftShownAsRail());
+
+  // the right card a rail: nothing to widen
+  m.setRightCollapsed(true);
+  CHECK_FALSE(m.rightResizable());
+  m.setRightCollapsed(false);
+
+  // closed, the left card is back
+  m.setExploring(false);
+  CHECK_FALSE(m.leftShownAsRail());
+  CHECK_FALSE(m.rightResizable());
+}
+
+TEST_CASE("expanded from its rail, the folded left card stays until the explorer opens again", "[ui][layout]") {
+  LayoutModel m;
+  m.setWorkspace(Workspace::Solver);
+  m.setExploring(true);
+  m.setLeftCollapsed(false);                 // the rail's expand
+  CHECK_FALSE(m.leftShownAsRail());
+  m.setExploring(true);                      // still open: no change
+  CHECK_FALSE(m.leftShownAsRail());
+  m.setExploring(false);
+  m.setExploring(true);
+  CHECK(m.leftShownAsRail());
+  // Ctrl+[ shows it too, and does not collapse it
+  m.toggleLeft();
+  CHECK_FALSE(m.leftShownAsRail());
+  CHECK_FALSE(m.leftCollapsed());
+  // a card the user had collapsed stays collapsed after the explorer
+  m.toggleLeft();
+  CHECK(m.leftCollapsed());
+  m.setExploring(false);
+  CHECK(m.leftShownAsRail());
+}

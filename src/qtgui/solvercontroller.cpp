@@ -61,6 +61,14 @@ namespace {
     return QColor::fromRgbF(c.r, c.g, c.b);
   }
 
+  // each chip's colour as the Settings' Shape colours draw its piece
+  std::vector<QColor> chipColours(const std::vector<btui::PieceChip> & chips) {
+    std::vector<QColor> colours;
+    for (const btui::PieceChip & c : chips)
+      colours.push_back(toQColor(Theme::shapeColours().of(c.shape, c.copy)));
+    return colours;
+  }
+
   QString timeWords(double seconds) {
     const btui::TimeText t = btui::timeText(seconds);
     using U = btui::TimeText::Unit;
@@ -131,7 +139,14 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
   m_rows(new RowsModel({ "number", "level", "moves", "movesFraction", "pieces", "da", "willDelete" }, this)),
   m_pieces(new RowsModel({ "pid", "chipColor", "pieceState", "tip" }, this))
 {
-  m_placements = new RowsModel({ "pid", "chipColor", "count", "placed" }, this);
+  m_movements = new MovementsController(settings, this);
+  // the explorer's selection and hover move and light the pieces; a row picked stops the player
+  connect(m_movements, &MovementsController::sceneChanged, this, [this] {
+    if (movementsOpen())
+      composeScene();
+  });
+  connect(m_movements, &MovementsController::userSelected, this, &SolverController::stopPlaying);
+  connect(m_movements, &MovementsController::announceRequested, this, &SolverController::announceRequested);
   m_poll.setInterval(kPollMs);
   connect(&m_poll, &QTimer::timeout, this, &SolverController::poll);
   m_play.setInterval(kFrameMs);
@@ -197,6 +212,11 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
 }
 
 SolverController::~SolverController() {
+  /* the tree refers to the problem: it goes before the document can. Its
+   * signals go nowhere now: the scene they would compose is read by a
+   * viewport whose LayoutController App has already deleted */
+  disconnect(m_movements, nullptr, this, nullptr);
+  m_movements->close();
   // App stops them before the document goes (stopAndWait); this is the last guard
   if (m_analysis) {
     m_analysis->stop = true;
@@ -235,11 +255,6 @@ void SolverController::forgetProblemState(Forget how) {
   m_prepared.clear();
   m_cannot.clear();
   m_floor.clear();
-  // the assembler it showed is gone with the edit, or belongs to another puzzle
-  if (m_assemblerState) {
-    m_assemblerState.reset();
-    m_sceneBuilt = false;
-  }
   closeExplorer();
   if (how == Forget::Edited)
     return;
@@ -344,14 +359,12 @@ void SolverController::selectProblem(int row) {
     m_problem = want;
     m_options = optionsFor(want);
     m_hasSelection = false;
-    m_assemblerState.reset();
     m_preview = -1;
     emit problemChanged();
     emit optionsChanged();
     refreshRun();
     refreshSolutions(true);
     keepExplorer();
-    refreshPlacements();
   });
 }
 
@@ -472,7 +485,6 @@ void SolverController::run(bool fresh, bool prepareOnly) {
       return;
 
     stopPlaying();
-    m_assemblerState.reset();
     /* The problem the thread changes. The solve thread is the one writer
      * outside the document's edits: the document is busy while it runs,
      * and what it did reads unsaved once it ends (retireThread) -- or, for
@@ -536,38 +548,6 @@ void SolverController::stopAnalysis(void) {
   m_analysis->stop = true;
   m_analysis->worker.request_stop();
   updateBusy();
-}
-
-void SolverController::step(void) {
-  guarded([&] {
-    const problem_c * pr = currentProblem();
-    if (!pr || !m_buttons.step || !pr->getAssembler())
-      return;
-    /* legacy cb_BtnAssemblerStep: one step, on this thread; no solve runs.
-     * The search's position is the problem's saved state: a change of the
-     * document, which reads unsaved after it */
-    m_doc->editResults([&](puzzle_c & p) {
-      problem_c * q = p.getProblem(unsigned(m_problem));
-      assembler_c * assm = q->getAssembler();
-      assm->debug_step(1);
-      if (assm->getFinished() >= 1)
-        q->finishedSolving();
-      m_assemblerState = assm->getAssembly();
-    });
-    if (m_assemblerState) {
-      int placed = 0;
-      for (unsigned i = 0; i < m_assemblerState->placementCount(); i++)
-        placed += m_assemblerState->isPlaced(i) ? 1 : 0;
-      m_assemblerCaption = tr("Assembler state — %1 of %2 pieces placed")
-                             .arg(placed).arg(m_assemblerState->placementCount());
-    }
-    stopPlaying();
-    buildScene();
-    emit selectionChanged();
-    refreshRun();
-    refreshSolutions(false);
-    refreshPlacements();
-  });
 }
 
 void SolverController::poll(void) {
@@ -691,7 +671,6 @@ void SolverController::refreshRun(void) {
     f.solveState = int(st);
     // the assembler's fields are the thread's while it runs here
     f.canContinue = !f.threadHere && st == SS_SOLVING && pr->canStartSolving();
-    f.hasAssembler = !f.threadHere && pr->getAssembler() != nullptr;
     auto it = m_prepared.find(m_problem);
     f.prepared = it != m_prepared.end() && it->second;
   }
@@ -971,7 +950,6 @@ void SolverController::refreshSelection(void) {
     // a new solution starts assembled and still (C20)
     stopPlaying();
     m_position = 0;
-    m_assemblerState.reset();
     buildScene();
   } else {
     // its disassembly may have come or gone (Analyse, Delete): the player follows
@@ -981,7 +959,6 @@ void SolverController::refreshSelection(void) {
   }
   emit selectionChanged();
   keepExplorer();
-  refreshPlacements();
 }
 
 void SolverController::selectRow(int row) {
@@ -997,14 +974,13 @@ void SolverController::selectRowNow(int row, bool deferScene) {
     return;
   row = std::clamp(row, 0, int(m_list.shown().size()) - 1);
   const btui::SolutionFacts & f = m_list.all()[size_t(m_list.shown()[size_t(row)])];
-  if (m_hasSelection && f.key() == m_selected && !m_assemblerState)
+  if (m_hasSelection && f.key() == m_selected)
     return;
   m_selected = f.key();
   m_hasSelection = true;
   m_row = row;
   stopPlaying();
   m_position = 0;
-  m_assemblerState.reset();
   if (m_preview >= 0)
     rebuildRows();
   if (deferScene) {
@@ -1018,7 +994,6 @@ void SolverController::selectRowNow(int row, bool deferScene) {
   emit positionChanged();
   emit selectionChanged();
   keepExplorer();
-  refreshPlacements();
 }
 
 void SolverController::clickSort(int key) {
@@ -1071,75 +1046,155 @@ int SolverController::selectedDa(void) const {
   return f ? int(f->da) : int(btui::DaState::NotChecked);
 }
 
+bool SolverController::movementsPathStored(void) const {
+  const btui::SolutionFacts * f = selectedFacts();
+  return f && !f->turns && selectedDa() == int(btui::DaState::Stored);
+}
+
 bool SolverController::canMovements(void) const {
-  return selectedFacts() && !m_thread && !m_assemblerState && selectedDa() == int(btui::DaState::Stored);
+  /* any selected solution, its disassembly stored or not: the tree searches
+   * the moves from its assembly; the stored one, if any, marks its path */
+  return selectedFacts() && !m_thread && canDisassemble();
 }
 
 QString SolverController::tagText(void) const {
-  if (m_assemblerState)
-    return m_assemblerCaption;
   if (!selectedFacts())
     return QString();
   return tr("Solution %1 of %2").arg(m_row + 1).arg(m_list.shown().size());
 }
 
 QString SolverController::tagShortText(void) const {
-  if (m_assemblerState || !selectedFacts())
+  if (!selectedFacts())
     return tagText();
   //: the view tag where "Solution 1 of 100" does not fit: Solution 1 / 100
   return tr("Soln %1/%2").arg(m_row + 1).arg(m_list.shown().size());
 }
 
 QString SolverController::tagStackedText(void) const {
-  if (m_assemblerState || !selectedFacts())
+  if (!selectedFacts())
     return tagText();
   //: the view tag on two lines, where even the short form does not fit
   return tr("Solution\n%1 of %2").arg(m_row + 1).arg(m_list.shown().size());
 }
 
 void SolverController::toggleExplorer(const QString & kind) {
-  const bool ok = (kind == QLatin1String("placements") && canPlacements())
-               || (kind == QLatin1String("movements") && canMovements());
-  if (!ok) {
-    // a refusal is no close: an open drawer stays as it is, and says why
-    emit flashRequested(kind == QLatin1String("movements") ? tr("Movements needs a solution with its disassembly stored")
-                                                          : tr("Placements needs a prepared or stopped search"));
+  if (kind != QLatin1String("movements"))
+    return;
+  if (!canMovements()) {
+    // a refusal is no close: an open tree stays as it is, and says why
+    emit flashRequested(canDisassemble() ? tr("Movements needs a selected solution, while no search runs")
+                                         : tr("Movements needs a voxel type with a disassembler"));
     return;
   }
-  m_explorer = m_explorer == kind ? QString() : kind;
-  refreshPlacements();
+  if (m_explorer == kind) {
+    closeExplorer();
+    return;
+  }
+  if (!openMovements()) {
+    emit flashRequested(tr("Movements could not open this solution"));
+    return;
+  }
+  m_explorer = kind;
+  // the left card folds to its rail, the right card as wide as dragged last
+  m_layout->setExploring(true);
   emit explorerChanged();
+  composeScene();
 }
 
 void SolverController::closeExplorer(void) {
   if (m_explorer.isEmpty())
     return;
   m_explorer.clear();
+  m_movements->close();
+  m_followedStep = -1;
+  m_layout->setExploring(false);
   emit explorerChanged();
+  composeScene();
 }
 
-/* legacy placementBrowser_c's list: each piece and the assembler's
- * placements for it (getPiecePlacementCount), and whether the assembler's
- * state places it now */
-void SolverController::refreshPlacements(void) {
-  std::vector<RowsModel::Row> rows;
-  const problem_c * pr = currentProblem();
-  if (pr && m_explorer == QLatin1String("placements") && !m_thread)
-    if (const assembler_c * assm = pr->getAssembler())
-      for (const btui::PieceChip & c : btui::pieceChips(*pr)) {
-        const bool placed = m_assemblerState && unsigned(c.piece) < m_assemblerState->placementCount()
-                         && m_assemblerState->isPlaced(unsigned(c.piece));
-        const int count = assm->getPiecePlacementSupported() ? int(assm->getPiecePlacementCount(unsigned(c.piece))) : -1;
-        rows.push_back({ QString::fromStdString(c.id), toQColor(Theme::shapeColours().of(c.shape, c.copy)), count, placed });
-      }
-  m_placements->setRows(std::move(rows));
-}
-
-/* each drawer shuts itself when what it browses goes (AC-C19-05) */
+/* the tree shuts itself when what it browses goes (AC-C19-05), and shows
+ * the tree of another solution selected meanwhile, or of this one with its
+ * disassembly come or gone (Analyse, Delete): the path it marks */
 void SolverController::keepExplorer(void) {
-  if ((m_explorer == QLatin1String("movements") && !canMovements())
-      || (m_explorer == QLatin1String("placements") && !canPlacements()))
+  if (!movementsOpen())
+    return;
+  if (!canMovements()) {
     closeExplorer();
+    return;
+  }
+  if (m_movements->active() && m_movementsKey == m_selected && m_movementsProblem == currentProblem()
+      && m_movementsHasPath == movementsPathStored() && sameMovementsPath())
+    return;
+  if (openMovements())
+    composeScene();
+  else
+    closeExplorer();
+}
+
+/* The tree marks the disassembly stored still, not just one: Analyse can
+ * replace it with another (review of #246). Compared only when a solution
+ * changed since (solution_c::changeCount), move for move then. */
+bool SolverController::sameMovementsPath(void) {
+  return guarded([&]() -> bool {
+    const problem_c * pr = currentProblem();
+    if (!pr)
+      return false;
+    auto lock = pr->lockSolutions();
+    const uint64_t changes = solution_c::changeCount();
+    if (changes == m_movementsChanges)
+      return true;
+    unsigned twin = 0;
+    for (unsigned i = 0; i < pr->getNumberOfSavedSolutions(); i++) {
+      const solution_c * s = pr->getSavedSolution(i);
+      if (s->getAssemblyNumber() != m_selected.assembly || twin++ != m_selected.twin)
+        continue;
+      const btui::SolutionFacts * f = selectedFacts();
+      if (!m_movements->holdsPath(f && !f->turns ? s->getDisassembly() : nullptr))
+        return false;
+      m_movementsChanges = changes;
+      return true;
+    }
+    return false;
+  });
+}
+
+bool SolverController::openMovements(void) {
+  return guarded([&]() -> bool {
+    const problem_c * pr = currentProblem();
+    if (!pr || !m_hasSelection)
+      return false;
+    const std::optional<solverSettings_t> settings = solverSettings();
+    if (!settings)
+      return false;
+    auto lock = pr->lockSolutions();
+    unsigned twin = 0;
+    for (unsigned i = 0; i < pr->getNumberOfSavedSolutions(); i++) {
+      const solution_c * s = pr->getSavedSolution(i);
+      if (s->getAssemblyNumber() != m_selected.assembly || twin++ != m_selected.twin)
+        continue;
+      /* the stored disassembly is the tree's path; one that turns pieces is
+       * not on a tree of slides, nor is none */
+      const btui::SolutionFacts * f = selectedFacts();
+      const separation_c * path = f && !f->turns ? s->getDisassembly() : nullptr;
+      const std::vector<btui::PieceChip> chips = btui::pieceChips(*pr, s->getAssembly());
+      const std::vector<QColor> colours = chipColours(chips);
+      const unsigned reach = 2 * getResultShape(*pr)->getBiggestDimension();
+      m_movements->open(*pr, *s->getAssembly(), path, *settings, reach,
+                        int(s->getAssemblyNumber()) + 1, chips, colours);
+      m_movementsKey = m_selected;
+      m_movementsProblem = pr;
+      m_movementsHasPath = path != nullptr;
+      m_movementsChanges = solution_c::changeCount();
+      /* the tree starts empty, at the assembly (product feedback 2026-12-11:
+       * closing empties it); past the start the scene stays the player's,
+       * and the tree follows from its next move */
+      m_followedStep = int(std::floor(m_position + 1e-6));
+      if (m_position > 0)
+        m_movements->givePlayerTheScene();
+      return true;
+    }
+    return false;
+  });
 }
 
 // --- the player ----------------------------------------------------------------------------
@@ -1217,6 +1272,14 @@ void SolverController::setPosition(double pos) {
   if (pos == m_position)
     return;
   m_position = pos;
+  // the explorer follows the player a whole move at a time, and gives it the scene
+  if (movementsOpen() && m_movements->active()) {
+    const int step = int(std::floor(pos + 1e-6));
+    if (step != m_followedStep || m_movements->leadsScene()) {
+      m_followedStep = step;
+      m_movements->playerAt(step);
+    }
+  }
   composeScene();
   emit positionChanged();
 }
@@ -1336,10 +1399,7 @@ void SolverController::buildScene(void) {
       opt.shapeColours = m_built.shapeColours;
       opt.colors = m_built.colours;
       opt.palette = m_built.palette;
-      if (m_assemblerState) {
-        m_scene = btui::SolutionScene::build(*pr, m_assemblerState.get(), opt);
-        m_chips = btui::pieceChips(*pr, m_assemblerState.get());
-      } else if (m_hasSelection) {
+      if (m_hasSelection) {
         // copies of what the thread may change, read under its lock; found by
         // its key, as a live-sorted search moves it between polls
         auto lock = pr->lockSolutions();
@@ -1350,11 +1410,12 @@ void SolverController::buildScene(void) {
             continue;
           m_scene = btui::SolutionScene::build(*pr, s->getAssembly(), opt);
           m_chips = btui::pieceChips(*pr, s->getAssembly());
+          // as far as a removed piece goes, played or picked in Movements
+          const unsigned reach = 2 * getResultShape(*pr)->getBiggestDimension();
+          m_reach = float(reach);
           if (const separation_c * d = s->getDisassembly()) {
-            const unsigned reach = 2 * getResultShape(*pr)->getBiggestDimension();
             m_moves = std::make_unique<disasmToMoves_c>(d, reach, pr->getNumberOfPieces());
             m_total = d->sumMoves();
-            m_reach = float(reach);
           }
           break;
         }
@@ -1362,6 +1423,9 @@ void SolverController::buildScene(void) {
     }
     m_position = std::clamp(m_position, 0.0, m_total);
     refreshChips();
+    // the tree's chips in the scene's colours (Settings, Shape colours)
+    if (movementsOpen() && m_movements->active() && m_movementsKey == m_selected)
+      m_movements->setPieceColours(m_chips, chipColours(m_chips));
     m_framing++;
     composeScene();
     // the player's counter and seekbar read the moves just built
@@ -1392,8 +1456,15 @@ void SolverController::composeScene(void) {
   }
   if (m_moves)
     m_moves->setStep(float(m_position), true, true);
+  piecePositions_c * positions = m_moves.get();
+  if (movementsOpen() && m_movements->active()) {
+    // a state picked in the explorer, the pieces of a move hovered below it
+    if (m_movements->leadsScene())
+      positions = m_movements->scenePositions();
+    m_movements->highlight(states);
+  }
   auto mesh = std::make_shared<btui::ShapeMesh>();
-  m_scene.compose(*mesh, m_wire, m_moves.get(), states, m_xray);
+  m_scene.compose(*mesh, m_wire, positions, states, m_xray);
   m_sceneMesh = std::move(mesh);
   m_sceneRevision++;
   emit sceneChanged();

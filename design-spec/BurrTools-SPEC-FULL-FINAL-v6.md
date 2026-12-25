@@ -331,7 +331,7 @@ Reference images: `reference/screenshots/01-main-light.png`, `02-main-dark.png`,
 | Card header | height 44, padding 0 8 0 14, semibold, 1 dp bottom border | |
 
 Right-card vertical budget (fixed parts): header 44 + tool strip 74 + mirror/span 82 + plane row 72 + **grid size 76** + colour footer 66 ≈ 414 dp; the 2D grid takes the rest (≈ 500 dp at 1000 dp window height, ≈ 300 dp at the 800 dp minimum).
-Minimum supported logical window: **1280 × 800 dp** (enforce as window minimum).
+Minimum supported logical window: **960 × 640 dp** (enforced as the window minimum; the width is C11's since Rev 5.2. Until 2026-12-25 this line still said 1280 × 800).
 
 ## 2. Zones and what lives where (the information architecture)
 
@@ -375,7 +375,7 @@ Light and dark share identical geometry; only token values change (see `foundati
 |---|---|---|---|
 | Entities | Shapes + inspector (C01–C05) | 3D editing view (C06) | Voxel editor (C02, C07–C09) |
 | Puzzle | Problems · Result · In this puzzle · All pieces · Summary (C16) | Puzzle scene (C18) | Selected piece · Groups · Colour rules (C17) |
-| **Solver** | **Problem · What to check · Search options · Run · Step-by-step explorer (C19)** | **Solver scene (C21) + docked explorer drawer** | **Solutions (List/Slider) · Disassembly player · Manage · Piece display (C20)** |
+| **Solver** | **Problem · What to check · Search options · Run · Piece display (C19)** | **Solver scene (C21) + the floating disassembly player** | **Manage / Movements / Export · Solutions (List/Slider) · the Movements explorer while open (C20)** *(layout of 2026-12-12)* |
 The Solver is a *browse and verify* workspace: left = set up and run, right = inspect and manage results, centre = read-only 3D. Focus 3D hides both side cards in every workspace.
 
 
@@ -452,9 +452,10 @@ Derived: `piece_in_puzzle = max > 0`; `piece_is_range = range flag (min ≠ max 
 ## Solver tab state (Rev 5.0)
 | State | Persistence | Notes |
 |---|---|---|
-| `solver_options` (per problem) | with file | the search options of C19 |
+| `solver_options` (per problem) | session *(the file format has no place for them)* | the search options of C19 |
 | `solutions[]` (per problem) | with file | assemblies found (+ stored disassemblies / levels) |
-| `solver_state`, progress, counters, `explorer`, `assembler_step` | session | transient |
+| `solver_state`, progress, counters, whether Movements is open | session | transient; `assembler_step` went with Step (2026-12-12) |
+| the right card's width while Movements is open | **persist** | `layout.solver.movementsWidth` (2026-12-13) |
 | `solutions_view`, `solutions_sort`, `selected_solution`, `move_position`, `play_speed`, `piece_visibility`, `display_xray` | session | view state; `display_xray` default **on** |
 Undo/redo does not cover solution deletion or analysis (they mark the document modified only).
 
@@ -611,9 +612,10 @@ Applies when keyboard focus is on the **solutions list**, the **solution slider*
 | `Esc` | Pause playback |
 Piece chips: `Space`/`Enter` cycle solid → wireframe → hidden; `←`/`→` move between chips.
 **Sticky focus:** mouse interaction with the 3D viewport (orbit, pan, zoom, view cube, toolbar) and with the player's transport buttons **does not move keyboard focus** away from the Solutions card; any re-render restores focus to the same control.
+**Movements tree** (C21; since 2026-12-10), while the tree has the focus: `↑`/`↓` previous/next row · `→` expand or analyse a state, then its first move · `←` collapse, then the parent · `Home`/`End` first/last row · `Enter` on a loop: go to the state it returns to · `A` Analyze · `Shift+A` Analyze all, again to stop · `P` Prune · `Esc` close Movements. The letters follow Settings ▸ General ▸ *Single-key shortcuts*.
 
 ## 9. Focus order additions
-Solver: problem selector → radio cards → Search-options header/controls → Run buttons → explorer buttons → List/Slider toggle → solutions list (one tab stop) or slider → player transport → speed → move seekbar → Manage / Export → piece chips (one tab stop each) → Show all. Puzzle: problems list → Result Change… → Chips/Table → tiles → All pieces chips → right-card controls.
+Solver: problem selector → radio cards → Search-options header/controls → Run buttons → List/Slider toggle → solutions list (one tab stop) or slider → player transport (one tab stop) → speed → move seekbar → Manage / Movements / Export → piece chips (one tab stop each) → Show all. *(The controls by group: since 2026-12-12 the chips end the left card, the player is in the 3D view, and Manage / Movements / Export sit above the list.)* Puzzle: problems list → Result Change… → Chips/Table → tiles → All pieces chips → right-card controls.
 
 
 ---
@@ -791,7 +793,7 @@ Scene rule: object anchors are laid out in screen space; the camera rotation app
 | Variable | Type | Notes |
 |---|---|---|
 | `solver_problem_index` | int | which problem is solved / browsed |
-| `solver_options` | `{ disassemble, drop_disassemblies, just_count, keep_mirror, keep_rotated, thorough_rotation_check, sort_key (id\|pieces\|level\|moves), drop_below_level, limit }` | defaults: false…, `moves`, 1, 100; `drop_disassemblies ⇒ disassemble` |
+| `solver_options` | `{ disassemble, drop_disassemblies, thorough_rotation_check, sort_key (id\|pieces\|level\|moves), keep_every, limit }` | defaults: false…, `moves`, 1, 100; `drop_disassemblies ⇒ disassemble` |
 | `solver_state` | idle \| preparing \| ready \| running \| paused \| finished | drives button enabling (C19 table) |
 | `solver_progress`, `solver_activity`, `time_used`, `time_left`, `assemblies_found` | number / text | status grid |
 | `solutions[]` | per found assembly `{ id, pieces, has_disassembly, level_only, cannot_disassemble, level[], moves }` | persisted with the file |
@@ -803,12 +805,11 @@ Scene rule: object anchors are laid out in screen space; the camera rotation app
 | `playing`, `play_speed` | bool, {0.5,1,2,4,8} | |
 | `piece_visibility` | map piece id (S2, S5.1…) → solid \| wireframe \| hidden | |
 | `display_xray` | bool (default true) | Display ▸ Show through solid pieces |
-| `explorer` | none \| placements \| movements | docked drawer |
-| `assembler_step` | none \| k | assembler-state mode |
-Ids: `#slv-problem`, `#slv-mode` (radio cards `[data-m=asm|dis]`, `#slv-drop`), `#slv-opts-head`, `#slv-opts`, `#slv-run` (`[data-r=prep|start|cont|stop]`), `#slv-bar`, `#slv-pct`, `#slv-stat`, `#slv-adv` (`[data-x=placements|movements|step]`), `#slv-view-seg`, `#slv-sel`, `#slv-list` (rows `.lrow[data-i][data-id]`, header `[data-sort]`), `#slv-slider`, `#slv-meta`, `#slv-player` (`[data-t=start|back|play|fwd|end]`, `#slv-speed`, `#slv-move`), `#slv-sort`, `#slv-act` (`[data-a=manage|stl]`), `#slv-pieces` (chips `.pvc[data-p]`), `#slv-show-all`, `#slv-drawer`.
+| `movements` | the Movements explorer: open, rows, selected row | `App.solver.movements` (2026-12-10); `explorer` and `assembler_step` went with Placements and Step |
+Ids: `#slv-problem`, `#slv-mode` (radio cards `[data-m=asm|dis]`, `#slv-drop`), `#slv-opts-head`, `#slv-opts`, `#slv-run` (`[data-r=prep|start|cont|stop]`), `#slv-bar`, `#slv-pct`, `#slv-stat`, `#slv-adv` (`[data-x=placements|movements|step]`), `#slv-view-seg`, `#slv-sel`, `#slv-list` (rows `.lrow[data-i][data-id]`, header `[data-sort]`), `#slv-slider`, `#slv-meta`, `#slv-player` (`[data-t=start|back|play|fwd|end]`, `#slv-speed`, `#slv-move`), `#slv-sort`, `#slv-act` (`[data-a=manage|stl]`), `#slv-pieces` (chips `.pvc[data-p]`), `#slv-show-all`, `#slv-drawer`. *(`#slv-adv` and `#slv-drawer` are gone: no Placements, Step or drawer. The implementation's ids are `solver.…` object names.)*
 Keyboard (Solver): `solver_key(context: list|slider|seek, key, shift)` implements the §8 map of `overview/04`; the view must **not** let viewport/toolbar presses take keyboard focus while a Solutions control is focused (`sticky_focus`), and must restore focus after re-rendering.
-Events: `solver_problem_select(i)`, `solver_mode_set(assemblies|disassembly)`, `solver_option_set(name,value)`, `solver_prepare`, `solver_start`, `solver_continue`, `solver_stop`, `solver_step`, `explorer_toggle(kind)`, `explorer_step(back|step|run|reset)`, `solutions_view_set(v)`, `solutions_sort(key)`, `solution_select(i)`, **`solution_scrub(i)`** (continuous while dragging; must not recreate the slider element), `player_transport(start|back|play|fwd|end)`, `player_speed(v)`, `player_seek(position)` (continuous), `solutions_manage(at|before|after|without_disassembly|all|delete_da_current|delete_da_all|analyse_current|analyse_all|analyse_missing)`, `solutions_manage_preview(action|none)` (menu item hover), `solutions_export_stl`, `piece_visibility_cycle(piece)`, `piece_visibility_reset`, `display_xray_toggle`.
-State classes: radio card `selected`; rows `selected`, `will-delete`; chips `wireframe` / `hidden`; drawer `open`; run buttons `disabled`. The Solver scene reuses the viewport events of §4 except edit-related ones (disabled when `workspace != entities`).
+Events: `solver_problem_select(i)`, `solver_mode_set(assemblies|disassembly)`, `solver_option_set(name,value)`, `solver_prepare`, `solver_start`, `solver_continue`, `solver_stop`, `movements_toggle`, `movements_analyze`, `movements_analyze_all`, `movements_prune`, `movements_select(row)`, `solutions_view_set(v)`, `solutions_sort(key)`, `solution_select(i)`, **`solution_scrub(i)`** (continuous while dragging; must not recreate the slider element), `player_transport(start|back|play|fwd|end)`, `player_speed(v)`, `player_seek(position)` (continuous), `solutions_manage(at|before|after|without_disassembly|all|delete_da_current|delete_da_all|analyse_current|analyse_all|analyse_missing)`, `solutions_manage_preview(action|none)` (menu item hover), `solutions_export_stl`, `piece_visibility_cycle(piece)`, `piece_visibility_reset`, `display_xray_toggle`.
+State classes: radio card `selected`; rows `selected`, `will-delete`; chips `wireframe` / `hidden`; run buttons `disabled`. The Solver scene reuses the viewport events of §4 except edit-related ones (disabled when `workspace != entities`).
 Rules: scene geometry/positions come from the model's assembly + disassembly data (no mock logic in production); destructive removals ask for confirmation and are **not undoable** (they only mark the document modified).
 
 ## 9. Undo/redo coupling
@@ -859,11 +860,11 @@ Component specs quote **Standard** values. Where an older number in C00–C21 di
 | 3D toolbar button (C06) | 48 × 44 (icon + caption), toolbar top 8, padding 3, radius 10 | 34 × 32 **icon only**; toolbar **auto-hides** (§3) |
 | Layer strip / chip (C08) | 48 / 32 × 24 | 40 / 30 × 22, "Z layer" caption hidden |
 | Drawing-colour footer (C09) | big swatch 32 + caption + palette on one row | big swatch 26 + palette (caption → swatch tooltip) |
-| Puzzle tile (C16) / library chip | 96 × 50, 3 per row / h26 | 78 × 46, 3 per row / h24 |
+| Puzzle tile (C16) / library chip | 96 × 44 *(50 until 2026-11-07)*, 3 per row / h26 | 78 × 40 *(46)*, 3 per row / h24 |
 | Solver section padding (C19) | 9 × 12 | 7 × 10 |
 | Solver list row (C20) | 28; columns 44 · 1fr · 96 · 40 · 30 | 26; columns 34 · 1fr · 76 · 30 · 24 |
-| Disassembly player (fixed) | 112 | 84 (title hidden, move counter kept) |
-| Piece display list (fixed) | 104, chips h26 | 76, chips h24 |
+| Disassembly player (fixed) | 72 *(112 until it floated over the 3D view, 2026-12-12)* | 60 *(84)* |
+| Piece display | as tall as its chips, in the left card, which scrolls *(a fixed 104 until 2026-12-12)*; chips h26 | the same *(76)*; chips h24 |
 
 ## 2. Minimal — what changes (and where the information goes)
 1. **Icon + caption → icon only:** viewport toolbar, tool strip, planes, mirror/span, transform matrix, "+ New" (→ "+"), shortcut badges. The caption becomes (or already is) the control's **tooltip**.
@@ -1263,12 +1264,14 @@ Full-width card (radius 10, 1 dp `line`, padding 9 × 10): 16 dp radio dot (2 dp
 Grid row **32 dp** (radius 8, 1 dp transparent border): columns `44 | 1fr | 96 | 40 | 30`; hover `panel2`; selected = accent border + `accentSoft`; `will-delete` = red-tinted fill + border with struck-through text. **Moves** cell carries a proportional bar (`accentSoft`, 20 dp high, behind the number). Header row (sticky, 11/600 uppercase `muted`): sort buttons with an **inline** ▲/▼; the active column uses `accent`.
 
 ## PR-29 Disassembly player (C20)
+*Since 2026-12-12 it floats without a frame at the bottom centre of the 3D view, 72 dp high (Minimal 60): move counter left, transport centred, speed right, slider below.*
 Fixed **112 dp** block (Minimal 84): title row (label left, **move counter right**), transport row (five 30 dp buttons, primary play, speed select right), full-width range slider. Alternate states (message ± button) occupy the same height.
 
 ## PR-30 Piece-display chip (C20)
 30 dp chip, 1.5 dp border, radius 8, 16 dp swatch in the piece colour. **solid** = filled swatch; **wireframe** = dotted border in the piece colour + hollow dotted swatch; **hidden** = 42 % opacity, greyscale, hollow dashed swatch. No state words in the chip.
 
 ## PR-31 Docked drawer (C21)
+*Not used: the explorer drawer was removed (2026-12-10).*
 Panel docked over the bottom of a viewport: 12 dp inset, radius 14, 1 dp `line`, shadow; header (segmented tabs, caption, close) + two-pane body (list 230 dp / controls).
 
 ## PR-32 Confirm dialog (C20)
@@ -2339,6 +2342,8 @@ Everything not listed (tool strip, mirror/span toggles, colour, layer strip, gri
 
 # C16 — Puzzle tab · left card: Problems, Result, Pieces
 
+> **As built** (2026-11; `src/qtgui/README.md` ▸ *P10 decisions*): a new problem has no result until one is chosen; P-chips are neutral; `F2` stays Save (rename is `Enter` or a double-click); a piece can be in several groups; tiles are 96 × 44 dp (78 × 40 in Minimal); a library chip reads *− count +*; the file's hole limit is shown when it has one, with a Clear. Where the text below differs, this and the deviation table win.
+
 **Phase:** P10b. **Legacy references:** `legacy-puzzle-tab-18-pieces.png`, `legacy-puzzle-tab-7-shapes.png`, `legacy-puzzle-tab-annotated.png` (L100–L111), `legacy-puzzle-problem-details-dialog.png` (L112). **Images:** `41-puzzle-tab-chips.png`, `42-puzzle-repeated-copies-shown-separately.png`, `44-puzzle-table-view.png`, `46-puzzle-problem-2-warning.png`, `65-puzzle-set-range-for-all-dialog.png`. Contract: `overview/06 §10`.
 
 ## Model (what the Puzzle tab edits — no voxel editing happens here)
@@ -2394,6 +2399,8 @@ Identical for every voxel space type; counts and voxel totals use the type's vox
 
 # C17 — Puzzle tab · right card: Selected piece, Groups, Colour rules
 
+> **As built** (2026-11; `src/qtgui/README.md` ▸ *P10 decisions*): the card is "Piece & rules", its sections accordions; the selected piece has a small 3D view of its own; a piece can be in several groups, with a count in each, and the Groups section always shows; the matrix names its axes, has no Default row or column, and its cells are 30 × 24 dp. Where the text below differs, this and the deviation table win.
+
 **Phase:** P10c. **Legacy:** L105–L109, L112. **Images:** `43-puzzle-selected-piece-range.png`, `41-puzzle-tab-chips.png`. Contract: `overview/06 §10`.
 Card width **340 dp** in Standard, 320 in Minimal (same as every workspace), header "Selected piece", content scrolls.
 
@@ -2422,6 +2429,8 @@ A **matrix**: **columns = result colours, rows = piece colours** (swatches 24 dp
 <!-- FILE: components/C18-puzzle-3d-scene.md -->
 
 # C18 — Puzzle tab · 3D scene (read-only)
+
+> **As built** (2026-11-17, 2026-11-28; `src/qtgui/README.md` ▸ *P10 decisions*): two labelled zones, RESULT and IN THIS PUZZLE, and no SELECTED slot; a shape's copies stand side by side under one bracket ("S2 Label ×3"), groups first in a dashed outline; past 16 copies each shape is one stack; optional copies look like the others and are captioned "(optional)"; the other pieces fade to 55 % while one is selected; a click on the result or on empty space deselects. At most 300 copies are drawn, the rest counted. Where the text below differs, this and the deviation table win.
 
 **Phase:** P10d. **Legacy:** L110 (the result, the selected piece and all pieces shown together). **Images:** `41-puzzle-tab-chips.png`, `42-puzzle-repeated-copies-shown-separately.png`, `45-puzzle-rotation-keeps-layout.png`, `47-puzzle-voxel-type-spheres.png`, `47-puzzle-voxel-type-prism.png`, `47-puzzle-voxel-type-tetoct.png`. The viewport card, floating toolbar, view cube (C13) and camera are the **same components as C06**.
 
@@ -2474,7 +2483,7 @@ Header "Search options" with chevron and, when collapsed and not at defaults, "�
 | Don't keep the disassemblies | switch | off | "Check disassemblies but keep only their level, not the moves. Recompute them later with “Analyse”." In *Assemblies* mode disabled, off, the help reads "Needs the disassembly check (Assemblies and disassembly)." and shows in Minimal too (2026-12-10) | Drop Disassemblies |
 | Thorough rotation check | switch | off | "More thorough, slower check for duplicate (rotated) solutions." | Expnsv Rot Check |
 | **Sort found solutions by** | select | *Moves for complete disassembly* | "Order the solver keeps them in" (+ "— level and moves need the disassembly check" in Assemblies mode) | Sort by |
-| Drop below level | stepper (min 0, step 1) | 1 | "Solutions with a lower level are dropped" `[OQ-26]` | Drop |
+| Keep every | stepper (min 1, step 1) | 1 | "Keep only every n-th solution found; 1 keeps them all" (was "Drop below level"; the solver has no level limit, OQ-26) | Drop |
 | Limit | stepper (min 1, step 10) | 100 | "Keep at most this many solutions" | Limit |
 *Just count*, *Keep mirror solutions* and *Keep rotated solutions* (legacy's Just Count, Keep Mirror Solutions, Keep Rotated Solutions) are not offered (product decision 2026-12-10, PR #216 review): the solver's defaults apply, which drop mirror and rotated duplicates and keep the solutions found. The command-line solver keeps them (`-c`, `-m`, `-r`).
 **Sort-by options:** *Search order (original id)* · *Number of pieces in the assembly* · *Level* · *Moves for complete disassembly*. The first two work in **both** modes; **Level** and **Moves** need the disassembly check — in Assemblies mode they are shown **disabled with the suffix "(needs disassembly)"** and the effective choice falls back to *Search order*. (This option decides how the solver ranks and which solutions it keeps when the limit is reached; it is separate from the display sort in C20.)
@@ -2492,18 +2501,20 @@ Four buttons in one row (34 dp, grid 1 : 1.4 : 1 : 1): **Prepare**, **Start** (p
 Assemblies/Solutions counters rise while running; **Solutions** reads "—" in Assemblies mode. *Time left* is an estimate shown after ≈ 6 % progress. Results appear in the right card **as they are found**. **Prepare** builds the search structures only; **Start** runs from the beginning (clearing earlier results); **Continue** resumes a stopped search `[OQ-29]`. Buttons have tooltips ("Build the search structures without solving", "Run the search from the start", "Resume a stopped search", "Pause the search").
 
 ## 5. Step-by-step explorer (advanced)
-Section label "Step-by-step explorer — advanced"; three equal buttons + a one-line note ("Placements browses the assembly search; Movements browses the disassembly search; Step advances the assembler one step."):
-* **Placements** — enabled in *ready* or *paused*; toggles the **explorer drawer** (C21) in Placements mode.
-* **Movements** — enabled when the selected solution has a **stored disassembly**; toggles the drawer in Movements mode. It closes automatically if the selection loses its disassembly.
-* **Step** — enabled in *ready*/*paused*; advances the assembler one step; the 3D view enters **assembler-state mode** (C21) showing the pieces placed so far (cycles 0…n).
+*As built (2026-12-12): the left card has no such section. The Movements button is in the right card, between Manage and Export STL (C20), and the piece display (C20) ends the left card.*
+
+Section label "Step-by-step explorer — advanced"; legacy's three buttons, of which Movements is left (below) + a one-line note:
+* **Placements** — enabled in *ready* or *paused*; toggles the **explorer drawer** (C21) in Placements mode. *Removed (product decision 2026-12-10): legacy's placement browser is not ported.*
+* **Movements** — enabled when a solution is selected, its disassembly stored or not; opens the Movements explorer in the right card, below the solutions (design/2026-12-10-qtgui-movements-explorer.md). A stored disassembly is marked as the solution path. It closes when the selection goes or a search starts.
+* **Step** — *Removed (product decision 2026-12-12): the row has Movements only.* Legacy's Step advanced the assembler one step in an assembler-state mode (C21).
 *Replaces legacy:* Placements / Movements / Step (L126), which opened separate windows.
 
 ## Acceptance criteria
-* AC-C19-01 The card shows Problem, What to check, Search options, Run and Step-by-step explorer in that order at 320 dp (264 in Minimal); switching problem loads that problem's results.
+* AC-C19-01 The card shows Problem, What to check, Search options, Run and Piece display (Step-by-step explorer until 2026-12-12) in that order at 320 dp (264 in Minimal); switching problem loads that problem's results.
 * AC-C19-02 The two radio cards map to the legacy Disassemble check box; "Don't keep the disassemblies" (a Search options row since 2026-12-10) is enabled only with disassembly and implies it.
 * AC-C19-03 Search options are collapsed by default with a "n changed" hint; defaults and help texts as tabulated; Level/Moves sort options are disabled with "(needs disassembly)" in Assemblies mode and fall back to Search order.
 * AC-C19-04 Run buttons are enabled exactly as the state table says; the progress bar, counters, activity text and time estimates update while running; results appear incrementally.
-* AC-C19-05 Placements/Movements/Step have the stated enabling rules; Movements closes itself when the selection has no stored disassembly.
+* AC-C19-05 Movements is the row's only button and has the stated enabling rule: any selected solution, its disassembly stored or not. The explorer closes itself when the selection goes or a search starts.
 
 
 ---
@@ -2511,11 +2522,13 @@ Section label "Step-by-step explorer — advanced"; three equal buttons + a one-
 
 # C20 — Solver tab · right card: Solutions, Disassembly player, Manage, Piece display
 
+> **As built** (product decision 2026-12-12): from the top the card holds the header, the actions row (**Manage solutions ▾ · Movements · Export STL**) and the solutions, which take the rest of the height. The **disassembly player** floats at the bottom centre of the 3D view and the **piece display** ends the left card (C19). **Movements** opens the Movements explorer in the lower part of this card: the solutions fold to two rows (the Slider view to its slider), the selected one in view, and the tree takes the rest, with a close button. While it is open the left card shows as its rail and this card's left edge drags it wider (2026-12-13). See `design/2026-12-10-qtgui-movements-explorer.md`.
+
 **Phase:** P11c. **Legacy:** L129–L136. **Images:** `51-solver-list-view.png`, `52-solver-slider-view.png`, `54-solver-100-solutions-list.png`, `55-solver-none-disassemble.png`, `57-solver-manage-menu-delete-preview.png`, `53-solver-wireframe-xray-chips.png`, `60-solver-no-assemblies.png`. Card width **340 dp** (320 in Minimal). All **browse / play / manage** interaction lives in this card so the user moves back and forth within one screen region; the 3D view only shows the result.
 Vertical layout (fixed sections do not change height with content): header (36) · **selection area** (flexible, ≥ 150, scrolls) · **Disassembly player (fixed 112; Minimal 84)** · sort row (Slider view only) · **actions row** · **Piece display header (36) + list (fixed 104, scrolls; Minimal 76)**.
 
 ## Header
-"Solutions" + count chip (number of **shown** solutions) + a segmented **List | Slider** control (List default; the choice persists). Tooltips: "All solutions at a glance" / "One solution at a time with a slider".
+"Solutions" + count chip (number of **shown** solutions) + a segmented **List | Slider** control (List default; the choice is kept for the session, as in `overview/03`). Tooltips: "All solutions at a glance" / "One solution at a time with a slider".
 
 ## What is listed
 `shown = found assemblies`, **filtered to those that can be taken apart when disassembly checking (or "don't keep") is on**; sorted by the display sort below. Selecting a solution never changes the list; deleting removes entries. With **Assemblies** only, every assembly is listed.
@@ -2543,18 +2556,20 @@ Title row: **"Solution 3"** and "of N" (adds "assemblies" in Assemblies mode); a
 | Assemblies exist but none can be disassembled | "**No solutions to show** N assemblies were found, but none can be disassembled. Switch to “Assemblies” to list them anyway." + button *Show the assemblies* |
 | Never run | "**No results yet** Press Start to search for assemblies." |
 
-## Disassembly player (fixed height 112 dp; 84 in Minimal)
+## Disassembly player (fixed height 72 dp; 60 in Minimal)
+*Over the 3D view since 2026-12-12 (112 and 84 dp in the card before), one row over the slider: the move left, the transport centred, the speed right; no title.*
+
 Title row: "DISASSEMBLY PLAYER" (left) and **"Move 14.2 / 19"** (right, above the controls). Controls row: five **transport buttons** (30 dp): *start* (assembled position) · *back one move* · **play/pause** (primary) · *forward one move* · *end* (fully disassembled), then a **speed select (0.5×, 1×, 2×, 4×, 8×)** at the right. Below, a **full-width move slider** (0…total moves, step 0.05). Playback runs at ≈ 1.2 moves/s × speed and stops at the end; dragging the slider pauses. Moves are the sequence of piece/group translations along the voxel axes; the 3D view shows the pieces at the fractional position. *Replaces the legacy Move slider (L130, "Move 19 (14.2)").*
 **Alternate states (same height):** no stored disassembly → message + button **Analyse disassembly** ("Disassembly was not checked for this assembly." / "No disassembly stored." / "Only the level was kept for this solution — the moves were not stored."); cannot be disassembled → "This assembly cannot be taken apart." (no button); nothing to play → "Nothing to play yet — run the solver to find assemblies."
 
 ## Actions row
-**Manage solutions ▾** (opens the menu below; disabled with no solutions or while analysing) and **Export to STL** (opens the existing legacy *Export Solution to STL* dialog; disabled with no solutions).
-**Manage menu** (popup above the button; each item shows its **legacy abbreviation** at the right) — *the order rule for Before/After is confirmed; the remaining semantics (w/o DA and the five disassembly actions) are still to be verified against `mainwindow.cpp` `[OQ-25]`*:
+**Manage solutions ▾** (opens the menu below; disabled with no solutions; while analysing it reads "Analysing … assemblies" and stops the analysis), **Movements** (the explorer; any selected solution, 2026-12-12) and **Export STL** (opens the existing legacy *Export Solution to STL* dialog; disabled with no solutions).
+**Manage menu** (popup at the button; the items no longer show their legacy abbreviations, given in brackets below, since 2026-12-10) — *semantics as legacy's, resolved in OQ-25*:
 * **Remove assemblies** (*Before* and *After* are relative to the **current sorted order of the list** — confirmed by the product owner — i.e. the rows above / below the selected row as displayed, whatever the display sort is): *This solution only* (At) · *All before this one* (Before) · *All after this one* (After) · *All without a disassembly* (w/o DA) · *All solutions* (All). Every removal asks for **confirmation** (modal: "Delete n solutions? … Deleted solutions cannot be restored." — Cancel / **Delete** in the danger colour) because solution deletion is **not undoable**; a toast confirms "n removed".
 * **Disassemblies:** *Delete the disassembly of this solution* (D DA) · *Delete all disassemblies* (D A DA) — keep the assemblies · *Analyse this assembly's disassembly* (A DA) · *Analyse the disassembly of every assembly* (A A DA) · *Analyse only the missing disassemblies* (A M DA). Analysing shows "Analysing n assembl(y/ies)…", disables Manage, then marks each assembly *stored* or *cannot be disassembled* (and, in disassembly mode, drops the ones that cannot).
 **Hover preview:** in List view, hovering a *Remove* item tints and strikes through exactly the rows that would be deleted.
 
-## Piece display (fixed height 104 dp, scrolls; 76 in Minimal)
+## Piece display (the left card's last section since 2026-12-12; as tall as its chips)
 Header "Piece display" + **Show all** button (resets every piece to solid). Wrapping **chips** (30 dp) for the pieces **present in the current assembly** (copies of a ranged piece are named **S5.1, S5.2, …**; an assembly that uses fewer copies simply lacks the higher ones). **Click cycles solid → wireframe → hidden**; the state is shown **by the chip's appearance, not by words**:
 * **solid** — filled colour swatch, normal chip;
 * **wireframe** — **dotted chip border in the piece colour** and a hollow dotted swatch;
@@ -2582,8 +2597,8 @@ The slider and seekbar **override their native arrow behaviour** with this map. 
 * AC-C20-04 The player has a fixed height in all states; the move counter is above a full-width slider; speeds 0.5×–8×; Analyse appears only when a disassembly could exist.
 * AC-C20-05 Manage actions behave as listed, confirm destructive removals, show the hover preview, and Analyse updates the DA status.
 * AC-C20-07 The keyboard map works identically on the list, the solution slider and the move seekbar; after orbiting, panning or clicking toolbar/view cube with the mouse, the same keys still act on the focused Solutions control; focus survives re-renders.
-* AC-C20-08 Heights of the player and piece display are fixed per density (112/104 Standard, 84/76 Minimal).
-* AC-C20-06 Piece display height is fixed; chips show solid / dotted-border / greyed-out appearances with no state words; ranged copies are S5.1, S5.2…; Show all resets.
+* AC-C20-08 The player's height is fixed per density (72 Standard, 60 Minimal; 112 and 84 until 2026-12-12). The piece display has no fixed height since it is in the left card, which scrolls.
+* AC-C20-06 Chips show solid / dotted-border / greyed-out appearances with no state words; ranged copies are S5.1, S5.2…; Show all resets.
 
 
 ---
@@ -2598,8 +2613,8 @@ The slider and seekbar **override their native arrow behaviour** with this map. 
 * **Motion frame follows shape weight (Shapes ▸ W+/W−):** during the disassembly animation **heavier shapes stay in place and lighter shapes move** relative to them (e.g. a tray stays still while the pieces leave it), instead of letting every piece fly back and forth. The player's move sequence is the same; only which piece is shown as stationary changes.
 * **Piece states** come from the Piece display (C20): *solid* (shaded faces), *wireframe*, *hidden* (not drawn).
 * **Wireframe rendering:** a wireframe piece draws **every edge of its hull — back edges as well as front (back edges slightly fainter)** — with a very faint (≈ 6 %) face tint. **Display ▸ "Show through solid pieces"** (menu section *Wireframe pieces*, **on by default**) draws wireframe pieces **on top** of the solids (X-ray) so a buried piece stays readable; when **off**, solid pieces in front hide the wireframe like any other geometry.
-* **Assembler-state mode** (entered by **Step** in C19): shows the pieces placed so far in their assembled positions, with the caption "Assembler state — k of n pieces placed" (accent, top centre); leaves the mode when a solution is selected.
-* **Explorer drawer** (below) may dock over the lower part of the viewport; the 3D view stays interactive above it.
+* **Assembler-state mode** — *removed with Step (product decision 2026-12-12).* It was entered by **Step** in C19: shows the pieces placed so far in their assembled positions, with the caption "Assembler state — k of n pieces placed" (accent, top centre); leaves the mode when a solution is selected.
+* **Explorer drawer** (below) — *removed (product decision 2026-12-10): the Movements explorer is in the right card (C19).*
 * **Empty scene messages:** "Run the solver to see solutions here" · "Searching…" · "No assembly can be taken apart — nothing to show".
 * **Read-only:** no Edit button, edit cursors, voxel modifiers, layer slab, dim, axes/bounds overlays; keys `1–4`, `E` are ignored; hover does nothing.
 * **Viewport tag** (top-left): P-chip + problem label + "· Solution 3 of 5". **Hint:** the navigation line only ("Drag orbit · Shift/middle-drag pan · Wheel zoom"). **Toolbar:** Orbit, Pan, Display, Focus. **Display menu:** *Wireframe pieces ▸ Show through solid pieces*, *Projection*, *Voxel colour* (the Show ▸ items are hidden).
@@ -2607,15 +2622,17 @@ The slider and seekbar **override their native arrow behaviour** with this map. 
 * **Voxel types:** the scene uses the voxel geometry of the file's type (C14), like the Entities and Puzzle views.
 
 ## Explorer drawer (Placements / Movements) — layout only
+*Removed (product decision 2026-12-10): there is no drawer. Movements is in the right card, below the solutions (design/2026-12-10-qtgui-movements-explorer.md); Placements is not ported. Kept below for reference.*
+
 Replaces the two legacy browser windows. A **docked panel over the bottom of the viewport**: height **250 dp**, 12 dp inset left/right/bottom, radius 14, shadow; header: segmented **Placements | Movements**, a muted caption ("Assembly search tree" / "Disassembly search (breadth-first)"), spacer, close ×. Body: left list (230 dp; rows with a label and a count, selected row accent) and a right pane with the controls **◀ Back · Step ▶ (primary) · Run ▶▶ · Reset**, an info paragraph describing the current depth/state, and a row of numbered **depth chips** (reached ones filled). *Placements* lists, per piece, the number of possible placements and the depth of the assembly search; *Movements* lists the breadth-first levels of the disassembly search with their state counts, and the 3D view shows a representative position of the selected state. **The contents of the legacy windows are not specified yet `[OQ-28]`**; this section fixes only where they live and how they are operated. The drawer can be open while the player and lists are used.
 
 ## Acceptance criteria
 * AC-C21-01 The scene shows the selected solution at the player's move position with the whole assembly rotating as one object; piece states (solid/wireframe/hidden) are honoured.
 * AC-C21-02 Wireframe pieces show all hull edges (back edges fainter) with a ≈ 6 % tint; the Display option "Show through solid pieces" (default on) toggles X-ray vs normal occlusion.
-* AC-C21-03 Step shows assembler-state mode with the caption and the placed pieces; selecting a solution leaves it.
+* AC-C21-03 *Removed with Step (product decision 2026-12-12).*
 * AC-C21-06 With unequal shape weights, heavier shapes stay stationary and lighter ones move during playback.
 * AC-C21-04 The Solver viewport has no editing affordances; toolbar and Display menu are as listed; tag, hint and status text as specified.
-* AC-C21-05 The explorer drawer docks over the viewport (250 dp) with the specified header, list, controls and depth chips; opening/closing never changes the card layouts.
+* AC-C21-05 *Removed with the drawer (product decision 2026-12-10); the Movements explorer opens in the right card, below the solutions.*
 
 
 ---
@@ -2637,6 +2654,7 @@ Modal or non-modal window (720 × 560 dp, resizable; in the mock: the Settings c
 | **Entities — shapes list** | `↑`/`↓` previous/next shape · `Alt+↑`/`Alt+↓` move earlier/later (renumbers) · `F2`/`Enter`/double-click rename (Enter commits, Esc cancels) · `Del` delete · `Ctrl+D` duplicate · right-click row menu · drag to reorder |
 | **Puzzle** | `+`/`−` one more/one fewer copy of the selected piece · `Del` remove it from the puzzle · double-click chip / `+` add · drag chip in / tile out · right-click tile or chip menu · click a piece in 3D to select |
 | **Solver** *(focus on list, solution slider or move seekbar)* | `Space`/`Enter` play/pause · `←`/`→` one move · `Shift+←/→` assembled / fully disassembled · `↑`/`↓` previous/next solution · `Home`/`End` first/last (seekbar: start/end) · `PgUp`/`PgDn` ±8 solutions · `Del` remove solution (list, asks first) · `Esc` pause · double-click row play · header click sort/reverse · piece chip `Space`/`Enter` cycle, `←`/`→` move · orbiting/clicking in 3D keeps focus in the Solutions card |
+| **Movements** *(Solver, the Movements tree focused; 2026-12-10)* | `↑`/`↓` previous/next row · `→`/`←` expand, then first move / collapse, then up · `Home`/`End` first/last row · `A` Analyze · `Shift+A` Analyze all, again to stop · `P` Prune · `Enter` or double-click a loop: go to its state · hover a move: its pieces solid, the others wireframe · `Esc` close |
 | **Dialogs and menus** | `Esc` close · `Enter` commit rename / number field · `Space`/`Enter` toggle switch |
 
 ## Acceptance criteria
@@ -2723,9 +2741,9 @@ Restyled File ▸ New with the one-time **voxel type** radio cards (Brick presel
 
 ## P11 — Solver tab (C19, C20, C21) — after P10 and P5
 * **P11a Model & controller:** bind options, run state machine, progress/counters, solutions (+ stored disassemblies/levels), Analyse and Delete commands (confirmation, not undoable), derived `solutions_shown`. **Exit:** unit tests for filtering, sorting (incl. reverse), enabling rules.
-* **P11b Left card (C19):** problem selector, radio cards, collapsible options, run row + progress + status grid, explorer buttons. **Exit:** AC-C19-01…05.
+* **P11b Left card (C19):** problem selector, radio cards, collapsible options, run row + progress + status grid, piece display. **Exit:** AC-C19-01…05.
 * **P11c Right card (C20):** List and Slider views with smooth scrubbing, fixed-height player (0.5–8×), Manage menu with hover preview and confirmation, Export, fixed-height piece display. **Exit:** AC-C20-01…06.
-* **P11d Scene & drawer (C21):** per-move scene, wireframe/X-ray rendering, assembler-state mode, read-only viewport, docked explorer drawer. **Exit:** AC-C21-01…05.
+* **P11d Scene (C21):** per-move scene, wireframe/X-ray rendering, read-only viewport, the floating player, the Movements explorer in the right card. **Exit:** AC-C21-01, 02, 04, 06.
 
 ## P12 — Density, keyboard model, help window (after P11; can run in parallel with P8)
 * **P12a Density:** geometry tokens for Standard/Minimal (`foundations/density.md`), the Settings row, Minimal caption/help-to-tooltip rules, rotated rail captions, inline short labels, auto-hiding toolbar. **Exit:** AC-DEN-01…05.
@@ -2733,7 +2751,7 @@ Restyled File ▸ New with the one-time **voxel type** radio cards (Brick presel
 * **P12c Help window (C22):** generated from the input-map table; search. **Exit:** AC-C22-01…03.
 
 ## P8 — Polish & cut-over
-Dark-theme audit (all components), accessibility pass (tab order, focus rings, names), performance budgets (test plan §6), tooltip texts audit vs specs, high-contrast check, minimum window 1280×800, make the RmlUi front-end the default and remove the legacy Entities UI, delete dead code, update user docs/screenshots.
+Dark-theme audit (all components), accessibility pass (tab order, focus rings, names), performance budgets (test plan §6), tooltip texts audit vs specs, high-contrast check, minimum window 960×640, make the RmlUi front-end the default and remove the legacy Entities UI, delete dead code, update user docs/screenshots.
 **Exit:** full test plan green; screenshot diff vs `reference/screenshots` accepted; legacy code removed; changelog entry.
 
 
@@ -2854,11 +2872,11 @@ New cursors (`edit-fixed|variable|erase|paint`) have no legacy equivalent.
 | L120 | Tabs Entities / Puzzle / Solver | N50 | Workspace rail (C15) | Moved |
 | L121 | "Parameters" problem list | N70 | **Problem selector** button + popover (C19) | Replaced |
 | L122 | **Disassemble**, **Drop Disassemblies** check boxes | N71 | **"What to check" radio cards** + sub-switch "Don't keep the disassemblies" | Replaced |
-| L122 | **Just Count**, **Keep Mirror Solutions**, **Expnsv Rot Check**, **Keep Rotated Solutions** | N72 | Search-options switches (collapsible) | Kept, renamed ("Thorough rotation check") |
+| L122 | **Just Count**, **Keep Mirror Solutions**, **Expnsv Rot Check**, **Keep Rotated Solutions** | N72 | Search-options switch (collapsible) | Expnsv Rot Check kept, renamed "Thorough rotation check"; the other three not offered (2026-12-10) |
 | L123 | **Sort by** dropdown (Moves for Complete Disassembly …) | N73 | "Sort found solutions by": Search order (id), Number of pieces, Level, Moves | Extended (id, pieces); Level/Moves need disassembly `[OQ-27]` |
-| L124 | **Drop**, **Limit** inputs | N74 | Steppers "Drop below level", "Limit" | Kept `[OQ-26]` |
+| L124 | **Drop**, **Limit** inputs | N74 | Steppers "Keep every", "Limit" | Kept (OQ-26) |
 | L125 | **Prepare / Start / Continue / Stop** | N75 | Run row with state-based enabling | Kept `[OQ-29]` |
-| L126 | **Placements / Movements / Step** (separate windows) | N76 | Step-by-step explorer buttons + **docked explorer drawer** (C21) | Kept, docked `[OQ-28]` |
+| L126 | **Placements / Movements / Step** (separate windows) | N76 | **Movements** button and explorer in the right card (C20) | Movements rebuilt (2026-12-10); Placements (2026-12-10) and Step (2026-12-12) dropped (OQ-28, OQ-29) |
 | L127 | Progress bar "0.0000%" | N77 | Progress bar + "0.0 %" | Kept |
 | L128 | Activity / Assemblies / Solutions / Time used / Time left | N78 | Status grid | Kept |
 | L129 | **Solution** slider | N79 | Solutions **List ⁄ Slider** (smooth scrubbing) | Kept + new List |
@@ -2866,7 +2884,7 @@ New cursors (`edit-fixed|variable|erase|paint`) have no legacy equivalent.
 | L131 | "Assembly:1 Solution:1" | N81 | Detail tiles (Slider) / columns (List) | Merged |
 | L132 | **Sort by Number / Level / Disasm / Pieces** | N82 | List column headers + Sort-by segment (same state); "Disasm" → "Moves" | Kept |
 | L133 | **Delete: All / Before / At / After / w/o DA** | N83 | **Manage solutions ▾ ▸ Remove assemblies** (with hover preview + confirmation) | Replaced `[OQ-25]` |
-| L134 | **D DA / D A DA / A DA / A A DA / A M DA** | N84 | Manage solutions ▸ **Disassemblies** (plain-language labels, legacy abbreviations shown) | Replaced `[OQ-25]` |
+| L134 | **D DA / D A DA / A DA / A A DA / A M DA** | N84 | Manage solutions ▸ **Disassemblies** (plain-language labels; no legacy abbreviations since 2026-12-10) | Replaced `[OQ-25]` |
 | L135 | **Export Solution to STL** | N85 | **Export to STL** button | Kept |
 | L136 | Piece list (S2…S7) with visibility cycling | N86 | **Piece display** chips (appearance = state; S5.1/S5.2 for ranged pieces) | Kept, restyled |
 | L137 | 3D viewer with view cube (read-only) | N87 | Solver scene (C21) | Kept, + wireframe X-ray option |
@@ -3019,16 +3037,16 @@ IDs map to acceptance criteria (AC) in the component specs.
 * **T-C19-1** Selecting each radio card toggles disassembly; "Don't keep the disassemblies" is enabled only with disassembly and turns disassembly on if enabled. (AC-C19-02)
 * **T-C19-2** Search options collapsed by default; change one → header shows "· 1 changed"; in Assemblies mode the Level and Moves sort options are disabled "(needs disassembly)" and the effective sort is Search order. (AC-C19-03)
 * **T-C19-3** Run states: idle → Prepare (preparing → ready) → Start (running: only Stop enabled, progress and counters rise, results appear incrementally) → finished; Stop → paused (Continue enabled) → Continue. (AC-C19-04)
-* **T-C19-4** Placements/Movements/Step enabling; Movements closes when the selected solution has no disassembly; Step shows the assembler-state caption and cycles 0…n. (AC-C19-05, AC-C21-03)
+* **T-C19-4** Movements enabling: a selected solution with and without a stored disassembly; the explorer closes when the selection goes and when a search starts. (AC-C19-05)
 * **T-C20-1** Fixture with 12 assemblies / 5 disassemblable: Disassembly mode lists 5, Assemblies mode lists 12; fixture with 0 disassemblable shows the empty state and the "Show the assemblies" shortcut. (AC-C20-03)
 * **T-C20-2** List: header click sorts, second click reverses (▲▼), arrows/Home/End/PageUp/PageDown move selection, double-click plays; 100 rows scroll smoothly. (AC-C20-01)
 * **T-C20-3** Slider: drag across all solutions — the slider DOM element is never replaced and the 3D/labels update at least once per frame; Prev/Next buttons disable at the ends. (AC-C20-02)
 * **T-C20-4** Player height is 112 dp (84 in Minimal) for stored / level-only / not-checked / cannot-disassemble / nothing states and for solutions with 6 or 7 pieces; counter above a full-width slider; speeds 0.5×–8× (8× covers ≈ 9.6 moves/s). (AC-C20-04)
 * **T-C20-5** Manage: each Remove item shows the hover preview on exactly the affected rows, asks for confirmation, and removes them; Analyse updates DA icons and drops non-disassemblable assemblies in disassembly mode. (AC-C20-05)
-* **T-C20-6** Piece display: fixed 104 dp (76 in Minimal) with 6 or 7 chips; click cycles solid → dotted-border → greyed-out; no state words; Show all resets; S5.1/S5.2 naming. (AC-C20-06)
+* **T-C20-6** Piece display with 6 or 7 chips; click cycles solid → dotted-border → greyed-out; no state words; Show all resets; S5.1/S5.2 naming. (AC-C20-06)
 * **T-C21-1** Wireframe piece: all hull edges drawn (back fainter) with ≈ 6 % tint; Display ▸ "Show through solid pieces" on → visible through solids, off → occluded. (AC-C21-02)
 * **T-C21-2** Solver viewport has no Edit button, modifiers or overlays; `1–4`/`E` do nothing; Display menu shows Wireframe pieces, Projection, Voxel colour only. (AC-C21-04)
-* **T-C21-3** Explorer drawer docks (250 dp) over the viewport, switches Placements ⁄ Movements, closes with ×; the sidebars do not change. (AC-C21-05)
+* **T-C21-3** *Removed with the drawer (product decision 2026-12-10).*
 
 ### Rev 5.2 additions
 * **T-C11-5** In each workspace collapse the left, then the right card: the centre grows to the freed width (Standard 864 → 1156 → ≈ 1410 dp at 1600 dp; Minimal 970 → 1250 → ≈ 1460), nothing overlaps, the rails show the expand button and a vertical title; switch workspaces and back — each workspace restored its own collapse state. (AC-C11-02, AC-C11-04)
@@ -3319,8 +3337,8 @@ Build the **framework-neutral controller layer** against `overview/06-ui-contrac
 | OQ-25 Manage-solutions semantics (Delete/Analyse buttons) | As legacy: All / Before / At / After (over the list's shown order) / without a disassembly remove saved solutions; Delete the disassembly keeps the level (`removeDisassembly` leaves a `separationInfo_c`); Analyse runs `disassembler_0_c` in the background. All only mark the file modified | `gui/mainwindow.cpp` `cb_DeleteSolutions`, `cb_DeleteDisasm`, `cb_AddDisasm`; `uicore/solver.cpp` (`toRemove`) | C20 note | 2026-11-13 / implementation |
 | OQ-26 Legacy Drop field | It is `solutionDrop`: keep only every n-th solution (1…10⁸, default 1), not a level. The row is "Keep every" | `lib/solvethread.h` `setSolutionLimits` | C19 deviation | 2026-11-13 / implementation |
 | OQ-27 Solver sort options / Limit | Search order and Number of pieces → `SRT_UNSORT` (pieces by the live sort), Level → `SRT_LEVEL`, Moves → `SRT_COMPLETE_MOVES` (default); at the limit the sorted ones keep the most complex. Level and Moves need disassembly. The limit is 1…10⁸ | `lib/solvethread.cpp`, `uicore/solver.cpp` | C19 note | 2026-11-13 / implementation |
-| OQ-28 Placement & Movement browsers | Placements: piece list and a placement stepper over the assembler's state; Movements: the selected disassembly's levels, driving the player. Legacy's tree of disassembler nodes is not ported (README deferred) | legacy `gui/placementbrowser.cpp`, `movementbrowser.cpp`; `qml/ExplorerDrawer.qml` | C21 note | 2026-11-13 / implementation |
-| OQ-29 Prepare/Start/Continue/Stop/Step semantics | As legacy: Start clears the results and solves, Prepare stops after the preparation, Continue runs the problem as it is, Stop pauses, Step is one assembler step on the GUI thread. Continue is enabled after Prepare (the spec's table disables it) | `gui/mainwindow.cpp` `cb_BtnStart` …; `uicore/solver.cpp` (`runButtons`) | C19 deviation | 2026-11-13 / implementation |
+| OQ-28 Placement & Movement browsers | Placements: piece list and a placement stepper over the assembler's state; Movements: the selected disassembly's levels, driving the player. Legacy's tree of disassembler nodes is not ported (README deferred). 2026-12-10: Placements dropped; Movements rebuilt on the node tree (`btui::MovementTree`, `design/2026-12-10-qtgui-movements-explorer.md`) | legacy `gui/placementbrowser.cpp`, `movementbrowser.cpp`; `qml/ExplorerDrawer.qml` | C21 note | 2026-11-13 / implementation; 2026-12-10 / product |
+| OQ-29 Prepare/Start/Continue/Stop/Step semantics | As legacy: Start clears the results and solves, Prepare stops after the preparation, Continue runs the problem as it is, Stop pauses, Step was one assembler step on the GUI thread (removed 2026-12-12). Continue is enabled after Prepare (the spec's table disables it) | `gui/mainwindow.cpp` `cb_BtnStart` …; `uicore/solver.cpp` (`runButtons`) | C19 deviation | 2026-11-13 / implementation |
 | OQ-30 Move label / slider semantics | The seekbar runs 0…`sumMoves()`; the label is "Move 14.2 / 19", as the spec says | legacy `SolutionAnim`; `uicore/solver.cpp` (player arithmetic) | — | 2026-11-13 / implementation |
 | OQ-31 Groups in Solver UI | The disassembler moves a group's pieces together; nothing extra in the player | `lib/disassembler_*` | — | 2026-11-13 / implementation |
 | OQ-32 Just count UI | Moot: Just count is not offered (2026-12-10, PR #216 review); it was: nothing saved, the counters count, the list's empty state says the run only counted | `lib/solvethread.cpp` `PAR_JUST_COUNT` | — | 2026-11-13 / implementation; 2026-12-10 / product |
@@ -3351,6 +3369,11 @@ are the owner's; the rest the implementation's, measured or argued there.
 | C16 P-chip | accent-blue chip | neutral chip (panel2, line2 border, text colour) | the accent reads as selected; problems have no colour (product decision 2026-11-14) |
 | C16 Change… list | chip, label, voxel count | shape picture, code, label, voxels; the current result's row selected; the largest shape's count in the accent | easier to tell shapes apart; hints at the likely result without looking selected (product decisions 2026-11-14, -15) |
 | C18 optional copies | translucent, dashed outlines | drawn as the fixed copies; the caption says "(optional)" | dashes read as a broken grid at screen size (product decision 2026-11-14) |
+| C16 sizes, F2 | tiles 96 × 50; `F2` renames | tiles 96 × 44 (78 × 40 in Minimal); `Enter` or a double-click renames | the Entities cards' scale (2026-11-07); `F2` stays Save |
+| C17 groups | at most one per piece; the section hidden without groups | several per piece, a count in each; the section always shows | the library's meaning (OQ-20, product decision 2026-11-06) |
+| C17 card, matrix | "Selected piece"; a Default row and column; cells 34 × 28 | "Piece & rules"; no Default; cells 30 × 24, the axes named | it holds more than the piece; Default goes anywhere (OQ-22) |
+| C18 layout | result, SELECTED slot, copies 5 per row | two zones, copies bracketed by shape, a stack per shape past 16 copies; the selected piece has its own view in the right card | the slot read as part of the puzzle (product decisions 2026-11-17, -28) |
+| C18 clicks (AC-C18-03) | the result and empty space do nothing | they deselect | product decision 2026-11-17 |
 | C06 slab | one layer step thick | the layer's cells as drawn | spheres overlap (product decision 2026-10-27) |
 | C06 ghosts | — behind voxels; Paint on all voxels | 35 % behind voxels; only cells that change | find inner cells; one rule with the 2D preview |
 | C06 voxels | variable 50 % | 60 %; Classic and STL styles | earlier phases |
@@ -3366,8 +3389,10 @@ are the owner's; the rest the implementation's, measured or argued there.
 | C19 Run | Continue disabled in *ready* | enabled after Prepare | legacy's Continue runs the prepared search (OQ-29) |
 | C19 options | kept with the file | per problem for the session | the file format has no place for them; legacy keeps them per window |
 | C20 Manage | Delete the disassembly → not checked | → level only | `removeDisassembly` keeps the level (OQ-25) |
-| C19/C21 explorer | Placements, Movements and the docked drawer (AC-C21-05) | the buttons disabled, no drawer; Step kept | not meaningful yet; deferred past P8 (product decision 2026-11-16) |
-| C20 heights | the piece display a fixed height (AC-C20-08); the list the height left | the list ten rows, the Slider view as tall as it needs, the piece display the rest (its height a minimum) | product decision 2026-11-16 |
+| C20 Manage menu | items show legacy's abbreviations | they do not | review of 2026-12-07 (2026-12-10) |
+| C21 tag | "P1 label · Solution 3 of 5" | shortens step by step in a narrow view: the name elided, "Soln 3/5", a second line, under the toolbar | it ran under the toolbar (2026-12-10) |
+| C19/C21 explorer | Placements, Movements and the docked drawer (AC-C21-05) | Movements in the right card, for any selected solution; no drawer; Placements and Step removed | Placements not ported (product decision 2026-12-10), Step removed (2026-12-12); the explorer belongs beside the solutions (design/2026-12-10-qtgui-movements-explorer.md) |
+| C20 layout, heights | player and piece display under the list, fixed heights (AC-C20-08) | the actions above the list, which takes the height left; the player floats over the 3D view; the piece display ends the left card | product decision 2026-12-12 (it replaces 2026-11-16's ten rows) |
 | C20 Slider view | Sort by under the player | under the slider | it orders the slider (product decision 2026-11-16) |
 | C20 player | — | the five transport buttons one Tab stop, arrows among them | one stop per control group (product decision 2026-11-16) |
 | C20 list refresh | — | 5 Hz, 2 Hz above 2,000 solutions, not while hidden; only new solutions read | lists of 40,000+ solutions during a solve (2026-11-15) |
@@ -3379,5 +3404,5 @@ and is logged in `src/qtgui/README.md` ▸ *P11 decisions*.
 
 | Area | Added | Why |
 |---|---|---|
-| Undo (03 §4) | Undo and redo ask before they drop solutions, under the session's one warning | the history keeps no solutions (product decision 2026-11-14) |
+| Undo (03 §4) | A step keeps the solutions its edit dropped, in a 512 MiB budget for all open histories, and undo brings them back; undo and redo ask, under the session's one warning, only when they would drop solutions no step holds | solutions can be large (product decisions 2026-11-14) |
 | Manage ▸ Analyse (C20) | Results stored by assembly number; only the analysed rows re-read, at the list's rate | 19.9 s → 8.2 s, input waits 402 → 32 ms on 42,873 solutions |

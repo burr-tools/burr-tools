@@ -15,6 +15,8 @@
 | `buildqueue` | work left for later (`App.builds`): `BuildQueue`, steps a gap apart after start-up; `BuildJob`, a card built in turn or when needed; `BatchedRows`, a list's rows a batch at a time; tests in `test_builds.cpp` |
 | `puzzlecontroller`, `rowsmodel` | the Puzzle workspace (C16, C17): selection, the lists, each change through `btui::problemlist` as one undo step (`App.puzzle`); the 3D scene's frames are `ViewportController`'s. `RowsModel` takes rows whole, by key, or as removals and insertions at known places (the Solver's list) |
 | `solvercontroller` | the Solver workspace (C19–C21): the solver thread and the background analysis, polled; the solutions, the player, the piece chips, Manage; the busy gate it sets on the document (`App.solver`) |
+| `movementscontroller` | the Movements explorer (C21, `App.solver.movements`): `btui::MovementTree` as tree rows with their lines and loop lanes, the selection and the scene it leads, the hover highlight, following the player, Analyze all in time slices; drawn by `MovementsPanel.qml`, the lower part of `SolverRightCard.qml` while open |
+| `movelinesitem` | a Movements row's tree lines or loop lanes, one scene graph item (`MoveLines` in QML) |
 | `inspectorcontroller` | the inspector (C03–C05): sections' open state, each voxel type's Transform buttons, whether an operation may run and why not, running it through `btui::shapeops`, its 3D preview |
 | `voxelviewport`, `viewcubeitem`, `scenerenderer`, `offscreenrenderer`, `pipelinecache`, `earlydevice`, `shaders/` | the 3D view on QRhi: render thread, offscreen renders, pipeline cache, shaders compiled by `qsb` |
 | `theme.{h,cpp}`, `resources/design-tokens.json` | every colour, size and duration of the spec, light and dark, Standard and Minimal |

@@ -119,7 +119,6 @@ namespace btui {
     int action = -1;
     int solveState = 0;            ///< problem_c's solveState_e (SS_UNSOLVED…)
     bool canContinue = false;      ///< problem_c::canStartSolving() while SS_SOLVING
-    bool hasAssembler = false;     ///< a prepared or stopped search is in memory
     bool prepared = false;         ///< the last run of it was Prepare
     bool busy = false;             ///< an analysis runs
     bool analysing = false;        ///< an analysis runs, of this problem or another, not told to stop yet: Stop stops it
@@ -127,10 +126,9 @@ namespace btui {
 
   RunState runState(const RunFacts & f);
 
-  /* the Run row's and the explorer's buttons (C19 table; OQ-29) */
+  /* the Run row's buttons (C19 table; OQ-29) */
   struct RunButtons {
     bool prepare = false, start = false, cont = false, stop = false;
-    bool placements = false, step = false;
     bool operator==(const RunButtons &) const = default;
   };
   RunButtons runButtons(const RunFacts & f);
@@ -404,8 +402,6 @@ namespace btui {
     bool operator==(const PieceChip &) const = default;
   };
   std::vector<PieceChip> pieceChips(const problem_c & prob, const assembly_c * assembly);
-  /* every piece the problem may hold, placed or not (the explorer's list) */
-  std::vector<PieceChip> pieceChips(const problem_c & prob);
 
   /* Export Solution to STL (legacy stlExportSolution_c): the shapes the
    * assembly places, each once, ascending. Their files are named by
