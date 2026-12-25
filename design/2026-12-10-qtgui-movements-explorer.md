@@ -1,7 +1,8 @@
 # burrtools-qt: the Movements explorer
 
-2026-12-10. Placements is removed (549131ce); this is the plan for the one
-explorer that stays. Mock: "BurrTools Movements explorer mock" (claude.ai
+2026-12-10. Placements is removed; this is the plan for the one explorer
+that stays. **Sections 2 to 5 are the plan as first written; section 6 says
+what was built and wins where they differ, section 7 the status.** Mock: "BurrTools Movements explorer mock" (claude.ai
 artifact, private to the owner), drawn in the look of the Sliding and Turns mock.
 
 ## 1. What legacy does, and what it lacks
@@ -55,7 +56,7 @@ Toolkit-free, Catch2-tested `[ui][movements]`.
 - **Analyze all.** `analyzeStep(budget)` runs part of a BFS queue and returns progress, so the caller drives it on a worker and can stop between steps. The tree is guarded by one mutex; the UI reads a snapshot (rows) per tick, the same way `SolverController` polls `solveThread_c`.
 - **Prune(id).** Marks nodes pruned; `undoPrune()` restores the last set. Pruned nodes leave the hash map, so a later Analyze can find them again.
 - **The solution path.** It walks the stored `separation_c` from the assembly: `getState(i)` gives positions for each step; `getRemoved()` and `getLeft()` are the parts. A tree node is on the path when its positions equal the matching `state_c` for its part (compare relative to the part's first piece). Each node is checked once, when it is added, so the meter is cheap.
-- **Labels.** `moveLabel(node)` returns the direction and amount from the parent→child position difference, as in legacy, and names pieces by `btui` piece chips (`pieceChips(prob, assembly)`, kept in 549131ce). Rotations (`isRotation()`) read `turns A about +z`.
+- **Labels.** `moveLabel(node)` returns the direction and amount from the parent→child position difference, as in legacy, and names pieces by `btui` piece chips (`pieceChips(prob, assembly)`). Rotations (`isRotation()`) read `turns A about +z`.
 - **Positions for display.** `positions(id)` returns a `piecePositions_c` (`fixedPositions_c` already wraps a node), and `between(a, b, t)` interpolates for the animation.
 
 ### 3.2 Qt
@@ -220,11 +221,10 @@ Built from the Sliding and Turns mock's explorer and the product feedback of
 | M6 Add movement, push/pull | Not ported (§6) |
 | M7 docs, Help | Done: README, the spec review rows, Help ▸ Shortcuts "Movements" |
 
-Commits on `feat/qt-movements-explorer`: 549131ce/a0e884da (Placements
-removed), efc0f2ad (this plan), 28b89bdf (`movementAnalysator_c::
-setSkipPartialRemovals`, off by default), 90e84c3d (the explorer, the
-right-card layout, the floating player, Step removed), 01a6e1cc (the QML
-review's fixes: the marker through its row's toggle action, plain text and
+In #246 (`feat/qt-movements-explorer`): Placements removed; this plan;
+`movementAnalysator_c::setSkipPartialRemovals`, off by default; the explorer
+with the right-card layout, the floating player and Step removed; the QML
+review's fixes ( the marker through its row's toggle action, plain text and
 names, the disabled button's tooltip, Export STL's name, the card edge on
 pointer handlers and tokens).
 
@@ -241,6 +241,10 @@ Review of #246 (akoehn, 2026-12-19), fixed 2026-12-21:
   replaced disassembly opens a tree of its own.
 - The path's rows say the player's move number, the others their depth; a
   loop names the move it goes back to (decided with the user).
+- 2026-12-23: a removal stored by an older version is known as one (it lies
+  30000 a unit away, today's 20000), so the path goes on past it.
+  PelikanBurr, AlPackino, CubeInCage and DraculasDentalDesaster are such
+  files.
 
 Open, not blocking:
 - ~~A click on a row's marker probably selects the row too.~~ It did

@@ -37,7 +37,7 @@ it can replace it.
 | — Entities review (2026-10-29) | The Shapes tab against the spec: every AC of C00–C14 and C22, the element ids both ways, the docs; saving after every kind of edit tested (`TestSaving`) | Done; findings in *Spec review of the Entities workspace* below |
 | — Puzzle review (2026-11-14) | The Puzzle tab against the spec: every AC of C16–C18 and those of C11, C15 and the density that name it, the element ids, the test plan's T-C16 … T-C18 | Done; findings in *Spec review of the Puzzle workspace* below |
 | P10 Puzzle (C16, C17, C18) | The problems (new, duplicate, delete, rename inline, reorder by the grip, the list's keys), the Result card, In this puzzle as tiles or a table, All pieces with add by +, double-click or drag, the summary strip and status sentence; the Piece & rules card: the selected piece's count, range and groups, Groups, the labelled colour matrix; both collapsed rails; the 3D scene: one object per copy, each turning in place; the PieceTile, LibraryChip, SummaryStrip, MatrixToggle, DashedFrame primitives | Done (third cut); decisions in *P10 decisions* |
-| P11 Solver (C19, C20, C21) | Solver card: the problem, What to check, Search options (n changed), Prepare / Start / Continue / Stop with the progress bar, activity, counters and times, the piece chips (Placements removed 2026-12-10, Step 2026-12-12); Solutions card: Manage (remove with hover preview and confirmation, delete and analyse disassemblies in the background), Movements and Export Solution to STL above List (sortable headers, DA marks, moves bars) and Slider views, the empty states; the disassembly player (0.5×–8×, fixed height) floating at the 3D view's bottom centre; the 3D scene of the selected solution at the player's move, wireframe pieces (the outlines Entities draws round variable voxels, Show through solid pieces), the docked explorer drawer (built, then taken out for #216; back on 2026-12-10 as the Movements explorer, in the Solutions card under the list since 2026-12-12: legacy's movement tree with Analyze, Analyze all, Prune, loops and the solution's path, following the player); edits refused while a solve or an analysis runs; the PieceChipButton and DaMark primitives. Beyond the spec (2026-11-15/16): lists of tens of thousands of solutions (incremental reads, 5 / 2 Hz), Analyse (opening a large file in stages and the faster XML parser moved to `feat/staged-loading` and the XML stack of #232-#234) by assembly number | Done (fourth cut, draft #216): every AC of C19–C21 built; decisions in *P11 decisions*, plan and resolved open questions in `design/2026-11-13-qtgui-solver-workspace.md`; *Spec review of the Solver workspace* below lists the criteria still without a test |
+| P11 Solver (C19, C20, C21) | Solver card: the problem, What to check, Search options (n changed), Prepare / Start / Continue / Stop with the progress bar, activity, counters and times, the piece chips (Placements removed 2026-12-10, Step 2026-12-12); Solutions card: Manage (remove with hover preview and confirmation, delete and analyse disassemblies in the background), Movements and Export Solution to STL above List (sortable headers, DA marks, moves bars) and Slider views, the empty states; the disassembly player (0.5×–8×, fixed height) floating at the 3D view's bottom centre; the 3D scene of the selected solution at the player's move, wireframe pieces (the outlines Entities draws round variable voxels, Show through solid pieces), the docked explorer drawer (built, then taken out for #216; back on 2026-12-10 as the Movements explorer, in the Solutions card under the list since 2026-12-12: legacy's movement tree with Analyze, Analyze all, Prune, loops and the solution's path, following the player); edits refused while a solve or an analysis runs; the PieceChipButton and DaMark primitives. Beyond the spec (2026-11-15/16): lists of tens of thousands of solutions (incremental reads, 5 / 2 Hz), Analyse by assembly number (opening a large file in stages moved to `feat/staged-loading`; the faster XML parser came with #232-#234) | Done (fourth cut, #216, merged 2026-12-10): every AC of C19–C21 built; decisions in *P11 decisions*, plan and resolved open questions in `design/2026-11-13-qtgui-solver-workspace.md`; *Spec review of the Solver workspace* below lists the criteria still without a test |
 
 ### Deferred to the next phase
 
@@ -67,7 +67,7 @@ below, lists them per phase).
 | The solver QML's AOT count | `qtgui_qml_aot` | The Solver's QML took CI's Qt 6.11 count from 917 to 1052 (baseline raised 2026-11-16 from #216's report), 1026 after the same day's Solutions card changes (the drawer removed; the transport's RovingFocus lookups, which stay with the engine as ActionButton's do): SolverRightCard 61, SolverLeftCard 17, PieceChipButton 19, Main 70 -> 80, StlExportDialog 22 -> 25, RadioCard 1 (LibraryChip 4 -> 2). Most are the known causes above (QColor, fonts, shadowable methods); the new files have not had the typing pass yet | P8 |
 | Playing a disassembly that turns pieces | #231 | The player moves pieces along the axes only; a stored disassembly with rotations (`separation_c::sumRotations()`) is listed with its level and moves, but its player says "This disassembly turns pieces; the player can't show turns yet" (`PlayerState::HasTurns`). An analysis, which searches without turns, keeps such a disassembly rather than calling the assembly *cannot be disassembled* (2026-12-10) | After P8 |
 | The movements explorer for turning disassemblies | C21, #231 | Built 2026-12-10 (`design/2026-12-10-qtgui-movements-explorer.md`); its tree searches slides, so a stored disassembly that turns pieces is not marked as its path, and the player cannot play it. **Placements is removed for good** (product decision 2026-12-10): legacy's placement browser is not ported. **Step is removed** (2026-12-12): the assembler's `debug_step`, its stepped scene and caption, with the left card's Advanced section | After P8 |
-| Fade-out of removed pieces as a setting | legacy `fadeout` | Pieces that leave the assembly fade (legacy's default); legacy's setting to turn that off has no Settings row yet | P8 |
+| Fade-out of removed pieces as a setting | legacy `fadeout` | Pieces that leave the assembly fade (legacy's default). Settings ▸ 3D view has the row (*Fade out removed pieces*, `fadePieces`), but the Solver's scene does not read it: they fade whatever it says | P8 |
 | Small piece buttons | WCAG 2.5.8 (2.2) | The library chip's − and + are 16 x 20, the tile's 22 wide (18 in Minimal): fine for 2.1 AA, short of 2.2's 24 x 24. Wider ones change the fixed sizes of C16 | P8 |
 | The matrix at the top colour counts | performance guide | A shut section builds nothing, but an open matrix at 63 colours is 3969 items, about 3 s to first draw (20 colours 155 ms). A view that reuses its cells would need a table model | After P8 |
 | One draw per shape | performance guide | A selection rebuilds the Puzzle scene's one mesh; `maxSceneVertices` keeps that under about a third of a second by leaving copies out. Instancing each shape would remove both the cost and the limit | After P8 |
@@ -94,10 +94,11 @@ Everything that decides *what* happens — which menu holds which command,
 how the camera turns, which faces a voxel shows, how wide a card is — sits in
 `src/uicore`, free of Qt and FLTK, so it is tested without a window and
 could serve another front end. `src/qtgui` turns it into Qt objects and
-pixels. The legacy GUI (`src/gui`) shares the library and two files with
+pixels. The legacy GUI (`src/gui`) shares the library and three files with
 it: `src/uicore/puzzlehistory`, the undo history, which gained a depth limit
-both use, and `src/uicore/palette`, the piece colours, which legacy's
-`piececolor` wraps.
+both use, `src/uicore/palette`, the piece colours, which legacy's
+`piececolor` wraps, and `src/uicore/stlnames`, the file names of Export
+Solution to STL.
 
 So the interface `src/qtgui` builds on has two parts: uicore, and the
 library's own classes (`puzzle_c`, `voxel_c`, `problem_c`, `disassembly_c`,
@@ -547,8 +548,10 @@ the network.
   loaded when first opened, the Direct3D device made early on a thread;
   first paint ~0.3 s and app ready ~0.5 s warm on Windows (the performance
   guide has the measurements and what was tried).
-- Saving a puzzle writes beside the file and renames it over, so a save
-  that fails part way leaves the old file intact (it used to truncate it).
+- Saving a puzzle writes to a copy first and then copies it over the file,
+  so a save that fails leaves the old file intact (it used to truncate it).
+  Since 2026-12-25 this is the library's `puzzle_c::save(path)`, which
+  legacy and burrTxt use too.
 - Help ▸ Check for updates, and the same check at launch (at most daily;
   Settings ▸ General ▸ Check for updates at launch), as legacy has since
   #137: the shared rules in `src/tools/updatecheck`, the platform's HTTPS
@@ -574,7 +577,7 @@ column is what the review of #140 asks of the phase.
 | **P5** 3D editing (rest of C06) — done | Edit mode and `E`, quick tools, ghosts under the 3D pointer (the hover preview's second source), picking in use, the keyboard 3D view | The same edit and stroke paths as P4 |
 | **P6** Inspector (C03–C05) — done | Transform per grid type, fit and scale, repair and surface | A blocked operation's reason is decided in uicore (`btui::shapeops`), so that legacy can share it |
 | **P10** Puzzle (C16–C18) — done | The left and right cards, their rails, the scene | The rules in `uicore/problemlist` and `puzzlescene`; legacy's `cb_NewProblem` and the rest stay as they are, with a row in the drift table |
-| **P11** Solver (C19–C21) — done | The left and right cards and the scene (the explorer drawer deferred); large files and long lists | Solver results go through `editWithoutUndo` (`DocumentController::editResults`) |
+| **P11** Solver (C19–C21) — done | The left and right cards and the scene; the Movements explorer (2026-12-10, in place of the explorer drawer); long lists | Solver results go through `editWithoutUndo` (`DocumentController::editResults`) |
 | **P12a** — done, **P8** | Minimal's auto-hiding toolbar; then polish and cut-over, with the deferred work below | Legacy is removed only at cut-over. Until then the rules in `gui-migration.md` apply |
 
 ### Deferred work by phase
@@ -640,11 +643,11 @@ moves to a later phase says why in that table.
 - **After the spec is done:** improvements beyond it, once P8 is through:
   *Ideas for after the redesign*, below.
 
-Alongside these, and independent of them, are the two **legacy follow-ups**
-from [`gui-migration.md`](../../design-spec/gui-migration.md#the-legacy-gui-while-both-exist):
-legacy saves through the atomic write, and legacy's Convert, Import
-assemblies and Status call `btui::puzzletools`. Each is a small pull request
-of its own (rule 4).
+Alongside these, and independent of them, is the **legacy follow-up**
+left from [`gui-migration.md`](../../design-spec/gui-migration.md#the-legacy-gui-while-both-exist):
+legacy's Convert, Import assemblies and Status call `btui::puzzletools`, a
+small pull request of its own (rule 4). The other, legacy saving through a
+copy, is done (2026-12-25).
 
 Every phase's pull request follows what #140 settled:
 
@@ -1055,14 +1058,14 @@ Product decisions of 2026-11-06, unless a line says otherwise.
   answer; `goalSlots` lists the shapes a problem names, one today, and the
   Result card, the scene's top row and the shapes left out of All pieces read
   it, so a source piece beside the target is a row there. Nothing of this is
-  on screen or in the file yet. **Which scope play and bevel have is open**:
-  #193 makes them the puzzle's, which is not settled, and nothing here assumes it.
+  on screen or in the file yet. **Play and bevel are the problem's** (user
+  decision 2026-12-13; #193 made them the puzzle's): built in #247, nothing here has them.
 - **The scene** (`btui::buildPuzzleScene`): one mesh, each object's vertices
   around its own centre and its place carried in `cell`, added after the
   rotation (`SceneFrame::anchored`, one uniform and a few lines of shader), so
   a turn rebuilds nothing. Frames, captions and clicks use each object's
   reach, not its shape, so they stay still while it turns; a click hit-tests
-  the frames (`objectAt`), no ray picking. At most 100 copies are drawn and
+  the frames (`objectAt`), no ray picking. At most 300 copies (`maxSceneObjects`) are drawn and
   the rest counted: a count can be 65535.
 - **A new problem has no result** (2026-11-14; C16 took the first shape). The
   Result row says "Result: Please choose a shape" and its button "Choose…";
@@ -1220,7 +1223,7 @@ Product decisions of 2026-11-06, unless a line says otherwise.
 - **Names are plain text** everywhere: `textFormat: Text.PlainText` on every Text
   showing a label, a tooltip or a file's words. `Text`'s default would render
   markup in them and load images they name.
-- **The scene has a vertex budget** (`maxSceneVertices`, 3 million) beside the 100
+- **The scene has a vertex budget** (`maxSceneVertices`, 3 million) beside the 300
   copies: copies past it are counted in the same "not drawn" note.
 - **The left card scrolls in a short window, its summary stays**: what is above
   the strip scrolls by the bar and the wheel, never by dragging, which the lists
@@ -1307,8 +1310,7 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
   or replaces the puzzle asks first and says "Stop the solver first" in the
   status bar ("Stop the analysis first" while Manage ▸ Analyse runs);
   quitting stops the solve as legacy's window does. The solver's results go
-  in through `editResults`, and so does Step, whose search position the
-  file keeps.
+  in through `editResults`.
 - **The scene** builds each piece's mesh once per solution and voxel style
   and only moves them for a move position (`btui::SolutionScene`), so the
   player redraws every frame, in the voxel style and Display ▸ Voxel colour
@@ -1440,9 +1442,9 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
 - **The delete preview** tints the rows with `dangerSoft` (a new colour
   token, both themes) and strikes their text through.
 - **Undo and redo ask before they drop solutions** (decided 2026-11-14): the
-  history keeps no solutions (they can be large), so an undo or redo that
-  would empty a problem holding saved solutions or a running or finished
-  search asks first, under the session's one solutions warning
+  history keeps only the solutions an edit dropped, within its budget (*Voxel
+  edits and solutions* above), so an undo or redo that would empty a problem
+  holding other saved solutions or a running or finished search asks first, under the session's one solutions warning
   (`mayCostSolutions`), whose text now names undo and redo. The history
   answers by a dry run of the same restore on a copy of the puzzle without
   its solutions (`puzzleHistory_c::undoCostsSolutions`), made only when a
@@ -1476,11 +1478,12 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
   thread, the Solutions card's reading bar, leaving out a solution that
   does not read, and the solve thread placing a sorted solution by halving
   (`problem_c::placeSorted`) are on `feat/staged-loading`, to be redone on the XML stack
-  of #232-#234 (pugixml, `<solutions>` read in chunks); its contract is
+  of #232-#234 (pugixml, `<solutions>` read in chunks; merged 2026-12-24 and
+  -25); its contract is
   `design/2026-12-07-incremental-loading-contract.md` there. The faster
   XML parser and a disassembly state in one block left too: #233 replaces
   the parser with pugixml and #232 stores the states compactly. Here a file
-  opens whole, on the GUI thread, with master's parser, as in the third cut.
+  opens whole, on the GUI thread, with that parser (`puzzle_c::load`).
 - **From the review of 2026-12-04** (2026-12-07). A Continue whose saved
   search does not restore (another version's, damaged, or a parallel one
   interrupted) drops it, and an interrupted one's solutions: the document
@@ -1623,7 +1626,7 @@ TapHandler takes as one: TestCase's own leaves each press a first tap.
 | C16-04 | +, double-click and drag add; − at 1, the menu and a drag onto All pieces remove; the drop zone shown while dragging | `test_aChipDraggedInAddsAndATileDraggedOutRemoves`, `test_aLibraryChipAdds`, `test_aChipsMinusTakesOneAway` | The zone is dashed (`DashedFrame`, since the review). Double-click add and the menu's Remove: `test_aDoubleClickAddsAndTheMenuRemoves` (since the review) |
 | C16-05 | Chips and Table on the same model; a typed count after a pause | `test_theTableEditsTheSameData`, the field and GroupPicker tests | The chips, scene and summary, and switching back: `test_aTableEditReachesTheChipsTheSceneAndTheSummary` (since the review) |
 | C16-06 | The summary's titles, totals and derived holes; the legacy status sentence | `theSummaryAndStatusSayTheTotals`, uicore | The file's hole limit is shown with a Clear (a decision) |
-| C16-07 | One selection, from a tile, a library chip, a table row, a 3D copy | `aClickSelectsAPieceNotTheResult`, `test_aRowsFieldSelectsItsPiece`, `test_aLibraryChipAdds` | Every view agrees: `test_aSelectionShowsInEveryView` (since the review) |
+| C16-07 | One selection, from a tile, a library chip, a table row, a 3D copy | `aClickSelectsAPieceAnythingElseNone`, `test_aRowsFieldSelectsItsPiece`, `test_aLibraryChipAdds` | Every view agrees: `test_aSelectionShowsInEveryView` (since the review) |
 | C16-08 | Set range for all: Min ≥ 0, Max ≥ 1 and not below Min | `test_setRangeForAllAppliesFromItsDialog`, `test_setRangeTakesWhatIsTypedAtEnter`, uicore | The dialog itself: `test_setRangeRaisesMaxWithMin` (since the review) |
 | C17-01, 02 | One stepper; the switch shows Min and Max inside their boxes; min ≤ max; off keeps Max | `aRangeStaysOnShowWhileItsNumbersMeet`, `test_minAndMaxStayInTheirBoxes`, `aCancelledRangeLeavesTheSwitchOff` | |
 | C17-03 | Groups as the library has them: several per piece, a count each; the section always shown | `aPieceCanBeInSeveralGroups`, the GroupPicker tests, uicore | Changed on purpose (*P10 decisions*) |
@@ -1631,7 +1634,7 @@ TapHandler takes as one: TestCase's own leaves each press a first tap.
 | C17-05 | No hole input; the file's limit shown, with a Clear | `theHoleLimitShowsAndClears` | The exception is a decision |
 | C18-01 | One object per copy, "k/N", optional copies see-through with dashed outlines and "(optional)" | `theSceneHasAnObjectPerCopy`, `test_ui_puzzlescene` | Optional copies are drawn as the others, captioned "(optional)" (*P10 decisions*, since the review) |
 | C18-02 | Each object turns about its own centre; frames stay; pan and zoom move the layout | `framesStayPutWhileTheObjectsTurn`, `panAndZoomMoveTheWholeLayout` | |
-| C18-03 | Hover frame, click selects every copy, the result not selectable | `aClickSelectsAPieceNotTheResult` | The hover frame is dashed: `test_aHoveredCopyIsFramedDashedASelectedOneSolid` (since the review) |
+| C18-03 | Hover frame, click selects every copy, the result not selectable (a click on it deselects since 2026-11-17) | `aClickSelectsAPieceAnythingElseNone` | The hover frame is dashed: `test_aHoveredCopyIsFramedDashedASelectedOneSolid` (since the review) |
 | C18-04 | No Edit button, tool keys, slab, dim or overlays; the Display menu's Show items hidden | `test_theViewportHasNoEditing`, `tst_viewport` (the hint), the command table's `inEntities` | The Display menu: `test_theDisplayMenuHoldsOnlyProjectionAndColour` (since the review) |
 | C18-05 | Every voxel type's own geometry, from the Entities meshers | `test_ui_puzzlescene` ("every voxel type and style makes its scene") | Drawn per type: `TestPuzzle::everyVoxelTypeDrawsItsScene`; spheres touch: `test_ui_scenemesh` (since the review) |
 | C11-02, 04 | Both Puzzle cards collapse to rails, per workspace | `tst_shell` (the Puzzle cards' columns) | The 960 dp test with both cards collapsed runs in Puzzle too (since the review) |
