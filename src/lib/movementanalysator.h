@@ -111,6 +111,8 @@ class movementAnalysator_c {
     /* the slide checkmovement just admitted moves the very group that can
      * leave that way (skipPartialRemovals); movement[] is kept as it was */
     bool slideIsPartOfRemoval(void);
+    /* a removal find() returns: its group, for skipPartialRemovals' turns */
+    void noteRemoval(const disassemblerNode_c * n);
     bool skipPartialRemovals = false;
     std::vector<unsigned int> slidScratch;
     disassemblerNode_c * newNode(unsigned int amount);
@@ -153,6 +155,9 @@ class movementAnalysator_c {
     std::vector<disassemblerNode_c *> rotationNodes;
     size_t nextRotation = 0;
     bool rotationsListed = false;
+    /* the groups (bits by piece index) the removals found so far in this
+     * search take out, for skipPartialRemovals' turns */
+    std::vector<uint32_t> removedGroups;
 
     /* Pieces of a (sub)problem are bitmask bits; beyond this many no
      * rotation moves are generated. */
@@ -224,9 +229,11 @@ class movementAnalysator_c {
      * 1, 2, ... units that way (for a free piece that was thousands of
      * moves, one per unit, up to the "infinite" distance). A slide of a
      * smaller group, before the group grows into the one that comes out,
-     * is still returned. Off by default: the disassembler stops at the
-     * first removal and never meets those slides; the movement tree of
-     * the redesigned GUI turns it on.
+     * is still returned. Nor are the turns of a group that can come out,
+     * or of the rest against it (the same motion): a removable piece turns
+     * about every pivot it reaches. Off by default: the disassembler stops
+     * at the first removal and never meets those slides or turns; the
+     * movement tree of the redesigned GUI turns it on.
      */
     void setSkipPartialRemovals(bool skip) { skipPartialRemovals = skip; }
 

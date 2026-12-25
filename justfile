@@ -211,6 +211,23 @@ _coverage-tests areas="all": setup-cov
         ./build-cov/test_burrtools '[ui]'
     fi
     if [ -d build-cov/test/qtgui ]; then
+        # test_qtgui on one CPU, as the library's cases: it builds rotation tables
+        # with a thread per CPU, which fight over the counters (a turning solve
+        # took 118 s of CPU time on 4 CPUs, 18 s on one). The others beside it;
+        # meson names a wrapped run's log after the wrapper (testlog-taskset.txt).
+        pin=()
+        if command -v taskset >/dev/null; then
+            cpu=$(sed -n 's/^Cpus_allowed_list:[[:space:]]*\([0-9]*\).*/\1/p' /proc/self/status)
+            pin=(--wrapper "taskset -c $cpu")
+        fi
+        if [ ${#pin[@]} -gt 0 ]; then
+            meson test -C build-cov --no-rebuild --print-errorlogs "${pin[@]}" qtgui &
+            pinned=$!
+            status=0
+            meson test -C build-cov --no-rebuild --print-errorlogs qtgui_qml qtgui_gallery_150 qtgui_gallery_200 qtgui_smoke || status=$?
+            wait "$pinned" || status=$?
+            exit "$status"
+        fi
         meson test -C build-cov --print-errorlogs qtgui qtgui_qml qtgui_gallery_150 qtgui_gallery_200 qtgui_smoke
     fi
 

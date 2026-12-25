@@ -121,11 +121,13 @@ Card {
         id: tile
         property string name
         property string value
+        property string tip                    // more than the value says; else the value when cut short
         implicitHeight: Theme.listRow + 10
         radius: Theme.radiusControl
         color: Theme.panel2
         Accessible.role: Accessible.StaticText
         Accessible.name: qsTr("%1: %2").arg(name).arg(value)
+        Accessible.description: tip
         Column {
             anchors { fill: parent; margins: 6 }
             Text {
@@ -148,7 +150,10 @@ Card {
             }
         }
         HoverHandler { id: tileHover }
-        BtToolTip { shown: tileHover.hovered && tileValue.truncated; text: tile.value }
+        BtToolTip {
+            shown: tileHover.hovered && (tile.tip !== "" || tileValue.truncated)
+            text: tile.tip !== "" ? tile.value + "\n" + tile.tip : tile.value
+        }
     }
 
     // a Manage row that is not a Remove item: no preview, by hover or by keys
@@ -338,6 +343,17 @@ Card {
                             text: qsTr("Analyse only the missing disassemblies")
                             enabled: App.solver.canAnalyse
                             onClicked: { manageMenu.close(); App.solver.analyse("missing") }
+                        }
+                        ManageRow {
+                            id: optimizeRow
+                            objectName: "solver.manage.optimize"
+                            text: qsTr("Optimize the turns of this disassembly…")
+                            // canOptimize notifies with the run; the selection too
+                            enabled: App.solver.selectedRow >= -1 && App.solver.canOptimize
+                            Accessible.description: optimizeRow.enabled
+                                ? qsTr("Measures the play and the bevel its turns need")
+                                : qsTr("Needs a selected solution whose disassembly turns pieces")
+                            onClicked: { manageMenu.close(); App.solver.optimizeTurns() }
                         }
                     }
                 }
@@ -812,7 +828,13 @@ Card {
                     readonly property real tileWidth: (width - 2 * spacing) / 3
                     Tile { width: tiles.tileWidth; name: qsTr("Assembly"); value: "#" + App.solver.selectedNumber }
                     Tile { width: tiles.tileWidth; name: qsTr("Level"); value: App.solver.selectedLevel }
-                    Tile { width: tiles.tileWidth; name: qsTr("Moves"); value: App.solver.selectedMoves }
+                    Tile {
+                        objectName: "solver.meta.moves"
+                        width: tiles.tileWidth
+                        name: qsTr("Moves")
+                        value: App.solver.selectedMoves
+                        tip: App.solver.selectedMovesTip
+                    }
                     Tile { width: tiles.tileWidth; name: qsTr("Pieces"); value: String(App.solver.selectedPieces) }
                     Tile { width: tiles.tileWidth; name: qsTr("Disassembly"); value: root.daTileWords[App.solver.selectedDa] }
                     Tile {

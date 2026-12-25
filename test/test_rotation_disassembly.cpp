@@ -2,9 +2,11 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "test_helpers.h"
+#include "turn_helpers.h"
 #include "lib/assembler.h"
 #include "lib/assembler_0.h"
 #include "lib/assembly.h"
+#include "lib/converter.h"
 #include "lib/disasmtomoves.h"
 #include "lib/disassembler_0.h"
 #include "lib/disassembly.h"
@@ -18,6 +20,7 @@
 #include "lib/rotationgeometry.h"
 #include "lib/rotationtables.h"
 #include "lib/solution.h"
+#include "lib/solvethread.h"
 #include "lib/voxel.h"
 #include "tools/xml.h"
 
@@ -29,6 +32,7 @@
 #include <chrono>
 #include <climits>
 #include <cmath>
+#include <filesystem>
 #include <future>
 #include <map>
 #include <mutex>
@@ -543,7 +547,131 @@ bool sameCentres(std::vector<std::array<double, 3>> a, std::vector<std::array<do
 
 }
 
-TEST_CASE("a rotation model change resets the problems, and a tighter one drops the disassemblies that turn",
+TEST_CASE("the animation traces every kind of turn about every axis, either way, from state to state", "[rotations][disasm]") {
+
+  /* AAA_most_rotations turns about x only, and its paths are what its solve
+   * found: hand-made turns cover the rest (test/turn_helpers.h) */
+  const problem_c & problem = *aaa().puzzle->getProblem(0);
+  std::vector<const voxel_c *> shapes;
+  for (unsigned int i = 0; i < problem.getNumberOfParts(); i++)
+    for (unsigned int j = 0; j < problem.getPartMaximum(i); j++)
+      shapes.push_back(problem.getPartShape(i));
+
+  const std::vector<bttest::turnCase_t> cases = bttest::everyTurn();
+  CHECK(cases.size() == 3 * 2 * 2 * 5);
+  for (const bttest::turnCase_t & c : cases) {
+    INFO(c.name());
+    auto sep = bttest::handTurn(problem, c);
+    const stateRotation_t & r = *sep->getState(1)->getRotation();
+    const int pu = r.pivotU, pv = r.pivotV;
+    disasmToMoves_c anim(sep.get(), 20, problem.getNumberOfPieces());
+
+    anim.setStep(0);
+    const auto start = drawnCentres(anim, problem, shapes, 1);
+    anim.setStep(1);
+    const auto end = drawnCentres(anim, problem, shapes, 1);
+    CHECK_FALSE(sameCentres(start, end));
+
+    /* it starts where the piece is and ends where the next state has it */
+    anim.setStep(1e-6f);
+    CHECK(sameCentres(drawnCentres(anim, problem, shapes, 1), start));
+    anim.setStep(1 - 1e-6f);
+    CHECK(sameCentres(drawnCentres(anim, problem, shapes, 1), end));
+
+    /* on the way: the start's cells turned by the path's pose about the
+     * pivot, in the axis' plane (X -> (y, z), Y -> (z, x), Z -> (x, y)) */
+    int hx, hy, hz;
+    rotationGeometry::pivotOf(c.axis, pu, pv, &hx, &hy, &hz);
+    const double pivot[3] = { hx / 2.0 + 0.5, hy / 2.0 + 0.5, hz / 2.0 + 0.5 };
+    const unsigned int u = (c.axis + 1) % 3, v = (c.axis + 2) % 3;
+    const rotationGeometry::path_t path = rotationGeometry::makePath(c.path);
+    for (int k = 1; k < 20; k++) {
+      INFO("at " << k << "/20");
+      rotationGeometry::pose_t pose = rotationGeometry::poseAt(path, k / 20.0);
+      if (c.inverse)
+        pose = rotationGeometry::inversePose(pose);
+      std::vector<std::array<double, 3>> want = start;
+      for (auto & p : want) {
+        const double du = p[u] - pivot[u], dv = p[v] - pivot[v];
+        p[u] = pivot[u] + du * std::cos(pose.theta) - dv * std::sin(pose.theta) + pose.du;
+        p[v] = pivot[v] + du * std::sin(pose.theta) + dv * std::cos(pose.theta) + pose.dv;
+      }
+      anim.setStep(k / 20.0f);
+      CHECK(sameCentres(drawnCentres(anim, problem, shapes, 1), want));
+    }
+  }
+}
+
+TEST_CASE("a group that can come out is not also turned at every pivot, when partial removals are skipped", "[rotations][disasm]") {
+
+  /* the state before the turning file's first removal: the group about to
+   * leave is free, and turns about every pivot it reaches */
+  auto puzzle = puzzle_c::load("test/data/turning-disassembly.xmpuzzle");
+  REQUIRE(puzzle != nullptr);
+  const problem_c & problem = *puzzle->getProblem(0);
+  const separation_c * sep = problem.getSavedSolution(0)->getDisassembly();
+  REQUIRE(sep != nullptr);
+  const unsigned int m = sep->getMoves();
+  REQUIRE(m >= 1);
+  const state_c * st = sep->getState(m - 1);
+  REQUIRE(st->hasTrans());
+  const unsigned int pn = sep->getPieceNumber();
+  std::vector<unsigned int> pieces;
+  disassemblerNode_c * node = new disassemblerNode_c(pn);
+  for (unsigned int i = 0; i < pn; i++) {
+    pieces.push_back(sep->getPieceName(i));
+    node->set(i, st->getX(i), st->getY(i), st->getZ(i), st->getTrans(i));
+  }
+  rotationSettings_t fast;
+  fast.mode = ROTATION_FAST;
+  auto context = rotationContextFor(problem, fast);
+  REQUIRE(context != nullptr);
+
+  const uint32_t all = (1u << pn) - 1;
+  struct found_t { std::set<uint32_t> removals; std::vector<uint32_t> turns; };
+  auto search = [&](bool skip) {
+    movementAnalysator_c a(problem, bttest::settings(), context);
+    a.setSkipPartialRemovals(skip);
+    a.init_find(node, pieces);
+    found_t f;
+    std::vector<disassemblerNode_c *> held;
+    while (disassemblerNode_c * n = a.find()) {
+      held.push_back(n);
+      uint32_t group = 0;
+      for (unsigned int i = 0; i < pn; i++)
+        if (n->is_piece_removed(i))
+          group |= 1u << i;
+      if (group)
+        f.removals.insert(group);
+      else if (n->isRotation())
+        f.turns.push_back(n->getRotationGroup());
+    }
+    for (disassemblerNode_c * n : held)
+      if (n->decRefCount())
+        delete n;
+    return f;
+  };
+  auto turnsOfRemovable = [&](const found_t & f) {
+    return std::count_if(f.turns.begin(), f.turns.end(), [&](uint32_t g) {
+      return f.removals.count(g) || f.removals.count(all & ~g);
+    });
+  };
+
+  const found_t every = search(false);
+  REQUIRE_FALSE(every.removals.empty());
+  CHECK(turnsOfRemovable(every) > 0);
+
+  const found_t skipped = search(true);
+  CHECK(skipped.removals == every.removals);
+  CHECK(turnsOfRemovable(skipped) == 0);
+  // the other turns stay
+  CHECK(skipped.turns.size() == every.turns.size() - size_t(turnsOfRemovable(every)));
+
+  if (node->decRefCount())
+    delete node;
+}
+
+TEST_CASE("a rotation model change resets the problem, and a tighter one drops the disassemblies that turn",
           "[rotations][disasm]") {
 
   /* turns are proven for the model they were found with; less play or a
@@ -552,8 +680,8 @@ TEST_CASE("a rotation model change resets the problems, and a tighter one drops 
   auto solvedWithTurns = [] {
     auto puzzle = puzzle_c::load("examples/AAA_most_rotations.xmpuzzle");
     REQUIRE(puzzle != nullptr);
-    puzzle->setRotationModel(withPlanner().model);
     problem_c & problem = *puzzle->getProblem(0);
+    problem.setRotationModel(withPlanner().model);
     auto assemblies = assembleAll(problem);
     REQUIRE(assemblies.size() == 1);
     auto da = disassembler_0_c(problem, bttest::settings(), rotationContextFor(problem, inMode(ROTATION_FAST)))
@@ -575,9 +703,9 @@ TEST_CASE("a rotation model change resets the problems, and a tighter one drops 
     problem_c & problem = *puzzle->getProblem(0);
     REQUIRE(problem.getSolveState() == SS_SOLVED);
     /* a front end asks first */
-    CHECK(puzzle->droppedByRotationModel(tighter) == 1);
-    puzzle->setRotationModel(tighter);
-    CHECK(puzzle->droppedByRotationModel(tighter) == 0);
+    CHECK(problem.droppedByRotationModel(tighter) == 1);
+    problem.setRotationModel(tighter);
+    CHECK(problem.droppedByRotationModel(tighter) == 0);
     CHECK(problem.getSolveState() == SS_UNKNOWN);
     REQUIRE(problem.getNumberOfSavedSolutions() == 1);
     CHECK(problem.getSavedSolution(0)->getDisassembly() == nullptr);
@@ -587,12 +715,12 @@ TEST_CASE("a rotation model change resets the problems, and a tighter one drops 
   /* more play keeps the turns, but the problem is unknown all the same */
   auto puzzle = solvedWithTurns();
   problem_c & problem = *puzzle->getProblem(0);
-  CHECK(puzzle->droppedByRotationModel({ model.play * 2, model.chamfer }) == 0);
-  puzzle->setRotationModel({ model.play * 2, model.chamfer });
+  CHECK(problem.droppedByRotationModel({ model.play * 2, model.chamfer }) == 0);
+  problem.setRotationModel({ model.play * 2, model.chamfer });
   CHECK(problem.getSolveState() == SS_UNKNOWN);
   CHECK(problem.getSavedSolution(0)->getDisassembly() != nullptr);
   /* back to the default from more play: tighter again */
-  puzzle->clearRotationModel();
+  problem.clearRotationModel();
   CHECK(problem.getSavedSolution(0)->getDisassembly() == nullptr);
 
   /* undo and redo restore models too: a front end asks first for them as
@@ -602,16 +730,84 @@ TEST_CASE("a rotation model change resets the problems, and a tighter one drops 
     puzzleHistory_c history;
     history.reset(p.get());
     const rotationGeometry::model_t looser = { model.play * 2, model.chamfer };
-    p->setRotationModel(looser);
+    p->getProblem(0)->setRotationModel(looser);
     history.record(p.get(), puzzleHistory_c::AK_PROBLEM_STRUCTURAL);
-    CHECK(history.droppedByRedo(*p) == 0);
-    /* undo goes back to the tighter model: the disassembly that turns is dropped */
-    CHECK(history.droppedByUndo(*p) == 1);
+    problem_c & pr = *p->getProblem(0);
+    CHECK_FALSE(history.lostByRedo(*p).any());
+    /* undo goes back to the tighter model: the disassembly that turns is
+     * dropped; the search went with the edit already */
+    CHECK(history.lostByUndo(*p).dropped == 1);
+    CHECK(history.lostByUndo(*p).searches == 0);
     history.undo(p.get());
-    CHECK(p->getProblem(0)->getSavedSolution(0)->getDisassembly() == nullptr);
-    CHECK(history.droppedByUndo(*p) == 0);
+    CHECK(pr.getSavedSolution(0)->getDisassembly() == nullptr);
+    CHECK_FALSE(history.lostByUndo(*p).any());
     /* redo, to more play, drops nothing (and brings nothing back) */
-    CHECK(history.droppedByRedo(*p) == 0);
+    CHECK_FALSE(history.lostByRedo(*p).any());
+
+    /* solved again, it starts the search over (review of #247, 2026-12-25) */
+    pr.removeAllSolutions();
+    pr.setAssembler(std::make_unique<assembler_0_c>(pr, bttest::settings()));
+    pr.finishedSolving();
+    REQUIRE(pr.getSolveState() == SS_SOLVED);
+    CHECK(history.lostByRedo(*p).searches == 1);
+    CHECK(history.lostByRedo(*p).dropped == 0);
+    history.redo(p.get());
+    CHECK(pr.getSolveState() == SS_UNKNOWN);
+  }
+}
+
+namespace {
+  /* a file of its own in the temporary folder, gone after the test */
+  struct TempFile {
+    std::filesystem::path path;
+    explicit TempFile(const char * name)
+        : path(std::filesystem::temp_directory_path() /
+               (std::string("burrtools-") + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + name)) {}
+    ~TempFile() {
+      std::error_code ec;
+      std::filesystem::remove(path, ec);
+    }
+  };
+}
+
+TEST_CASE("pieces that may not turn stay so through a save, though a solve turned them", "[rotations][disasm]") {
+
+  /* the turning file's disassembly turns: a file that does not say whether
+   * the pieces may turn (from before it was the problem's) infers they may,
+   * but one switched off says so */
+  auto puzzle = puzzle_c::load("test/data/turning-disassembly.xmpuzzle");
+  REQUIRE(puzzle != nullptr);
+  REQUIRE(puzzle->getProblem(0)->getRotations());
+  puzzle->getProblem(0)->setRotations(false);
+  TempFile f("off.xmpuzzle");
+  puzzle->save(f.path);
+  auto back = puzzle_c::load(f.path);
+  REQUIRE(back != nullptr);
+  CHECK_FALSE(back->getProblem(0)->getRotations());
+  CHECK(back->getProblem(0)->getSavedSolution(0)->getDisassembly()->sumRotations() > 0);
+
+  // and on again, on
+  back->getProblem(0)->setRotations(true);
+  back->save(f.path);
+  CHECK(puzzle_c::load(f.path)->getProblem(0)->getRotations());
+}
+
+TEST_CASE("a conversion to another grid drops the problems' turns, which only cubes have", "[rotations][disasm]") {
+  puzzle_c p(new gridType_c(gridType_c::GT_BRICKS));
+  const unsigned int shape = p.addShape(2, 2, 2);
+  p.getShape(shape)->setAll(voxel_c::VX_FILLED);
+  problem_c * prob = p.getProblem(p.addProblem());
+  prob->setRotations(true);
+  prob->setRotationModel({ 0.05, 0.03 });
+  for (gridType_c::gridType to : { gridType_c::GT_RHOMBIC, gridType_c::GT_TETRA_OCTA }) {
+    std::unique_ptr<puzzle_c> c(doConvert(&p, to));
+    REQUIRE(c != nullptr);
+    CHECK_FALSE(c->getProblem(0)->getRotations());
+    CHECK_FALSE(c->getProblem(0)->getRotationModel());
+    // the converted file loads
+    TempFile f("converted.xmpuzzle");
+    c->save(f.path);
+    CHECK(puzzle_c::load(f.path) != nullptr);
   }
 }
 
@@ -1632,4 +1828,58 @@ TEST_CASE("optimizeTurns reports its progress and stops when asked", "[rotations
     CHECK(play.stopped);
     CHECK(done == 0);
   }
+}
+
+/* R4 of design/2026-12-13-qtgui-rotations.md: Stop of a slow solve that
+ * turns pieces never waits on the planner. One disassembly of
+ * AAA_most_rotations takes seconds in slow mode (minutes in larger
+ * puzzles); a pause gives it up, stashes its assembly, and the next run
+ * disassembles it again (disassemblerPool_c::requestStop). Measured
+ * 2026-12-14: 12 s before, 16 ms after */
+TEST_CASE("a slow solve of a puzzle that needs turns stops within a bound", "[rotations][disasm]") {
+  std::unique_ptr<puzzle_c> p = puzzle_c::load("test/data/turning-disassembly.xmpuzzle");
+  REQUIRE(p);
+  problem_c & problem = *p->getProblem(0);
+  problem.removeAllSolutions();
+  solverSettings_t s = bttest::withThreads(GENERATE(1u, 2u));
+  s.rotation.mode = ROTATION_SLOW;
+  const int flags = solveThread_c::PAR_REDUCE | solveThread_c::PAR_DISASSM | solveThread_c::PAR_ROTATION_MOVES;
+  /* the tables first, held for the test: a stop does not cut their build
+   * short (a disassembler waits for them, rotationContext_c::tables), and
+   * under coverage the build outlasts the wait below. What is bounded here
+   * is the planner. */
+  const std::shared_ptr<rotationContext_c> tables = rotationContextFor(problem, s.rotation);
+  REQUIRE(tables);
+  tables->tables();
+  {
+    solveThread_c t(problem, flags, s);
+    REQUIRE(t.start());
+    // the one assembly is found at once; its disassembly takes the rest
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    REQUIRE(t.currentAction() != solveThread_c::ACT_FINISHED);
+    const auto t0 = std::chrono::steady_clock::now();
+    t.stop();
+    while (t.currentAction() != solveThread_c::ACT_PAUSING && t.currentAction() != solveThread_c::ACT_FINISHED
+           && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(60))
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2));
+    CHECK(t.currentAction() == solveThread_c::ACT_PAUSING);
+  }
+  // nothing given up was kept as a result: no solution, the assembly stashed
+  CHECK(problem.getNumberOfSavedSolutions() == 0);
+  CHECK(problem.getSolveState() == SS_SOLVING);
+
+  // the next run disassembles it, as one that was never stopped
+  solveThread_c again(problem, flags, s);
+  REQUIRE(again.start());
+  // some 20 s here; a slow CI runner needed over 120 s under coverage (2026-12-22)
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(400);
+  while (again.currentAction() != solveThread_c::ACT_FINISHED && again.currentAction() != solveThread_c::ACT_PAUSING
+         && std::chrono::steady_clock::now() < until)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  REQUIRE(again.currentAction() == solveThread_c::ACT_FINISHED);
+  REQUIRE(problem.getNumberOfSavedSolutions() == 1);
+  REQUIRE(problem.getSavedSolution(0)->getDisassembly() != nullptr);
+  CHECK(problem.getSavedSolution(0)->getDisassembly()->sumRotations() > 0);
+  CHECK(problem.getNumSolutions() == 1);
 }

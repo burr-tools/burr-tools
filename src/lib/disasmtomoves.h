@@ -82,6 +82,13 @@ public:
 };
 
 /**
+ * A piece in rotation move r, a fraction t (0 to 1) of the way along its
+ * path, for piecePositions_c::getTurn: `offset` is where the move's state
+ * is drawn (a piece of the state at x is drawn at x + offset).
+ */
+piecePositions_c::turn_t rotationTurnAt(const stateRotation_t & r, float t, const float offset[3]);
+
+/**
  * this class takes a disassembly tree and generates piecepositions
  * for all pieces at each step of disassembly
  */

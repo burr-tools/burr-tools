@@ -27,6 +27,8 @@ import BurrTools.Ui
 //   │ ③⌄ Search options             · 2 changed│   collapsed by default
 //   │ ④ Don't keep the disassemblies     [  ]  │   needs the disassembly check
 //   │   Thorough rotation check          [  ]  │
+//   │ ⑨ Rotation search                        │   while the pieces may rotate
+//   │   [Fast|Balanced|Slow]                   │   (needs the disassembly check)
 //   │   Sort found solutions by  [Moves ⌄]     │
 //   │   Keep every              [−  1  +]      │
 //   │   Limit                   [− 100 +]      │
@@ -133,9 +135,14 @@ Card {
         id: stat
         property string name
         property string value
+        // what the value means, on hover (the Activity's note); none for most
+        property string tip
         spacing: 8
         Accessible.role: Accessible.StaticText
         Accessible.name: qsTr("%1: %2").arg(name).arg(value.length > 0 ? value : qsTr("none"))
+        Accessible.description: tip
+        HoverHandler { id: statHover; enabled: stat.tip.length > 0 }
+        BtToolTip { shown: statHover.hovered && stat.tip.length > 0; text: stat.tip }
         Text {
             width: 76
             text: stat.name
@@ -339,9 +346,11 @@ Card {
                     enabled: App.solver.canDisassemble
                     opacity: enabled ? 1 : 0.5
                     text: qsTr("Assemblies and disassembly")
-                    readonly property string help: App.solver.canDisassemble
-                        ? qsTr("Also check that each assembly can be taken apart, moving pieces along the voxel axes.")
-                        : qsTr("This voxel type has no disassembler.")
+                    readonly property string help: !App.solver.canDisassemble
+                        ? qsTr("This voxel type has no disassembler.")
+                        : App.solver.rotates
+                        ? qsTr("Also check that each assembly can be taken apart, sliding pieces along the voxel axes and turning them where they may rotate.")
+                        : qsTr("Also check that each assembly can be taken apart, moving pieces along the voxel axes.")
                     /* why it is greyed out is a state, not help: it stays on the card in
                      * Minimal too, where a disabled card would show no tooltip */
                     description: Theme.minimal && enabled ? "" : help
@@ -386,6 +395,49 @@ Card {
                         help: qsTr("More thorough, slower check for duplicate (rotated) solutions.")
                         checked: App.solver.thoroughRotation
                         onToggled: (on) => App.solver.thoroughRotation = on
+                    }
+                    // ⑨ the problem's pieces may rotate (Puzzle ▸ Movement): how hard to look for turns
+                    Column {
+                        objectName: "solver.options.rotation"
+                        width: parent.width
+                        visible: App.solver.rotates
+                        spacing: 4
+                        topPadding: 4
+                        bottomPadding: 6
+                        Text {
+                            text: qsTr("Rotation search")
+                            color: rotationSearch.enabled ? Theme.text : Theme.muted
+                            font.pixelSize: Theme.fontBody
+                            textFormat: Text.PlainText
+                        }
+                        Segmented {
+                            id: rotationSearch
+                            objectName: "solver.options.rotation.mode"
+                            enabled: App.solver.disassemble
+                            options: [
+                                { value: 0, label: qsTr("Fast") },
+                                { value: 1, label: qsTr("Balanced") },
+                                { value: 2, label: qsTr("Slow") }
+                            ]
+                            value: App.solver.rotationSearch
+                            readonly property string help: enabled
+                                ? qsTr("How hard the disassembly looks for turns. Fast tries the quick ones; Slow every turn it can prove, and can take much longer.")
+                                : qsTr("Needs the disassembly check (Assemblies and disassembly).")
+                            Accessible.name: qsTr("Rotation search")
+                            Accessible.description: help
+                            onActivated: (v) => App.solver.rotationSearch = v
+                            HoverHandler { id: rotationHover }
+                            BtToolTip {
+                                objectName: "solver.options.rotation.tip"
+                                shown: Theme.minimal && (rotationHover.hovered || rotationSearch.activeFocus)
+                                text: rotationSearch.help
+                            }
+                        }
+                        Help {
+                            objectName: "solver.options.rotation.help"
+                            width: parent.width
+                            text: rotationSearch.help
+                        }
                     }
                     Column {
                         width: parent.width
@@ -610,7 +662,7 @@ Card {
                     objectName: "solver.stat"
                     columns: 1
                     rowSpacing: 3
-                    Stat { objectName: "solver.stat.activity"; name: qsTr("Activity"); value: App.solver.activityText }
+                    Stat { objectName: "solver.stat.activity"; name: qsTr("Activity"); value: App.solver.activityText; tip: App.solver.activityTip }
                     Stat { objectName: "solver.stat.assemblies"; name: qsTr("Assemblies"); value: App.solver.assembliesText }
                     Stat { objectName: "solver.stat.solutions"; name: qsTr("Solutions"); value: App.solver.solutionsText }
                     Stat { objectName: "solver.stat.used"; name: qsTr("Time used"); value: App.solver.timeUsedText }

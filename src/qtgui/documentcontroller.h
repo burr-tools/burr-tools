@@ -119,6 +119,17 @@ public:
   bool mayDropProblemSolutions(bool drops, const std::vector<unsigned int> & problems, std::function<void()> retry);
   /* the answer to solutionsWarningRequested() */
   Q_INVOKABLE void resolveSolutionsWarning(bool goOn);
+  /* An undo or redo that brings back another play or bevel can start a
+   * problem's search over, and drops the disassemblies that turn pieces when
+   * there is less of either (DocumentSession::lostByUndo), as the direct
+   * edit does: it asks first, every time (turnsDropRequested), and goes on
+   * with resolveTurnsDrop(true). True: go on now. */
+  bool mayDropTurns(const puzzleHistory_c::modelLoss_t & loss, bool redo, std::function<void()> retry);
+  Q_INVOKABLE void resolveTurnsDrop(bool goOn);
+  /* the title and the button of a question about another play or bevel, the
+   * direct edit's (PuzzleController::setRotationModel) and mayDropTurns' */
+  static QString modelLossTitle(unsigned int dropped, bool resetsSearch);
+  static QString modelLossConfirm(unsigned int dropped);
 
   /* The official voxel type names in the File ▸ New order (spec C14). The
    * legacy dialog's "Tetrahedra-Octahera" is corrected.
@@ -338,6 +349,8 @@ signals:
    * a voxel edit whose solutions the undo history has no room for: QML
    * warns, then resolveSolutionsWarning() */
   void solutionsWarningRequested(bool tooBigToKeep);
+  /* mayDropTurns: QML asks, its button saying `confirm`, then resolveTurnsDrop() */
+  void turnsDropRequested(const QString & title, const QString & text, const QString & confirm);
 
   void confirmDiscardRequested(const QString & action);
   void newFileTypeRequested(void);
@@ -372,6 +385,8 @@ private:
   QString m_busyText;                    ///< setBusy's why
   bool m_solutionsWarned = false;
   std::function<void()> m_heldEdit;      ///< the edit the solutions warning holds
+  std::function<void()> m_heldHistory;   ///< the undo or redo the turns question holds
+  bool m_turnsDropAnswered = false;      ///< resolveTurnsDrop runs it: not asked again
   bool m_heldTooBig = false;             ///< ... warned of as too big to keep (mayDropSolutions)
   bool m_dropAnswered = false;           ///< that warning's held edit is running: it goes ahead
   puzzleHistory_c::selection_t m_restored; ///< what the last undo or redo selected

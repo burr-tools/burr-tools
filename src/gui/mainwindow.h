@@ -169,6 +169,9 @@ class mainWindow_c : public LFl_Double_Window {
   Fl_Choice *RotationMoves;
   /* the mode RotationMoves chooses, ROTATION_OFF for off */
   rotationMode_e rotationMode(void) const;
+  /* the play and bevel a solve of the problem with this mode checks turns
+   * for: its own, else the default of pieces that turn or do not */
+  rotationGeometry::model_t rotationModelInUse(const problem_c & problem) const;
   /* the selected problem's model for rotation moves: play and bevel of its pieces */
   Fl_Value_Input *RotationPlay, *RotationBevel;
 
@@ -296,7 +299,7 @@ class mainWindow_c : public LFl_Double_Window {
   void updateUndoRedoMenu(void);
   // restores tab (0=Entities, 1=Puzzle, 2=Solver) and shape selection after undo/redo
   void applyHistoryRestore(unsigned int tab, unsigned int selectedShape);
-  bool confirmHistoryDrop(unsigned int dropped, const char * step, const char * other);
+  bool confirmHistoryDrop(bool redo);
 
   updateChecker_c * updateChecker;
 

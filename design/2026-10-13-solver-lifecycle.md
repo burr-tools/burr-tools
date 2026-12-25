@@ -152,8 +152,10 @@ Handled today; recorded so a refactor can check it didn't drop one.
 - **E5 — Stop between `assemble()` return and `finish()`.** The PR #156 window:
   search complete, pool salvages the queue, run parks (T8), Continue re-submits
   the stash. Covered by the `stopAfterSearchSolveThread_c` regression test.
-- **E6 — Stop mid-drain.** Filed results are still delivered, in-flight jobs run
-  to completion, only never-started assemblies are salvaged. Counts are partial,
+- **E6 — Stop mid-drain.** Filed results are still delivered; never-started
+  assemblies are salvaged, and so, since 2026-12-14, are the in-flight jobs,
+  which give up at their next node (with turns one job could run the planner
+  for minutes; `test_rotation_disassembly.cpp` bounds the stop). Counts are partial,
   stash non-empty → `PAUSING`. Continue completes the tail.
 - **E7 — No stop, clean run.** Salvage empty, `FINISHED` + `SS_SOLVED`, Cont
   disabled. The stash is empty by construction (LIFECYCLE-1).

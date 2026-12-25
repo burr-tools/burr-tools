@@ -760,10 +760,16 @@ void movementAnalysator_c::init_find(disassemblerNode_c * nd, const std::vector<
   prepare();
 }
 
-/* at first we check if movement is possible at all in the current direction, if so
- * the next thing to do is to check if something can be removed, and finally we look for longer
- * movements in the actual direction
- */
+void movementAnalysator_c::noteRemoval(const disassemblerNode_c * n) {
+  if (next_pn > (int)MAX_ROTATION_PIECES)
+    return;
+  uint32_t group = 0;
+  for (int i = 0; i < next_pn; i++)
+    if (n->is_piece_removed(i))
+      group |= 1u << i;
+  removedGroups.push_back(group);
+}
+
 bool movementAnalysator_c::slideIsPartOfRemoval(void) {
   slidScratch.assign(movement.begin(), movement.end());
   bool same = checkmovement(next_pn/2, 30000);
@@ -773,6 +779,10 @@ bool movementAnalysator_c::slideIsPartOfRemoval(void) {
   return same;
 }
 
+/* at first we check if movement is possible at all in the current direction, if so
+ * the next thing to do is to check if something can be removed, and finally we look for longer
+ * movements in the actual direction
+ */
 disassemblerNode_c * movementAnalysator_c::find(void) {
 
   disassemblerNode_c * n = 0;
@@ -785,6 +795,8 @@ disassemblerNode_c * movementAnalysator_c::find(void) {
         // check, if a single piece can be removed
         if (checkmovement(1, 30000))
           n = newNode(30000);
+        if (n && skipPartialRemovals)
+          noteRemoval(n);
 
         nextpiece++;
         if (nextpiece >= next_pn) {
@@ -800,6 +812,8 @@ disassemblerNode_c * movementAnalysator_c::find(void) {
         // check, if a group of pieces can be removed
         if (checkmovement(next_pn/2, 30000))
           n = newNode(30000);
+        if (n && skipPartialRemovals)
+          noteRemoval(n);
 
         nextpiece++;
         if (nextpiece >= next_pn) {
@@ -1055,6 +1069,7 @@ void movementAnalysator_c::clearRotations(void) {
   rotationNodes.clear();
   nextRotation = 0;
   rotationsListed = false;
+  removedGroups.clear();
 }
 
 namespace {
@@ -1540,6 +1555,14 @@ void movementAnalysator_c::listRotations(void) {
           for (uint32_t group : groups) {
 
             if (!inFootprintOf(group, pu, pv))
+              continue;
+
+            /* a group that can come out is that one removal (or the rest
+             * against it, the same motion): not also a turn at every pivot
+             * it reaches (skipPartialRemovals) */
+            if (skipPartialRemovals && std::any_of(removedGroups.begin(), removedGroups.end(), [&](uint32_t r) {
+                  return r == group || r == (all & ~group);
+                }))
               continue;
 
             /* the end pose is free by closure; it must change something */

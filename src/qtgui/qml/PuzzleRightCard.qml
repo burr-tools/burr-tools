@@ -40,6 +40,12 @@ import BurrTools.Ui
 //   │  ⑩Piece C2 on result C3: not allowed     │   the cell under the pointer or keys
 //   │  ⑪Default voxels fit anywhere ...        │
 //   │  ⑫[Each colour on itself][Allow all][Clear]
+//   ├──────────────────────────────────────────┤
+//   │ ⌄ Movement                   slides only │   the cube grid only
+//   │  ⑭( ) Pieces may rotate                  │
+//   │     Pieces only slide. Most puzzles …    │   its help
+//   │  ⑮Play [0.02]  Bevel [0.05]              │   while they may rotate
+//   │     Play is the gap … / the range, red   │   help, or why a value is refused
 //   └──────────────────────────────────────────┘
 Card {
     id: root
@@ -62,6 +68,50 @@ Card {
         wrapMode: Text.WordWrap
         color: Theme.muted
         font.pixelSize: Theme.fontSecondary
+    }
+
+    /* the problem's play or bevel. Enter keeps the keyboard here, as in the
+     * other number fields; with nothing half typed, undo and redo are the
+     * document's: a TextInput keeps those keys, and has nothing to undo */
+    component ModelField: DecimalField {
+        id: modelField
+        property real value
+        signal entered(real entry)
+        implicitWidth: 80
+        allowNegative: false
+        hoverEnabled: true
+        text: String(value)
+        // the value kept, shown again: the binding put back, not broken. Before
+        // the edit: a question it opens takes the focus, which commits once more
+        onCommitted: (v) => {
+            text = Qt.binding(() => String(modelField.value))
+            entered(v)
+        }
+        Keys.onPressed: (event) => {
+            if (modelField.text !== String(modelField.value))
+                return
+            if (event.matches(StandardKey.Undo)) {
+                event.accepted = true
+                App.document.undo()
+            } else if (event.matches(StandardKey.Redo)) {
+                event.accepted = true
+                App.document.redo()
+            }
+        }
+    }
+
+    /* Another workspace: a field here lets go of the keyboard, or it would take
+     * the keys unseen; what is typed goes in, as when leaving it. A card that
+     * collapses hands the focus to its rail (Main's keepToggleFocus). */
+    onVisibleChanged: {
+        const f = root.Window.activeFocusItem
+        if (visible || f === null || App.layout.workspace === LayoutController.Puzzle)
+            return
+        for (let p = f; p !== null; p = p.parent)
+            if (p === root) {
+                f.focus = false
+                return
+            }
     }
 
     // the Groups section's help: under its header, Minimal's header tooltip (AC-DEN-03)
@@ -156,7 +206,8 @@ Card {
                         // the matrix alone is thousands of items at the top colour counts
                         active: section.open
                         sourceComponent: section.key === "piece" ? pieceBody
-                                       : section.key === "groups" ? groupsBody : rulesBody
+                                       : section.key === "groups" ? groupsBody
+                                       : section.key === "movement" ? movementBody : rulesBody
                     }
                 }
             }
@@ -819,6 +870,132 @@ Card {
                     text: qsTr("Clear")
                     onClicked: App.puzzle.setRulePreset(2)
                 }
+            }
+        }
+    }
+
+    Component {
+        id: movementBody
+        Column {
+            id: movement
+            spacing: 5
+
+            // why the last typed play or bevel was refused; cleared by the next good one
+            // and by another problem
+            property string refusal: ""
+            Connections {
+                target: App.puzzle
+                function onProblemChanged() { movement.refusal = "" }
+            }
+
+            function commit(play: real, bevel: real): void {
+                movement.refusal = App.puzzle.rotationModelError(play, bevel)
+                if (movement.refusal === "")
+                    App.puzzle.setRotationModel(play, bevel)
+            }
+
+            RowLayout { // ⑭
+                width: parent.width
+                spacing: 8
+                // the row, label and all, says the help in Minimal
+                HoverHandler { id: rotationRowHover }
+                BtSwitch {
+                    id: rotationSwitch
+                    objectName: "puzzle.movement.rotation"
+                    checkable: false            // the model's: the edit decides
+                    hoverEnabled: true
+                    checked: App.puzzle.rotationOn
+                    Accessible.name: rotationLabel.text
+                    Accessible.description: rotationHelp.text
+                    onClicked: App.puzzle.setRotation(!App.puzzle.rotationOn)
+                    // Minimal hides the help under it (AC-DEN-03)
+                    BtToolTip {
+                        objectName: "puzzle.movement.rotation.tip"
+                        shown: Theme.minimal && (rotationSwitch.hovered || rotationRowHover.hovered || rotationSwitch.visualFocus)
+                        text: rotationHelp.text
+                    }
+                }
+                Text {
+                    id: rotationLabel
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Pieces may rotate")
+                    Accessible.ignored: true
+                    color: Theme.text
+                    font.pixelSize: Theme.fontSecondary
+                    // the label switches it too
+                    MouseArea {
+                        objectName: "puzzle.movement.rotation.label"
+                        anchors.fill: parent
+                        enabled: rotationSwitch.enabled
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: rotationSwitch.click()
+                    }
+                }
+            }
+            Help {
+                id: rotationHelp
+                objectName: "puzzle.movement.rotation.help"
+                text: App.puzzle.rotationOn
+                      ? qsTr("The solver may also turn pieces a quarter at a time, where the play and the bevel let them pass.")
+                      : qsTr("Pieces only slide. Most puzzles are designed this way.")
+            }
+
+            RowLayout { // ⑮
+                objectName: "puzzle.movement.model"
+                width: parent.width
+                visible: App.puzzle.rotationOn
+                // an undo of the switch hides the fields: the keyboard goes to it
+                onVisibleChanged: {
+                    if (!App.puzzle.rotationOn && (playField.activeFocus || bevelField.activeFocus))
+                        rotationSwitch.forceActiveFocus(App.keyboardCues.navigating ? Qt.TabFocusReason : Qt.OtherFocusReason)
+                }
+                spacing: 8
+                Text { text: qsTr("Play"); color: Theme.muted; font.pixelSize: Theme.fontSecondary; Accessible.ignored: true }
+                ModelField {
+                    id: playField
+                    objectName: "puzzle.movement.play"
+                    value: App.puzzle.rotationPlay
+                    Accessible.name: qsTr("Play")
+                    Accessible.description: modelHelp.text
+                    BtToolTip {
+                        objectName: "puzzle.movement.play.tip"
+                        shown: Theme.minimal && (playField.hovered || playField.activeFocus)
+                        text: modelHelp.text
+                    }
+                    onEntered: (v) => movement.commit(v, App.puzzle.rotationBevel)
+                }
+                Text { text: qsTr("Bevel"); color: Theme.muted; font.pixelSize: Theme.fontSecondary; Accessible.ignored: true }
+                ModelField {
+                    id: bevelField
+                    objectName: "puzzle.movement.bevel"
+                    value: App.puzzle.rotationBevel
+                    Accessible.name: qsTr("Bevel")
+                    Accessible.description: modelHelp.text
+                    BtToolTip {
+                        shown: Theme.minimal && (bevelField.hovered || bevelField.activeFocus)
+                        text: modelHelp.text
+                    }
+                    onEntered: (v) => movement.commit(App.puzzle.rotationPlay, v)
+                }
+                Item { Layout.fillWidth: true }
+            }
+            Text {
+                objectName: "puzzle.movement.refusal"
+                width: parent.width
+                visible: App.puzzle.rotationOn && movement.refusal !== ""
+                wrapMode: Text.WordWrap
+                text: movement.refusal
+                color: Theme.dangerText
+                font.pixelSize: Theme.fontSecondary
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
+            }
+            Help {
+                id: modelHelp
+                objectName: "puzzle.movement.model.help"
+                visible: !Theme.minimal && App.puzzle.rotationOn
+                text: qsTr("In cube sizes: play is the gap between neighbouring cubes, bevel the cut along each cube edge. More of either lets more turns pass.")
             }
         }
     }

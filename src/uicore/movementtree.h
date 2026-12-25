@@ -22,12 +22,16 @@
 #define BTUI_MOVEMENTTREE_H
 
 #include "../lib/disasmtomoves.h"
+#include "../lib/disassembly.h"
+#include "../lib/rotationtables.h"
 
 #include <array>
 #include <deque>
 #include <map>
 #include <memory>
 #include <limits>
+#include <optional>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -35,6 +39,7 @@ class assembly_c;
 class disassemblerNode_c;
 class movementAnalysator_c;
 class problem_c;
+class rotationContext_c;
 class separation_c;
 struct solverSettings_t;
 
@@ -52,8 +57,11 @@ struct solverSettings_t;
  *  - the rows for a view: columns that stay put through a prune, the lines of
  *    a directory tree and the lanes of the loops' arrows.
  *
- * Only slides: the analysator gets no rotation context, as legacy's had none.
- * Not thread-safe; everything runs on the caller's thread, a node at a time.
+ * With a rotation context (the problem's pieces may rotate) the moves
+ * include turns, and a state holds the pieces' orientations, canonical as
+ * the disassembler keeps them; without one, only slides, as legacy's.
+ * Not thread-safe, but for a search's middle part (searchStep), which may
+ * run on another thread under the rule given there.
  */
 namespace btui {
 
@@ -67,19 +75,26 @@ namespace btui {
 
   /* Where every piece is, by its number in the assembly: grid coordinates as
    * an assembly has them (SolutionScene::compose's), alpha 0 for a piece the
-   * state does not show (not in the part explored). */
+   * state does not show (not in the part explored); its orientation, -1 for
+   * the assembly's (a tree without turns); and mid turn, the turn. */
   class MovePositions : public piecePositions_c {
   public:
     struct At {
       float x = 0, y = 0, z = 0, a = 0;
+      int trans = -1;
       bool operator==(const At &) const = default;
     };
     std::vector<At> at;
+    /* by piece: turning now (MovementTree::moveAt), and how; empty for none */
+    std::vector<char> turning;
+    std::vector<turn_t> turns;
 
     MovePositions(void) = default;
-    MovePositions(const MovePositions & o) : piecePositions_c(), at(o.at) {}
+    MovePositions(const MovePositions & o) : piecePositions_c(), at(o.at), turning(o.turning), turns(o.turns) {}
     MovePositions & operator=(const MovePositions & o) {
       at = o.at;
+      turning = o.turning;
+      turns = o.turns;
       return *this;
     }
 
@@ -89,9 +104,17 @@ namespace btui {
     float getA(unsigned int piece) override { return piece < at.size() ? at[piece].a : 0; }
     bool moving(unsigned int) override { return false; }
     bool fadingOut(unsigned int) override { return false; }
+    int getTrans(unsigned int piece) override { return piece < at.size() ? at[piece].trans : -1; }
+    bool getTurn(unsigned int piece, turn_t * turn) override {
+      if (piece >= turning.size() || !turning[piece])
+        return false;
+      *turn = turns[piece];
+      return true;
+    }
 
-    /* `out` a fraction t (0..1) of the way from `from` to `to`; a piece
-     * shown at one end only is shown for the half nearer that end */
+    /* `out` a fraction t (0..1) of the way from `from` to `to` in a straight
+     * line, turning nothing; a piece shown at one end only is shown for the
+     * half nearer that end, and an orientation changes halfway */
     static void blend(const MovePositions & from, const MovePositions & to, float t, MovePositions & out);
   };
 
@@ -104,6 +127,12 @@ namespace btui {
     std::vector<unsigned> pieces;
     /* each of `pieces`' displacement in grid units; a removal's: its direction */
     std::vector<std::array<int, 3>> shift;
+    /* A turn (Move, Loop): `pieces` turn, about the axis through the pivot
+     * along the path, as a disassembly's state records it (its `pieces`
+     * here by number in the assembly), `shift` and `trans` where it leaves
+     * each, in the parent's state's frame. Empty for a slide. */
+    std::optional<stateRotation_t> turn;
+    std::vector<int> trans;
     int part = -1;          ///< the part this node is a state of; -1 for none (Loop, a removal into two parts or into single pieces)
     int movePart = -1;      ///< the part the move happens in (the parent's state's)
     int loopTarget = -1;    ///< Loop: the state it returns to
@@ -162,14 +191,20 @@ namespace btui {
    * the middle, the rows at that end count most. */
   double viewColumn(const std::vector<MoveRow> & rows, double top, double count);
 
+  /* a disassembly as its file has it: two are the same move for move when
+   * their texts are (Analyse can replace one with another) */
+  std::string separationText(const separation_c & s);
+
   class MovementTree {
   public:
 
     /* The tree of `assembly`, one of `problem`'s, at its root; `solution` its
      * stored disassembly (copied; null for none); a removal shown `reach`
-     * grid units out. `problem` must outlive the tree. */
+     * grid units out; with `rotation` (rotationContextFor the problem), turns
+     * too. `problem` must outlive the tree. */
     MovementTree(const problem_c & problem, const assembly_c & assembly, const separation_c * solution,
-                 const solverSettings_t & settings, unsigned reach);
+                 const solverSettings_t & settings, unsigned reach,
+                 std::shared_ptr<rotationContext_c> rotation = nullptr);
     ~MovementTree(void);
     MovementTree(const MovementTree &) = delete;
     MovementTree & operator=(const MovementTree &) = delete;
@@ -217,6 +252,29 @@ namespace btui {
     void stopAll(void);
     bool budgetReached(void) const { return m_budgetReached; }
 
+    /* A state's search in three parts, for a caller that runs the middle
+     * one on another thread: with turns searched balanced or slow, the
+     * planner took 293 s on one state of AAA_most_rotations (measured
+     * 2026-12-14; fast 4 ms). In order:
+     * beginAnalyze(id), or beginNext() for Analyze all's next state; then
+     * searchStep() until it returns true; then endSearch(), which adds the
+     * children as analyze() and analyzeNext() do. dropSearch() leaves the
+     * state not analyzed instead.
+     *
+     * searchStep() alone may run on another thread, one call at a time;
+     * until it returns, the caller's thread uses only the const members,
+     * setExpanded, reveal and nodeForStep (which add no move the search
+     * finds). A search under way must have ended before a begin. */
+    bool beginAnalyze(int id);
+    /* false when Analyze all is over: nothing left, or the budget reached */
+    bool beginNext(void);
+    bool searching(void) const { return bool(m_search); }
+    /* at most `finds` moves of the search; true when it has found them all */
+    bool searchStep(int finds = std::numeric_limits<int>::max()) { return stepSearch(finds); }
+    /* the children of the state searched; the number added */
+    int endSearch(void);
+    void dropSearch(void);
+
     /* Keep only the path from the assembly to `id`: every sibling of a node
      * on it goes, with what is below; `id`'s own children stay, and so does
      * the other part of a removal into two parts. A loop whose state went
@@ -235,8 +293,8 @@ namespace btui {
     /* The node of the player's step `step` (0 the assembly): the path's
      * states are added as far as needed, each the stored move from the one
      * before, without analyzing (a burr's state can have ten thousand
-     * moves). -1 when it cannot be found (no stored disassembly, or a step
-     * past its end). */
+     * moves). -1 when it cannot be found (no stored disassembly, a step
+     * past its end, or one past a turn in a tree that only slides). */
     int nodeForStep(int step);
 
     // --- showing it -------------------------------------------------------------------------
@@ -249,6 +307,12 @@ namespace btui {
     std::vector<MoveRow> rows(int * lanes = nullptr, bool * crowded = nullptr) const;
     /* where `id` has every piece */
     void positions(int id, MovePositions & out) const;
+    /* a fraction t (0..1) of the way along the move into `id` from its
+     * parent's state, in `id`'s frame: a turn along its path, a slide in a
+     * straight line; t 1 is positions(id) */
+    void moveAt(int id, float t, MovePositions & out) const;
+    /* whether the moves include turns */
+    bool turns(void) const;
 
   private:
 
@@ -261,7 +325,8 @@ namespace btui {
     };
 
     int addNode(MoveNode n);
-    int addChild(int parent, disassemblerNode_c * found);
+    /* `storedPath`: a turn of the stored disassembly, its path as saved */
+    int addChild(int parent, disassemblerNode_c * found, const rotationGeometry::pathSpec_t * storedPath = nullptr);
     int newPart(std::vector<unsigned> pieces, const disassemblerNode_c & from, const std::vector<unsigned> & fromPieces,
                 int rootNode);
     void registerState(int id);
@@ -297,13 +362,15 @@ namespace btui {
      * removals takes out, the same way: the removal partway (the analysator
      * leaves out most of them; a merge of two slides can still make one) */
     bool partOfRemoval(const Search & s, const disassemblerNode_c & f) const;
-    int endSearch(void);
     void finishSearch(void);
     int ensure(const separation_c * sep, unsigned k);
     void addPathStep(int prevId, int part, unsigned k);
 
     std::unique_ptr<movementAnalysator_c> m_analysator;
     std::unique_ptr<separation_c> m_solution;
+    /* each piece's orientation in the assembly's state, by number in the
+     * assembly: a stored state without orientations has these */
+    std::vector<int> m_startTrans;
     unsigned m_reach;
     unsigned m_pieceCount;
     std::vector<MoveNode> m_nodes;

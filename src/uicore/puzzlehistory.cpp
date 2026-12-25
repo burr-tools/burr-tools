@@ -187,8 +187,6 @@ puzzleHistory_c::capture(const puzzle_c * puzzle,
     snap->colors.push_back((uint32_t)r | (uint32_t)g << 8 | (uint32_t)b << 16);
   }
 
-  snap->rotationModel = puzzle->getRotationModel();
-
   for (unsigned int p = 0; p < puzzle->getNumberOfProblems(); p++)
     snap->problems.push_back(snapProblem(puzzle->getProblem(p)));
 
@@ -219,6 +217,8 @@ puzzleHistory_c::problemSnap_t puzzleHistory_c::snapProblem(const problem_c * pr
   }
   if (pr->maxHolesDefined())
     ps.maxHoles = pr->getMaxHoles();
+  ps.rotations = pr->getRotations();
+  ps.rotationModel = pr->getRotationModel();
   return ps;
 }
 
@@ -443,14 +443,6 @@ puzzleHistory_c::restored_t puzzleHistory_c::restore(puzzle_c * puzzle, const sn
   // --- colour palette ---
   puzzle->adoptColors(snap->colors);
 
-  // --- the pieces' play and bevel --- an edit like any other: what a
-  // tighter model drops stays dropped, as solutions are not snapshotted
-  // (front ends ask first, droppedByUndo / droppedByRedo)
-  if (snap->rotationModel)
-    puzzle->setRotationModel(*snap->rotationModel);
-  else
-    puzzle->clearRotationModel();
-
   for (unsigned int p = 0; p < snap->problems.size(); p++) {
     if (!rebuild[p])
       continue;
@@ -480,6 +472,20 @@ puzzleHistory_c::restored_t puzzleHistory_c::restore(puzzle_c * puzzle, const sn
   }
   for (unsigned int p : out.rebuiltProblems)
     puzzle->getProblem(p)->swapSolveRecord(aside[p]);
+
+  /* the pieces: whether they turn, and their play and bevel -- an edit like
+   * any other, with the solve record back in place: what a tighter model
+   * drops stays dropped, as solutions are not snapshotted (front ends ask
+   * first, lostByUndo / lostByRedo) */
+  for (unsigned int p = 0; p < snap->problems.size(); p++) {
+    problem_c * pr = puzzle->getProblem(p);
+    const problemSnap_t & ps = snap->problems[p];
+    pr->setRotations(ps.rotations);
+    if (ps.rotationModel)
+      pr->setRotationModel(*ps.rotationModel);
+    else
+      pr->clearRotationModel();
+  }
   return out;
 }
 
@@ -620,15 +626,30 @@ puzzleHistory_c::undoResult_t puzzleHistory_c::undo(puzzle_c * puzzle) {
            snapshots[cursor + 1]->before };
 }
 
+/* The copy's problems stand in for the puzzle's by position, in the matching
+ * too: they carry the puzzle's names and objects, so that a problem and its
+ * twin pair as the puzzle's own would (PR 213's identities). */
+struct puzzleHistory_c::trial_t {
+  puzzle_c copy;
+  std::vector<const problem_c *> was;     // the copy's problems, at the puzzle's positions
+  std::vector<const void *> identities;   // the puzzle's problem each stands in for
+
+  explicit trial_t(const puzzle_c & puzzle) : copy(&puzzle) {
+    for (unsigned int i = 0; i < puzzle.getNumberOfProblems(); i++) {
+      was.push_back(copy.getProblem(i));
+      identities.push_back(puzzle.getProblem(i));
+      // a problem's copy is left unnamed (legacy's duplicate); the matching pairs by name
+      copy.getProblem(i)->setName(puzzle.getProblem(i)->getName());
+    }
+  }
+};
+
 /* The restore and the settling decide which problems lose what they hold
  * (their matching of shapes and problems is not repeated here, so the
  * answer cannot drift from what an undo does): run the restore on a copy,
  * which leaves the solutions behind, and see whether a problem it removes,
- * or one droppedBy() names, held any. The copy's problems stand in for the
- * puzzle's by position, in the matching too: they carry the puzzle's names
- * and objects, so that a problem and its twin pair as the puzzle's own
- * would (PR 213's identities). One removed is collected before it goes,
- * and no problem is made after that, so a pointer is never reused. */
+ * or one droppedBy() names, held any. One removed is collected before it
+ * goes, and no problem is made after that, so a pointer is never reused. */
 bool puzzleHistory_c::costsSolutions(const puzzle_c * puzzle, const snapshot_t * snap,
                                      const snapshot_t & step) const {
   std::vector<bool> holds(puzzle->getNumberOfProblems());
@@ -642,21 +663,13 @@ bool puzzleHistory_c::costsSolutions(const puzzle_c * puzzle, const snapshot_t *
   if (std::none_of(holds.begin(), holds.end(), [](bool h) { return h; }))
     return false;
 
-  puzzle_c trial(puzzle);
-  std::vector<const problem_c *> was(holds.size());
-  std::vector<const void *> identities(holds.size());
-  for (unsigned int i = 0; i < was.size(); i++) {
-    was[i] = trial.getProblem(i);
-    identities[i] = puzzle->getProblem(i);
-    // a problem's copy is left unnamed (legacy's duplicate); the matching pairs by name
-    trial.getProblem(i)->setName(puzzle->getProblem(i)->getName());
-  }
+  trial_t trial(*puzzle);
   std::vector<const problem_c *> lost;
-  const restored_t restored = restore(&trial, snap, &lost, &identities);
-  for (unsigned int k : droppedBy(trial, restored, step))
-    lost.push_back(trial.getProblem(k));
-  for (unsigned int i = 0; i < was.size(); i++)
-    if (holds[i] && std::find(lost.begin(), lost.end(), was[i]) != lost.end())
+  const restored_t restored = restore(&trial.copy, snap, &lost, &trial.identities);
+  for (unsigned int k : droppedBy(trial.copy, restored, step))
+    lost.push_back(trial.copy.getProblem(k));
+  for (unsigned int i = 0; i < trial.was.size(); i++)
+    if (holds[i] && std::find(lost.begin(), lost.end(), trial.was[i]) != lost.end())
       return true;
   return false;
 }
@@ -681,16 +694,42 @@ puzzleHistory_c::undoResult_t puzzleHistory_c::redo(puzzle_c * puzzle) {
            snapshots[cursor]->after };
 }
 
-unsigned int puzzleHistory_c::droppedByRestore(const puzzle_c & puzzle, const snapshot_t & snap) {
-  return puzzle.droppedByRotationModel(snap.rotationModel.value_or(rotationSettings_t{}.model));
+/* Which problem gets which snapshot entry is the restore's to say, so it runs
+ * on a copy, as in costsSolutions: paired by place, the undo of a delete
+ * would ask about a problem it leaves alone. */
+puzzleHistory_c::modelLoss_t puzzleHistory_c::lostByRestore(const puzzle_c & puzzle, const snapshot_t & snap) const {
+  modelLoss_t loss;
+  bool holds = false;
+  for (unsigned int i = 0; i < puzzle.getNumberOfProblems() && !holds; i++)
+    holds = puzzle.getProblem(i)->getNumberOfSavedSolutions() > 0 || puzzle.getProblem(i)->searchDependsOnRotationModel();
+  if (!holds)
+    return loss;
+
+  trial_t trial(puzzle);
+  restore(&trial.copy, &snap, nullptr, &trial.identities);
+  for (unsigned int p = 0; p < snap.problems.size(); p++) {
+    const auto it = std::find(trial.was.begin(), trial.was.end(), trial.copy.getProblem(p));
+    if (it == trial.was.end())
+      continue;                          // one the restore makes
+    const problem_c & pr = *puzzle.getProblem((unsigned int)(it - trial.was.begin()));
+    const problemSnap_t & ps = snap.problems[p];
+    /* no model before or after: only the default for turning or sliding
+     * pieces changes, and restore() leaves the solve record alone */
+    if (!ps.rotationModel && !pr.getRotationModel())
+      continue;
+    const rotationGeometry::model_t m = ps.rotationModel.value_or(defaultRotationModel(ps.rotations));
+    loss.dropped += pr.droppedByRotationModel(m);
+    loss.searches += pr.resetByRotationModel(m) ? 1 : 0;
+  }
+  return loss;
 }
 
-unsigned int puzzleHistory_c::droppedByUndo(const puzzle_c & puzzle) const {
-  return canUndo() ? droppedByRestore(puzzle, *snapshots[cursor - 1]) : 0;
+puzzleHistory_c::modelLoss_t puzzleHistory_c::lostByUndo(const puzzle_c & puzzle) const {
+  return canUndo() ? lostByRestore(puzzle, *snapshots[cursor - 1]) : modelLoss_t{};
 }
 
-unsigned int puzzleHistory_c::droppedByRedo(const puzzle_c & puzzle) const {
-  return canRedo() ? droppedByRestore(puzzle, *snapshots[cursor + 1]) : 0;
+puzzleHistory_c::modelLoss_t puzzleHistory_c::lostByRedo(const puzzle_c & puzzle) const {
+  return canRedo() ? lostByRestore(puzzle, *snapshots[cursor + 1]) : modelLoss_t{};
 }
 
 puzzleHistory_c::keep_e puzzleHistory_c::keepDiscarded(discarded_t && d) {
