@@ -1740,7 +1740,7 @@ void mainWindow_c::cb_3dClick(void) {
 void cb_Undo_stub(Fl_Widget* /*o*/, void* v) { static_cast<mainWindow_c*>(v)->cb_Undo(); }
 void mainWindow_c::cb_Undo(void) {
   if (!puzzleHistory->canUndo() || assmThread) return;
-  if (!confirmHistoryDrop(puzzleHistory->droppedByUndo(*puzzle), "Undo", "Redo")) return;
+  if (!confirmHistoryDrop(false)) return;
   /* restoring a tighter rotation model drops turning disassemblies that the
    * animation may still point into */
   disassemble.reset();
@@ -1751,22 +1751,29 @@ void mainWindow_c::cb_Undo(void) {
 void cb_Redo_stub(Fl_Widget* /*o*/, void* v) { static_cast<mainWindow_c*>(v)->cb_Redo(); }
 void mainWindow_c::cb_Redo(void) {
   if (!puzzleHistory->canRedo() || assmThread) return;
-  if (!confirmHistoryDrop(puzzleHistory->droppedByRedo(*puzzle), "Redo", "Undo")) return;
+  if (!confirmHistoryDrop(true)) return;
   disassemble.reset();
   auto res = puzzleHistory->redo(puzzle.get());
   applyHistoryRestore((unsigned int)res.tab, res.selectedShape);
 }
 
-/* an undo or redo back to less play or bevel drops the disassemblies that
- * turn pieces, as the direct edit does (cb_RotationModel): ask as it asks */
-bool mainWindow_c::confirmHistoryDrop(unsigned int dropped, const char * step, const char * other) {
-  if (dropped == 0)
+/* an undo or redo back to another play or bevel can start the search over,
+ * and with less of either drops the disassemblies that turn pieces, as the
+ * direct edit does (cb_RotationModel): ask as it asks */
+bool mainWindow_c::confirmHistoryDrop(bool redo) {
+  const puzzleHistory_c::modelLoss_t loss = redo ? puzzleHistory->lostByRedo(*puzzle) : puzzleHistory->lostByUndo(*puzzle);
+  if (!loss.any())
     return true;
-  if (!fl_choice("%s brings back less play or bevel: the %u disassemblies that turn pieces\n"
-                 "are dropped, they may no longer work. %s does not bring them back.",
-                 "Cancel", "Drop them", 0, step, dropped, other))
+  std::string lost = std::string(redo ? "Redo" : "Undo") + " brings back another play or bevel.\n";
+  if (loss.searches)
+    lost += "The problem's search starts over: it may have used turns, and other pieces turn differently.\n";
+  if (loss.dropped)
+    lost += "With less play or bevel, the " + std::to_string(loss.dropped) +
+            (loss.dropped == 1 ? " disassembly that turns pieces is" : " disassemblies that turn pieces are") +
+            " dropped: they may no longer work.\n";
+  if (!fl_choice("%s%s does not bring this back.", "Cancel", "Change the pieces", 0, lost.c_str(), redo ? "Undo" : "Redo"))
     return false;
-  /* what is dropped is not snapshotted: never back to saved */
+  /* what goes is not snapshotted: never back to saved */
   puzzleHistory->markModified();
   return true;
 }

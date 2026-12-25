@@ -805,11 +805,8 @@ void PuzzleController::setRotationModel(double play, double bevel) {
                               : tr("Less play or a smaller bevel can make a turn collide, so the %1 disassemblies that turn pieces are dropped.").arg(c.dropped))
            << tr("Their solutions stay; Analyse finds the disassemblies again.");
     lost << tr("Undo brings the play and bevel back, not what goes.");
-    const QString title = !c.resetsSearch ? (c.dropped == 1 ? tr("Drop 1 disassembly?") : tr("Drop %1 disassemblies?").arg(c.dropped))
-                        : c.dropped == 0  ? tr("Start the search over?")
-                        : c.dropped == 1  ? tr("Start the search over and drop 1 disassembly?")
-                                          : tr("Start the search over and drop %1 disassemblies?").arg(c.dropped);
-    emit rotationDropRequested(title, lost.join(QLatin1Char(' ')), c.dropped > 0 ? tr("Drop") : tr("Change the pieces"));
+    emit rotationDropRequested(DocumentController::modelLossTitle(c.dropped, c.resetsSearch), lost.join(QLatin1Char(' ')),
+                               DocumentController::modelLossConfirm(c.dropped));
   });
 }
 

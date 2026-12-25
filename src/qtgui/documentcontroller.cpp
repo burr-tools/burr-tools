@@ -436,14 +436,14 @@ void DocumentController::undo(void) {
     // the history keeps no solutions: the session's one warning first
     if (!mayCostSolutions(m_session.undoCostsSolutions(), [this] { undo(); }))
       return;
-    const unsigned dropped = m_session.droppedByUndo();
-    if (!mayDropTurns(dropped, false, [this] { undo(); }))
+    const puzzleHistory_c::modelLoss_t loss = m_session.lostByUndo();
+    if (!mayDropTurns(loss, false, [this] { undo(); }))
       return;
     emit aboutToApplyHistory();
     const bool wasStroke = m_session.inStroke();
     auto r = m_session.undo();
-    // what is dropped is not in the history: never back to saved
-    if (dropped > 0)
+    // what goes is not in the history: never back to saved
+    if (loss.any())
       m_session.markModified();
     m_restored = r.selection;
     if (wasStroke)
@@ -459,13 +459,13 @@ void DocumentController::redo(void) {
       return;
     if (!mayCostSolutions(m_session.redoCostsSolutions(), [this] { redo(); }))
       return;
-    const unsigned dropped = m_session.droppedByRedo();
-    if (!mayDropTurns(dropped, true, [this] { redo(); }))
+    const puzzleHistory_c::modelLoss_t loss = m_session.lostByRedo();
+    if (!mayDropTurns(loss, true, [this] { redo(); }))
       return;
     emit aboutToApplyHistory();
     const bool wasStroke = m_session.inStroke();
     auto r = m_session.redo();
-    if (dropped > 0)
+    if (loss.any())
       m_session.markModified();
     m_restored = r.selection;
     if (wasStroke)
@@ -551,23 +551,42 @@ bool DocumentController::mayDropProblemSolutions(bool drops, const std::vector<u
   return holdForWarning(std::move(retry), true);
 }
 
-bool DocumentController::mayDropTurns(unsigned int dropped, bool redo, std::function<void()> retry) {
-  if (dropped == 0 || m_turnsDropAnswered)
+bool DocumentController::mayDropTurns(const puzzleHistory_c::modelLoss_t & loss, bool redo, std::function<void()> retry) {
+  if (!loss.any() || m_turnsDropAnswered)
     return true;
   // one question at a time: a second undo while it is up waits for nothing
   if (m_heldHistory)
     return false;
   m_heldHistory = std::move(retry);
-  const QString title = dropped == 1 ? tr("Drop 1 disassembly?") : tr("Drop %1 disassemblies?").arg(dropped);
-  const QString why = redo
-    ? (dropped == 1 ? tr("Redo brings back less play or a smaller bevel, which can make a turn collide, so the disassembly that turns pieces is dropped.")
-                    : tr("Redo brings back less play or a smaller bevel, which can make a turn collide, so the %1 disassemblies that turn pieces are dropped.").arg(dropped))
-    : (dropped == 1 ? tr("Undo brings back less play or a smaller bevel, which can make a turn collide, so the disassembly that turns pieces is dropped.")
-                    : tr("Undo brings back less play or a smaller bevel, which can make a turn collide, so the %1 disassemblies that turn pieces are dropped.").arg(dropped));
-  emit turnsDropRequested(title, why + QLatin1Char(' ')
-                          + (redo ? tr("Their solutions stay; Analyse finds the disassemblies again. Undo does not bring them back.")
-                                  : tr("Their solutions stay; Analyse finds the disassemblies again. Redo does not bring them back.")));
+  // what goes, as PuzzleController::setRotationModel asks it
+  QStringList lost;
+  if (loss.searches > 0)
+    lost << (redo ? tr("Redo brings back another play or bevel, so the problem's search starts over: it may have used turns, and other pieces turn differently.")
+                  : tr("Undo brings back another play or bevel, so the problem's search starts over: it may have used turns, and other pieces turn differently."));
+  if (loss.dropped > 0)
+    lost << (redo
+      ? (loss.dropped == 1 ? tr("Redo brings back less play or a smaller bevel, which can make a turn collide, so the disassembly that turns pieces is dropped.")
+                           : tr("Redo brings back less play or a smaller bevel, which can make a turn collide, so the %1 disassemblies that turn pieces are dropped.").arg(loss.dropped))
+      : (loss.dropped == 1 ? tr("Undo brings back less play or a smaller bevel, which can make a turn collide, so the disassembly that turns pieces is dropped.")
+                           : tr("Undo brings back less play or a smaller bevel, which can make a turn collide, so the %1 disassemblies that turn pieces are dropped.").arg(loss.dropped)))
+         << tr("Their solutions stay; Analyse finds the disassemblies again.");
+  lost << (redo ? tr("Undo does not bring back what goes.") : tr("Redo does not bring back what goes."));
+  emit turnsDropRequested(modelLossTitle(loss.dropped, loss.searches > 0), lost.join(QLatin1Char(' ')),
+                          modelLossConfirm(loss.dropped));
   return false;
+}
+
+QString DocumentController::modelLossTitle(unsigned int dropped, bool resetsSearch) {
+  if (!resetsSearch)
+    return dropped == 1 ? tr("Drop 1 disassembly?") : tr("Drop %1 disassemblies?").arg(dropped);
+  if (dropped == 0)
+    return tr("Start the search over?");
+  return dropped == 1 ? tr("Start the search over and drop 1 disassembly?")
+                      : tr("Start the search over and drop %1 disassemblies?").arg(dropped);
+}
+
+QString DocumentController::modelLossConfirm(unsigned int dropped) {
+  return dropped > 0 ? tr("Drop") : tr("Change the pieces");
 }
 
 void DocumentController::resolveTurnsDrop(bool goOn) {

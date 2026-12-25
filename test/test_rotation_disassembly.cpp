@@ -732,14 +732,27 @@ TEST_CASE("a rotation model change resets the problem, and a tighter one drops t
     const rotationGeometry::model_t looser = { model.play * 2, model.chamfer };
     p->getProblem(0)->setRotationModel(looser);
     history.record(p.get(), puzzleHistory_c::AK_PROBLEM_STRUCTURAL);
-    CHECK(history.droppedByRedo(*p) == 0);
-    /* undo goes back to the tighter model: the disassembly that turns is dropped */
-    CHECK(history.droppedByUndo(*p) == 1);
+    problem_c & pr = *p->getProblem(0);
+    CHECK_FALSE(history.lostByRedo(*p).any());
+    /* undo goes back to the tighter model: the disassembly that turns is
+     * dropped; the search went with the edit already */
+    CHECK(history.lostByUndo(*p).dropped == 1);
+    CHECK(history.lostByUndo(*p).searches == 0);
     history.undo(p.get());
-    CHECK(p->getProblem(0)->getSavedSolution(0)->getDisassembly() == nullptr);
-    CHECK(history.droppedByUndo(*p) == 0);
+    CHECK(pr.getSavedSolution(0)->getDisassembly() == nullptr);
+    CHECK_FALSE(history.lostByUndo(*p).any());
     /* redo, to more play, drops nothing (and brings nothing back) */
-    CHECK(history.droppedByRedo(*p) == 0);
+    CHECK_FALSE(history.lostByRedo(*p).any());
+
+    /* solved again, it starts the search over (review of #247, 2026-12-25) */
+    pr.removeAllSolutions();
+    pr.setAssembler(std::make_unique<assembler_0_c>(pr, bttest::settings()));
+    pr.finishedSolving();
+    REQUIRE(pr.getSolveState() == SS_SOLVED);
+    CHECK(history.lostByRedo(*p).searches == 1);
+    CHECK(history.lostByRedo(*p).dropped == 0);
+    history.redo(p.get());
+    CHECK(pr.getSolveState() == SS_UNKNOWN);
   }
 }
 

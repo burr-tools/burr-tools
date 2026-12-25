@@ -911,9 +911,9 @@ ApplicationWindow {
 
     Connections {
         target: App.document
-        function onTurnsDropRequested(title: string, text: string) {
+        function onTurnsDropRequested(title: string, text: string, confirm: string) {
             turnsDropDialog.active = true;
-            (turnsDropDialog.item as ConfirmDialog).ask(title, text, qsTr("Drop"))
+            (turnsDropDialog.item as ConfirmDialog).ask(title, text, confirm)
         }
         function onSolutionsWarningRequested(tooBigToKeep: bool) {
             solutionsDialog.active = true

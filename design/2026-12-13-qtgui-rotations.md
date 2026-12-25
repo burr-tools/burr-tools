@@ -127,7 +127,7 @@ The player plays a turning disassembly instead of refusing it.
     problem; the Rotation moves choice is greyed out for a problem whose
     pieces may not rotate;
   * `puzzleHistory_c`: the snapshot's model moves into `snapProblem`;
-    `droppedByRestore` sums over the problems;
+    `droppedByRestore` (`lostByRestore` since 2026-12-25) sums over the problems;
   * the STL exporters and views follow D5.
 * Tests:
   * the existing `[rotation]` tests, moved to the problem's model;
@@ -250,7 +250,7 @@ does not exist here, so no cherry-pick. Then make them live.
 ### R8. Undo, STL, wrap-up
 
 * Undo and redo ask before bringing back a tighter model, counting
-  `droppedByUndo` / `droppedByRedo` along with `undoCostsSolutions`
+  `droppedByUndo` / `droppedByRedo` (now `lostByUndo` / `lostByRedo`) along with `undoCostsSolutions`
   (FLTK 1750, 1761), in `DocumentController::undo/redo`.
 * STL export of a solution follows the solution's problem's model
   (`followModel`) and shows `stlModelNote`; the shapes' export follows
@@ -300,7 +300,7 @@ review size, R1 and R2 can go first as their own PR.
 | R5 | built 2026-12-13: `SolutionFacts::turns` counts the turns, `SolutionFacts::play` holds the measured play; the Moves tile says "12 · 3 turns · play 0.002–0.004" and its tooltip what the play means (legacy `movesTooltip`). |
 | R7 | built 2026-12-13, ahead of R6 (the user's call): `btui::MovementTree` takes the problem's rotation context, canonicalises its root as the disassembler does and compares orientations; a turn is a move with its `stateRotation_t`, `shift` and `trans`, and `moveAt` runs it along its path (`rotationTurnAt`, shared with `disasmToMoves_c`). A stored path is followed through its turns; a tree that only slides stops at the first. The Qt explorer builds the tables on a worker (`rotationTablesJob`, lib), says "Preparing the turns…" meanwhile, words a turn "↺ x" (an arrow icon and "x" since the review of #247: the bundled fonts have no ↺ ↻; spoken "a quarter turn about x, counterclockwise seen from +x") and eases a picked turn along its path. Tests: every turn kind on every axis, either way, traced by the player and the scene (`test/turn_helpers.h`); the turning file's path, positions, Analyze and Analyze all in the tree; the Qt explorer end to end. Since 2026-12-14 the tree searches turns as a solve would, with the Rotation search chosen (another one opens another tree), a state's search on a worker thread (`MovementTree::beginAnalyze` / `beginNext`, `searchStep`, `endSearch`): balanced's planner took 293 s on one state of AAA_most_rotations (fast 4 ms), so Stop cuts the planner short (`rotationContext_c::stop`, then `resume`) and drops that state's search; the document is busy while it searches. A group that can come out is one removal, not also a turn at every pivot (user feedback 2026-12-14: 48 such turns in one state of the turning file): `setSkipPartialRemovals` leaves those turns out as it does the slides. |
 | R6 | built 2026-12-14: Manage ▸ Optimize turns… measures the selected solution's turns on a worker over copies (`btui::TurnOptimizer`, `optimizeTurns`), with progress and Cancel; the dialog gives the play and bevel bounds against the problem's, with the margins (`btui::optimizeReport`). Keep stores the disassembly with its measured paths and its play (`solution_c::setDisassembly`, `setPlay`), never the model; closing drops it. The document is busy meanwhile. Tests: `[ui][optimize]` (a fresh disassembly at a loose model: the stored one takes minutes), the Qt dialog end to end. |
-| R8 | built 2026-12-14: undo and redo ask, every time, before bringing back a model that drops turning disassemblies (`DocumentSession::droppedByUndo` / `droppedByRedo`); the STL export follows the model (R2); the Legacy style draws the problem's play and bevel (D5, above); "Assemblies and disassembly" says it turns pieces where they may rotate. Not done, optional: per-piece model matrices in the renderer (no slowness seen to measure), `state_c` in one allocation. |
+| R8 | built 2026-12-14: undo and redo ask, every time, before bringing back a model that drops turning disassemblies or (since 2026-12-25) starts a problem's search over (`DocumentSession::lostByUndo` / `lostByRedo`); the STL export follows the model (R2); the Legacy style draws the problem's play and bevel (D5, above); "Assemblies and disassembly" says it turns pieces where they may rotate. Not done, optional: per-piece model matrices in the renderer (no slowness seen to measure), `state_c` in one allocation. |
 
 ## 7. Review of #247 (2026-12-21)
 
@@ -340,3 +340,18 @@ Fixed on the branch, each with a test unless said:
 Not done, offered as a follow-up: moving the explorer's worker (`Searcher`,
 `TablesBuild`) and the run / stop / busy decision out of
 `solvercontroller.cpp` into uicore, as `TurnOptimizer` is.
+
+### Issues of 2026-12-25
+
+- **Undo and Redo ask before a search starts over**, not only before turning
+  disassemblies go: `puzzleHistory_c::lostByUndo` / `lostByRedo` count both,
+  the question has the direct edit's titles and buttons
+  (`DocumentController::modelLossTitle`), and FLTK asks the same
+  (`confirmHistoryDrop`). Which problem gets which model is found by running
+  the restore on a copy, as `costsSolutions` does. Pairing by place would
+  ask, on the undo of a delete, about a problem the undo leaves alone.
+- **Play and Bevel let go of the keyboard when the workspace changes**, as
+  does every field of the Puzzle right card; what is half typed goes in.
+  Enter keeps the keyboard in the field, so that Tab goes on from there, and
+  undo and redo are the document's again until something is typed. An undo
+  that hides the fields moves the keyboard to the rotation switch.

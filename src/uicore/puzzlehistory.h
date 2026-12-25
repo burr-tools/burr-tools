@@ -135,12 +135,17 @@ public:
   /** Re-apply the next snapshot. Returns shape selection + tab. */
   undoResult_t redo(puzzle_c * puzzle);
 
-  /** How many disassemblies undo() / redo() would drop: those that turn
-   *  pieces, when the step brings back less play or bevel. Solutions are
-   *  not snapshotted, so the opposite step does not bring them back: front
-   *  ends ask first, as for a direct edit (problem_c::droppedByRotationModel). */
-  unsigned int droppedByUndo(const puzzle_c & puzzle) const;
-  unsigned int droppedByRedo(const puzzle_c & puzzle) const;
+  /** What a restore takes from the problems whose play or bevel it changes. */
+  struct modelLoss_t {
+    unsigned int dropped = 0;    ///< disassemblies that turn pieces (problem_c::droppedByRotationModel)
+    unsigned int searches = 0;   ///< problems whose search starts over (problem_c::resetByRotationModel)
+    bool any(void) const { return dropped > 0 || searches > 0; }
+  };
+  /** What undo() / redo() would take that way. The snapshots hold neither,
+   *  so the opposite step does not bring them back: front ends ask first, as
+   *  for a direct edit. */
+  modelLoss_t lostByUndo(const puzzle_c & puzzle) const;
+  modelLoss_t lostByRedo(const puzzle_c & puzzle) const;
 
   /** Solve records an edit discarded: the problem's index and what it held. */
   typedef std::vector<std::pair<unsigned int, problem_c::solveRecord_t>> discarded_t;
@@ -304,8 +309,9 @@ private:
   restored_t restore(puzzle_c * puzzle, const snapshot_t * snap,
                      std::vector<const problem_c *> * removed = nullptr,
                      const std::vector<const void *> * identities = nullptr) const;
-  /** the disassemblies restoring snap's rotation model drops */
-  static unsigned int droppedByRestore(const puzzle_c & puzzle, const snapshot_t & snap);
+  /* a copy of the puzzle to try a restore on, without its solutions */
+  struct trial_t;
+  modelLoss_t lostByRestore(const puzzle_c & puzzle, const snapshot_t & snap) const;
   static problemSnap_t snapProblem(const problem_c * pr);
   /* `identities[j]`, when given, is the problem object the puzzle's problem
    * j stands for, as the snapshots know it: a copy's problems are other

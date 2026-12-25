@@ -12,6 +12,7 @@
 #include "lib/solution.h"
 #include "lib/voxel.h"
 #include "tools/xml.h"
+#include "uicore/puzzlehistory.h"
 
 #include <functional>
 #include <memory>
@@ -996,6 +997,64 @@ TEST_CASE("problem: other pieces keep a search made without turns", "[problem][r
       on.problem->setRotationModel(m);
       CHECK(on.problem->getSolveState() == SS_UNKNOWN);
     }
+  }
+}
+
+TEST_CASE("undo: only a restore that changes a problem's pieces takes its search", "[problem][rotations][history]") {
+  const auto solve = [](problem_c & pr) {
+    pr.removeAllSolutions();
+    pr.setAssembler(std::make_unique<assembler_0_c>(pr, bttest::settings()));
+    pr.finishedSolving();
+    REQUIRE(pr.getSolveState() == SS_SOLVED);
+    REQUIRE(pr.searchDependsOnRotationModel());
+  };
+
+  SECTION("the undo of a delete does not compare a problem with the one that stood in its place") {
+    SolvingFixture f = makeSolvingFixture(1, 1);
+    f.problem->setName("first");
+    f.problem->setRotationModel({ 0.05, 0.05 });
+    problem_c & second = *f.puzzle->getProblem(f.puzzle->addProblem(f.puzzle->getProblem(0)));
+    second.setName("second");
+    second.setRotationModel({ 0.01, 0.05 });
+    puzzleHistory_c history;
+    history.reset(f.puzzle.get());
+    f.puzzle->removeProblem(0);
+    history.record(f.puzzle.get(), puzzleHistory_c::AK_PROBLEM_STRUCTURAL);
+    solve(second);
+
+    CHECK_FALSE(history.lostByUndo(*f.puzzle).any());
+    history.undo(f.puzzle.get());
+    REQUIRE(f.puzzle->getNumberOfProblems() == 2);
+    CHECK(f.puzzle->getProblem(1) == &second);
+    CHECK(second.getSolveState() == SS_SOLVED);
+  }
+
+  SECTION("nor does the undo of Pieces may rotate, with no model stored") {
+    SolvingFixture f = makeSolvingFixture(1, 1);
+    puzzleHistory_c history;
+    history.reset(f.puzzle.get());
+    f.problem->setRotations(true);
+    history.record(f.puzzle.get(), puzzleHistory_c::AK_PROBLEM_STRUCTURAL);
+    solve(*f.problem);
+    REQUIRE_FALSE(f.problem->getRotationModel());
+
+    CHECK_FALSE(history.lostByUndo(*f.puzzle).any());
+    history.undo(f.puzzle.get());
+    CHECK(f.problem->getSolveState() == SS_SOLVED);
+  }
+
+  SECTION("with the model a solve stored it does") {
+    SolvingFixture f = makeSolvingFixture(1, 1);
+    puzzleHistory_c history;
+    history.reset(f.puzzle.get());
+    f.problem->setRotations(true);
+    history.record(f.puzzle.get(), puzzleHistory_c::AK_PROBLEM_STRUCTURAL);
+    f.problem->setRotationModel(rotationModelOf(*f.problem));
+    solve(*f.problem);
+
+    CHECK(history.lostByUndo(*f.puzzle).searches == 1);
+    history.undo(f.puzzle.get());
+    CHECK(f.problem->getSolveState() == SS_UNKNOWN);
   }
 }
 

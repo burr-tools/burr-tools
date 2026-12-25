@@ -1656,8 +1656,9 @@ void TestSolver::quittingStopsTheExplorersSearchAndOptimizeTurns() {
 
 void TestSolver::anUndoBackToLessPlayAsksBeforeDroppingTurns() {
   /* R8: an undo or redo that brings back less play or bevel drops the
-   * disassemblies that turn pieces, as the Puzzle tab's edit does; it asks
-   * first (FLTK confirmHistoryDrop), each time */
+   * disassemblies that turn pieces, and one that brings back another can
+   * start the search over, as the Puzzle tab's edit does; it asks first
+   * (FLTK confirmHistoryDrop), each time */
   QTemporaryDir dir;
   App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
   app.settings()->setWorkerThreads(1);
@@ -1697,6 +1698,29 @@ void TestSolver::anUndoBackToLessPlayAsksBeforeDroppingTurns() {
   d->redo();
   QCOMPARE(asked.count(), 2);
   QCOMPARE(pr.getRotationModel()->play, 0.081);
+
+  // once it is solved again, the redo starts that search over: asked too
+  // (review of #247, 2026-12-25)
+  d->undo();
+  QCOMPARE(asked.count(), 2);
+  app.solver()->start();
+  QVERIFY(QTest::qWaitFor([&] { return !app.solver()->solving(); }, kSolveTimeout));
+  QCOMPARE(pr.getSolveState(), SS_SOLVED);
+  d->redo();
+  QCOMPARE(asked.count(), 3);
+  QCOMPARE(asked.last().at(0).toString(), QStringLiteral("Start the search over?"));
+  QVERIFY(asked.last().at(1).toString().startsWith(QStringLiteral("Redo brings back another play or bevel")));
+  QVERIFY(!asked.last().at(1).toString().contains(QStringLiteral("disassembl")));
+  QCOMPARE(asked.last().at(2).toString(), QStringLiteral("Change the pieces"));
+  d->resolveTurnsDrop(false);
+  QCOMPARE(pr.getSolveState(), SS_SOLVED);
+  QCOMPARE(pr.getRotationModel()->play, play);
+  d->redo();
+  d->resolveTurnsDrop(true);
+  QCOMPARE(asked.count(), 4);
+  QCOMPARE(pr.getSolveState(), SS_UNKNOWN);
+  QCOMPARE(pr.getRotationModel()->play, 0.081);
+  QVERIFY(d->modified());
 }
 
 void TestSolver::aProblemWhosePiecesMayRotateIsSolvedWithTurns() {
