@@ -55,7 +55,7 @@ void movementAnalysator_c::prepare(void) {
    * can differ. prevSearch is refcounted, hence alive to prevent ABA.
    * pcsHash and prevN guard against pointer reuse of pieces across different
    * subproblem stack frames. */
-  bool incremental = prevSearch && searchnode && searchnode->getComefrom() == prevSearch
+  bool incremental = prevSearch && searchnode && searchnode->getComefrom() == prevSearch.get()
     && pieces == prevPieces && next_pn == prevN && pcsHash == prevPiecesHash && n > 0;
 
   std::vector<unsigned int> moved;
@@ -79,13 +79,7 @@ void movementAnalysator_c::prepare(void) {
   }
 
   /* rotate the refcounted owner for the next call */
-  if (prevSearch != searchnode) {
-    if (prevSearch && prevSearch->decRefCount())
-      delete prevSearch;
-    prevSearch = searchnode;
-    if (prevSearch)
-      prevSearch->incRefCount();
-  }
+  prevSearch = searchnode;
   prevPieces = pieces;
   prevPiecesHash = pcsHash;
   prevN = next_pn;
@@ -570,11 +564,7 @@ movementAnalysator_c::movementAnalysator_c(const problem_c & problem, const solv
   }
 }
 
-movementAnalysator_c::~movementAnalysator_c() {
-  clearRotations();
-  if (prevSearch && prevSearch->decRefCount())
-    delete prevSearch;
-}
+movementAnalysator_c::~movementAnalysator_c() = default;
 
 static int max(int a, int b) { if (a > b) return a; else return b; }
 
@@ -582,7 +572,7 @@ static int max(int a, int b) { if (a > b) return a; else return b; }
  * where the pieces move by amount in direction nextdir
  * staring point is the searchnode
  */
-disassemblerNode_c * movementAnalysator_c::newNode(unsigned int amount) {
+disassemblerNodePtr movementAnalysator_c::newNode(unsigned int amount) {
 
   // calculate the weight of the all the stationary and all the
   // moving pieces
@@ -618,7 +608,7 @@ disassemblerNode_c * movementAnalysator_c::newNode(unsigned int amount) {
     nd ^= 1;
   }
 
-  disassemblerNode_c * n = new disassemblerNode_c(pieces->size(), searchnode, nd, amount);
+  disassemblerNodePtr n = makeDisassemblerNode(pieces->size(), searchnode, nd, amount);
 
   /* create a new state with the pieces moved */
   for (unsigned int i = 0; i < pieces->size(); i++) {
@@ -668,15 +658,19 @@ disassemblerNode_c * movementAnalysator_c::newNode(unsigned int amount) {
   return n;
 }
 
-/* creates a new node that contains the merged movements of the given 2 nodes
+/* sets up the movement array with the merged movements of the given 2 nodes,
+ * for newNode to create the merged node from
  * merged movement means that a piece is moved the maximum amount specified in
  * both nodes. But only one direction is allowed, so if one piece moves this
- * way and another piece that way 0 is returned
- * the function also returns zero, if the new node would be identical to n1 or n0
+ * way and another piece that way false is returned
+ * the function also returns false, if the new node would be identical to n1 or n0
  * also the amount must be identical in both nodes, so if piece a moves 1 unit
- * in node n0 and another piece move 2 units in node n1 0 is returned
+ * in node n0 and another piece move 2 units in node n1 false is returned
+ *
+ * most pairs do not merge, so this must not touch any node handle: find()
+ * calls it for every pair
  */
-disassemblerNode_c * movementAnalysator_c::newNodeMerge(const disassemblerNode_c *n0, const disassemblerNode_c *n1) {
+bool movementAnalysator_c::mergeMovement(const disassemblerNode_c *n0, const disassemblerNode_c *n1) {
 
   // assert that direction are along the same axis
   bt_assert((nextdir | 1) == (n0->getDirection() | 1));
@@ -685,9 +679,9 @@ disassemblerNode_c * movementAnalysator_c::newNodeMerge(const disassemblerNode_c
   bool invert0 = (nextdir != n0->getDirection());
   bool invert1 = (nextdir != n1->getDirection());
 
-  // both nodes need to have the same movement amount, if not return 0
+  // both nodes need to have the same movement amount
   int amount = n0->getAmount();
-  if (amount != n1->getAmount()) return 0;
+  if (amount != n1->getAmount()) return false;
 
   /* we need to make sure the new node is different from n0 and n1
    */
@@ -722,16 +716,14 @@ disassemblerNode_c * movementAnalysator_c::newNodeMerge(const disassemblerNode_c
   }
 
   // if no or all pieces are moved, exit, this created degenerated nodes
-  if (moved == 0 || moved == next_pn) return 0;
+  if (moved == 0 || moved == next_pn) return false;
 
   // if the new node is equal to n0 or n1, exit
-  if (!different0 || !different1) return 0;
-
-  return newNode(amount);
+  return different0 && different1;
 }
 
 
-void movementAnalysator_c::init_find(disassemblerNode_c * nd, const std::vector<unsigned int> & pcs) {
+void movementAnalysator_c::init_find(const disassemblerNodePtr & nd, const std::vector<unsigned int> & pcs) {
 
   /* Initialise the state machine for the find routine
    */
@@ -764,84 +756,82 @@ void movementAnalysator_c::init_find(disassemblerNode_c * nd, const std::vector<
  * the next thing to do is to check if something can be removed, and finally we look for longer
  * movements in the actual direction
  */
-disassemblerNode_c * movementAnalysator_c::find(void) {
+disassemblerNodePtr movementAnalysator_c::find(void) {
 
-  disassemblerNode_c * n = 0;
+  // go on to the next piece, or the next direction after the last piece;
+  // true when that was the last direction too
+  auto advance = [this]() {
+    nextpiece++;
+    if (nextpiece < next_pn)
+      return false;
+    nextpiece = 0;
+    nextdir++;
+    return nextdir >= 2*cache->numDirections();
+  };
 
-  // repeat until we either find a movement or have checked everything
-  while (!n) {
+  // end a step of the removal states 0 and 1
+  auto endRemovalStep = [this](bool lastDirection) {
+    if (lastDirection) {
+      nextdir = 0;
+      if (nextstate == 1)
+        nodes->clear();
+      nextstate++;
+    }
+  };
+
+  // repeat until we either find a movement or have checked everything. Most
+  // steps find nothing, so node handles exist only where there is a node: one
+  // that lives across the loop is written and tested in every step
+  for (;;) {
 
     switch (nextstate) {
       case 0:
-        // check, if a single piece can be removed
-        if (checkmovement(1, 30000))
-          n = newNode(30000);
-
-        nextpiece++;
-        if (nextpiece >= next_pn) {
-          nextpiece = 0;
-          nextdir++;
-          if (nextdir >= 2*cache->numDirections()) {
-            nextstate++;
-            nextdir = 0;
-          }
-        }
-        break;
       case 1:
-        // check, if a group of pieces can be removed
-        if (checkmovement(next_pn/2, 30000))
-          n = newNode(30000);
-
-        nextpiece++;
-        if (nextpiece >= next_pn) {
-          nextpiece = 0;
-          nextdir++;
-          if (nextdir >= 2*cache->numDirections()) {
-            nextstate++;
-            nextdir = 0;
-            nodes->clear();
+        {
+          // check, if a single piece (state 0) or a group of pieces (state 1)
+          // can be removed
+          if (checkmovement(nextstate == 0 ? 1 : next_pn/2, 30000)) {
+            disassemblerNodePtr n = newNode(30000);
+            endRemovalStep(advance());
+            stats.nodesReturned++;
+            return n;
           }
+          endRemovalStep(advance());
         }
         break;
       case 2:
         // check, if pieces can be moved
         if ((nextstep <= maxstep) && checkmovement(next_pn/2, nextstep)) {
-          n = newNode(nextstep);
+          disassemblerNodePtr n = newNode(nextstep);
           bt_assert(n);
+
+          // if we can move something, we try larger steps
+          nextstep++;
 
           // we need to merge the gained node with all already found
           // nodes with the same step and if that leads to valid new nodes
           // we also need to return those
 
           // but first we check, if we have this node already found (maybe via a merger)
-          // and if so we delete it
-          if (nodes->insert(n)) {
-            delete n;
-            n = 0;
-
-          } else {
-
+          // and if so we drop it
+          if (!nodes->insert(n)) {
             nextstate = 99;
             state99node = n;
             nodes->initScan();
             state99nextState = 2;
+            stats.nodesReturned++;
+            return n;
           }
-
-          // if we can move something, we try larger steps
-          nextstep++;
 
         } else {
 
           // if not, lets try the next piece
           nextstep = 1;
-          nextpiece++;
-          if (nextpiece >= next_pn) {
-            nextpiece = 0;
-            nextdir++;
+          const bool lastDirection = advance();
+          if (nextpiece == 0) {
             nodes->clear();
-            if (nextdir >= 2*cache->numDirections()) {
+            if (lastDirection)
               nextstate++;
-            }
           }
         }
         break;
@@ -862,18 +852,18 @@ disassemblerNode_c * movementAnalysator_c::find(void) {
         {
           const disassemblerNode_c * nd2 = nodes->nextScan();
 
-          if (nd2) {
-            n = newNodeMerge(state99node, nd2);
-
-            // if the node is valid check if we already know that node, if so
-            // delete it
-            if (n && nodes->insert(n)) {
-              delete n;
-              n = 0;
-            }
-
-          } else
+          if (!nd2)
             nextstate = state99nextState;
+
+          else if (mergeMovement(state99node.get(), nd2)) {
+            disassemblerNodePtr n = newNode(state99node->getAmount());
+
+            // return the node, unless we already know it
+            if (!nodes->insert(n)) {
+              stats.nodesReturned++;
+              return n;
+            }
+          }
         }
 
         break;
@@ -882,7 +872,7 @@ disassemblerNode_c * movementAnalysator_c::find(void) {
         // rotation moves, only when rotation tables were given; without
         // them this is the end of the search as it always was
         if (!rotation)
-          return 0;
+          return nullptr;
 
         if (!rotationsListed) {
           listRotations();
@@ -890,21 +880,18 @@ disassemblerNode_c * movementAnalysator_c::find(void) {
         }
 
         if (nextRotation < rotationNodes.size()) {
-          n = rotationNodes[nextRotation];
-          rotationNodes[nextRotation++] = nullptr;
-        } else
-          nextstate++;
+          stats.nodesReturned++;
+          return std::move(rotationNodes[nextRotation++]);
+        }
 
+        nextstate++;
         break;
 
       default:
         // endstate, do nothing
-        return 0;
+        return nullptr;
     }
   }
-
-  stats.nodesReturned++;
-  return n;
 }
 
 /*
@@ -912,7 +899,7 @@ disassemblerNode_c * movementAnalysator_c::find(void) {
   involve the indicated piece and be in the indicated direction
   and we'll do the preparation call from within this routine too, so we only have to call one routine from outside
 */
-disassemblerNode_c * movementAnalysator_c::findMatching(disassemblerNode_c * nd, const std::vector<unsigned int> & pcs, unsigned int piece, int dx, int dy, int dz) {
+disassemblerNodePtr movementAnalysator_c::findMatching(const disassemblerNodePtr & nd, const std::vector<unsigned int> & pcs, unsigned int piece, int dx, int dy, int dz) {
 
   /* note that a language with lightweight threads and pipes could have done the find method as a generator instead of a state machine,
   and then we wouldn't be passing arguments around in these instance variables */
@@ -939,7 +926,7 @@ disassemblerNode_c * movementAnalysator_c::findMatching(disassemblerNode_c * nd,
 
     // if there's no matching direction, we can't find any moves
     // note that presently, this may actually happen with odd grid types
-    if (!(dirIdx < numDirs)) return 0;  // failed to find a matching direction
+    if (!(dirIdx < numDirs)) return nullptr;  // failed to find a matching direction
   }
 
   // use the piece id mapping array to determine the correct piece id to use in the disassembler
@@ -968,46 +955,43 @@ disassemblerNode_c * movementAnalysator_c::findMatching(disassemblerNode_c * nd,
 
   if (checkmovement(next_pn/2, nextstep)) {
     // we found a move
-    disassemblerNode_c * n = newNode(nextstep);
+    disassemblerNodePtr n = newNode(nextstep);
     bt_assert(n);
     return n;
   }
 
   // indicate no valid move
-  return 0;
+  return nullptr;
 }
 
-void movementAnalysator_c::completeFind(disassemblerNode_c * searchnode, const std::vector<unsigned int> & pieces, std::vector<disassemblerNode_c*> * result) {
+void movementAnalysator_c::completeFind(const disassemblerNodePtr & searchnode, const std::vector<unsigned int> & pieces, std::vector<disassemblerNodePtr> * result) {
 
   init_find(searchnode, pieces);
 
-  for (unsigned int i = 0; i < result->size(); i++)
-    delete (*result)[i];
   result->clear();
 
-  disassemblerNode_c * nd;
-
+  struct maxstepGuard {
+    unsigned int & slot;
+    ~maxstepGuard() { slot = (unsigned int)-1; }
+  } guard { maxstep };
   maxstep = 1;
 
-  /* duplicates are freed only once the search is over, as find() may still
-   * merge with the node it returned last; owned here, so that they are
-   * freed too when find() throws (a bt_assert on a bad hotspot, say) */
-  std::vector<std::unique_ptr<disassemblerNode_c>> toremove;
+  for (;;) {
+    disassemblerNodePtr nd = find();
+    if (!nd)
+      break;
 
-  while ((nd = find()) != 0) {
+    bool duplicate = false;
     for (unsigned int i = 0; i < result->size(); i++) {
       if (*(*result)[i] == *nd) {
-        toremove.emplace_back(nd);
-        nd = 0;
+        duplicate = true;
         break;
       }
     }
 
-    if (nd)
-      result->push_back(nd);
+    if (!duplicate)
+      result->push_back(std::move(nd));
   }
-
-  maxstep = (unsigned int)-1;
 }
 
 
@@ -1039,9 +1023,6 @@ movementAnalysator_c::cellsAroundHotspot(unsigned int part, unsigned int trans) 
 }
 
 void movementAnalysator_c::clearRotations(void) {
-  for (disassemblerNode_c * n : rotationNodes)
-    if (n && n->decRefCount())
-      delete n;
   rotationNodes.clear();
   nextRotation = 0;
   rotationsListed = false;
@@ -1342,7 +1323,7 @@ void movementAnalysator_c::addRotationNode(uint32_t group, unsigned int axis, un
   int hx, hy, hz;
   rotationGeometry::pivotOf(axis, pu, pv, &hx, &hy, &hz);
 
-  disassemblerNode_c * n = new disassemblerNode_c(pn, searchnode,
+  disassemblerNodePtr n = makeDisassemblerNode(pn, searchnode,
       disassemblerNode_c::ROTATION_DIR_BASE + 4 * axis + 2 * (inverse ? 1 : 0) + sense, path);
   const unsigned int turn = sense ^ (inverse ? 1 : 0);
   for (unsigned int i = 0; i < pn; i++) {
@@ -1363,7 +1344,7 @@ void movementAnalysator_c::addRotationNode(uint32_t group, unsigned int axis, un
     n->set(i, x, y, z, t);
   }
   n->setRotation(pu, pv, group);
-  rotationNodes.push_back(n);
+  rotationNodes.push_back(std::move(n));
 }
 
 /* Generate every rotation move of the search node.
