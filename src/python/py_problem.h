@@ -1,7 +1,9 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 
 class puzzle_c;
 class problem_c;
@@ -28,6 +30,9 @@ public:
   void set_piece_range_shape(const PyShape & shape, unsigned int min_count, unsigned int max_count);
   unsigned int get_piece_min(unsigned int shape_idx) const;
   unsigned int get_piece_max(unsigned int shape_idx) const;
+
+  std::pair<double, double> get_rotation_model() const;
+  void set_rotation_model(const std::optional<std::pair<double, double>> & model);
 
   std::unique_ptr<SolutionIterator> solve(bool disassemble = true,
                                           bool reduce = false,

@@ -187,8 +187,6 @@ puzzleHistory_c::capture(const puzzle_c * puzzle,
     snap->colors.push_back((uint32_t)r | (uint32_t)g << 8 | (uint32_t)b << 16);
   }
 
-  snap->rotationModel = puzzle->getRotationModel();
-
   for (unsigned int p = 0; p < puzzle->getNumberOfProblems(); p++)
     snap->problems.push_back(snapProblem(puzzle->getProblem(p)));
 
@@ -219,6 +217,7 @@ puzzleHistory_c::problemSnap_t puzzleHistory_c::snapProblem(const problem_c * pr
   }
   if (pr->maxHolesDefined())
     ps.maxHoles = pr->getMaxHoles();
+  ps.rotationModel = pr->getRotationModel();
   return ps;
 }
 
@@ -443,14 +442,6 @@ puzzleHistory_c::restored_t puzzleHistory_c::restore(puzzle_c * puzzle, const sn
   // --- colour palette ---
   puzzle->adoptColors(snap->colors);
 
-  // --- the pieces' play and bevel --- an edit like any other: what a
-  // tighter model drops stays dropped, as solutions are not snapshotted
-  // (front ends ask first, droppedByUndo / droppedByRedo)
-  if (snap->rotationModel)
-    puzzle->setRotationModel(*snap->rotationModel);
-  else
-    puzzle->clearRotationModel();
-
   for (unsigned int p = 0; p < snap->problems.size(); p++) {
     if (!rebuild[p])
       continue;
@@ -480,6 +471,19 @@ puzzleHistory_c::restored_t puzzleHistory_c::restore(puzzle_c * puzzle, const sn
   }
   for (unsigned int p : out.rebuiltProblems)
     puzzle->getProblem(p)->swapSolveRecord(aside[p]);
+
+  /* the pieces' play and bevel -- an edit like
+   * any other, with the solve record back in place: what a tighter model
+   * drops stays dropped, as solutions are not snapshotted (front ends ask
+   * first, droppedByUndo / droppedByRedo) */
+  for (unsigned int p = 0; p < snap->problems.size(); p++) {
+    problem_c * pr = puzzle->getProblem(p);
+    const problemSnap_t & ps = snap->problems[p];
+    if (ps.rotationModel)
+      pr->setRotationModel(*ps.rotationModel);
+    else
+      pr->clearRotationModel();
+  }
   return out;
 }
 
@@ -682,7 +686,21 @@ puzzleHistory_c::undoResult_t puzzleHistory_c::redo(puzzle_c * puzzle) {
 }
 
 unsigned int puzzleHistory_c::droppedByRestore(const puzzle_c & puzzle, const snapshot_t & snap) {
-  return puzzle.droppedByRotationModel(snap.rotationModel.value_or(rotationSettings_t{}.model));
+  /* each problem the restore pairs with a snapshot entry: the one that
+   * stood there (matchProblems), else the one in its place */
+  unsigned int n = 0;
+  for (unsigned int p = 0; p < snap.problems.size(); p++) {
+    const problemSnap_t & ps = snap.problems[p];
+    const problem_c * pr = nullptr;
+    for (unsigned int i = 0; i < puzzle.getNumberOfProblems() && !pr; i++)
+      if (puzzle.getProblem(i) == ps.identity)
+        pr = puzzle.getProblem(i);
+    if (!pr && p < puzzle.getNumberOfProblems())
+      pr = puzzle.getProblem(p);
+    if (pr)
+      n += pr->droppedByRotationModel(ps.rotationModel.value_or(rotationSettings_t{}.model));
+  }
+  return n;
 }
 
 unsigned int puzzleHistory_c::droppedByUndo(const puzzle_c & puzzle) const {

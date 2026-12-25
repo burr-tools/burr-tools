@@ -1,6 +1,7 @@
 #include "py_problem.h"
 #include "py_solution_iterator.h"
 #include "py_shape.h"
+#include "lib/gridtype.h"
 #include "lib/puzzle.h"
 #include "lib/problem.h"
 #include "lib/rotationtables.h"
@@ -106,3 +107,21 @@ std::unique_ptr<SolutionIterator> PyProblem::solve(bool disassemble,
   );
 }
 
+std::pair<double, double> PyProblem::get_rotation_model() const {
+  const rotationGeometry::model_t m = rotationModelOf(*get_problem());
+  return { m.play, m.chamfer };
+}
+
+void PyProblem::set_rotation_model(const std::optional<std::pair<double, double>> & model) {
+  if (!model) {
+    get_problem()->clearRotationModel();
+    return;
+  }
+  /* a file holding a model on another grid does not load */
+  if (get_problem()->getPuzzle().getGridType()->getType() != gridType_c::GT_BRICKS)
+    throw std::invalid_argument("rotation_model needs the cube grid");
+  const rotationGeometry::model_t m = { model->first, model->second };
+  if (!problem_c::validRotationModel(m))
+    throw std::invalid_argument("rotation_model needs 0.001 <= play < 1 and 0 <= bevel < half a cube");
+  get_problem()->setRotationModel(m);
+}

@@ -90,7 +90,7 @@ void PieceViewController::build(void) {
   m_meshColours = m_main->colourViewValue();
   if (shape >= 0 && unsigned(shape) < p.getNumberOfShapes())
     guarded([&] {
-      btui::MeshOptions opt = ViewportController::meshOptions(p, m_meshStyle, m_meshColours);
+      btui::MeshOptions opt = ViewportController::meshOptions(p, m_meshStyle, m_meshColours, m_puzzle->problem());
       opt.piece = opt.shapeColours.of(shape);
       auto mesh = std::make_shared<btui::ShapeMesh>(btui::buildShapeMesh(*p.getShape(unsigned(shape)), opt));
       if (!mesh->empty()) {

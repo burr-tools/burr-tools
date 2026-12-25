@@ -37,10 +37,10 @@ class separation_c;
 class LFl_Progress;
 
 /* Optimize Turns for one solution (burrTxt -P in the GUI): measures the
- * play its disassembly needs at the puzzle's bevel, and the bevel it needs
- * at the puzzle's play (optimizeTurns, on a worker thread, with progress
- * and Cancel), and reports both next to the puzzle's play and bevel and
- * the margin. It only reports: the puzzle's pieces stay as they are.
+ * play its disassembly needs at the problem's bevel, and the bevel it needs
+ * at the problem's play (optimizeTurns, on a worker thread, with progress
+ * and Cancel), and reports both next to the problem's play and bevel and
+ * the margin. It only reports: the problem's pieces stay as they are.
  *
  * The window works on a copy of the disassembly and does not touch the
  * solution: the main window shows the original while it runs. Keep hands
