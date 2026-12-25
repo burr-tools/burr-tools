@@ -20,6 +20,7 @@ ComboBox {
 
     contentItem: Text {
         text: root.displayText
+        textFormat: Text.PlainText      // the options can be names from the puzzle
         color: Theme.text
         font: root.font
         verticalAlignment: Text.AlignVCenter

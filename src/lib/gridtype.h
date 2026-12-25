@@ -64,7 +64,8 @@ class gridType_c {
     typedef enum {
       CAP_ASSEMBLE = 1,            ///< the grid has an assembler
       CAP_DISASSEMBLE = 2,         ///< the grid has a disassembler
-      CAP_STLEXPORT = 4            ///< the grid can export to SDL
+      CAP_STLEXPORT = 4,           ///< the grid can export to STL
+      CAP_PUZZLECADEXPORT = 8      ///< the grid can export to puzzlecad (.scad)
     } capabilities;
 
   protected:

@@ -20,6 +20,18 @@
  */
 #include "Layouter.h"
 
+void LFl_Choice::addText(const std::string & text)
+{
+  std::string label;
+  for (char c : text) {
+    if (c == '&') label += '&';
+    label += c;
+  }
+  // add() would interpret the text, and drop it when an item shows the same;
+  // replace() takes it as it is
+  replace(add("\x01", 0, nullptr), label.c_str());
+}
+
 /* task      what we want to do with the endresult
  * widths    the widths of the different columns of the endgrid
  * heights   the heights of the rows in the calculated grid

@@ -191,6 +191,7 @@ unsigned int gridType_c::getCapabilities(void) const
     case GT_BRICKS:           return CAP_ASSEMBLE
                                    | CAP_DISASSEMBLE
                                    | CAP_STLEXPORT
+                                   | CAP_PUZZLECADEXPORT
                                    ;
 
     case GT_TRIANGULAR_PRISM: return CAP_ASSEMBLE
@@ -204,6 +205,7 @@ unsigned int gridType_c::getCapabilities(void) const
 
     case GT_RHOMBIC:          return CAP_ASSEMBLE
                                    | CAP_STLEXPORT
+                                   | CAP_PUZZLECADEXPORT
                                    ;
 
     case GT_TETRA_OCTA:       return CAP_ASSEMBLE
