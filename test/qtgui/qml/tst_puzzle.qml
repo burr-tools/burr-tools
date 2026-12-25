@@ -450,6 +450,104 @@ TestCase {
         tryVerify(() => !App.puzzle.rotationOn)
     }
 
+    function typeInto(field, text) {
+        field.forceActiveFocus()
+        tryVerify(() => field.activeFocus)
+        keyClick(Qt.Key_A, Qt.ControlModifier)
+        for (const c of text)
+            keyClick(c)
+        compare(field.text, text)
+    }
+
+    // Play and Bevel let go of the keyboard with their workspace (review of #247, 2026-12-25)
+    function test_playLeavesTheKeyboardToTheNextWorkspace() {
+        App.puzzle.setRotation(true)
+        tryVerify(() => item("puzzle.movement.model").visible)
+        const play = item("puzzle.movement.play")
+        typeInto(play, "0.05")
+        keyClick(Qt.Key_Return)
+        compare(App.puzzle.rotationPlay, 0.05)
+
+        keyClick(Qt.Key_3, Qt.ControlModifier)
+        compare(App.layout.workspace, LayoutController.Solver)
+        verify(!play.activeFocus)
+        keyClick("9")
+        keyClick(Qt.Key_Return)
+        compare(play.text, "0.05")
+        compare(App.puzzle.rotationPlay, 0.05)
+        // undo is the document's there
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        compare(App.puzzle.rotationPlay, 0.02)
+
+        // half typed goes in on leaving, as from the other fields
+        App.layout.workspace = LayoutController.Puzzle
+        waitForRendering(win.contentItem)
+        typeInto(play, "0.03")
+        keyClick(Qt.Key_3, Qt.ControlModifier)
+        compare(App.puzzle.rotationPlay, 0.03)
+
+        // a count does the same
+        App.layout.workspace = LayoutController.Puzzle
+        App.puzzle.stepPiece(1, 1)
+        App.puzzle.selectPiece(1)
+        waitForRendering(win.contentItem)
+        const count = item("puzzle.piece.count.input")
+        count.forceActiveFocus()
+        tryVerify(() => count.activeFocus)
+        keyClick(Qt.Key_3, Qt.ControlModifier)
+        verify(!count.activeFocus)
+    }
+
+    // right after Enter, undo and redo are the document's; while typing, the field's
+    function test_undoAfterEnteringPlayUndoesTheEdit() {
+        App.puzzle.setRotation(true)
+        tryVerify(() => item("puzzle.movement.model").visible)
+        const play = item("puzzle.movement.play")
+        typeInto(play, "0.05")
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        verify(App.puzzle.rotationOn)               // the text only
+        typeInto(play, "0.05")
+        keyClick(Qt.Key_Return)
+        verify(play.activeFocus)
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        compare(App.puzzle.rotationPlay, 0.02)
+        compare(play.text, "0.02")
+        keyClick(Qt.Key_Y, Qt.ControlModifier)
+        compare(App.puzzle.rotationPlay, 0.05)
+        // past the switch the fields go, and the keyboard with them
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        verify(!App.puzzle.rotationOn)
+        verify(!play.activeFocus)
+        verify(item("puzzle.movement.rotation").activeFocus)
+    }
+
+    SignalSpy { id: dropSpy; target: App.puzzle; signalName: "rotationDropRequested" }
+
+    // the question takes the focus from the field: it is asked once
+    function test_playTypedAsksOnce() {
+        App.document.openFile(Qt.resolvedUrl("../../data/turning-disassembly.xmpuzzle"))
+        App.layout.workspace = LayoutController.Puzzle
+        tryCompare(App.puzzle, "rotationPlay", 0.002)
+        tryVerify(() => item("puzzle.movement.model").visible)
+        const play = item("puzzle.movement.play")
+        dropSpy.clear()
+        typeInto(play, "0.05")
+        keyClick(Qt.Key_Return)
+        answer("puzzle.rotationDropDialog", "cancel")
+        compare(App.puzzle.rotationPlay, 0.002)
+        compare(play.text, "0.002")
+        typeInto(play, "0.05")
+        keyClick(Qt.Key_Return)
+        answer("puzzle.rotationDropDialog", "confirm")
+        compare(App.puzzle.rotationPlay, 0.05)
+        compare(dropSpy.count, 2)
+        // the undo asks, in its own words
+        App.document.undo()
+        answer("shell.turnsDropDialog", "cancel")
+        compare(App.puzzle.rotationPlay, 0.05)
+    }
+
     function test_movementIsNotOfferedOffTheCubeGrid() {
         verify(item("puzzle.section.movement").visible)
         App.document.newDocument(1)            // triangular prisms

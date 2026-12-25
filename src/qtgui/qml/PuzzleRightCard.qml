@@ -70,6 +70,50 @@ Card {
         font.pixelSize: Theme.fontSecondary
     }
 
+    /* the problem's play or bevel. Enter keeps the keyboard here, as in the
+     * other number fields; with nothing half typed, undo and redo are the
+     * document's: a TextInput keeps those keys, and has nothing to undo */
+    component ModelField: DecimalField {
+        id: modelField
+        property real value
+        signal entered(real entry)
+        implicitWidth: 80
+        allowNegative: false
+        hoverEnabled: true
+        text: String(value)
+        // the value kept, shown again: the binding put back, not broken. Before
+        // the edit: a question it opens takes the focus, which commits once more
+        onCommitted: (v) => {
+            text = Qt.binding(() => String(modelField.value))
+            entered(v)
+        }
+        Keys.onPressed: (event) => {
+            if (modelField.text !== String(modelField.value))
+                return
+            if (event.matches(StandardKey.Undo)) {
+                event.accepted = true
+                App.document.undo()
+            } else if (event.matches(StandardKey.Redo)) {
+                event.accepted = true
+                App.document.redo()
+            }
+        }
+    }
+
+    /* Another workspace: a field here lets go of the keyboard, or it would take
+     * the keys unseen; what is typed goes in, as when leaving it. A card that
+     * collapses hands the focus to its rail (Main's keepToggleFocus). */
+    onVisibleChanged: {
+        const f = root.Window.activeFocusItem
+        if (visible || f === null || App.layout.workspace === LayoutController.Puzzle)
+            return
+        for (let p = f; p !== null; p = p.parent)
+            if (p === root) {
+                f.focus = false
+                return
+            }
+    }
+
     // the Groups section's help: under its header, Minimal's header tooltip (AC-DEN-03)
     readonly property string groupNote: qsTr("Pieces of one group need not be taken apart from each other. A piece can be in several groups.")
 
@@ -901,46 +945,38 @@ Card {
                 objectName: "puzzle.movement.model"
                 width: parent.width
                 visible: App.puzzle.rotationOn
+                // an undo of the switch hides the fields: the keyboard goes to it
+                onVisibleChanged: {
+                    if (!App.puzzle.rotationOn && (playField.activeFocus || bevelField.activeFocus))
+                        rotationSwitch.forceActiveFocus(App.keyboardCues.navigating ? Qt.TabFocusReason : Qt.OtherFocusReason)
+                }
                 spacing: 8
                 Text { text: qsTr("Play"); color: Theme.muted; font.pixelSize: Theme.fontSecondary; Accessible.ignored: true }
-                DecimalField {
+                ModelField {
                     id: playField
                     objectName: "puzzle.movement.play"
-                    implicitWidth: 80
-                    allowNegative: false
-                    text: String(App.puzzle.rotationPlay)
+                    value: App.puzzle.rotationPlay
                     Accessible.name: qsTr("Play")
                     Accessible.description: modelHelp.text
-                    hoverEnabled: true
                     BtToolTip {
                         objectName: "puzzle.movement.play.tip"
                         shown: Theme.minimal && (playField.hovered || playField.activeFocus)
                         text: modelHelp.text
                     }
-                    // the value kept, shown again: the binding put back, not broken
-                    onCommitted: (v) => {
-                        movement.commit(v, App.puzzle.rotationBevel)
-                        text = Qt.binding(() => String(App.puzzle.rotationPlay))
-                    }
+                    onEntered: (v) => movement.commit(v, App.puzzle.rotationBevel)
                 }
                 Text { text: qsTr("Bevel"); color: Theme.muted; font.pixelSize: Theme.fontSecondary; Accessible.ignored: true }
-                DecimalField {
+                ModelField {
                     id: bevelField
                     objectName: "puzzle.movement.bevel"
-                    implicitWidth: 80
-                    allowNegative: false
-                    text: String(App.puzzle.rotationBevel)
+                    value: App.puzzle.rotationBevel
                     Accessible.name: qsTr("Bevel")
                     Accessible.description: modelHelp.text
-                    hoverEnabled: true
                     BtToolTip {
                         shown: Theme.minimal && (bevelField.hovered || bevelField.activeFocus)
                         text: modelHelp.text
                     }
-                    onCommitted: (v) => {
-                        movement.commit(App.puzzle.rotationPlay, v)
-                        text = Qt.binding(() => String(App.puzzle.rotationBevel))
-                    }
+                    onEntered: (v) => movement.commit(App.puzzle.rotationPlay, v)
                 }
                 Item { Layout.fillWidth: true }
             }
