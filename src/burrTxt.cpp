@@ -63,6 +63,8 @@ solverConfig_t solverConfig;
 std::optional<rotationGeometry::model_t> cliModel;
 /* -w: the file the solved puzzle is written to, nullptr without it */
 const char * writeFile = nullptr;
+/* --v3: -w writes the v3 format whatever the puzzle holds */
+bool writeV3 = false;
 solverSettings_t settings;
 
 std::unique_ptr<disassembler_c> d;
@@ -239,8 +241,8 @@ void usage(bool full = false) {
   cout << "                    plans turns the fixed paths make with more play\n";
   cout << "          slow      also plans every other turn whose end pose is free; can take\n";
   cout << "                    long, and up to about 1 GB of memory\n";
-  cout << "  -m play,bevel  physical model for -R, in cube sizes, in place of the one the file\n";
-  cout << "        stores (else 0.002,0.03, the STL export's, made for slides; turns usually\n";
+  cout << "  -m play,bevel  physical model for -R, in cube sizes, for every problem, in place of\n";
+  cout << "        the one it stores (else 0.002,0.03, the STL export's, made for slides; turns usually\n";
   cout << "        need more, see -P): gap between cubes, length a 45 degree bevel cuts\n";
   cout << "        off each face; from puzzlecad's $burr_inset i, $burr_bevel b, $burr_scale s:\n";
   cout << "        play 2 i / s, bevel b / (1.414 s). Every cube is checked as a body of its own:\n";
@@ -251,6 +253,8 @@ void usage(bool full = false) {
   cout << "        tries works below the lower\n";
   cout << "  -w file  write the puzzle to file: the solutions found (or with -x, those\n";
   cout << "        disassembled again), the model they are for and with -P the measured play\n";
+  cout << "  --v3  with -w: write the v3 file format (else v3 only when the puzzle has turns\n";
+  cout << "        or measured play, which only v3 keeps)\n";
   cout << "  -s    print the assemby\n";
   cout << "  -q    be quiet and only print statistics\n";
   cout << "  -n    don't print a newline at the end of the line\n";
@@ -333,7 +337,7 @@ int main(int argv, char* args[]) {
         double play, chamfer;
         char rest;
         if (i+1 >= argv || sscanf(args[i+1], "%lf,%lf%c", &play, &chamfer, &rest) != 2 ||
-            !puzzle_c::validRotationModel({ play, chamfer })) {
+            !problem_c::validRotationModel({ play, chamfer })) {
           cout << "-m requires play,bevel with 0.001 <= play < 1 and the bevel below half a cube\n";
           return 1;
         }
@@ -350,6 +354,8 @@ int main(int argv, char* args[]) {
         }
         writeFile = args[++i];
       }
+      else if (strcmp(args[i], "--v3") == 0)
+        writeV3 = true;
       else if (strcmp(args[i], "-x") == 0)
         assemble = false;
       else if (strcmp(args[i], "-t") == 0) {
@@ -408,6 +414,11 @@ int main(int argv, char* args[]) {
     }
   }
 
+  if (writeV3 && !writeFile) {
+    cout << "--v3 needs -w\n";
+    return 1;
+  }
+
   const char * file = filenumber ? args[filenumber] : nullptr;
   const bool fromStdin = btcli::solverReadsStdin(file);
 
@@ -453,14 +464,15 @@ int main(int argv, char* args[]) {
   }
 
   puzzle_c & p = *loaded;
-  /* -m: the pieces as they are, the puzzle's model, replacing the file's.
+  /* -m: the pieces as they are, every problem's model, replacing the file's.
    * Only cubes turn, and no file keeps a model on another grid */
   if (cliModel && p.getGridType()->getType() != gridType_c::GT_BRICKS) {
     cerr << "-m: the pieces' play and bevel exist only on the cube grid\n";
     return 1;
   }
   if (cliModel)
-    p.setRotationModel(*cliModel);
+    for (unsigned int i = 0; i < p.getNumberOfProblems(); i++)
+      p.getProblem(i)->setRotationModel(*cliModel);
 
   if (ask) {
 
@@ -535,7 +547,10 @@ int main(int argv, char* args[]) {
     }
 
   /* once, for every problem that checks turns (-d or -x) */
-  if (rotationMoves && settings.rotation.mode != ROTATION_OFF && (disassemble || !assemble) && !p.getRotationModel())
+  bool defaultModel = false;
+  for (unsigned int pr = firstProblem; pr < lastProblem && pr < p.getNumberOfProblems(); pr++)
+    defaultModel = defaultModel || !p.getProblem(pr)->getRotationModel();
+  if (rotationMoves && settings.rotation.mode != ROTATION_OFF && (disassemble || !assemble) && defaultModel)
     cerr << "note: turns are checked for the default play 0.002 and bevel 0.03, made for slides;"
             " turns usually need more: set them with -m\n";
 
@@ -561,7 +576,7 @@ int main(int argv, char* args[]) {
         const bool turns = rotationMoves && disassemble && settings.rotation.mode != ROTATION_OFF &&
             p.getGridType()->getType() == gridType_c::GT_BRICKS;
         if (turns)
-          storeSolveRotationModel(p, settings.rotation);
+          storeSolveRotationModel(*problem, settings.rotation);
         problem->removeAllSolutions();
         /* the file says whether other pieces can change what was found */
         problem->noteSolveRotationMode(turns ? settings.rotation.mode : ROTATION_OFF);
@@ -637,7 +652,7 @@ int main(int argv, char* args[]) {
       /* as when assembling: with -w the file says which pieces its
        * disassemblies are for */
       if (context && writeFile)
-        storeSolveRotationModel(p, settings.rotation);
+        storeSolveRotationModel(*problem, settings.rotation);
 
       d = std::make_unique<disassembler_0_c>(*problem, settings, context);
 
@@ -680,8 +695,8 @@ int main(int argv, char* args[]) {
 
   if (writeFile) {
     try {
-      p.save(writeFile);
-    } catch (const std::runtime_error & e) {
+      p.save(writeFile, writeV3 ? puzzleSaveFormat_e::V3 : puzzleSaveFormat_e::Auto);
+    } catch (const std::exception & e) {
       cerr << e.what() << "\n";
       return 2;
     }

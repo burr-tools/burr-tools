@@ -120,6 +120,10 @@ puzzle_c * doConvert(puzzle_c * p, gridType_c::gridType type) {
     problem_c * probNew = pNew->getProblem(pNew->addProblem(prob));
 
     probNew->setName(prob->getName());
+    // the pieces' play and bevel exist only on the cube grid: a file holding
+    // them on another one does not load (puzzle_c's loader)
+    if (type != gridType_c::GT_BRICKS)
+      probNew->adoptRotationModel(std::nullopt);
   }
 
   return pNew;

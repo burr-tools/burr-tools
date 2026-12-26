@@ -580,22 +580,34 @@ rotationGeometry::pathSpec_t rotationContext_c::pathSpec(unsigned int sense, uns
 }
 
 rotationSettings_t rotationSettingsFor(const problem_c & problem, rotationSettings_t settings) {
-  if (problem.getPuzzle().getRotationModel())
-    settings.model = *problem.getPuzzle().getRotationModel();
+  if (problem.getRotationModel())
+    settings.model = *problem.getRotationModel();
   return settings;
 }
 
 rotationGeometry::model_t rotationModelOf(const problem_c & problem) {
-  return rotationModelOf(problem.getPuzzle());
+  return problem.getRotationModel().value_or(rotationSettings_t{}.model);
 }
 
-rotationGeometry::model_t rotationModelOf(const puzzle_c & puzzle) {
-  return puzzle.getRotationModel().value_or(rotationSettings_t{}.model);
+std::optional<rotationGeometry::model_t> shapeRotationModel(const puzzle_c & puzzle, unsigned int shape) {
+  std::optional<rotationGeometry::model_t> found;
+  for (unsigned int i = 0; i < puzzle.getNumberOfProblems(); i++) {
+    const problem_c & pr = *puzzle.getProblem(i);
+    if (!pr.getRotationModel() || !pr.usesShape(shape))
+      continue;
+    const rotationGeometry::model_t m = *pr.getRotationModel();
+    if (found && (found->play != m.play || found->chamfer != m.chamfer))
+      return std::nullopt;
+    found = m;
+  }
+  return found ? found : std::optional<rotationGeometry::model_t>(rotationSettings_t{}.model);
 }
 
-void storeSolveRotationModel(puzzle_c & puzzle, const rotationSettings_t & settings) {
-  if (!puzzle.getRotationModel())
-    puzzle.setRotationModel(settings.model);
+void storeSolveRotationModel(problem_c & problem, const rotationSettings_t & settings) {
+  /* records what the solve checks with (rotationSettingsFor): no other
+   * pieces, so nothing found is reset */
+  if (!problem.getRotationModel())
+    problem.adoptRotationModel(settings.model);
 }
 
 stlModelState_t stlModelState(const stlExporter_c & stl, const rotationGeometry::model_t & expected) {

@@ -32,6 +32,7 @@
 
 class DocumentController;
 class ShapesModel;
+class problem_c;
 class stlExporter_c;
 
 /* Export ▸ STL (legacy stlExport_c), without the dialog: the grid's STL
@@ -76,6 +77,11 @@ class StlExportController : public SceneController {
    * solution places, each written to its own file in one folder; empty for
    * the plain Export ▸ STL. Set before the dialog opens; end() clears it. */
   Q_PROPERTY(QList<int> solutionShapes READ solutionShapes WRITE setSolutionShapes NOTIFY solutionChanged FINAL)
+  /* the problem of that solution, whose play and bevel the pieces follow
+   * (btui::drawnRotationModel); -1 for the plain export, whose shapes are
+   * shared between problems and keep the exporter's own. Set with
+   * solutionShapes; end() clears it. */
+  Q_PROPERTY(int solutionProblem READ solutionProblem WRITE setSolutionProblem NOTIFY solutionChanged FINAL)
 
 public:
 
@@ -107,6 +113,8 @@ public:
   QString modelNote(void) const;
   QList<int> solutionShapes(void) const { return m_solution; }
   void setSolutionShapes(const QList<int> & shapes);
+  int solutionProblem(void) const { return m_solutionProblem; }
+  void setSolutionProblem(int problem);
   /* the files of the solution's shapes already in the folder */
   Q_INVOKABLE int existingSolutionFiles(const QUrl & folder) const;
   /* write them all, each on failure said (failed); the number written */
@@ -142,9 +150,9 @@ private:
 
   void rebuild(void);
   void makeExporter(void);
-  /* bevel and offset from the puzzle's pieces (rotationModelOf): when the
-   * exporter is new (start) and the puzzle stores a model, else only while
-   * it still follows them */
+  /* bevel and offset from the solution's problem's pieces (modelProblem):
+   * when the exporter is new (start) and the problem stores a model, else
+   * only while it still follows them */
   void followShapeModel(bool start);
   void documentChanged(void);
 
@@ -155,6 +163,9 @@ private:
   bool m_open = false;             // between begin() and end()
   int m_shape = 0;
   QList<int> m_solution;
+  int m_solutionProblem = -1;
+  /* the problem whose model the pieces follow: the solution's, else none */
+  const problem_c * modelProblem(void) const;
   /* where each of the solution's shapes is written in the folder, in
    * m_solution's order (legacy's names: btui::pieceFileNames) */
   QStringList solutionPaths(const QString & folder) const;

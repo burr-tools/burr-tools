@@ -33,14 +33,6 @@ start = puzzle2
 puzzle2 =
   element puzzle {
     attribute version { "2" },
-    ## The pieces' actual play and bevel, as they are or will be printed or
-    ## cut, when one was chosen: turns in disassemblies are checked against
-    ## them. BurrTools 0.8 ignores them, so they need no version 3.
-    ## play: the gap between neighbouring cubes, as a fraction of a cube,
-    ## 0.001 <= play < 1; bevel: the 45 degree bevel of the cube edges, the
-    ## length cut off each adjacent face, 0 <= bevel < 0.5.
-    (attribute rotationPlay { play },
-     attribute rotationBevel { bevel })?,
     body2
   }
 
@@ -125,6 +117,14 @@ bevel = xsd:double
 
 problemAttributes =
   attribute name { text }?,
+  ## The actual play and bevel of this problem's pieces, as they are or will be printed or
+  ## cut, when one was chosen: turns in disassemblies are checked against
+  ## them. BurrTools 0.8 ignores them, so they need no version 3.
+  ## play: the gap between neighbouring cubes, as a fraction of a cube,
+  ## 0.001 <= play < 1; bevel: the 45 degree bevel of the cube edges, the
+  ## length cut off each adjacent face, 0 <= bevel < 0.5.
+  (attribute rotationPlay { play },
+   attribute rotationBevel { bevel })?,
   ## 0 unsolved, 1 solving (paused), 2 solved, 3 unknown (the definition
   ## changed after solving).
   attribute state { "0" | "1" | "2" | "3" },

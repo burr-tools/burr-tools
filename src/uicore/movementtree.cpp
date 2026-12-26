@@ -42,6 +42,32 @@ namespace btui {
 
   namespace {
 
+    /* What separation_c::save leaves out, the v2 format having no turns:
+     * the pieces' orientations and the turns, each path as its polyline,
+     * whichever family or planner found it. */
+    void saveTurns(std::ostream & out, const separation_c & s) {
+      out.precision(17);
+      for (unsigned k = 0; k <= s.getMoves(); k++) {
+        const state_c & st = *s.getState(k);
+        out << "|";
+        if (st.hasTrans())
+          for (unsigned p = 0; p < s.getPieceNumber(); p++)
+            out << st.getTrans(p) << " ";
+        if (const stateRotation_t * r = st.getRotation()) {
+          out << "turn " << r->axis << " " << r->pivotU << " " << r->pivotV << " " << r->inverse << " " << r->path.sense;
+          for (unsigned p : r->pieces)
+            out << " " << p;
+          for (const auto & q : rotationGeometry::makePath(r->path))
+            out << " " << q.theta << "," << q.du << "," << q.dv;
+        }
+      }
+      for (const separation_c * part : { s.getRemoved(), s.getLeft() }) {
+        out << (part ? "(" : "-");
+        if (part)
+          saveTurns(out, *part);
+      }
+    }
+
     void release(disassemblerNode_c * n) {
       if (n && n->decRefCount())
         delete n;
@@ -882,6 +908,7 @@ namespace btui {
         xmlWriter_c xml(out);
         s.save(xml);
       }
+      saveTurns(out, s);
       return out.str();
     };
     return text(*solution) == text(*m_solution);

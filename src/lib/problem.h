@@ -26,6 +26,7 @@
  */
 #include "assembler.h"
 #include "bt_assert.h"
+#include "rotationgeometry.h"
 
 #include <stdint.h>
 #include <vector>
@@ -72,7 +73,12 @@ typedef enum {
  * occurrences are possible) that need to be assembles into the given solution
  * shape the class also handles the solutions that belong to the problem
  */
+namespace v3 { struct BridgeAccess; }
+
 class problem_c {
+
+  friend struct v3::BridgeAccess;   // the v3 file bridge (io/xmpuzzle_v3_bridge.cpp)
+
 
 private:
 
@@ -201,6 +207,13 @@ private:
   bool solveRotationModeMixed = false;
 
   /**
+   * The pieces' play and bevel, which turns are checked for
+   * (getRotationModel). The problem's and saved with it: problems that
+   * share shapes may be made differently.
+   */
+  std::optional<rotationGeometry::model_t> rotationModel;
+
+  /**
    * number of holes maximally allowed
    * this value *may* be used to limit the number of holes, if you have piece ranges
    * in your puzzle. As soon as there are no piece ranges, this value can be calculated
@@ -241,7 +254,7 @@ public:
   ~problem_c(void);
 
   /**
-   * save the problem into the returned XML node
+   * save the problem into the given v2 XML writer
    */
   void save(xmlWriter_c & xml) const;
 
@@ -419,7 +432,7 @@ public:
   /** invalidate the value */
   void setMaxHolesInvalid(void) { maxHoles = 0xFFFFFFFF; }
 
-  /** The puzzle's pieces changed (puzzle_c::setRotationModel): the
+  /** The problem's pieces changed (setRotationModel): the
    *  solutions become unknown (searchDependsOnRotationModel: unless the
    *  search was made without turns), and when the pieces got tighter (less play
    *  or a smaller bevel, which adds material) the disassemblies that turn
@@ -432,6 +445,30 @@ public:
    *  which mode found it is unknown (a file without the problem's
    *  rotationMode, mixed runs) */
   bool searchDependsOnRotationModel(void) const;
+
+  /** The pieces' play and bevel (rotationGeometry::model_t) the turns are
+   *  checked for, unset for the default (rotationSettings_t::model, see
+   *  rotationModelOf); the STL export makes them and the views' STL style
+   *  draws them. */
+  const std::optional<rotationGeometry::model_t> & getRotationModel(void) const { return rotationModel; }
+  /** Store the model; throws when it is not a valid one (validRotationModel).
+   *  Other pieces are an edit of the problem: piecesChanged, when the model
+   *  differs from the one in force (tighter when the play or the bevel
+   *  shrinks). A front end drops what points into a disassembly first. */
+  void setRotationModel(const rotationGeometry::model_t & model);
+  /** back to the default model, an edit like setRotationModel */
+  void clearRotationModel(void);
+  /** the model without piecesChanged: for the file loader, and for a solve
+   *  that stores the model it already checks with (storeSolveRotationModel) */
+  void adoptRotationModel(const std::optional<rotationGeometry::model_t> & model) { rotationModel = model; }
+  /** how many disassemblies setRotationModel(model) drops: those that turn,
+   *  when the model is tighter */
+  unsigned int droppedByRotationModel(const rotationGeometry::model_t & model) const;
+  /** whether setRotationModel(model) resets the search
+   *  (searchDependsOnRotationModel), when the model differs */
+  bool resetByRotationModel(const rotationGeometry::model_t & model) const;
+  /** rotationGeometry::minPlay (0.001) <= play < 1 and 0 <= bevel < half the cube */
+  static bool validRotationModel(const rotationGeometry::model_t & model);
   //@}
 
   /**
@@ -688,5 +725,10 @@ const voxel_c * getResultShape(const problem_c & problem);
  */
 voxel_c * getResultShape(problem_c & problem);
 
+
+/** the play and bevel of a v2 `<problem>` (or, in files from before 2026-12,
+ *  the `<puzzle>`): its rotationPlay and rotationBevel, none without; throws when
+ *  only one is given or they are invalid */
+std::optional<rotationGeometry::model_t> readRotationModel(const pugi::xml_node & node);
 
 #endif

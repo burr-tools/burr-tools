@@ -131,6 +131,12 @@ class xmlParserException_c : public std::exception
 
     const char * what(void) const noexcept override { return description.c_str(); }
 
+  protected:
+
+    /** a message for users as it is, without the technical prefix */
+    struct plain_t {};
+    xmlParserException_c(const std::string & desc, plain_t) : description(desc) {}
+
   private:
 
     std::string description;

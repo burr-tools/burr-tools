@@ -101,6 +101,10 @@ namespace btui {
     }
   }
 
+  std::optional<rotationGeometry::model_t> drawnRotationModel(const problem_c * prob) {
+    return prob ? prob->getRotationModel() : std::nullopt;
+  }
+
   SceneContent buildShapeScene(const puzzle_c & puz, unsigned int shape, ColorMode colors, VoxelStyle style) {
     SceneContent c;
     if (shape < puz.getNumberOfShapes()) {
@@ -109,7 +113,6 @@ namespace btui {
       opt.colors = colors;
       opt.piece = pieceColor(int(shape));
       opt.palette = paletteOf(puz);
-      opt.stlModel = puz.getRotationModel();
       c.mesh = buildShapeMesh(*puz.getShape(shape), opt);
       // the main view frames a shape on its grid box; so does this
       const Vec3 lo = c.mesh.boundsMin, hi = c.mesh.boundsMax;
@@ -175,7 +178,7 @@ namespace btui {
         opt.colors = colors;
         opt.piece = pieceColor(int(prob.getShapeIdOfPart(p)), int(q));
         opt.palette = palette;
-        opt.stlModel = prob.getPuzzle().getRotationModel();
+        opt.stlModel = drawnRotationModel(&prob);
         append(c.mesh, buildShapeMesh(*vx, opt), Vec3{ x - hx, y - hy, z - hz }, alpha, dim);
       }
 

@@ -38,6 +38,19 @@ TEST_CASE("bricks can be converted, and conversion replaces the document", "[ui]
   CHECK_FALSE(d.canUndo());
 }
 
+TEST_CASE("a converted puzzle drops the pieces' play and bevel", "[ui][puzzletools]") {
+  /* they exist only on the cube grid: a file with them elsewhere does not load */
+  DocumentSession d;
+  d.editWithoutUndo([](puzzle_c & p) {
+    addBox(p, 2, 2, 2);
+    p.getProblem(p.addProblem())->setRotationModel({ 0.05, 0.04 });
+  });
+  REQUIRE(d.convert(convertTargets(gridType_c::GT_BRICKS).front()));
+  REQUIRE(d.puzzle().getNumberOfProblems() >= 1);
+  for (unsigned i = 0; i < d.puzzle().getNumberOfProblems(); i++)
+    CHECK_FALSE(d.puzzle().getProblem(i)->getRotationModel());
+}
+
 TEST_CASE("assemblies become shapes, filtered and placed as asked", "[ui][puzzletools]") {
   DocumentSession d;
   REQUIRE(d.load("examples/SolidSixPieceBurrs.xmpuzzle").ok);

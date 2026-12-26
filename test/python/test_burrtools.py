@@ -45,7 +45,7 @@ class TestBurrTools(unittest.TestCase):
     def test_rotation_moves(self):
         puzzle = burrtools.load(self.rotations_path)
         prob = puzzle.problems[0]
-        puzzle.rotation_model = (0.3, 0.0)
+        prob.rotation_model = (0.3, 0.0)
 
         # without turns (off, the default) the single assembly does not
         # come apart; with them it does
@@ -66,26 +66,27 @@ class TestBurrTools(unittest.TestCase):
         prob = puzzle.problems[0]
 
         # the default until one is set, the STL export's play and bevel
-        self.assertEqual(puzzle.rotation_model, (0.002, 0.03))
+        self.assertEqual(prob.rotation_model, (0.002, 0.03))
 
         # the stored model reaches the solver: at a tighter play the pieces
         # come apart differently than at 0.3 (2.3, test_rotation_moves)
-        puzzle.rotation_model = (0.05, 0.0)
-        self.assertEqual(puzzle.rotation_model, (0.05, 0.0))
+        prob.rotation_model = (0.05, 0.0)
+        self.assertEqual(prob.rotation_model, (0.05, 0.0))
         solutions = list(prob.solve(disassemble=True, rotations="fast"))
         self.assertEqual(len(solutions), 1)
         self.assertNotEqual(solutions[0].moves_text, "2.3")
 
-        # saved with the puzzle
+        # saved with the problem
         with tempfile.TemporaryDirectory() as tmp:
             saved = os.path.join(tmp, "model.xmpuzzle")
             puzzle.save(saved)
-            self.assertEqual(burrtools.load(saved).rotation_model, (0.05, 0.0))
+            loaded = burrtools.load(saved).problems[0]
+            self.assertEqual(loaded.rotation_model, (0.05, 0.0))
 
         with self.assertRaises(ValueError):
-            puzzle.rotation_model = (0.1, 0.5)
-        puzzle.rotation_model = None
-        self.assertEqual(puzzle.rotation_model, (0.002, 0.03))
+            prob.rotation_model = (0.1, 0.5)
+        prob.rotation_model = None
+        self.assertEqual(prob.rotation_model, (0.002, 0.03))
 
     def test_solve_assemblies_only(self):
         puzzle = burrtools.load(self.puzzle_path)
@@ -108,6 +109,25 @@ class TestBurrTools(unittest.TestCase):
                 break
 
         self.assertEqual(len(collected), 3)
+
+    @staticmethod
+    def _v3_file(directory, version, writer):
+        path = os.path.join(directory, "v3.xmpuzzle")
+        with open(path, "w") as f:
+            f.write('<?xml version="1.0"?><puzzle version="2"><gridType type="0"/>'
+                    '<comment popup="">upgrade</comment><burrtools version="%s">'
+                    '<meta><generator name="BurrTools" version="%s"/></meta>'
+                    '<grid id="bricks"/><shapes><shape id="s1"><cell n="0 0 0"/></shape></shapes>'
+                    '</burrtools></puzzle>' % (version, writer))
+        return path
+
+    def test_other_format_version_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._v3_file(tmp, "4", "1.2.0")
+            with self.assertRaises(RuntimeError) as ctx:
+                burrtools.load(path)
+            self.assertTrue(str(ctx.exception).startswith(
+                "This puzzle file was created by BurrTools 1.2.0 in file format version 4"))
 
     def test_nonexistent_file(self):
         with self.assertRaises(RuntimeError):

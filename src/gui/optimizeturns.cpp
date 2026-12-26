@@ -59,7 +59,7 @@ optimizeTurnsWindow_c::optimizeTurnsWindow_c(problem_c * pr, const solution_c * 
   btnKeep = new LFl_Button("Keep", 0, 3);
   btnKeep->callback(cb_Keep_stub, this);
   btnKeep->tooltip(" Store what was measured with the solution, and give its turns the paths "
-                   "with the most room. The puzzle's play and bevel stay as they are ");
+                   "with the most room. The problem's play and bevel stay as they are ");
   btnCancel = new LFl_Button("Cancel", 1, 3);
   btnCancel->callback(cb_Cancel_stub, this);
   for (LFl_Button * b : { btnKeep, btnCancel }) {
@@ -164,7 +164,7 @@ void optimizeTurnsWindow_c::showMeasured(void)
              model.chamfer - outcome.bevelUpper);
   }
   snprintf(t, sizeof(t), "Play: at bevel %.4f this disassembly needs %.4f; no motion the planner tries "
-           "works below %.4f. The puzzle's play is %.4f, margin %+.4f.\n\n%s",
+           "works below %.4f. The problem's play is %.4f, margin %+.4f.\n\n%s",
            model.chamfer, outcome.upper, outcome.lower, model.play, model.play - outcome.upper, bevel);
   text->copy_label(t);
 
