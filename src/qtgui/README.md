@@ -1510,13 +1510,13 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
     2026-12-10, Step on 2026-12-12.
 - **Opening a large file in stages moved to a branch of its own**
   (2026-12-07). Reading a large puzzle's definitions first and its
-  solutions after, on threads (`src/lib/puzzleloader`), the open on a
+  solutions after, on threads (now `src/lib/puzzlereader`), the open on a
   thread, the Solutions card's reading bar, leaving out a solution that
   does not read, and the solve thread placing a sorted solution by halving
-  (`problem_c::placeSorted`) are on `feat/staged-loading`, to be redone on the XML stack
-  of #232-#234 (pugixml, `<solutions>` read in chunks; merged 2026-12-24 and
-  -25); its contract is
-  `design/2026-12-07-incremental-loading-contract.md` there. The faster
+  (`problem_c::placeSorted`) are on `feat/staged-loading`, redone on the XML stack
+  of #232-#234 as a reader in one pass (2026-12-28), which this GUI does not
+  use yet: `DocumentSession::beginLoad`, and
+  `design/2026-12-07-incremental-loading-contract.md`. The faster
   XML parser and a disassembly state in one block left too: #233 replaces
   the parser with pugixml and #232 stores the states compactly. Here a file
   opens whole, on the GUI thread, with that parser (`puzzle_c::load`).

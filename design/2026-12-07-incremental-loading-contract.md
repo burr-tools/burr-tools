@@ -3,10 +3,10 @@
 **Date:** 2026-12-07
 **Revised:** 2026-12-27, for the parser as it landed on master (next section).
 **Status:** Agreed 2026-12-07, decisions D1–D5 taken (end of this
-document). The contract (`src/lib/puzzlereader.h`, declarations only) is
-not implemented yet. The working baseline on this
-branch is fourth cut's two-pass staged reading, split off from #216 and
-ported to pugixml (`src/lib/puzzleloader.{h,cpp}`, `btui::DocumentSession`).
+document). The library and the document session are built (2026-12-28,
+"As built" below): `src/lib/puzzlereader.{h,cpp}`,
+`btui::DocumentSession::beginLoad` / `continueLoad`. The Qt GUI (step 6) is
+not: nothing calls `beginLoad` yet.
 **Branch:** `feat/staged-loading`, rebased on master 66d59565 on 2026-12-27:
 #232 (compact solution storage), #233 (pugixml), #234 (solutions in chunks),
 #235 (zlib-ng), #243 (saving), #216, #246 and #247 (the Qt GUI) are in.
@@ -14,6 +14,56 @@ ported to pugixml (`src/lib/puzzleloader.{h,cpp}`, `btui::DocumentSession`).
 two), `src/tools/gzstream` (its compressed offset), `src/uicore`
 (`DocumentSession`'s loading phases), `src/qtgui` (the read-only document,
 the reading bar, the Puzzle list as problems arrive) once fourth cut is in.
+
+## As built (2026-12-28)
+
+Steps 2 to 5. `puzzleLoader`, `solutionReader_c` (the two passes) and #234's
+loop in `puzzle_c::load` are gone; every front end reads a large file through
+`src/lib/puzzlereader.cpp`. Same machine as below, again about two thirds
+busy, release build, one run each:
+
+| | `50k_sols` (101 MB) | `e-copy` (578 MB) | Target |
+|---|---|---|---|
+| the cutting alone | 1.08 GB/s | 1.27 GB/s | ≥ 1 GB/s |
+| `DocumentSession`, 0 parsers: shown / all in | 4 ms / 1.04 s | 4 ms / 5.22 s | |
+| 2 parsers | 5 ms / 0.44 s | 3 ms / 2.34 s | |
+| 4 parsers | 4 ms / 0.27 s | 4 ms / 1.40 s, 640 MB | |
+| 8 parsers | 4 ms / 0.24 s | 4 ms / 1.34 s, 662 MB | 50 ms / 2.0 s |
+| longest `continueLoad` (budget 8 ms) | 1.6 ms | 7.5 ms | 16 ms |
+| `puzzle_c::load`, whole, one thread | 1.05 s, 218 MB | 5.34 s, 612 MB | |
+
+"Shown" is the session's: what the GUI adds is not in it. More than four
+parsers gain little.
+
+What differs from the text below, which is the contract as it was agreed:
+
+* **The rest of a problem and of the puzzle** travel as parsed XML
+  (`event_t::rest`), not as `stashed`, `comment` and `commentPopup`: `apply`
+  reads them with the function the whole load reads them with
+  (`problem_c::continueLoading`, `puzzle_c::continueLoading`), so anything a
+  file has there is read, and refused, as there.
+* **`apply` does not throw.** What is wrong with such a rest turns the event
+  into `FAILED`, applied: a front end has one place to look.
+* **Whether a problem's solutions turn pieces** is found by the parsers, a
+  batch at a time (`event_t::turned`). `PROBLEM_END` looking through all of
+  them held the owner's thread for 70 ms on `e-copy`.
+* **The callback is an option** (`options_t::ready`), not a setter: set
+  later, it could miss the first events.
+* **No `stoppable` stream:** the reader looks for a stop after each 64 KiB
+  it reads. A read that waits for its bytes (a pipe on standard input that
+  sends none) is waited for.
+* **A solution is left out by the staged reading only.** `puzzle_c::load`
+  refuses the file, as it did.
+* **An encoding named in the XML declaration** (Latin-1) goes in front of
+  every part parsed on its own; #234's skeleton had it by being one text.
+* **`DocumentSession`**: `load()` always loads whole; `beginLoad()` stages
+  from the sizes of D4 (`setStageFrom` for tests), `beginLoadStdin()` always.
+  `LoadStep` also says `more` (the budget ran out), `containsStartedSearch`
+  and `showComment`. Converting an incomplete document leaves it incomplete.
+* A file without a `<gridType>` now has cubes from `<problems>` on too, not
+  only from `<shapes>`; one that comes after either is refused.
+
+Not measured: the time in the GUI (step 6), a slow disk, macOS.
 
 ## The parser as it landed (2026-12-27)
 
@@ -322,7 +372,8 @@ tags, several `<solutions>` in one problem) and the round-trip suite, at
    The round-trip and chunked tests pass unchanged.
 4. The parse pool and the bounded queue; stop; `[parallel]` tests under TSan
    (`~/bt-tsan2`); the scanner's 1 GB/s gate, by the substring search above.
-5. `DocumentSession`'s phases on the reader; `puzzleLoader` and
+   Steps 2 to 4 done 2026-12-28.
+5. Done 2026-12-28. `DocumentSession`'s phases on the reader; `puzzleLoader` and
    `solutionReader_c` go, their tests rewritten against events (stop at
    every event boundary, an error at each stage, skipped solutions).
 6. The Qt GUI, after #252 merges, from what #216 had
@@ -346,10 +397,8 @@ positions in one interleaved block, as e9e09882 did. Only 5548ab99's
 copy fewer per 64 KiB) has no counterpart; step 4 measures whether the
 scanner wants it.
 
-This branch has the library and session halves, ported to pugixml: the
-batches and the definitions parse with `xmlLoadBufferInplace`, the whole
-reads are `puzzle_c::load`, and a skipped solution's message no longer gives
-a position (#233 dropped them). The Qt half needs fourth cut's Solver
+This branch carried the library and session halves, ported to pugixml, until
+the reader replaced them (2026-12-28). The Qt half needs fourth cut's Solver
 workspace and stays on the backup branch until step 6.
 
 ## Decisions (taken 2026-12-07)
@@ -368,4 +417,4 @@ workspace and stays on the backup branch until step 6.
   load whole on the GUI thread, as now. There is no second threshold for the
   solutions' size: one pass has no first pass to measure them.
 * **D5. #234's scanner**, made fast inside the solutions, behind the 1 GB/s
-  gate. (2026-12-27: zlib-ng is in; the gate is not met yet, see above.)
+  gate. (2026-12-28: met, 1.08 and 1.27 GB/s.)
