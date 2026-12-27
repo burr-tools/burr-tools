@@ -40,6 +40,7 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QProcess>
 #include <QQmlEngine>
 #include <QScreen>
 
@@ -160,11 +161,12 @@ App::App(const QString & settingsFile, const QString & legacySettingsFile, QObje
   connect(m_commands, &CommandController::checkForUpdatesRequested, m_updates, &UpdateController::checkNow);
   m_popupStyle = new PopupWindowStyle(this);
   m_nativeDialogs = new NativeDialogs(this);
-  // the system's "save changes?" answers (Windows) as the shell's dialog's do
-  static_assert(int(NativeDialogs::Save) == int(DocumentController::Save) &&
-                int(NativeDialogs::Discard) == int(DocumentController::Discard) &&
-                int(NativeDialogs::Cancel) == int(DocumentController::Cancel));
-  connect(m_nativeDialogs, &NativeDialogs::answered, m_document, &DocumentController::resolveDiscard);
+  m_document->setWindowOpener([](const QString & path) {
+    // each puzzle has a process of its own. An AppImage's program goes with
+    // the process that mounted it: the image itself is started again
+    const QString image = qEnvironmentVariable("APPIMAGE");
+    return QProcess::startDetached(image.isEmpty() ? QCoreApplication::applicationFilePath() : image, { path });
+  });
 
   m_document->session().setUndoDepth(unsigned(m_settings->undoDepth()));
   connect(m_settings, &SettingsController::changed, this, [this] {

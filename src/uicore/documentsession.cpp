@@ -31,8 +31,10 @@
 #include "../tools/xml.h"
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <string>
+#include <string_view>
 
 namespace btui {
 
@@ -143,6 +145,78 @@ namespace btui {
     hist->markModified();
     r.ok = true;
     return r;
+  }
+
+  bool DocumentSession::isPuzzleSolver3D(const std::filesystem::path & file) {
+    std::string ext = file.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return ext == ".puz";
+  }
+
+  DocumentSession::LoadResult DocumentSession::open(const std::filesystem::path & file) {
+    return isPuzzleSolver3D(file) ? importPuzzleSolver3D(file) : load(file);
+  }
+
+  namespace {
+
+    /* The text's root element is <puzzle>: past the byte order mark, white
+     * space, the declaration, comments and a document type. */
+    bool startsPuzzle(std::string_view s) {
+      if (s.starts_with("\xEF\xBB\xBF"))
+        s.remove_prefix(3);
+      const std::string_view root = "<puzzle";
+      while (true) {
+        const size_t at = s.find_first_not_of(" \t\r\n");
+        if (at == std::string_view::npos)
+          return false;
+        s.remove_prefix(at);
+        const std::string_view end = s.starts_with("<!--") ? "-->" : s.starts_with("<?") ? "?>"
+                                   : s.starts_with("<!") ? ">" : "";
+        if (end.empty())
+          return s.starts_with(root) && s.size() > root.size() &&
+                 std::string_view(" \t\r\n/>").find(s[root.size()]) != std::string_view::npos;
+        const size_t close = s.find(end);
+        if (close == std::string_view::npos)
+          return false;
+        s.remove_prefix(close + end.size());
+      }
+    }
+  }
+
+  std::string DocumentSession::whyNotPuzzle(const std::filesystem::path & file) {
+
+    std::error_code ec;
+    if (std::filesystem::is_directory(file, ec))
+      return "It is a folder.";
+    if (!std::filesystem::exists(file, ec))
+      return "The file does not exist.";
+
+    if (isPuzzleSolver3D(file)) {
+      // small: read whole
+      try {
+        DocumentSession probe;
+        return probe.importPuzzleSolver3D(file).error;
+      }
+      catch (const std::exception &) {
+        return "The file is damaged.";
+      }
+    }
+
+    auto str = openGzFile(file);
+    if (!str)
+      return "The file could not be opened.";
+    // comments may stand before the root element: room for long ones
+    std::string head(64 * 1024, '\0');
+    str->read(head.data(), std::streamsize(head.size()));
+    head.resize(size_t(std::max<std::streamsize>(str->gcount(), 0)));
+    if (head.empty())
+      return "The file is empty or damaged.";
+    return startsPuzzle(head) ? std::string() : "The file does not hold a puzzle.";
+  }
+
+  bool DocumentSession::isFile(const std::filesystem::path & file) const {
+    std::error_code ec;
+    return !fname.empty() && std::filesystem::equivalent(fname, file, ec) && !ec;
   }
 
   bool DocumentSession::convert(gridType_c::gridType to) {

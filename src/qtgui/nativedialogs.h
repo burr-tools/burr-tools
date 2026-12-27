@@ -28,17 +28,18 @@
 
 #include <optional>
 
-/* The system's own "save changes?" question where Qt Quick Dialogs has
- * none.
+class QPlatformMessageDialogHelper;
+
+/* The system's own dialog for what is asked at the window's edge: unsaved
+ * changes, and a file dropped on it.
  *
- * QtQuick.Dialogs' MessageDialog is the system's on macOS (and iOS,
- * Android) but Qt Quick's own drawing on Windows and Linux. On Windows this
- * asks with a task dialog -- Save, Don't Save, Cancel, as Notepad and
- * Office ask; it needs version 6 of the common controls, which
- * burrtools's manifest names (burrtools.manifest). Linux has no
- * system message box to ask with (GTK's is GTK's, the desktop portal has
- * none), so there, and on macOS, `available` is false and the shell keeps
- * its MessageDialog.
+ * On Windows a task dialog, as Notepad and Office ask; it needs version 6 of
+ * the common controls, which burrtools's manifest names (burrtools.manifest).
+ * On macOS an alert, which Qt's cocoa plugin shows. It is a box of its own, not
+ * a sheet on the window: Qt 6.11 shows no sheet from macOS 26 on (their
+ * buttons may not take the mouse).
+ * On Linux `available` is false and the shell asks with its own NoticeDialog:
+ * there is no system message box (GTK's is GTK's, the desktop portal has none).
  */
 class NativeDialogs : public QObject {
   Q_OBJECT
@@ -46,43 +47,59 @@ class NativeDialogs : public QObject {
   QML_UNCREATABLE("owned by App")
 
   Q_PROPERTY(bool available READ available CONSTANT FINAL)
+  Q_PROPERTY(bool asking READ asking NOTIFY askingChanged FINAL)
 
 public:
 
-  enum Choice { Cancel = 0, Save = 1, Discard = 2 };
+  /* the button pressed; Esc and the close box are Cancel */
+  enum Choice { Cancel = 0, Accept = 1, Other = 2 };
   Q_ENUM(Choice)
 
   explicit NativeDialogs(QObject * parent = nullptr);
 
-  /* askToSave() shows the system's dialog: Windows, with the common
-   * controls' task dialog, on a real screen (not offscreen, as the tests are) */
+  /* ask() shows the system's dialog: Windows with the common controls' task
+   * dialog, macOS; on a real screen (not offscreen, as the tests are) */
   bool available(void) const { return m_available; }
+  /* one is up, or about to be */
+  bool asking(void) const { return m_asking; }
 
-  /* Ask whether to save the unsaved changes, modal to `window`, with the
-   * system's dialog: answered() then, or failed() if the system's dialog
-   * could not be shown. Returns at once -- the dialog comes up from the
-   * event loop and waits for the answer in a loop of its own, so not inside
-   * the signal that asked. Nothing where it is not `available`. */
-  Q_INVOKABLE void askToSave(QWindow * window, const QString & text, const QString & informativeText);
+  /* Ask, modal to `window`: the default button `accept`, `other` beside it,
+   * and the system's Cancel. An `&` in a button's text marks its access key.
+   * With both texts empty it only says something: a warning with OK.
+   * `otherLoses`: `other` gives something up (Don't Save); macOS marks it so.
+   * answered() then, or failed() if the dialog could not be shown. Returns at
+   * once -- the dialog comes up from the event loop and waits for the answer
+   * in a loop of its own, so not inside the signal that asked. Nothing where
+   * it is not `available`, or while one is up. */
+  Q_INVOKABLE void ask(QWindow * window, const QString & text, const QString & informativeText,
+                       const QString & accept, const QString & other, bool otherLoses);
 
   /* the system's dialog itself, no check of the platform plugin; none where
    * the system has none (or it failed). Tests call this directly. */
-  static std::optional<Choice> systemAskToSave(QWindow * window, const QString & title,
-                                               const QString & text, const QString & informativeText);
+  static std::optional<Choice> systemAsk(QWindow * window, const QString & title, const QString & text,
+                                         const QString & informativeText, const QString & accept,
+                                         const QString & other, bool otherLoses);
 
-  /* the system has the dialog (Windows with common controls 6) */
+  /* the system has the dialog (Windows with common controls 6, macOS) */
   static bool systemHasIt(void);
+
+  /* ask with `helper`, a Qt platform plugin's own message dialog, and wait for
+   * the answer: what systemAsk() does on macOS. None if it would not show. */
+  static std::optional<Choice> askWith(QPlatformMessageDialogHelper & helper, QWindow * window,
+                                       const QString & title, const QString & text, const QString & informativeText,
+                                       const QString & accept, const QString & other, bool otherLoses);
 
 signals:
 
-  /* a Choice; App passes it to DocumentController::resolveDiscard */
+  void askingChanged(void);
   void answered(int choice);
   /* the shell asks with its own dialog instead */
-  void failed(const QString & text, const QString & informativeText);
+  void failed(void);
 
 private:
 
   bool m_available = false;
+  bool m_asking = false;
 };
 
 #endif

@@ -79,6 +79,22 @@ namespace btui {
       /* Load a BurrTools file. On failure the current document is untouched. */
       LoadResult load(const std::filesystem::path & file);
 
+      /* What open() does with a file: a PuzzleSolver3D file (.puz) is
+       * imported, anything else is a BurrTools file and is loaded. */
+      static bool isPuzzleSolver3D(const std::filesystem::path & file);
+      LoadResult open(const std::filesystem::path & file);
+
+      /* Whether open() would take the file, without opening it here: why not,
+       * for the user, or empty. A BurrTools file is read as far as its root
+       * element, so one damaged further in passes, and fails when opened. */
+      static std::string whyNotPuzzle(const std::filesystem::path & file);
+
+      /* the document is this file (by any path to it) */
+      bool isFile(const std::filesystem::path & file) const;
+
+      /* a new puzzle nobody has touched: nothing is lost by replacing it */
+      bool isBlank(void) const { return fname.empty() && !isModified(); }
+
       /* Load a BurrTools puzzle from a stream; on failure the current document
        * is untouched. No file stands behind it, so it becomes the document
        * unsaved and without a file name, and the first Save asks where.

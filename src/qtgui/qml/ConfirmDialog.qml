@@ -50,6 +50,8 @@ BtDialog {
                 id: cancelButton
                 objectName: root.objectName + ".cancel"
                 text: qsTr("Cancel")
+                // it has the focus when the dialog opens: a screen reader reads what is asked with it
+                Accessible.description: root.text
                 onClicked: root.close()
             }
             BtButton {

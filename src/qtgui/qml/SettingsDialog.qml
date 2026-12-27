@@ -32,6 +32,8 @@ BtDialog {
     objectName: "settings.dialog"
     // the dialog's accessible name; the custom header below shows it
     title: qsTr("Settings")
+    defaultButton: doneButton
+    enterInFields: false        // the search field, a number typed
     width: Math.min(780, (parent ? parent.width : 800) - 32)
     height: Math.min(580, (parent ? parent.height : 700) - 32)
     padding: 0
@@ -423,7 +425,7 @@ BtDialog {
                 anchors { right: parent.right; rightMargin: 20; verticalCenter: parent.verticalCenter }
                 spacing: 8
                 BtButton { objectName: "settings.restoreAll"; text: qsTr("Restore all defaults"); onClicked: App.settings.restoreAllDefaults() }
-                BtButton { objectName: "settings.done"; text: qsTr("Done"); primary: true; onClicked: root.close() }
+                BtButton { id: doneButton; objectName: "settings.done"; text: qsTr("Done"); primary: true; onClicked: root.close() }
             }
         }
     }

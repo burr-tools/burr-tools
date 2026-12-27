@@ -27,6 +27,7 @@ import BurrTools.Ui
 //   ⑧ the dialogs, each made when first opened
 //   ⑨ the Solver's right card's left edge, while Movements is open: a line
 //     on hover, dragged it widens the card (the left card a rail meanwhile)
+//   ⑩ a puzzle dragged over the window: "Open <name>" over all of it
 ApplicationWindow {
     id: win
     objectName: "shell.window"
@@ -117,21 +118,18 @@ ApplicationWindow {
     }
     // a dialog is up: the dialogs are made when first opened (showDialog)
     function shown(dialog: Loader): bool { return dialog.status === Loader.Ready && (dialog.item as Dialog).visible }
-    // the message dialogs (unsaved changes, messages, an internal error) too
-    function messageShown(dialog: Loader): bool { return dialog.status === Loader.Ready && (dialog.item as MessageDialog).visible }
-    // the colour chooser (Edit colour): while it is up nothing may renumber the colours
-    function chooserShown(): bool { return colourDialog.status === Loader.Ready && (colourDialog.item as ColorDialog).visible }
     readonly property bool modalOpen: shown(newDialog) || shown(commentDialog) || shown(aboutDialog)
-                                      || shown(settingsDialog) || shown(noticeDialog)
+                                      || shown(settingsDialog) || shown(dropDialog) || shown(dropNotice)
                                       || shown(convertDialog) || shown(importAssembliesDialog)
                                       || shown(statusDialog) || shown(stlDialog)
                                       || shown(vectorDialog) || shown(imageDialog)
                                       || shown(shortcutsDialog) || shown(updateDialog)
                                       || shown(solutionsDialog) || shown(setRangeDialog)
                                       || shown(removeSolutionsDialog)
-                                      || chooserShown()
-                                      || messageShown(discardDialog) || messageShown(messageDialog)
-                                      || messageShown(internalErrorDialog)
+                                      || shown(colourDialog)      // nothing may renumber the colours meanwhile
+                                      || shown(discardDialog) || shown(messageDialog)
+                                      || App.nativeDialogs.asking
+                                      || shown(internalErrorDialog)
     function showDialog(dialog: Loader) {
         dialog.active = true
         const d = dialog.item as Dialog
@@ -354,6 +352,8 @@ ApplicationWindow {
         onHeightChanged: returnToBounds()
         onContentWidthChanged: returnToBounds()
         onContentHeightChanged: returnToBounds()
+        // everything fits across again: back to the start, not left at the vertical bar's room
+        onScrollsXChanged: if (!scrollsX) contentX = 0
         ScrollBar.vertical: ScrollBar {
             id: verticalBar
             objectName: "shell.scroller.vertical"
@@ -719,46 +719,15 @@ ApplicationWindow {
                 (l.item as Dialog).close()
     }
 
-    // the colour chooser for Edit colour (C09): the platform's own
+    // Edit colour (C09)
     Loader {
         id: colourDialog
         active: false
         sourceComponent: Component {
-            ColorDialog {
+            ColourDialog {
                 objectName: "entities.editor.colour.chooser"
-                onAccepted: App.colours.chooseColour(selectedColor)
-                onRejected: App.colours.cancelChoose()
-            }
-        }
-    }
-
-    Loader {
-        id: noticeDialog
-        active: false
-        sourceComponent: Component {
-            BtDialog {
-                id: notice
-                objectName: "shell.notice.dialog"
-                defaultButton: noticeOk
-                width: 440
-                property string body
-                contentItem: Text {
-                    text: notice.body
-                    textFormat: Text.PlainText      // a puzzle's comment, a file's error
-                    wrapMode: Text.WordWrap
-                    color: Theme.text
-                    font.pixelSize: Theme.fontBody
-                }
-                footer: Item {
-                    implicitHeight: 60
-                    BtButton {
-                        anchors { right: parent.right; rightMargin: 20; verticalCenter: parent.verticalCenter }
-                        id: noticeOk
-                        text: qsTr("OK"); primary: true
-                        onClicked: notice.close()
-                    }
-                }
-                function show(title: string, text: string) { notice.title = title; notice.body = text; open() }
+                onChosen: (c) => App.colours.chooseColour(c)
+                onClosed: App.colours.cancelChoose()        // nothing after chosen()
             }
         }
     }
@@ -807,39 +776,116 @@ ApplicationWindow {
         }
     }
 
-    // unsaved changes: Save, Discard or Cancel (DocumentController.resolveDiscard)
-    function askToSave(question: string) {
-        discardDialog.active = true
-        const d = discardDialog.item as MessageDialog
-        d.informativeText = question
-        d.open()
+    // Unsaved changes and drops are asked with the system's own dialog where it
+    // has one (NativeDialogs: Windows, macOS), else with the NoticeDialog. That one
+    // holds the question either way, and its signals take the answer. `otherLoses`:
+    // the other answer gives something up.
+    property NoticeDialog nativeQuestion: null
+    function askNatively(d: NoticeDialog, text: string, more: string, accept: string, other: string, otherLoses: bool) {
+        if (!App.nativeDialogs.available || App.nativeDialogs.asking) {
+            d.open()
+            return
+        }
+        nativeQuestion = d
+        App.nativeDialogs.ask(win, text, more, accept, other, otherLoses)
     }
-    // Windows: the system's own dialog, its answer straight to resolveDiscard
-    // (NativeDialogs; macOS's MessageDialog is the system's already)
     Connections {
         target: App.nativeDialogs
-        function onFailed(text: string, question: string) { win.askToSave(question) }
+        function onAnswered(choice: int) {
+            if (choice === NativeDialogs.Accept)
+                win.nativeQuestion.accepted()
+            else if (choice === NativeDialogs.Other)
+                win.nativeQuestion.otherChosen()
+            else
+                win.nativeQuestion.rejected()
+        }
+        function onFailed() { win.nativeQuestion.open() }
     }
 
+    // unsaved changes: Save, Discard or Cancel (DocumentController.resolveDiscard)
     Loader {
         id: discardDialog
         active: false
         sourceComponent: Component {
-            MessageDialog {
-                id: discard
+            NoticeDialog {
                 objectName: "shell.discard.dialog"
-                title: "BurrTools"
+                title: qsTr("Unsaved changes")
                 text: qsTr("The puzzle has unsaved changes.")
-                buttons: MessageDialog.Save | MessageDialog.Discard | MessageDialog.Cancel
-                onButtonClicked: (button, role) => {
-                    if (button === MessageDialog.Save)
-                        App.document.resolveDiscard(DocumentController.Save)
-                    else if (button === MessageDialog.Discard)
-                        App.document.resolveDiscard(DocumentController.Discard)
-                    else
-                        App.document.resolveDiscard(DocumentController.Cancel)
-                }
+                acceptText: qsTr("Save")
+                otherText: qsTr("Don’t save")
+                cancelText: qsTr("Cancel")
+                onAccepted: App.document.resolveDiscard(DocumentController.Save)
+                onOtherChosen: App.document.resolveDiscard(DocumentController.Discard)
                 onRejected: App.document.resolveDiscard(DocumentController.Cancel)
+            }
+        }
+    }
+
+    // a puzzle dropped while another is open: here, in a window of its own, or not
+    Loader {
+        id: dropDialog
+        active: false
+        sourceComponent: Component {
+            NoticeDialog {
+                id: dropQuestion
+                objectName: "shell.drop.dialog"
+                cancelText: qsTr("Cancel")
+                // without the other answer (the solver runs), the new window is the only one
+                onAccepted: App.document.resolveDrop(dropQuestion.otherText.length > 0 ? DocumentController.OpenHere
+                                                                                       : DocumentController.OpenInNewWindow)
+                onOtherChosen: App.document.resolveDrop(DocumentController.OpenInNewWindow)
+                onRejected: App.document.resolveDrop(DocumentController.KeepDocument)
+            }
+        }
+    }
+    // a dropped file that cannot be opened
+    Loader {
+        id: dropNotice
+        active: false
+        sourceComponent: Component { NoticeDialog { objectName: "shell.drop.notice" } }
+    }
+    DropArea { // ⑩
+        id: dropArea
+        objectName: "shell.drop"
+        // the whole window, the menu bar too; it takes drags only, no clicks
+        parent: win.contentItem.parent
+        anchors.fill: parent
+        z: 1000
+        enabled: win.contentReady && !win.modalOpen
+        property string hint
+        onEntered: (drag) => {
+            if (drag.urls.length === 0) {
+                drag.accepted = false
+                return
+            }
+            const path = drag.urls[0].toString()
+            dropArea.hint = drag.urls.length > 1 ? qsTr("Drop one puzzle at a time")
+                          : qsTr("Open “%1”").arg(decodeURIComponent(path.substring(path.lastIndexOf("/") + 1)))
+        }
+        onDropped: (drop) => {
+            const files = Array.from(drop.urls)     // a copy: the list goes with the drop
+            drop.accept(Qt.CopyAction)      // never moved: the file stays where it is
+            win.requestActivate()
+            // once the drag is over: the program it came from waits for this handler
+            Qt.callLater(() => App.document.dropFiles(files))
+        }
+        Rectangle {
+            objectName: "shell.drop.hint"
+            visible: dropArea.containsDrag
+            anchors { fill: parent; margins: 6; topMargin: win.contentItem.y + 6 }
+            radius: Theme.radiusDialog
+            color: Qt.alpha(Theme.panel, 0.85)
+            border.width: 2
+            border.color: Theme.accent
+            Text {
+                anchors.centerIn: parent
+                width: Math.min(implicitWidth, parent.width - 40)
+                text: dropArea.hint
+                textFormat: Text.PlainText
+                elide: Text.ElideMiddle
+                color: Theme.text
+                font.pixelSize: Theme.fontDialogTitle
+                font.weight: Font.Bold
             }
         }
     }
@@ -856,12 +902,11 @@ ApplicationWindow {
         showNextMessage()
     }
     function showNextMessage() {
-        if ((messageDialog.status === Loader.Ready && (messageDialog.item as MessageDialog).visible)
-                || pendingMessages.length === 0 || win.Overlay.overlay.width <= 0 || !win.contentReady)
+        if (shown(messageDialog) || pendingMessages.length === 0 || win.Overlay.overlay.width <= 0 || !win.contentReady)
             return
         const m = pendingMessages.shift()
         messageDialog.active = true
-        const d = messageDialog.item as MessageDialog
+        const d = messageDialog.item as NoticeDialog
         d.title = m.title
         d.text = m.text
         d.open()
@@ -882,11 +927,11 @@ ApplicationWindow {
         id: messageDialog
         active: false
         sourceComponent: Component {
-            MessageDialog {
-                id: message
+            NoticeDialog {
                 objectName: "shell.message"
-                buttons: MessageDialog.Ok
-                onVisibleChanged: if (!message.visible) Qt.callLater(win.showNextMessage)
+                // wide enough for the lines puzzle files break their comments into (#240)
+                widest: 680
+                onClosed: Qt.callLater(win.showNextMessage)
             }
         }
     }
@@ -895,10 +940,12 @@ ApplicationWindow {
         id: internalErrorDialog
         active: false
         sourceComponent: Component {
-            MessageDialog {
+            NoticeDialog {
                 objectName: "shell.internalError"
                 title: qsTr("BurrTools — internal error")
-                buttons: MessageDialog.Ok
+                acceptText: qsTr("Quit")
+                // closing it ends the program: not by a click that misses it
+                closePolicy: Popup.CloseOnEscape
                 onAccepted: { win.quitApproved = true; Qt.quit() }
                 onRejected: { win.quitApproved = true; Qt.quit() }
             }
@@ -908,11 +955,33 @@ ApplicationWindow {
     Connections {
         target: App.document
         function onConfirmDiscardRequested(action: string) {
-            const question = qsTr("Save before you %1?").arg(action)
-            if (App.nativeDialogs.available)
-                App.nativeDialogs.askToSave(win, qsTr("The puzzle has unsaved changes."), question)
-            else
-                win.askToSave(question)
+            discardDialog.active = true
+            const d = discardDialog.item as NoticeDialog
+            d.informativeText = qsTr("Save before you %1?").arg(action)
+            // & marks a button's access key on Windows
+            win.askNatively(d, d.text, d.informativeText, qsTr("&Save"), qsTr("Do&n't Save"), true)
+        }
+        function onDropQuestionRequested(name: string, current: string, unsaved: bool, canOpenHere: bool) {
+            dropDialog.active = true
+            const d = dropDialog.item as NoticeDialog
+            d.title = qsTr("Open “%1”?").arg(name)
+            d.otherText = canOpenHere ? qsTr("Open in new window") : ""
+            d.text = !canOpenHere ? qsTr("The solver is working on “%1” in this window.").arg(current)
+                   : unsaved ? qsTr("“%1”, open in this window, has unsaved changes.").arg(current)
+                   : qsTr("“%1” is open in this window.").arg(current)
+            d.acceptText = !canOpenHere ? qsTr("Open in new window")
+                         : unsaved ? qsTr("Save and open here") : qsTr("Open here")
+            const own = qsTr("Open in &new window")
+            win.askNatively(d, d.title, d.text,
+                            !canOpenHere ? own : unsaved ? qsTr("&Save and open here") : qsTr("&Open here"),
+                            canOpenHere ? own : "", false)
+        }
+        function onDropFailed(title: string, text: string) {
+            dropNotice.active = true
+            const d = dropNotice.item as NoticeDialog
+            d.title = title
+            d.text = text
+            win.askNatively(d, title, text, "", "", false)
         }
         function onNewFileTypeRequested() { win.showDialog(newDialog) }
         // a question about a row or a colour id is void once those may have changed
@@ -984,15 +1053,14 @@ ApplicationWindow {
         target: App.colours
         // the colours changed under the chooser: its answer would go to another
         function onChooserCancelled() {
-            if (win.chooserShown())
-                (colourDialog.item as ColorDialog).close()
+            if (win.shown(colourDialog))
+                (colourDialog.item as ColourDialog).close()
         }
         function onChooserRequested(title: string, initial: color) {
             colourDialog.active = true
-            const d = colourDialog.item as ColorDialog
+            const d = colourDialog.item as ColourDialog
             d.title = title
-            d.selectedColor = initial
-            d.open()
+            d.start(initial)
         }
     }
 
@@ -1011,7 +1079,7 @@ ApplicationWindow {
         target: App
         function onInternalError(message: string) {
             internalErrorDialog.active = true
-            const d = internalErrorDialog.item as MessageDialog
+            const d = internalErrorDialog.item as NoticeDialog
             d.text = message
             d.open()
         }

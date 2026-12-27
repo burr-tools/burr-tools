@@ -28,6 +28,8 @@ BtDialog {
     id: root
     objectName: "help.shortcuts.dialog"
     title: qsTr("Keyboard shortcuts")
+    defaultButton: closeButton
+    enterInFields: false        // the search field
     width: Math.min(720, (parent ? parent.width : 800) - 32)
     height: Math.min(560, (parent ? parent.height : 700) - 32)
 
@@ -183,6 +185,7 @@ BtDialog {
     footer: Item { // ⑥
         implicitHeight: 56
         BtButton {
+            id: closeButton
             objectName: "help.shortcuts.close"
             anchors { right: parent.right; rightMargin: 20; verticalCenter: parent.verticalCenter }
             text: qsTr("Close")

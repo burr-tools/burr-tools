@@ -124,8 +124,8 @@ if host_machine.system() == 'windows'
   # the system's arrow and pointer size (systempointer.cpp), its reduce motion (systemmotion.cpp)
   qtgui_platform_deps += [cxx.find_library('user32'), cxx.find_library('advapi32')]
 endif
-# Windows: the manifest naming common controls 6, for the task dialog that
-# asks to save (nativedialogs.cpp), in burrtools and test_qtgui
+# Windows: the manifest naming common controls 6, for the system's task dialog
+# (nativedialogs.cpp), in burrtools and test_qtgui
 qtgui_win_res = []
 if host_machine.system() == 'windows'
   qtgui_win_res = wm.compile_resources('burrtools.rc',

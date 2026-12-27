@@ -122,10 +122,10 @@ BtDialog {
         }
     }
 
-    MessageDialog { // ⑥
+    NoticeDialog { // ⑥
         id: failure
+        objectName: "export.vector.failure"
         title: qsTr("Export vector image")
         text: qsTr("The file could not be written.")
-        buttons: MessageDialog.Ok
     }
 }

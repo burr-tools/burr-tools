@@ -1,8 +1,8 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Dialogs
 import QtQuick.Window
 import QtTest
+import BurrTools.Test
 import BurrTools.Ui
 
 // The shell (C00, C10, C11, C15) checked through the real Main.qml, by the
@@ -50,6 +50,22 @@ TestCase {
         return o
     }
 
+    // the messages a file opens with (its comment) are modal: closed, as a user would first
+    function closeMessages() {
+        for (let i = 0; i < 5; i++) {
+            wait(50)
+            const m = findChild(win, "shell.message")
+            if (m === null || !m.visible)
+                return
+            m.close()
+        }
+    }
+
+    function openExample(name) {
+        App.document.openFile(Qt.resolvedUrl("../../../examples/" + name + ".xmpuzzle"))
+        closeMessages()
+    }
+
     function test_menuBarHoldsTheMenusInOrder() {
         // T-C00-1, as menus only (native menu bars hold no direct buttons):
         // headless there is no native bar, so this is the Qt Quick one
@@ -92,7 +108,7 @@ TestCase {
         compare(undo.action.shortcutText, Qt.platform.os === "osx" ? "⌘Z" : "Ctrl+Z")
         if (Qt.platform.os !== "osx")
             compare(undo.action.shortcut, "")
-        App.document.openFile(Qt.resolvedUrl("../../../examples/PelikanBurr.xmpuzzle"))
+        openExample("PelikanBurr")
         App.commands.blocked = true                // as while a dialog is open
         verify(!bar.menuAt(0).itemAt(0).enabled)
         App.commands.blocked = false
@@ -310,7 +326,7 @@ TestCase {
     function test_theCollapsedShapesCardStillListsTheShapes(data) {
         // the rail keeps a chip per shape -- colour and id -- that selects it
         App.settings.density = data.density
-        App.document.openFile(Qt.resolvedUrl("../../../examples/PelikanBurr.xmpuzzle"))
+        openExample("PelikanBurr")
         verify(App.shapes.count > 1)
         App.shapes.select(0)
         App.layout.leftCollapsed = true
@@ -414,7 +430,7 @@ TestCase {
     }
 
     function test_loadingAFileFillsTheShapesListAndStatus() {
-        App.document.openFile(Qt.resolvedUrl("../../../examples/PelikanBurr.xmpuzzle"))
+        openExample("PelikanBurr")
         compare(App.document.fileName, "PelikanBurr.xmpuzzle")
         // the window title names the document as the platform does
         if (Qt.platform.os === "windows")
@@ -494,7 +510,7 @@ TestCase {
         // type, row action (the list is one stop; its keys and menu have
         // those) or disabled button. The 3D canvas is one (its keys, P5), after
         // the toolbar. A phase that adds a control adds it here, where it belongs.
-        App.document.openFile(Qt.resolvedUrl("../../../examples/PelikanBurr.xmpuzzle"))
+        openExample("PelikanBurr")
         // the puzzle's comment comes up in a message: out of the way
         for (let i = 0; i < 5; i++) {
             wait(50)
@@ -883,7 +899,7 @@ TestCase {
         win.width = 910
         win.height = 432
         waitForRendering(win.contentItem)
-        App.document.openFile(Qt.resolvedUrl("../../../examples/PelikanBurr.xmpuzzle"))
+        openExample("PelikanBurr")
         for (const [command, name] of [["editcomment", "shell.comment.dialog"],
                                        ["settings", "settings.dialog"], ["help.shortcuts", "help.shortcuts.dialog"],
                                        ["about", "shell.about.dialog"], ["export.stl", "export.stl.dialog"],
@@ -914,7 +930,7 @@ TestCase {
         // T-C11-6 / AC-C11-04: 960 dp wide, both cards collapsed -- toolbar,
         // view cube, hint and status bar remain usable
         App.settings.density = data.density
-        App.document.openFile(Qt.resolvedUrl("../../../examples/PelikanBurr.xmpuzzle"))
+        openExample("PelikanBurr")
         if (data.puzzle)
             App.layout.workspace = LayoutController.Puzzle
         win.width = 960
@@ -1155,6 +1171,136 @@ The puzzle was saved as X.")
         tryCompare(d, "visible", false)
     }
 
+    function test_enterPressesTheFocusedButtonElseTheDefaultOne() {
+        App.document.messageRequested("First", "one")
+        tryVerify(() => findChild(win, "shell.message") !== null, 2000)
+        const m = findChild(win, "shell.message")
+        tryCompare(m, "opened", true)
+        const ok = findChild(m.footer, "shell.message.accept")
+        verify(ok.activeFocus)
+        compare(ok.text, "OK")
+        verify(!findChild(m.footer, "shell.message.cancel").visible)
+        // a screen reader reads what is said with the button it lands on
+        compare(ok.Accessible.description, "one")
+        keyClick(Qt.Key_Return)
+        tryCompare(m, "visible", false)
+
+        // a question: Tab to another button, and Enter presses that one
+        App.document.newDocument(0)
+        App.document.setComment("unsaved")
+        App.commands.trigger("file.new")
+        const d = dialog("shell.discard.dialog")
+        tryCompare(d, "opened", true)
+        verify(findChild(d.footer, "shell.discard.dialog.accept").activeFocus)
+        const other = findChild(d.footer, "shell.discard.dialog.other")
+        for (let i = 0; i < 4 && !other.activeFocus; i++)
+            keyClick(Qt.Key_Tab)
+        verify(other.activeFocus)
+        verify(other.visualFocus)
+        keyClick(Qt.Key_Return)
+        const types = dialog("shell.newfile.dialog")
+        tryCompare(types, "opened", true)
+        keyClick(Qt.Key_Escape)
+        tryCompare(types, "visible", false)
+        App.document.newDocument(0)
+    }
+
+    function test_aLongMessageScrollsInsideTheWindow() {
+        win.height = 640
+        let text = ""
+        for (let i = 0; i < 80; i++)
+            text += "line " + i + "\n"
+        App.document.messageRequested("Comment", text)
+        tryVerify(() => findChild(win, "shell.message") !== null, 2000)
+        const m = findChild(win, "shell.message")
+        tryCompare(m, "opened", true)
+        const view = m.contentItem
+        const ok = findChild(m.footer, "shell.message.accept")
+        // laid out with the next frame: until then the view's height is below 0
+        tryVerify(() => view.height > 100 && view.contentHeight > view.height && ok.activeFocus)
+        verify(m.height <= win.height - 32)
+        compare(view.contentY, 0)
+        keyClick(Qt.Key_Down)
+        verify(view.contentY > 0)
+        keyClick(Qt.Key_End)
+        compare(Math.round(view.contentY), Math.round(view.contentHeight - view.height))
+        verify(ok.mapToItem(null, 0, ok.height).y < win.height)
+        keyClick(Qt.Key_Escape)
+        tryCompare(m, "visible", false)
+    }
+
+    function test_aFileDroppedAnywhereOpensOrAsks() {
+        const example = (name) => Qt.resolvedUrl("../../../examples/" + name + ".xmpuzzle")
+        App.document.newDocument(0)
+        const area = findChild(win.contentItem.parent, "shell.drop")
+        const hint = findChild(area, "shell.drop.hint")
+        compare(area.height, win.height)               // the menu bar too
+        verify(!hint.visible)
+
+        // held over the 3D view, then over the menu bar: the window says what it would do
+        verify(Snapshots.dragFiles(win.contentItem, [example("DiagonalCube")], 700, 400, false))
+        verify(hint.visible)
+        compare(area.hint, "Open “DiagonalCube.xmpuzzle”")
+        Snapshots.dragAway(win.contentItem)
+        verify(!hint.visible)
+        verify(Snapshots.dragFiles(win.contentItem, [example("DiagonalCube")], 10, 5, false))
+        Snapshots.dragAway(win.contentItem)
+        // text is no file
+        verify(!Snapshots.dragFiles(win.contentItem, [], 700, 400, false))
+        Snapshots.dragAway(win.contentItem)
+
+        // a blank document gives way at once
+        verify(Snapshots.dragFiles(win.contentItem, [example("DiagonalCube")], 700, 400, true))
+        verify(!hint.visible)
+        tryCompare(App.document, "fileName", "DiagonalCube.xmpuzzle")
+        closeMessages()
+
+        // over an open one it asks, and nothing more can be dropped meanwhile
+        verify(Snapshots.dragFiles(win.contentItem, [example("PelikanBurr")], 100, 500, true))
+        tryVerify(() => findChild(win, "shell.drop.dialog") !== null)
+        const d = dialog("shell.drop.dialog")
+        tryCompare(d, "opened", true)
+        verify(win.modalOpen)
+        compare(d.title, "Open “PelikanBurr.xmpuzzle”?")
+        const here = findChild(d.footer, "shell.drop.dialog.accept")
+        compare(here.text, "Open here")
+        verify(here.activeFocus)
+        verify(findChild(d.footer, "shell.drop.dialog.other").visible)
+        verify(!Snapshots.dragFiles(win.contentItem, [example("PelikanBurr")], 700, 400, true))
+        keyClick(Qt.Key_Escape)
+        tryCompare(d, "visible", false)
+        verify(!App.document.flowPending)
+        compare(App.document.fileName, "DiagonalCube.xmpuzzle")
+
+        // unsaved changes: saved first
+        App.document.setComment("changed")
+        verify(Snapshots.dragFiles(win.contentItem, [example("PelikanBurr")], 700, 400, true))
+        tryCompare(d, "opened", true)
+        compare(here.text, "Save and open here")
+        verify(d.text.indexOf("unsaved changes") >= 0)
+        mouseClick(findChild(d.footer, "shell.drop.dialog.cancel"))
+        tryCompare(d, "visible", false)
+        verify(App.document.modified)
+
+        // while the solver runs only a window of its own is offered
+        App.document.dropQuestionRequested("a.xmpuzzle", "b.xmpuzzle", false, false)
+        tryCompare(d, "opened", true)
+        compare(here.text, "Open in new window")
+        verify(!findChild(d.footer, "shell.drop.dialog.other").visible)
+        keyClick(Qt.Key_Escape)
+        tryCompare(d, "visible", false)
+
+        // no puzzle: said why, the document kept
+        App.document.newDocument(0)
+        verify(Snapshots.dragFiles(win.contentItem, [Qt.resolvedUrl("tst_shell.qml")], 700, 400, true))
+        tryVerify(() => findChild(win, "shell.drop.notice") !== null)
+        const m = findChild(win, "shell.drop.notice")
+        tryCompare(m, "opened", true)
+        compare(m.title, "Not a BurrTools puzzle")
+        verify(m.text.indexOf("tst_shell.qml") >= 0)
+        m.close()
+    }
+
     function test_theUnsavedChangesQuestionPassesItsAnswerOn() {
         App.document.newDocument(0)
         App.document.setComment("unsaved")
@@ -1164,24 +1310,23 @@ The puzzle was saved as X.")
         const d = dialog("shell.discard.dialog")
         tryCompare(d, "visible", true)
         verify(d.informativeText.indexOf("create a new puzzle") >= 0)
-        d.buttonClicked(MessageDialog.Cancel, MessageDialog.RejectRole)
-        d.close()
+        verify(win.modalOpen)
+        mouseClick(findChild(d.footer, "shell.discard.dialog.cancel"))
         tryCompare(d, "visible", false)
         verify(!App.document.flowPending)
         verify(App.document.modified)
 
-        // closing it any other way is Cancel too
+        // Esc is Cancel too
         App.commands.trigger("file.new")
-        tryCompare(d, "visible", true)
-        d.reject()
+        tryCompare(d, "opened", true)
+        keyClick(Qt.Key_Escape)
         tryCompare(d, "visible", false)
         verify(!App.document.flowPending)
 
-        // Discard goes on to the voxel type
+        // Don't save goes on to the voxel type
         App.commands.trigger("file.new")
         tryCompare(d, "visible", true)
-        d.buttonClicked(MessageDialog.Discard, MessageDialog.DestructiveRole)
-        d.close()
+        mouseClick(findChild(d.footer, "shell.discard.dialog.other"))
         const types = dialog("shell.newfile.dialog")
         tryCompare(types, "opened", true)
         mouseClick(findChild(types.footer, "shell.newfile.ok"))

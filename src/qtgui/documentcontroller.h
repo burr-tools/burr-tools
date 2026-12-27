@@ -35,7 +35,9 @@
 /* The document as the GUI sees it: file name, modified state, undo/redo,
  * and the New / Open / Import / Save / Save as / Quit flows.
  *
- * Every question for the user is asked by QML with an OS-native dialog. The
+ * Every question for the user is asked by QML: the file pickers are the
+ * system's, everything else is a dialog of the program's own (NoticeDialog;
+ * on Windows the system's for unsaved changes and drops, NativeDialogs). The
  * controller asks for one by emitting a ...Requested() signal and carries on
  * when QML calls back -- resolveDiscard(), openFile(), saveAsFile(),
  * newDocument() -- so a flow such as "New with unsaved changes -> Save ->
@@ -145,6 +147,18 @@ public:
   /* open a file named by the OS or the command line; still asks about
    * unsaved changes first */
   Q_INVOKABLE void requestOpenPath(const QString & path);
+
+  /* Files dropped on the window: one puzzle. A blank document gives way to it
+   * at once; else dropQuestionRequested asks whether to open it here -- saving
+   * first what is unsaved -- or in a window of its own, and resolveDrop()
+   * takes the answer. A file that is no puzzle is refused with the reason. */
+  Q_INVOKABLE void dropFiles(const QList<QUrl> & files);
+  enum DropChoice { KeepDocument = 0, OpenHere = 1, OpenInNewWindow = 2 };
+  Q_ENUM(DropChoice)
+  Q_INVOKABLE void resolveDrop(int choice);
+  /* what opens a file in a window of its own (App: another burrtools);
+   * false when it could not be started */
+  void setWindowOpener(std::function<bool(const QString &)> open) { m_openWindow = std::move(open); }
 
   Q_INVOKABLE void save(void);
   Q_INVOKABLE void requestSaveAs(void);
@@ -345,6 +359,12 @@ signals:
   void busyRefused(const QString & text);
   /* for the status bar: Quit waits for the solver to stop */
   void flashRequested(const QString & text);
+  /* a file dropped while this document is open: its name, this one's, whether
+   * this one has unsaved changes, and whether it can give way at all (not
+   * while the solver runs); then resolveDrop() */
+  void dropQuestionRequested(const QString & name, const QString & current, bool unsaved, bool canOpenHere);
+  /* a dropped file is no puzzle, or its window did not come up: said, no answer needed */
+  void dropFailed(const QString & title, const QString & text);
   /* an edit would cost solutions, the first this session; or tooBigToKeep,
    * a voxel edit whose solutions the undo history has no room for: QML
    * warns, then resolveSolutionsWarning() */
@@ -364,7 +384,7 @@ signals:
 
 private:
 
-  enum class Pending { None, New, Open, Import, Quit, OpenPath };
+  enum class Pending { None, New, Open, Import, Quit, OpenPath, Drop };
 
   void start(Pending p, const char * action);
   void proceed(void);
@@ -381,6 +401,7 @@ private:
   Pending m_pending = Pending::None;
   bool m_busy = false;
   std::function<void()> m_requestStop;
+  std::function<bool(const QString &)> m_openWindow;
   bool m_quitAfterStop = false;          ///< Quit asked the solver to stop, and goes on when it has
   QString m_busyText;                    ///< setBusy's why
   bool m_solutionsWarned = false;

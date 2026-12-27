@@ -27,6 +27,13 @@ TestCase {
         App.document.openFile(Qt.resolvedUrl("../../../examples/PelikanBurr.xmpuzzle"))
         waitForRendering(win.contentItem)
         tryVerify(() => win.contentReady, 5000)       // made after the first frame
+        for (let i = 0; i < 5; i++) {                 // the file's comment, a modal message
+            wait(50)
+            const m = findChild(win, "shell.message")
+            if (m === null || !m.visible)
+                break
+            m.close()
+        }
     }
 
     function item(name) {
