@@ -770,6 +770,14 @@ public:
   Polyhedron * getSTLMeshFor(const rotationGeometry::model_t & model) const;
 
   /**
+   * The drawing mesh (getDrawingMesh) of pieces of a given play and bevel:
+   * on the cube grid each voxel's faces play / 2 in and its edges bevelled
+   * by the model's bevel, where getDrawingMesh uses a fixed 0.005 and 0.03.
+   * Other grids have no rotation moves and draw getDrawingMesh().
+   */
+  Polyhedron * getDrawingMeshFor(const rotationGeometry::model_t & model) const;
+
+  /**
    * this function must return a polygon that is the connecting face to the neighbour n for the
    * voxel at position x, y, z
    * The function is used by the default implementation of getMesh to generate the default basis mesh

@@ -202,7 +202,6 @@ Item {
                 case SolverController.NoneStored: return qsTr("No disassembly stored.")
                 case SolverController.CannotDisassemble: return qsTr("This assembly cannot be taken apart.")
                 case SolverController.NoDisassembler: return qsTr("This voxel type has no disassembler: there are no moves to play.")
-                case SolverController.HasTurns: return qsTr("This disassembly turns pieces; the player can't show turns yet.")
                 default: return qsTr("Nothing to play yet — run the solver to find assemblies.")
                 }
             }

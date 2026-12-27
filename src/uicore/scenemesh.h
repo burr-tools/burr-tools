@@ -96,7 +96,8 @@ namespace btui {
    *   Flat    the redesign's: plain faces in the voxel's colour, a thin
    *           outline round every voxel face
    *   Legacy  legacy BurrTools': bevelled voxels in alternating light and
-   *           dark shades, variable voxels opaque with a black marker
+   *           dark shades, variable voxels opaque with a black marker; with
+   *           MeshOptions::stlModel, at its play and bevel (getDrawingMeshFor)
    *   Stl     the shape as Export ▸ STL makes it (voxel_c::getSTLMeshFor with
    *           MeshOptions::stlModel, else getSTLMesh and the view's bevel
    *           and gap): chamfered edges, no outlines, the shape's
@@ -112,9 +113,10 @@ namespace btui {
     /* the alpha of the variable voxels in the flat and STL styles; 1 draws
      * them opaque, a solid like the fixed voxels */
     float variableAlpha = kVariableAlpha;
-    /* the Stl style's pieces: the play and bevel rotation moves are checked
-     * for, when the puzzle stores them (puzzle_c::getRotationModel); unset,
-     * the view's own */
+    /* the Stl and Legacy styles' pieces: the play and bevel rotation moves
+     * are checked for, when the problem shown stores them
+     * (drawnRotationModel); unset, the view's own. The Flat style draws the
+     * voxels as they are (design/2026-12-13-qtgui-rotations.md, D5) */
     std::optional<rotationGeometry::model_t> stlModel;
   };
   /* A line for the overlay pass: drawn as a screen-space quad of widthDp,

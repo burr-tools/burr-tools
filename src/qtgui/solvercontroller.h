@@ -23,6 +23,7 @@
 
 #include "documentcontroller.h"
 #include "movementscontroller.h"
+#include "optimizecontroller.h"
 #include "rowsmodel.h"
 
 #include "../uicore/solutionscene.h"
@@ -86,8 +87,7 @@ public:
   Q_ENUM(EmptyState)
   /* what the player shows (C20 alternate states) */
   enum PlayerState { Playable, NothingToPlay, NotChecked, LevelOnly, NoneStored, CannotDisassemble,
-                     NoDisassembler,     ///< the grid cannot take pieces apart at all
-                     HasTurns };         ///< it turns pieces, which the player can't show yet (#231)
+                     NoDisassembler };   ///< the grid cannot take pieces apart at all
   Q_ENUM(PlayerState)
 
 private:
@@ -103,6 +103,10 @@ private:
   Q_PROPERTY(bool dropDisassemblies READ dropDisassemblies WRITE setDropDisassemblies NOTIFY optionsChanged FINAL)
   Q_PROPERTY(bool thoroughRotation READ thoroughRotation WRITE setThoroughRotation NOTIFY optionsChanged FINAL)
   Q_PROPERTY(int searchSort READ searchSort WRITE setSearchSort NOTIFY optionsChanged FINAL)
+  /* Rotation search (btui::RotationSearch), offered while the problem's
+   * pieces may rotate (design/2026-12-13-qtgui-rotations.md, R4) */
+  Q_PROPERTY(int rotationSearch READ rotationSearch WRITE setRotationSearch NOTIFY optionsChanged FINAL)
+  Q_PROPERTY(bool rotates READ rotates NOTIFY optionsChanged FINAL)
   Q_PROPERTY(int keepEvery READ keepEvery WRITE setKeepEvery NOTIFY optionsChanged FINAL)
   Q_PROPERTY(int limit READ limit WRITE setLimit NOTIFY optionsChanged FINAL)
   Q_PROPERTY(int maxCount READ maxCount CONSTANT FINAL)
@@ -121,6 +125,8 @@ private:
   Q_PROPERTY(double progress READ progress NOTIFY runChanged FINAL)
   Q_PROPERTY(QString progressText READ progressText NOTIFY runChanged FINAL)
   Q_PROPERTY(QString activityText READ activityText NOTIFY runChanged FINAL)
+  // what the Activity's note means: why turns may be missing, or which search found the results
+  Q_PROPERTY(QString activityTip READ activityTip NOTIFY runChanged FINAL)
   Q_PROPERTY(QString assembliesText READ assembliesText NOTIFY runChanged FINAL)
   Q_PROPERTY(QString solutionsText READ solutionsText NOTIFY runChanged FINAL)
   Q_PROPERTY(QString timeUsedText READ timeUsedText NOTIFY runChanged FINAL)
@@ -148,7 +154,10 @@ private:
   Q_PROPERTY(int selectedRow READ selectedRow WRITE selectRow NOTIFY selectionChanged FINAL)
   Q_PROPERTY(int selectedNumber READ selectedNumber NOTIFY selectionChanged FINAL)
   Q_PROPERTY(QString selectedLevel READ selectedLevel NOTIFY selectionChanged FINAL)
+  // the moves, with the turns and the play measured (legacy's moves line)
   Q_PROPERTY(QString selectedMoves READ selectedMoves NOTIFY selectionChanged FINAL)
+  // what the play measured means (legacy movesTooltip); empty without one
+  Q_PROPERTY(QString selectedMovesTip READ selectedMovesTip NOTIFY selectionChanged FINAL)
   Q_PROPERTY(int selectedPieces READ selectedPieces NOTIFY selectionChanged FINAL)
   Q_PROPERTY(int selectedDa READ selectedDa NOTIFY selectionChanged FINAL)
 
@@ -166,6 +175,9 @@ private:
   Q_PROPERTY(bool analysing READ analysing NOTIFY runChanged FINAL)
   Q_PROPERTY(QString analysingText READ analysingText NOTIFY runChanged FINAL)
   Q_PROPERTY(int previewRemove READ previewRemove WRITE setPreviewRemove NOTIFY solutionsChanged FINAL)
+  // Manage ▸ Optimize turns: the selected solution's disassembly turns pieces
+  Q_PROPERTY(bool canOptimize READ canOptimize NOTIFY runChanged FINAL)
+  Q_PROPERTY(OptimizeController * optimize READ optimize CONSTANT FINAL)
 
   // --- the piece display (C20) and the scene (C21) ------------------------------------
   Q_PROPERTY(RowsModel * pieces READ pieces CONSTANT FINAL)
@@ -195,12 +207,16 @@ public:
   void setThoroughRotation(bool v);
   int searchSort(void) const { return int(m_options.sort); }
   void setSearchSort(int v);
+  int rotationSearch(void) const { return int(m_options.rotation); }
+  void setRotationSearch(int v);
+  /* the selected problem's pieces may rotate (problem_c::getRotations) */
+  bool rotates(void) const;
   int keepEvery(void) const { return m_options.keepEvery; }
   void setKeepEvery(int v);
   int limit(void) const { return m_options.limit; }
   void setLimit(int v);
   int maxCount(void) const { return btui::maxSolverCount; }
-  int changedOptions(void) const { return btui::changedOptions(m_options); }
+  int changedOptions(void) const { return btui::changedOptions(m_options, rotates()); }
   bool optionsOpen(void) const { return m_optionsOpen; }
   void setOptionsOpen(bool v);
   bool canDisassemble(void) const;
@@ -218,6 +234,7 @@ public:
   double progress(void) const { return m_progress; }
   QString progressText(void) const;
   QString activityText(void) const { return m_activityText; }
+  QString activityTip(void) const { return m_activityTip; }
   QString assembliesText(void) const { return m_assembliesText; }
   QString solutionsText(void) const { return m_solutionsText; }
   QString timeUsedText(void) const { return m_timeUsedText; }
@@ -245,6 +262,7 @@ public:
   int selectedNumber(void) const;
   QString selectedLevel(void) const;
   QString selectedMoves(void) const;
+  QString selectedMovesTip(void) const;
   int selectedPieces(void) const;
   int selectedDa(void) const;
 
@@ -262,6 +280,8 @@ public:
   QString analysingText(void) const;
   int previewRemove(void) const { return m_preview; }
   void setPreviewRemove(int kind);
+  bool canOptimize(void) const;
+  OptimizeController * optimize(void) const { return m_optimize; }
 
   RowsModel * pieces(void) const { return m_pieces; }
   bool xray(void) const { return m_xray; }
@@ -302,6 +322,9 @@ public:
   Q_INVOKABLE void start(void);
   Q_INVOKABLE void resume(void);
   Q_INVOKABLE void stop(void);
+  /* Quit: stop whatever keeps the document busy (updateBusy), the
+   * Movements search and Optimize turns too; none is waited for */
+  void stopAll(void);
 
   Q_INVOKABLE void selectRow(int row);
   /* the solution slider's drag: the selection at once, the scene at most
@@ -330,6 +353,12 @@ public:
   Q_INVOKABLE void deleteDisassembly(bool all);
   /* which: current, all, missing */
   Q_INVOKABLE void analyse(const QString & which);
+  /* Manage ▸ Optimize turns: measures the selected solution's turns
+   * (App.solver.optimize) and asks for its dialog (optimizeRequested) */
+  Q_INVOKABLE void optimizeTurns(void);
+  /* the dialog's Keep: the measured play and the turns' roomiest paths
+   * stored with the solution, the player and the explorer let go first */
+  Q_INVOKABLE void keepOptimizedTurns(void);
   /* Export to STL: the shapes the selected solution places */
   Q_INVOKABLE QList<int> selectedShapes(void) const;
 
@@ -349,6 +378,8 @@ signals:
   void messageRequested(const QString & title, const QString & text);
   /* a solve could not place a piece: the shape, to show in Entities */
   void shapeRequested(int shape);
+  /* Optimize turns started: Main opens its dialog */
+  void optimizeRequested(void);
 
 private:
 
@@ -396,6 +427,8 @@ private:
     btui::ShapeColours shapeColours;
     btui::ColorMode colours = btui::ColorMode::Piece;
     std::vector<btui::Rgb> palette;
+    /* the problem's play and bevel for the STL and Legacy styles (btui::drawnRotationModel) */
+    std::optional<std::pair<double, double>> stlModel;
     bool operator==(const SceneLook &) const = default;
   };
   SceneLook sceneLook(void) const;
@@ -406,6 +439,7 @@ private:
   void stopPlaying(void);
   void setPosition(double pos);
   void tick(void);
+  void awayFromChange(void);
   void documentChanged(void);
   void adoptPuzzleProblem(void);
   void updateBusy(void);
@@ -452,6 +486,16 @@ private:
   btui::RunButtons m_buttons;
   double m_progress = 0;
   QString m_activityText, m_assembliesText, m_solutionsText, m_timeUsedText, m_timeLeftText;
+  QString m_activityTip;
+  /* per problem position: why its last search skipped turns, and the
+   * tables' radius then (solveThread_c::rotationsSkipped), kept once its
+   * thread has ended; a new search of it, or an edit that moves problems,
+   * forgets it */
+  struct SkippedTurns {
+    unsigned int skipped = 0;
+    unsigned int radius = 0;
+  };
+  std::map<int, SkippedTurns> m_skipped;
 
   /* the solutions read, kept from one read to the next: a refresh during a
    * solve reads only the new ones and inserts their rows */
@@ -480,19 +524,28 @@ private:
   /* the selected solution's tree into the explorer; false if it has none */
   bool openMovements(void);
   bool sameMovementsPath(void);
+  /* the selected solution, under the problem's lockSolutions; null if gone */
+  const solution_c * selectedSolution(const problem_c & pr) const;
+  /* the player plays the disassembly stored now, not the one before an
+   * Analyse replaced it (review of #247): compared when a solution changed */
+  bool samePlayerDisassembly(void);
   bool movementsOpen(void) const { return m_explorer == QLatin1String("movements"); }
   MovementsController * m_movements = nullptr;
+  OptimizeController * m_optimize = nullptr;
   btui::SolutionKey m_movementsKey;                 ///< the solution the tree is of
   const problem_c * m_movementsProblem = nullptr;
   bool m_movementsHasPath = false;                  ///< the tree marks a stored disassembly's path
   uint64_t m_movementsChanges = 0;                  ///< solution_c::changeCount() when the tree last held the stored path
-  /* the selected solution has a disassembly the tree can mark: stored, slides only */
+  rotationMode_e m_movementsRotation = ROTATION_OFF;   ///< how the tree searches turns: as a solve would
+  /* the selected solution has a disassembly the tree can mark */
   bool movementsPathStored(void) const;
   int m_followedStep = -1;                          ///< the player's step the tree last followed
   int m_preview = -1;
 
   // the player
   std::unique_ptr<disasmToMoves_c> m_moves;
+  std::string m_movesText;                          ///< separationText of what m_moves plays
+  uint64_t m_movesChanges = 0;                      ///< solution_c::changeCount() when it was last compared
   double m_total = 0;
   double m_position = 0;
   bool m_playing = false;

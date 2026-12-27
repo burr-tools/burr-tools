@@ -8,8 +8,10 @@
 #include "../src/uicore/documentsession.h"
 #include "../src/uicore/problemlist.h"
 
+#include "../src/lib/gridtype.h"
 #include "../src/lib/problem.h"
 #include "../src/lib/puzzle.h"
+#include "../src/lib/solution.h"
 #include "../src/lib/voxel.h"
 
 #include <memory>
@@ -144,12 +146,19 @@ TEST_CASE("an assembly problem names its result as its one goal slot", "[ui][pro
 TEST_CASE("the right card's sections are the piece, then what the problem holds", "[ui][problemlist]") {
   auto p = withProblem(1);
   const std::vector<SectionInfo> s = puzzleSections(*p, 0);
-  REQUIRE(s.size() == 3);
+  REQUIRE(s.size() == 4);
   CHECK(s[0].section == PuzzleSection::SelectedPiece);
   CHECK(s[0].scope == SectionScope::Piece);
   CHECK(s[1].section == PuzzleSection::Groups);
   CHECK(s[2].section == PuzzleSection::ColourRules);
   CHECK(s[2].scope == SectionScope::Problem);
+  CHECK(s[3].section == PuzzleSection::Movement);
+  CHECK(s[3].scope == SectionScope::Problem);
+
+  // pieces turn on the cube grid only: elsewhere there is no Movement
+  auto prisms = std::make_unique<puzzle_c>(std::make_unique<gridType_c>(gridType_c::GT_TRIANGULAR_PRISM));
+  newProblem(*prisms);
+  CHECK(puzzleSections(*prisms, 0).size() == 3);
 }
 
 TEST_CASE("a shape chosen as result stops being a piece", "[ui][problemlist]") {
@@ -526,4 +535,80 @@ TEST_CASE("a piece's count to zero leaves its groups; a group of none is no grou
   CHECK(pieceGroupCount(*p, 0, 1, 1) == 0);
   CHECK(problemGroups(*p, 0).empty());
   CHECK(nextGroup(*p, 0) == 1);
+}
+
+TEST_CASE("rotation moves are offered on the cube grid only", "[ui][problemlist][rotations]") {
+  auto cubes = withProblem(1);
+  CHECK(rotationOffered(*cubes));
+
+  auto prisms = std::make_unique<puzzle_c>(std::make_unique<gridType_c>(gridType_c::GT_TRIANGULAR_PRISM));
+  newProblem(*prisms);
+  CHECK_FALSE(rotationOffered(*prisms));
+  CHECK_FALSE(setRotations(*prisms, 0, true));
+  CHECK_FALSE(problemRotations(*prisms, 0));
+}
+
+TEST_CASE("whether pieces may rotate is each problem's own", "[ui][problemlist][rotations]") {
+  auto p = withProblem(2);
+  newProblem(*p);
+  CHECK_FALSE(problemRotations(*p, 0));
+  CHECK(setRotations(*p, 0, true));
+  CHECK(problemRotations(*p, 0));
+  CHECK_FALSE(problemRotations(*p, 1));
+  CHECK_FALSE(setRotations(*p, 0, true));     // no change, no edit
+  CHECK(setRotations(*p, 0, false));
+  CHECK_FALSE(problemRotations(*p, 0));
+  CHECK_FALSE(setRotations(*p, 5, true));     // no such problem
+}
+
+TEST_CASE("play and bevel are checked before they are set, on one problem", "[ui][problemlist][rotations]") {
+  auto p = withProblem(2);
+  newProblem(*p);
+  const RotationModel def = problemRotationModel(*p, 0);
+  CHECK(def.play == 0.002);
+  CHECK(def.bevel == 0.03);
+
+  // the library's range: play from 0.001, the bevel under half what is left of a cube
+  CHECK_FALSE(checkRotationModel(*p, 0, 0.0005, 0.03).valid);
+  CHECK_FALSE(checkRotationModel(*p, 0, 0.1, 0.45).valid);
+  CHECK_FALSE(checkRotationModel(*p, 0, 0.002, -0.01).valid);
+  CHECK_FALSE(setRotationModel(*p, 0, 0.0005, 0.03));
+  CHECK(problemRotationModel(*p, 0).play == 0.002);
+
+  const RotationModelCheck same = checkRotationModel(*p, 0, 0.002, 0.03);
+  CHECK(same.valid);
+  CHECK_FALSE(same.changes);
+  CHECK_FALSE(setRotationModel(*p, 0, 0.002, 0.03));
+  CHECK_FALSE(p->getProblem(0)->getRotationModel());   // nothing stored for no change
+
+  // nothing solved: nothing to drop or reset
+  const RotationModelCheck wider = checkRotationModel(*p, 0, 0.004, 0.05);
+  CHECK(wider.valid);
+  CHECK(wider.changes);
+  CHECK(wider.dropped == 0);
+  CHECK_FALSE(wider.resetsSearch);
+  CHECK(setRotationModel(*p, 0, 0.004, 0.05));
+  CHECK(problemRotationModel(*p, 0).play == 0.004);
+  CHECK(problemRotationModel(*p, 0).bevel == 0.05);
+  CHECK(problemRotationModel(*p, 1).play == 0.002);   // the other problem keeps its own
+}
+
+TEST_CASE("a tighter model counts the disassemblies with turns it drops", "[ui][problemlist][rotations]") {
+  // play and bevel on the puzzle, as before they were the problem's: the problem was
+  // solved with turns, so its pieces may rotate (D4)
+  auto p = puzzle_c::load("test/data/turning-disassembly.xmpuzzle");
+  REQUIRE(p != nullptr);
+  CHECK(problemRotations(*p, 0));
+  REQUIRE(p->getProblem(0)->getSavedSolution(0)->getDisassembly() != nullptr);
+
+  const RotationModelCheck looser = checkRotationModel(*p, 0, 0.004, 0.03);
+  CHECK(looser.dropped == 0);
+  CHECK(looser.resetsSearch);
+
+  const RotationModelCheck tighter = checkRotationModel(*p, 0, 0.001, 0.03);
+  CHECK(tighter.dropped == 1);
+  CHECK(tighter.resetsSearch);
+  CHECK(setRotationModel(*p, 0, 0.001, 0.03));
+  CHECK(p->getProblem(0)->getSavedSolution(0)->getDisassembly() == nullptr);
+  CHECK(p->getProblem(0)->getSolveState() == SS_UNKNOWN);
 }

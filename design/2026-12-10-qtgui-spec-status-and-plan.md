@@ -64,7 +64,7 @@ C16, C17, C18, C20 and C21 are in the spec's deviation table now, with an
   30 x 24, Groups always shown, the fixed count's wording.
 - Additions: Selawik on Linux, the shape colour sets (Okhsl, Muted,
   Legacy), Area mode, the player refusing disassemblies that turn pieces
-  (#231).
+  (#231; it plays them since 2026-12-13, `design/2026-12-13-qtgui-rotations.md`).
 
 ### 2.3 Not documented, or documented wrongly
 
@@ -114,16 +114,18 @@ C16, C17, C18, C20 and C21 are in the spec's deviation table now, with an
 
 ## 4. Future items, and what blocks the cut-over
 
-The spec ends with P8, and P8 removes legacy. Three things now set for
-after P8 would then be lost to users:
+The spec ends with P8, and P8 removes legacy. Three things set for after
+P8 would then have been lost to users:
 
 - **The movement and placement browsers** (legacy `movementbrowser.cpp`,
   `placementbrowser.cpp`). Decided 2026-12-10: Placements goes for good,
   Movements is rebuilt (the movements explorer plan).
-- **Disassemblies that turn pieces** (#231): master's legacy has play /
-  bevel and the turn optimiser (`src/gui/optimizeturns.cpp`); the Qt
-  player refuses them. Whether play and bevel are the problem's or the
-  puzzle's is open.
+- **Disassemblies that turn pieces** (#231): ported 2026-12-13/14 on
+  `feat/qt-rotations` (`design/2026-12-13-qtgui-rotations.md`, R1–R8): the
+  player turns pieces, play and bevel are the problem's (the user's call),
+  the solver, Analyse and the Movements explorer search with turns, and
+  Optimize turns measures a solution. Left: the Flat style's play and
+  bevel (deferred).
 - **Step** goes when #226 replaces the assembler.
 
 Port them before the cut-over, or accept the loss: a product decision.

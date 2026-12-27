@@ -35,6 +35,7 @@
 #include "statuscontroller.h"
 #include "theme.h"
 
+#include "../uicore/assemblyscene.h"
 #include "../uicore/palette.h"
 #include "../uicore/vectorexport.h"
 #include "../uicore/vocabulary.h"
@@ -342,12 +343,14 @@ void ViewportController::buildMesh(void) {
   emit frameChanged();
 }
 
-btui::MeshOptions ViewportController::meshOptions(const puzzle_c & p, btui::VoxelStyle style, btui::ColorMode colours) {
+btui::MeshOptions ViewportController::meshOptions(const puzzle_c & p, btui::VoxelStyle style, btui::ColorMode colours,
+                                                  int problem) {
   btui::MeshOptions opt;
   opt.style = style;
   opt.shapeColours = Theme::shapeColours();
   opt.colors = colours;
-  opt.stlModel = p.getRotationModel();
+  if (problem >= 0 && unsigned(problem) < p.getNumberOfProblems())
+    opt.stlModel = btui::drawnRotationModel(p.getProblem(unsigned(problem)));
   for (unsigned i = 0; i < p.colorNumber(); i++) {
     unsigned char r, g, b;
     p.getColor(i, &r, &g, &b);
@@ -390,7 +393,7 @@ QString ViewportController::countWords(int shape) const {
 void ViewportController::buildPuzzleMesh(void) {
   const puzzle_c & p = m_doc->session().puzzle();
   m_puzzle->refresh();
-  const btui::MeshOptions opt = meshOptions(p, m_voxelStyle, colourViewValue());
+  const btui::MeshOptions opt = meshOptions(p, m_voxelStyle, colourViewValue(), m_puzzle->problem());
   guarded([&] {
     /* a stack's two lines as ViewportCard draws them, bold as when lit: its
      * column is that much wider on the view, so they fit at every zoom.

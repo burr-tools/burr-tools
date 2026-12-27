@@ -28,15 +28,17 @@
 #include <vector>
 
 class assembly_c;
+class gridType_c;
 class piecePositions_c;
 class problem_c;
 class voxel_c;
 
 /* The Solver's 3D scene (C21): one assembly, every piece where the
  * disassembly puts it at the player's position, each solid, wireframe or
- * hidden. The pieces' meshes are built once per assembly and voxel style;
- * a move position only moves them (compose), so the player can redraw every
- * frame (AC-C20-02).
+ * hidden. The pieces' meshes are built once per assembly and voxel style,
+ * and once more for every other orientation a disassembly with rotation
+ * moves turns a piece to, when first shown; a move position only moves and
+ * turns them (compose), so the player can redraw every frame (AC-C20-02).
  */
 namespace btui {
 
@@ -65,7 +67,9 @@ namespace btui {
     float radius = 0.5f;
 
     /* One frame: the pieces at `positions` (null: assembled; a piece whose
-     * alpha there is 0 has left), in `states` by piece number (missing ones
+     * alpha there is 0 has left), in the orientation they give
+     * (piecePositions_c::getTrans) and, mid rotation move, turned about the
+     * move's pivot (getTurn), in `states` by piece number (missing ones
      * solid). Solid pieces are their mesh in the options' voxel style;
      * wireframe ones are only the outlines the Entities view draws round
      * variable voxels (the flat style's dashes on every voxel face's
@@ -81,7 +85,9 @@ namespace btui {
 
   private:
 
+    struct Pose;
     struct Piece;
+    std::shared_ptr<const gridType_c> grid;   ///< a copy: the pieces' shapes point to it
     std::vector<std::unique_ptr<Piece>> pieces;
   };
 }

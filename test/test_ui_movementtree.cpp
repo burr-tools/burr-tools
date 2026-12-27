@@ -7,11 +7,13 @@
 #include "test_helpers.h"
 
 #include "../src/uicore/movementtree.h"
+#include "../src/uicore/solutionscene.h"
 
 #include "../src/lib/assembly.h"
 #include "../src/lib/disassembly.h"
 #include "../src/lib/problem.h"
 #include "../src/lib/puzzle.h"
+#include "../src/lib/rotationtables.h"
 #include "../src/lib/solution.h"
 #include "../src/lib/solvethread.h"
 
@@ -22,6 +24,7 @@
 #include <memory>
 #include <numeric>
 #include <set>
+#include <string>
 #include <thread>
 
 using namespace btui;
@@ -50,6 +53,84 @@ namespace {
     const solution_c * s = prob.getSavedSolution(0);
     return std::make_unique<MovementTree>(prob, *s->getAssembly(), withSolution ? s->getDisassembly() : nullptr,
                                           bttest::settings(), 20);
+  }
+
+  /* AAA_most_rotations with its stored disassembly, which turns pieces four
+   * times (balanced, at the legacy play 0.002 and bevel 0.03) */
+  const problem_c & turning(void) {
+    static std::unique_ptr<puzzle_c> p = puzzle_c::load("test/data/turning-disassembly.xmpuzzle");
+    REQUIRE(p);
+    return *p->getProblem(0);
+  }
+
+  /* the turning file's tree; its turns searched `mode`, by `context` if given */
+  std::unique_ptr<MovementTree> turningTree(bool turns = true, rotationMode_e mode = ROTATION_FAST,
+                                            std::shared_ptr<rotationContext_c> context = nullptr) {
+    const problem_c & prob = turning();
+    solverSettings_t settings = bttest::settings();
+    settings.rotation.mode = mode;
+    if (turns && !context)
+      context = rotationContextFor(prob, settings.rotation);
+    const solution_c * s = prob.getSavedSolution(0);
+    return std::make_unique<MovementTree>(prob, *s->getAssembly(), s->getDisassembly(), settings, 20,
+                                          turns ? std::move(context) : nullptr);
+  }
+
+  /* what a state's children are, in order: kind, pieces, shift, turned */
+  std::vector<std::string> childrenOf(const MovementTree & t, int id) {
+    std::vector<std::string> out;
+    for (int c : t.node(id).children) {
+      const MoveNode & n = t.node(c);
+      std::string s = std::to_string(int(n.kind)) + (n.turn ? " turn" : " slide");
+      for (unsigned p : n.pieces)
+        s += " " + std::to_string(p);
+      for (const auto & v : n.shift)
+        s += " (" + std::to_string(v[0]) + "," + std::to_string(v[1]) + "," + std::to_string(v[2]) + ")";
+      out.push_back(s);
+    }
+    return out;
+  }
+
+  /* the player's step of the stored disassembly's first turn */
+  int firstTurnStep(const MovementTree & t) {
+    auto & tree = const_cast<MovementTree &>(t);
+    for (int g = 1; g <= tree.solutionMoves(); g++) {
+      const int id = tree.nodeForStep(g);
+      if (id >= 0 && tree.node(id).turn)
+        return g;
+    }
+    return -1;
+  }
+
+  /* where a piece is drawn at `positions`: its mesh's bounds and middle */
+  struct Drawn {
+    Vec3 lo, hi, mean;
+    size_t count = 0;
+  };
+  Drawn drawnAt(const SolutionScene & scene, MovePositions & positions, unsigned piece) {
+    std::vector<PieceState> states(size_t(scene.pieceCount()) + 8, PieceState::Hidden);
+    states[piece] = PieceState::Solid;
+    ShapeMesh m;
+    std::vector<LineSeg> wire;
+    scene.compose(m, wire, &positions, states, true);
+    Drawn d;
+    d.lo = { 1e9f, 1e9f, 1e9f };
+    d.hi = d.lo * -1.0f;
+    Vec3 sum{ 0, 0, 0 };
+    for (const auto * list : { &m.opaque, &m.translucent })
+      for (const MeshVertex & v : *list) {
+        const Vec3 p{ v.pos[0], v.pos[1], v.pos[2] };
+        d.lo = { std::min(d.lo.x, p.x), std::min(d.lo.y, p.y), std::min(d.lo.z, p.z) };
+        d.hi = { std::max(d.hi.x, p.x), std::max(d.hi.y, p.y), std::max(d.hi.z, p.z) };
+        sum = sum + p;
+        d.count++;
+      }
+    if (d.count)
+      d.mean = sum * (1.0f / float(d.count));
+    return d;
+  }
+  bool near(Vec3 a, Vec3 b, float eps) {
+    return std::abs(a.x - b.x) < eps && std::abs(a.y - b.y) < eps && std::abs(a.z - b.z) < eps;
   }
 
   int childOfKind(const MovementTree & t, int id, MoveKind k) {
@@ -737,4 +818,304 @@ TEST_CASE("positions: the assembly at the root, a move shifts its pieces, a part
     CHECK(mid.getX(i) == (root.getX(i) + moved.getX(i)) / 2);
   MovePositions::blend(root, moved, 2.0f, mid);
   CHECK(mid.at == moved.at);
+}
+
+// --- turns (rotations plan R7) ----------------------------------------------------------------
+
+TEST_CASE("a stored disassembly that turns pieces is followed through its turns, each a turn of the tree", "[ui][movements][rotations]") {
+  const problem_c & prob = turning();
+  const separation_c * d = prob.getSavedSolution(0)->getDisassembly();
+  REQUIRE(d->sumRotations() > 0);
+  auto t = turningTree();
+  CHECK(t->turns());
+  REQUIRE(t->solutionMoves() == int(d->sumMoves()));
+
+  // the player turns the same pieces about the same axis in the same step
+  disasmToMoves_c player(d, 20, prob.getNumberOfPieces());
+  unsigned turns = 0;
+  for (int g = 0; g <= t->solutionMoves(); g++) {
+    INFO("step " << g);
+    const int id = t->nodeForStep(g);
+    REQUIRE(id >= 0);
+    CHECK(t->node(id).step == g);
+    CHECK(t->node(id).onPath);
+    const MoveNode & n = t->node(id);
+    if (!n.turn)
+      continue;
+    turns++;
+    CHECK(n.kind == MoveKind::Move);
+    REQUIRE_FALSE(n.pieces.empty());
+    CHECK(n.trans.size() == n.pieces.size());
+    CHECK(n.turn->pieces == n.pieces);
+    // the path as the file saved it: the motion the player shows
+    CHECK(n.turn->path.kind == rotationGeometry::PATH_PLANNED);
+    player.setStep(float(g) - 0.5f);
+    std::vector<unsigned> turningNow;
+    for (unsigned p = 0; p < prob.getNumberOfPieces(); p++) {
+      piecePositions_c::turn_t tt;
+      if (player.getTurn(p, &tt)) {
+        turningNow.push_back(p);
+        CHECK(tt.axis == n.turn->axis);
+      }
+    }
+    CHECK(turningNow == n.pieces);
+  }
+  CHECK(turns == d->sumRotations());
+  CHECK(t->solutionMovesFound() == t->solutionMoves());
+}
+
+TEST_CASE("the tree's states with turns have the pieces where and as the player has them", "[ui][movements][rotations]") {
+  const problem_c & prob = turning();
+  const separation_c * d = prob.getSavedSolution(0)->getDisassembly();
+  auto t = turningTree();
+  disasmToMoves_c player(d, 20, prob.getNumberOfPieces());
+  // up to the first removal, both draw the states in one frame, up to a shift
+  int compared = 0;
+  for (int g = 0; g <= t->solutionMoves(); g++) {
+    const int id = t->nodeForStep(g);
+    REQUIRE(id >= 0);
+    if (t->node(id).kind == MoveKind::Removal)
+      break;
+    INFO("step " << g);
+    player.setStep(float(g), false);
+    MovePositions at;
+    t->positions(id, at);
+    for (unsigned p = 0; p < prob.getNumberOfPieces(); p++) {
+      CHECK(at.at[p].x - at.at[0].x == player.getX(p) - player.getX(0));
+      CHECK(at.at[p].y - at.at[0].y == player.getY(p) - player.getY(0));
+      CHECK(at.at[p].z - at.at[0].z == player.getZ(p) - player.getZ(0));
+      CHECK(at.at[p].trans == player.getTrans(p));
+    }
+    compared++;
+  }
+  CHECK(compared > firstTurnStep(*t));
+}
+
+TEST_CASE("a turn in the tree moves its pieces along its path, from where they are to where it leaves them", "[ui][movements][rotations]") {
+  const problem_c & prob = turning();
+  auto t = turningTree();
+  const SolutionScene scene = SolutionScene::build(prob, prob.getSavedSolution(0)->getAssembly(), MeshOptions{});
+  REQUIRE_FALSE(scene.empty());
+
+  int turns = 0;
+  for (int g = 1; g <= t->solutionMoves(); g++) {
+    const int id = t->nodeForStep(g);
+    REQUIRE(id >= 0);
+    const MoveNode & n = t->node(id);
+    if (!n.turn)
+      continue;
+    turns++;
+    INFO("step " << g);
+
+    // at its start, the parent's state (no removal before it moves the frame)
+    MovePositions start, parent, end, now;
+    t->moveAt(id, 0, start);
+    if (t->node(n.parent).kind != MoveKind::Removal) {
+      t->positions(n.parent, parent);
+      CHECK(start.at == parent.at);
+    }
+    t->positions(id, end);
+    t->moveAt(id, 1, now);
+    CHECK(now.at == end.at);
+    CHECK(now.turning.empty());
+
+    // on the way, exactly its pieces turn
+    t->moveAt(id, 0.5f, now);
+    for (unsigned p = 0; p < prob.getNumberOfPieces(); p++) {
+      piecePositions_c::turn_t tt;
+      CHECK(now.getTurn(p, &tt) == (std::find(n.pieces.begin(), n.pieces.end(), p) != n.pieces.end()));
+    }
+
+    for (unsigned q : n.pieces) {
+      INFO("piece " << q);
+      const Drawn from = drawnAt(scene, start, q);
+      const Drawn to = drawnAt(scene, end, q);
+      REQUIRE(from.count > 0);
+      REQUIRE(to.count > 0);
+      t->moveAt(id, 1e-4f, now);
+      const Drawn justAfter = drawnAt(scene, now, q);
+      CHECK(near(justAfter.lo, from.lo, 1e-2f));
+      CHECK(near(justAfter.hi, from.hi, 1e-2f));
+      t->moveAt(id, 1 - 1e-4f, now);
+      const Drawn justBefore = drawnAt(scene, now, q);
+      CHECK(near(justBefore.lo, to.lo, 1e-2f));
+      CHECK(near(justBefore.hi, to.hi, 1e-2f));
+      CHECK(near(justBefore.mean, to.mean, 1e-2f));
+      // no jump on the way
+      Drawn prev = from;
+      for (int k = 1; k <= 20; k++) {
+        t->moveAt(id, k / 20.0f, now);
+        const Drawn here = drawnAt(scene, now, q);
+        CHECK(length(here.mean - prev.mean) < 1.0f);
+        prev = here;
+      }
+    }
+  }
+  CHECK(turns == int(prob.getSavedSolution(0)->getDisassembly()->sumRotations()));
+
+  // a slide goes in a straight line
+  const int slide = t->nodeForStep(1);
+  REQUIRE_FALSE(t->node(slide).turn);
+  MovePositions a, b, mid, half;
+  t->positions(MovementTree::root, a);
+  t->positions(slide, b);
+  t->moveAt(slide, 0.5f, mid);
+  MovePositions::blend(a, b, 0.5f, half);
+  CHECK(mid.at == half.at);
+}
+
+TEST_CASE("Analyze finds the turns from a state; the stored one is among them once", "[ui][movements][rotations]") {
+  auto t = turningTree();
+  const int g = firstTurnStep(*t);
+  REQUIRE(g > 0);
+  const int before = t->nodeForStep(g - 1);
+  const int stored = t->nodeForStep(g);
+  REQUIRE(t->node(before).children.size() == 1);
+
+  t->analyze(before);
+  const std::vector<int> & kids = t->node(before).children;
+  CHECK(std::count(kids.begin(), kids.end(), stored) == 1);
+  CHECK(kids.front() == stored);   // on the path, first
+  int turns = 0;
+  const std::vector<unsigned> & part = t->partPieces(before);
+  for (int c : kids) {
+    const MoveNode & n = t->node(c);
+    if (!n.turn)
+      continue;
+    turns++;
+    CHECK_FALSE(n.pieces.empty());
+    CHECK(n.trans.size() == n.pieces.size());
+    CHECK(n.turn->axis < 3);
+    // the part's first piece stays put: the rest turns the other way
+    CHECK(std::find(n.pieces.begin(), n.pieces.end(), part.front()) == n.pieces.end());
+  }
+  CHECK(turns >= 1);
+}
+
+TEST_CASE("without a rotation context the tree only slides, and a stored path stops at its first turn", "[ui][movements][rotations]") {
+  auto t = turningTree(false);
+  CHECK_FALSE(t->turns());
+  auto with = turningTree();
+  const int g = firstTurnStep(*with);
+  REQUIRE(g > 0);
+  CHECK(t->nodeForStep(g - 1) >= 0);
+  CHECK(t->nodeForStep(g) == -1);
+  t->analyze(MovementTree::root);
+  for (int c : t->node(MovementTree::root).children) {
+    CHECK_FALSE(t->node(c).turn);
+    CHECK(t->node(c).trans.empty());
+  }
+  // and nothing it shows has an orientation of its own
+  MovePositions at;
+  t->positions(MovementTree::root, at);
+  for (const MovePositions::At & a : at.at)
+    CHECK(a.trans == -1);
+}
+
+TEST_CASE("Analyze all ends on a puzzle whose pieces turn", "[ui][movements][rotations]") {
+  auto t = turningTree();
+  t->startAll(MovementTree::root, 3000);
+  int calls = 0;
+  while (t->analyzeNext(256) && calls < 1000000)
+    calls++;
+  CHECK_FALSE(t->allRunning());
+  CHECK(t->size() > 1);
+  // a turn is among what it found
+  bool turned = false;
+  for (int id = 0; id < t->idLimit() && !turned; id++)
+    turned = t->valid(id) && t->node(id).turn.has_value();
+  CHECK(turned);
+}
+
+TEST_CASE("a state's search runs on another thread while the player's path grows, to the moves Analyze finds",
+          "[ui][movements][rotations]") {
+  // balanced, as a solve searches: the planner decides what the fixed paths cannot
+  auto ref = turningTree(true, ROTATION_BALANCED);
+  const int g = firstTurnStep(*ref);
+  REQUIRE(g > 0);
+  const int refBefore = ref->nodeForStep(g - 1);
+  ref->analyze(refBefore);
+  const std::vector<std::string> want = childrenOf(*ref, refBefore);
+  REQUIRE(want.size() > 1);
+
+  auto t = turningTree(true, ROTATION_BALANCED);
+  const int before = t->nodeForStep(g - 1);
+  REQUIRE(t->beginAnalyze(before));
+  CHECK(t->searching());
+  std::thread worker([&] { while (!t->searchStep(4)) {} });
+  // meanwhile the player walks the stored disassembly to its end, the rows drawn
+  MovePositions at;
+  for (int s = g; s <= t->solutionMoves(); s++) {
+    const int id = t->nodeForStep(s);
+    REQUIRE(id >= 0);
+    t->reveal(id);
+    t->positions(id, at);
+    CHECK_FALSE(t->rows().empty());
+  }
+  worker.join();
+  t->endSearch();
+  CHECK_FALSE(t->searching());
+  CHECK(t->node(before).analyzed);
+  // the stored move, added by the path meanwhile, is among them once
+  CHECK(childrenOf(*t, before) == want);
+}
+
+TEST_CASE("a search cut short by stopping its context is dropped; resumed, the context decides as before",
+          "[ui][movements][rotations]") {
+  auto ref = turningTree(true, ROTATION_BALANCED);
+  const int g = firstTurnStep(*ref);
+  REQUIRE(g > 0);
+  const int refBefore = ref->nodeForStep(g - 1);
+  ref->analyze(refBefore);
+
+  solverSettings_t settings = bttest::settings();
+  settings.rotation.mode = ROTATION_BALANCED;
+  std::shared_ptr<rotationContext_c> context = rotationContextFor(turning(), settings.rotation);
+  REQUIRE(context);
+  auto t = turningTree(true, ROTATION_BALANCED, context);
+  const int before = t->nodeForStep(g - 1);
+  context->stop();
+  REQUIRE(t->beginAnalyze(before));
+  while (!t->searchStep()) {}
+  t->dropSearch();
+  CHECK_FALSE(t->searching());
+  CHECK_FALSE(t->node(before).analyzed);
+  CHECK(t->node(before).children.empty());
+  CHECK((context->getSkipped() & rotationContext_c::SKIP_PLANNER) == 0);
+
+  context->resume();
+  CHECK_FALSE(context->stopping());
+  t->analyze(before);
+  CHECK(childrenOf(*t, before) == childrenOf(*ref, refBefore));
+}
+
+TEST_CASE("a group that can come out is one removal, not also a turn at every pivot", "[ui][movements][rotations]") {
+  auto t = turningTree();
+  t->startAll(MovementTree::root, 3000);
+  while (t->analyzeNext(256)) {}
+  int removals = 0;
+  for (int id = 0; id < t->idLimit(); id++) {
+    if (!t->valid(id) || !t->node(id).analyzed)
+      continue;
+    const std::vector<unsigned> & part = t->partPieces(id);
+    std::vector<std::vector<unsigned>> out;
+    for (int c : t->node(id).children)
+      if (t->node(c).kind == MoveKind::Removal)
+        out.push_back(t->node(c).pieces);
+    removals += int(out.size());
+    for (int c : t->node(id).children) {
+      const MoveNode & n = t->node(c);
+      if (!n.turn)
+        continue;
+      std::vector<unsigned> rest;
+      for (unsigned p : part)
+        if (std::find(n.pieces.begin(), n.pieces.end(), p) == n.pieces.end())
+          rest.push_back(p);
+      for (const auto & o : out) {
+        CHECK(o != n.pieces);
+        CHECK(o != rest);
+      }
+    }
+  }
+  CHECK(removals > 0);
 }

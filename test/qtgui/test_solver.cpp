@@ -8,15 +8,19 @@
 #include "app.h"
 #include "layoutcontroller.h"
 #include "movementscontroller.h"
+#include "puzzlecontroller.h"
 #include "settingscontroller.h"
 #include "solvercontroller.h"
 #include "statuscontroller.h"
 #include "stlexportcontroller.h"
+#include "theme.h"
 #include "viewportcontroller.h"
 
 #include "../../src/lib/disassembly.h"
+#include "../../src/lib/gridtype.h"
 #include "../../src/lib/problem.h"
 #include "../../src/lib/puzzle.h"
+#include "../../src/lib/rotationtables.h"
 #include "../../src/lib/solution.h"
 #include "../../src/lib/voxel.h"
 #include "../../src/tools/xml.h"
@@ -38,6 +42,11 @@
 namespace {
 
   constexpr int kSolveTimeout = 60000;
+
+  /* the explorer's search, on its worker, has ended */
+  bool settled(MovementsController * m) {
+    return QTest::qWaitFor([&] { return !m->busy(); }, kSolveTimeout);
+  }
 
   /* an App in the Solver workspace on Pelikan Burr, its stored results gone */
   struct SolverFixture {
@@ -502,6 +511,7 @@ void TestSolver::movementsOpensASolutionWithOrWithoutItsDisassembly() {
   QCOMPARE(m->pathTotal(), 0);
   QCOMPARE(m->rows()->count(), 1);
   m->analyze();
+  QVERIFY(settled(m));
   QVERIFY(m->rows()->count() > 1);               // the assembly's moves, found all the same
   // closed and opened again on it
   s->closeExplorer();
@@ -570,6 +580,11 @@ void TestSolver::theExplorerAnalyzesJumpsALoopAndPrunes() {
   QVERIFY(m->canAnalyze());
   QVERIFY(!m->canPrune());                         // nothing above the assembly
   m->analyze();
+  QVERIFY(m->busy());                              // on the worker: the document waits
+  QVERIFY(f.app->document()->busy());
+  QVERIFY(!m->canAnalyze());
+  QVERIFY(settled(m));
+  QVERIFY(!f.app->document()->busy());
   QVERIFY(m->rows()->count() > 2);
   QVERIFY(m->note().startsWith(QStringLiteral("Found")));
   QCOMPARE(m->pathFound(), 1);                     // the path's first move is among them, first
@@ -579,6 +594,7 @@ void TestSolver::theExplorerAnalyzesJumpsALoopAndPrunes() {
   m->select(first);
   QCOMPARE(m->selected(), first);
   m->analyze();
+  QVERIFY(settled(m));
   int loop = -1;
   for (int r = 0; r < m->rows()->count(); r++)
     if (m->rows()->value(r, QStringLiteral("kind")).toInt() == MovementsController::Loop)
@@ -639,6 +655,7 @@ void TestSolver::hoveringAMoveBelowTheSelectionLightsItsPieces() {
   MovementsController * m = s->movements();
   s->toggleExplorer(QStringLiteral("movements"));
   m->analyze();
+  QVERIFY(settled(m));
   const int move = nodeAt(m, 1);
   std::vector<btui::PieceState> states;
   m->highlight(states);
@@ -674,6 +691,7 @@ void TestSolver::theExplorersWordsCountAsThePlayerDoes() {
   MovementsController * m = s->movements();
   s->toggleExplorer(QStringLiteral("movements"));
   m->analyze();
+  QVERIFY(settled(m));
   QVERIFY2(QRegularExpression(QStringLiteral("^Found \\d+ moves?( and \\d+ loops?)?$")).match(m->note()).hasMatch(),
            qPrintable(m->note()));
   QVERIFY2(!m->countsText().contains(QLatin1Char('(')), qPrintable(m->countsText()));
@@ -695,6 +713,7 @@ void TestSolver::theExplorersWordsCountAsThePlayerDoes() {
   // a loop back to a move's state names that move, not only its step
   m->select(child);
   m->analyze();
+  QVERIFY(settled(m));
   bool named = false;
   for (int r = 0; r < m->rows()->count(); r++) {
     const QString tag = m->rows()->value(r, QStringLiteral("tag")).toString();
@@ -719,6 +738,7 @@ void TestSolver::theExplorerKeepsUpWithTheColoursAndTheDisassembly() {
   MovementsController * m = s->movements();
   s->toggleExplorer(QStringLiteral("movements"));
   m->analyze();
+  QVERIFY(settled(m));
   auto chip = [&] {
     return m->rows()->value(1, QStringLiteral("chipColors")).value<QList<QColor>>().value(0);
   };
@@ -729,15 +749,18 @@ void TestSolver::theExplorerKeepsUpWithTheColoursAndTheDisassembly() {
   QVERIFY(QTest::qWaitFor([&] { return chip() != before; }, 2000));
   QVERIFY(m->rows()->count() > 1);                 // the same tree, analyzed as it was
 
-  // Analyse's result the same move for move: the tree stays
+  // Analyse's result the same move for move: the tree and the player stay
   const int rows = m->rows()->count();
+  const quint64 built = s->framingRevision();
   f.app->document()->editResults([](puzzle_c & p) {
     solution_c * sol = p.getProblem(0)->getSavedSolution(0);
     sol->setDisassembly(std::make_unique<separation_c>(sol->getDisassembly()));
   });
   QVERIFY(m->active());
   QCOMPARE(m->rows()->count(), rows);
-  // another disassembly in its place: a tree of its own, at the assembly
+  QCOMPARE(s->framingRevision(), built);
+  // another disassembly in its place: a tree of its own, at the assembly, and
+  // the player plays it (review of #247, item 6)
   f.app->document()->editResults([](puzzle_c & p) {
     solution_c * sol = p.getProblem(0)->getSavedSolution(0);
     auto other = std::make_unique<separation_c>(sol->getDisassembly());
@@ -748,6 +771,7 @@ void TestSolver::theExplorerKeepsUpWithTheColoursAndTheDisassembly() {
   QVERIFY(m->active());
   QCOMPARE(m->rows()->count(), 1);
   QCOMPARE(m->pathFound(), 0);
+  QVERIFY(s->framingRevision() > built);
 }
 
 void TestSolver::theExplorersKeysWalkTheTree() {
@@ -758,6 +782,7 @@ void TestSolver::theExplorersKeysWalkTheTree() {
   s->toggleExplorer(QStringLiteral("movements"));
   // Right on a state not analyzed yet analyzes it; again, goes to its first move
   QVERIFY(m->key(Qt::Key_Right, false));
+  QVERIFY(settled(m));
   QVERIFY(m->rows()->count() > 2);
   QVERIFY(m->key(Qt::Key_Right, false));
   QCOMPARE(m->selectedRow(), 1);
@@ -772,6 +797,7 @@ void TestSolver::theExplorersKeysWalkTheTree() {
   // A analyzes, P prunes; off with Settings' single-key shortcuts
   m->select(0);
   QVERIFY(m->key(Qt::Key_A, false));
+  QVERIFY(settled(m));
   f.app->settings()->setSingleKeyShortcuts(false);
   QVERIFY(!m->key(Qt::Key_P, false));
   QVERIFY(!m->key(Qt::Key_Escape, false));         // Esc is the panel's: it closes
@@ -785,17 +811,19 @@ void TestSolver::analyzeAllRunsInSlicesAndStops() {
   QVERIFY(m->canAnalyzeAll());
   m->analyzeAll();
   QVERIFY(m->busy());
+  QVERIFY(f.app->document()->busy());              // the problem it reads stays as it is
   QVERIFY(!m->canAnalyze());                       // nothing else changes the tree meanwhile
   QVERIFY(!m->canPrune());
   const QString before = m->countsText();
-  // it runs in slices: the window's events go on, and the counts grow
+  // it runs on a worker: the window's events go on, and the counts grow
   QVERIFY(QTest::qWaitFor([&] { return m->countsText() != before || !m->busy(); }, 20000));
   QTest::qWait(100);
   if (m->busy()) {
-    m->analyzeAll();                               // Stop
-    QVERIFY(!m->busy());
+    m->analyzeAll();                               // Stop: the worker gives up at its next look
+    QVERIFY(settled(m));
     QVERIFY(m->note().startsWith(QStringLiteral("Analyze all stopped")));
   }
+  QVERIFY(!f.app->document()->busy());
   QVERIFY(m->pathFound() >= 1);
   // it opens what it analyzed: the whole tree shows (user feedback 2026-12-13)
   int open = 0;
@@ -818,14 +846,17 @@ void TestSolver::moreLoopsThanLanesDrawTheLitOneAlone() {
   MovementsController * m = s->movements();
   s->toggleExplorer(QStringLiteral("movements"));
   m->analyze();
+  QVERIFY(settled(m));
   // the assembly's moves, each opened: each has a loop back to the assembly,
   // all crossing its row -- more than there are lanes
   QList<int> moves;
   for (int r = 1; r < m->rows()->count(); r++)
     moves << nodeAt(m, r);
   QVERIFY(moves.size() > btui::MovementTree::maxLanes);
-  for (int id : moves)
+  for (int id : moves) {
     m->analyzeNode(id);
+    QVERIFY(settled(m));
+  }
   QCOMPARE(m->lanes(), btui::MovementTree::maxLanes + 1);   // and one for the lit arrow
   // a loop without an arrow of its own says where it goes, and lit, is drawn alone
   int loop = -1, loopRow = -1;
@@ -1406,8 +1437,8 @@ void TestSolver::anUndoThatCostsSolutionsAsksOnceASession() {
 void TestSolver::anAnalysisThatFindsNothingKeepsATurningDisassembly() {
   /* akoehn's case on #216: solved with turns (burrTxt -d -R balanced), then
    * Analyse, which searches without them and finds nothing. The stored
-   * disassembly stays, as legacy keeps it, and the flash says why; the
-   * player does not play the turns as slides meanwhile (#231). */
+   * disassembly stays, as legacy keeps it, and the flash says why. The
+   * player plays it, turns and all (#231). */
   QTemporaryDir dir;
   App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
   app.settings()->setWorkerThreads(1);
@@ -1417,12 +1448,28 @@ void TestSolver::anAnalysisThatFindsNothingKeepsATurningDisassembly() {
   s->selectProblem(0);
   s->selectRow(0);
   QCOMPARE(s->selectedDa(), int(btui::DaState::Stored));
-  QCOMPARE(s->playerState(), int(SolverController::HasTurns));
+  QCOMPARE(s->playerState(), int(SolverController::Playable));
+  /* through every step, turns included: each frame is drawn */
+  const separation_c * stored = app.document()->session().puzzle().getProblem(0)->getSavedSolution(0)->getDisassembly();
+  QCOMPARE(s->moveText(), QStringLiteral("Move 0.0 / %1").arg(stored->sumMoves()));
+  // (at the end every piece has left; one that fades is translucent)
+  for (double at = 0; at < double(stored->sumMoves()); at += 0.25) {
+    s->seek(at);
+    const btui::ShapeMesh * m = s->sceneMesh();
+    QVERIFY2(m && m->opaque.size() + m->translucent.size() > 0, qPrintable(QString::number(at)));
+  }
+  s->seek(0);
   QSignalSpy flash(s, &SolverController::flashRequested);
   s->togglePlay();
+  QVERIFY(s->playing());
+  s->togglePlay();
   QVERIFY(!s->playing());
-  QCOMPARE(flash.count(), 1);
-  QCOMPARE(flash.last().at(0).toString(), QStringLiteral("This disassembly turns pieces; the player can't show turns yet"));
+
+  // the search without turns: the pieces only slide (Puzzle ▸ Movement)
+  QVERIFY(s->rotates());
+  app.puzzle()->refresh();                        // the problem it shows: the first
+  app.puzzle()->setRotation(false);
+  QVERIFY(!s->rotates());
 
   const problem_c & pr = *app.document()->session().puzzle().getProblem(0);
   const std::string level = pr.getSavedSolution(0)->getDisassembly()->movesText();
@@ -1435,7 +1482,438 @@ void TestSolver::anAnalysisThatFindsNothingKeepsATurningDisassembly() {
   QCOMPARE(pr.getSavedSolution(0)->getDisassembly()->movesText(), level);
   QVERIFY(pr.getSavedSolution(0)->getDisassembly()->sumRotations() > 0);
   QCOMPARE(s->selectedDa(), int(btui::DaState::Stored));          // not "cannot be taken apart"
-  QCOMPARE(s->playerState(), int(SolverController::HasTurns));
+  QCOMPARE(s->playerState(), int(SolverController::Playable));
+}
+
+namespace {
+  /* the turning file at the loose model the library's tests use, its
+   * assembly analysed again there: Optimize turns measures that disassembly
+   * in seconds (the stored one, found at play 0.002, takes minutes) */
+  void looseTurning(App & app) {
+    QVERIFY(app.document()->loadPath(QStringLiteral("test/data/turning-disassembly.xmpuzzle")));
+    app.layout()->setWorkspace(LayoutController::Solver);
+    SolverController * s = app.solver();
+    s->selectProblem(0);
+    app.puzzle()->refresh();
+    app.puzzle()->setRotationModel(0.081, 0.032);
+    app.puzzle()->confirmRotationModel();          // its search starts over
+    const problem_c & pr = *app.document()->session().puzzle().getProblem(0);
+    QVERIFY(pr.getRotationModel() && pr.getRotationModel()->play == 0.081);
+    s->selectRow(0);
+    s->analyse(QStringLiteral("current"));
+    QVERIFY(QTest::qWaitFor([&] { return !s->analysing(); }, kSolveTimeout));
+    s->selectRow(0);
+    QVERIFY(pr.getSavedSolution(0)->getDisassembly() != nullptr);
+    QVERIFY(pr.getSavedSolution(0)->getDisassembly()->sumRotations() > 0);
+  }
+}
+
+void TestSolver::optimizeTurnsMeasuresAndKeepsOnlyWhenAsked() {
+  /* R6 of design/2026-12-13-qtgui-rotations.md: Manage ▸ Optimize turns
+   * measures the selected solution's turns on a worker; it only reports
+   * until Keep, which stores the play and the turns' paths, never the
+   * problem's play and bevel */
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  looseTurning(app);
+  if (QTest::currentTestFailed())
+    return;
+  SolverController * s = app.solver();
+  OptimizeController * o = s->optimize();
+  const problem_c & pr = *app.document()->session().puzzle().getProblem(0);
+  const separation_c * before = pr.getSavedSolution(0)->getDisassembly();
+  const unsigned turns = before->sumRotations();
+  const std::string moves = before->movesText();
+  QVERIFY(s->canOptimize());
+  QVERIFY(!pr.getSavedSolution(0)->getPlay());
+
+  // Cancel: the run stops, the document is free again, the solution as it was
+  QSignalSpy asked(s, &SolverController::optimizeRequested);
+  s->optimizeTurns();
+  QCOMPARE(asked.count(), 1);
+  QVERIFY(o->running());
+  QVERIFY(o->text().startsWith(QStringLiteral("Measuring the play and the bevel ")));
+  QVERIFY2(!o->text().contains(QStringLiteral("(s)")), qPrintable(o->text()));
+  QVERIFY(app.document()->busy());
+  QVERIFY(!s->canManage());
+  QVERIFY(!s->canOptimize());
+  o->dismiss();
+  QVERIFY(QTest::qWaitFor([&] { return !o->active(); }, 10000));
+  QVERIFY(!app.document()->busy());
+  QVERIFY(s->canOptimize());
+  QCOMPARE(pr.getSavedSolution(0)->getDisassembly(), before);
+  QVERIFY(!pr.getSavedSolution(0)->getPlay());
+
+  // measured, then Close: still nothing stored
+  s->optimizeTurns();
+  QVERIFY(o->waitForResult(kSolveTimeout));
+  QCOMPARE(o->state(), int(OptimizeController::Measured));
+  QVERIFY(o->canKeep());
+  QVERIFY(app.document()->busy());                // a result shown: nothing changes under it
+  QVERIFY2(o->playText().startsWith(QStringLiteral("Play: at bevel 0.0320 this disassembly needs ")), qPrintable(o->playText()));
+  QVERIFY2(o->playText().contains(QStringLiteral("The problem's play is 0.0810, margin +")), qPrintable(o->playText()));
+  QVERIFY(o->bevelText().startsWith(QStringLiteral("Bevel: at play 0.0810 ")));
+  o->dismiss();
+  QVERIFY(!o->active());
+  QVERIFY(!app.document()->busy());
+  QCOMPARE(pr.getSavedSolution(0)->getDisassembly(), before);
+
+  // measured and kept: the play with the solution, the turns' paths; the model stays
+  QSignalSpy flash(s, &SolverController::flashRequested);
+  s->optimizeTurns();
+  QVERIFY(o->waitForResult(kSolveTimeout));
+  QVERIFY(o->canKeep());
+  s->keepOptimizedTurns();
+  QVERIFY(!o->active());
+  QVERIFY(!app.document()->busy());
+  QVERIFY(app.document()->modified());
+  const separation_c * after = pr.getSavedSolution(0)->getDisassembly();
+  QVERIFY(after != nullptr);
+  QCOMPARE(after->sumRotations(), turns);
+  QCOMPARE(after->movesText(), moves);
+  QVERIFY(pr.getSavedSolution(0)->getPlay().has_value());
+  QVERIFY(pr.getSavedSolution(0)->getPlay()->upper > 0);
+  QCOMPARE(pr.getRotationModel()->play, 0.081);
+  QCOMPARE(pr.getRotationModel()->chamfer, 0.032);
+  QCOMPARE(flash.last().at(0).toString(), QStringLiteral("The measured play is kept with the solution"));
+  // the moves line says the play now; the player plays the kept paths
+  QVERIFY2(s->selectedMoves().contains(QStringLiteral("play")), qPrintable(s->selectedMoves()));
+  QCOMPARE(s->playerState(), int(SolverController::Playable));
+  for (double at = 0; at < double(after->sumMoves()); at += 0.5) {
+    s->seek(at);
+    QVERIFY(s->sceneMesh() != nullptr);
+  }
+}
+
+void TestSolver::optimizeTurnsRunningLetsTheDocumentGo() {
+  /* quitting, or a Save from the discard dialog, while it measures: it
+   * stops within a planner run and keeps nothing */
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(QStringLiteral("test/data/turning-disassembly.xmpuzzle")));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  s->selectRow(0);
+  const problem_c & pr = *app.document()->session().puzzle().getProblem(0);
+  const separation_c * before = pr.getSavedSolution(0)->getDisassembly();
+  // the stored disassembly, at play 0.002: minutes of measuring
+  s->optimizeTurns();
+  QVERIFY(s->optimize()->running());
+  QTest::qWait(200);
+  QElapsedTimer t;
+  t.start();
+  s->stopAndWait();
+  QVERIFY2(t.elapsed() < 10000, qPrintable(QString::number(t.elapsed())));
+  QVERIFY(!s->optimize()->active());
+  QVERIFY(!app.document()->busy());
+  QCOMPARE(pr.getSavedSolution(0)->getDisassembly(), before);
+  QVERIFY(!pr.getSavedSolution(0)->getPlay());
+  // another document: nothing holds the old one
+  QVERIFY(app.document()->loadPath(QStringLiteral("examples/PelikanBurr.xmpuzzle")));
+}
+
+void TestSolver::quittingStopsTheExplorersSearchAndOptimizeTurns() {
+  /* review of #247, item 4: Quit stops whatever keeps the document busy,
+   * not only the solve and the analysis */
+  auto quitWhile = [](auto busyWith) {
+    QTemporaryDir dir;
+    App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+    app.settings()->setWorkerThreads(1);
+    QVERIFY(app.document()->loadPath(QStringLiteral("test/data/turning-disassembly.xmpuzzle")));
+    app.layout()->setWorkspace(LayoutController::Solver);
+    SolverController * s = app.solver();
+    s->selectProblem(0);
+    s->selectRow(0);
+    busyWith(app);
+    DocumentController * d = app.document();
+    QVERIFY(d->busy());
+    QSignalSpy quit(d, &DocumentController::quitApproved);
+    QSignalSpy asked(d, &DocumentController::confirmDiscardRequested);
+    d->requestQuit();
+    QVERIFY(d->quitWaiting());
+    QVERIFY(QTest::qWaitFor([&] { return quit.count() + asked.count() > 0; }, 10000));
+    QVERIFY(!d->busy());
+  };
+  // a slow Analyze all of the turning file: far longer than the wait
+  quitWhile([](App & app) {
+    SolverController * s = app.solver();
+    MovementsController * m = s->movements();
+    s->setRotationSearch(int(btui::RotationSearch::Slow));
+    s->toggleExplorer(QStringLiteral("movements"));
+    QVERIFY(QTest::qWaitFor([&] { return m->active(); }, kSolveTimeout));
+    m->analyzeAll();
+    QVERIFY(m->busy());
+  });
+  // minutes of measuring
+  quitWhile([](App & app) {
+    app.solver()->optimizeTurns();
+    QVERIFY(app.solver()->optimize()->running());
+  });
+}
+
+void TestSolver::anUndoBackToLessPlayAsksBeforeDroppingTurns() {
+  /* R8: an undo or redo that brings back less play or bevel drops the
+   * disassemblies that turn pieces, and one that brings back another can
+   * start the search over, as the Puzzle tab's edit does; it asks first
+   * (FLTK confirmHistoryDrop), each time */
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(QStringLiteral("test/data/turning-disassembly.xmpuzzle")));
+  app.layout()->setWorkspace(LayoutController::Puzzle);
+  DocumentController * d = app.document();
+  const problem_c & pr = *d->session().puzzle().getProblem(0);
+  app.puzzle()->refresh();
+  const double play = pr.getRotationModel()->play;
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly() != nullptr);
+
+  // more play keeps the disassembly; undoing it brings back less
+  QSignalSpy asked(d, &DocumentController::turnsDropRequested);
+  app.puzzle()->setRotationModel(0.081, 0.032);
+  app.puzzle()->confirmRotationModel();            // its search starts over
+  QCOMPARE(pr.getRotationModel()->play, 0.081);
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly() != nullptr);
+  QCOMPARE(asked.count(), 0);
+
+  d->undo();
+  QCOMPARE(asked.count(), 1);
+  QCOMPARE(asked.last().at(0).toString(), QStringLiteral("Drop 1 disassembly?"));
+  QVERIFY(asked.last().at(1).toString().startsWith(QStringLiteral("Undo brings back less play")));
+  QCOMPARE(pr.getRotationModel()->play, 0.081);       // nothing yet
+  d->resolveTurnsDrop(false);
+  QCOMPARE(pr.getRotationModel()->play, 0.081);
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly() != nullptr);
+
+  d->undo();
+  QCOMPARE(asked.count(), 2);                         // every time
+  d->resolveTurnsDrop(true);
+  QCOMPARE(pr.getRotationModel()->play, play);
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly() == nullptr);
+  QVERIFY(d->modified());                             // the history holds no disassembly
+
+  // the redo gives more play again: nothing to ask
+  d->redo();
+  QCOMPARE(asked.count(), 2);
+  QCOMPARE(pr.getRotationModel()->play, 0.081);
+
+  // once it is solved again, the redo starts that search over: asked too
+  // (review of #247, 2026-12-25)
+  d->undo();
+  QCOMPARE(asked.count(), 2);
+  app.solver()->start();
+  QVERIFY(QTest::qWaitFor([&] { return !app.solver()->solving(); }, kSolveTimeout));
+  QCOMPARE(pr.getSolveState(), SS_SOLVED);
+  d->redo();
+  QCOMPARE(asked.count(), 3);
+  QCOMPARE(asked.last().at(0).toString(), QStringLiteral("Start the search over?"));
+  QVERIFY(asked.last().at(1).toString().startsWith(QStringLiteral("Redo brings back another play or bevel")));
+  QVERIFY(!asked.last().at(1).toString().contains(QStringLiteral("disassembl")));
+  QCOMPARE(asked.last().at(2).toString(), QStringLiteral("Change the pieces"));
+  d->resolveTurnsDrop(false);
+  QCOMPARE(pr.getSolveState(), SS_SOLVED);
+  QCOMPARE(pr.getRotationModel()->play, play);
+  d->redo();
+  d->resolveTurnsDrop(true);
+  QCOMPARE(asked.count(), 4);
+  QCOMPARE(pr.getSolveState(), SS_UNKNOWN);
+  QCOMPARE(pr.getRotationModel()->play, 0.081);
+  QVERIFY(d->modified());
+}
+
+void TestSolver::aProblemWhosePiecesMayRotateIsSolvedWithTurns() {
+  /* design/2026-12-13-qtgui-rotations.md, R4: AAA_most_rotations comes apart
+   * only with turns */
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(QStringLiteral("test/data/turning-disassembly.xmpuzzle")));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  const problem_c & pr = *app.document()->session().puzzle().getProblem(0);
+  QVERIFY(s->rotates());                          // solved with turns before (D4)
+  QCOMPARE(s->rotationSearch(), int(btui::RotationSearch::Balanced));
+  QCOMPARE(s->changedOptions(), 0);
+
+  // a loose model: the planner's turns pass sooner, and the test stays quick
+  app.puzzle()->refresh();
+  app.puzzle()->setRotationModel(0.081, 0.032);
+  app.puzzle()->confirmRotationModel();            // its search starts over
+  QCOMPARE(pr.getRotationModel()->play, 0.081);
+  s->setDisassemble(true);
+  s->start();
+  QVERIFY(s->solving());
+  QVERIFY(QTest::qWaitFor([&] { return !s->solving(); }, kSolveTimeout));
+  QCOMPARE(pr.getNumSolutions(), 1UL);
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly() != nullptr);
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly()->sumRotations() > 0);
+  // the search and the model it used are the problem's, in the file
+  QVERIFY(pr.solvedWithRotationMode(ROTATION_BALANCED));
+  QVERIFY(pr.getRotationModel());
+  // once a free piece has slid out, pivots past the tables' reach are not
+  // tried; burrTxt notes the same, and so does the Activity after the run
+  QCOMPARE(s->activityText(), QStringLiteral("finished, turns may be missing"));
+  QVERIFY2(s->activityTip().startsWith(QStringLiteral("Turns about pivots more than 5 cells from a turning cube")),
+           qPrintable(s->activityTip()));
+
+  // another rotation search: the results are not its
+  s->setRotationSearch(int(btui::RotationSearch::Slow));
+  QCOMPARE(s->changedOptions(), 1);
+  QCOMPARE(s->activityText(), QStringLiteral("finished, with other rotation moves"));
+  s->setRotationSearch(int(btui::RotationSearch::Balanced));
+  QCOMPARE(s->activityText(), QStringLiteral("finished, turns may be missing"));
+
+  // the pieces only slide: the assembly does not come apart
+  app.puzzle()->refresh();                        // the problem it shows: the first
+  app.puzzle()->setRotation(false);
+  QVERIFY(!s->rotates());
+  QCOMPARE(s->activityText(), QStringLiteral("finished, with other rotation moves"));
+  s->start();
+  QVERIFY(QTest::qWaitFor([&] { return !s->solving(); }, kSolveTimeout));
+  QCOMPARE(pr.getNumAssemblies(), 1UL);
+  QCOMPARE(pr.getNumSolutions(), 0UL);
+  QVERIFY(pr.solvedWithRotationMode(ROTATION_OFF));
+}
+
+void TestSolver::theExplorerTurnsPiecesWhereTheyMayRotate() {
+  /* design/2026-12-13-qtgui-rotations.md, R7: where the problem's pieces may
+   * rotate, the Movements tree turns them; its tables are built on a worker
+   * first, never on the GUI thread */
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(QStringLiteral("test/data/turning-disassembly.xmpuzzle")));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  s->selectRow(0);
+  QVERIFY(s->rotates());
+  QVERIFY(s->canMovements());
+  MovementsController * m = s->movements();
+
+  // loading released the tables: the explorer waits for them, and says so
+  releaseRotationTables();
+  QSignalSpy ready(m, &MovementsController::tablesReady);
+  s->toggleExplorer(QStringLiteral("movements"));
+  QCOMPARE(s->explorer(), QStringLiteral("movements"));
+  QVERIFY(!m->active());
+  QVERIFY(m->preparing());
+  QCOMPARE(m->note(), QStringLiteral("Preparing the turns…"));
+  QCOMPARE(m->title(), QStringLiteral("Assembly #%1").arg(s->selectedNumber()));
+  QVERIFY(QTest::qWaitFor([&] { return m->active(); }, kSolveTimeout));
+  QCOMPARE(ready.count(), 1);
+  QVERIFY(!m->preparing());
+  QCOMPARE(m->rows()->count(), 1);
+
+  // the stored path, turns and all, as the player plays it
+  QVERIFY(m->pathTotal() > 0);
+  s->transport(QStringLiteral("end"));
+  QCOMPARE(m->pathFound(), m->pathTotal());
+
+  // a turn's row: its axis and sense, tagged, said in words
+  int turnRow = -1;
+  for (int r = 0; r < m->rows()->count() && turnRow < 0; r++)
+    if (m->rows()->value(r, QStringLiteral("tag")).toString() == QStringLiteral("turn"))
+      turnRow = r;
+  QVERIFY(turnRow > 0);
+  // its arrow an icon (the bundled fonts have no ↺ ↻), then the axis
+  QCOMPARE(m->rows()->value(turnRow, QStringLiteral("moveText")).toString(), QStringLiteral("x"));
+  QVERIFY(m->rows()->value(turnRow, QStringLiteral("turn")).toInt() != MovementsController::NoTurn);
+  QCOMPARE(m->rows()->value(0, QStringLiteral("turn")).toInt(), int(MovementsController::NoTurn));
+  QVERIFY(m->rows()->value(turnRow, QStringLiteral("name")).toString().contains(QStringLiteral("a quarter turn about x")));
+
+  // picked after its state, the scene turns the pieces along the move's path
+  const int level = m->rows()->value(turnRow, QStringLiteral("level")).toInt();
+  int parentRow = turnRow - 1;
+  while (m->rows()->value(parentRow, QStringLiteral("level")).toInt() != level - 1)
+    parentRow--;
+  m->select(nodeAt(m, parentRow));
+  QVERIFY(QTest::qWaitFor([&] { return !s->playing(); }, 1000));
+  QTest::qWait(2 * Theme::instance()->durCollapse() + 50);
+  m->select(nodeAt(m, turnRow));
+  QVERIFY(m->selectedSentence().contains(QStringLiteral("make a quarter turn about x")));
+  auto turning = [&] {
+    for (unsigned p = 0; p < 8; p++) {
+      piecePositions_c::turn_t t;
+      if (m->scenePositions()->getTurn(p, &t))
+        return true;
+    }
+    return false;
+  };
+  QVERIFY(QTest::qWaitFor(turning, 2000));
+  QVERIFY(QTest::qWaitFor([&] { return !turning(); }, 2000));
+
+  // pieces that only slide: the tree follows the path up to its first turn
+  s->closeExplorer();
+  app.puzzle()->refresh();
+  app.puzzle()->setRotation(false);
+  QVERIFY(!s->rotates());
+  s->selectRow(0);
+  s->toggleExplorer(QStringLiteral("movements"));
+  QVERIFY(m->active());                            // nothing to build
+  s->transport(QStringLiteral("end"));
+  QVERIFY(m->pathFound() < m->pathTotal());
+  for (int r = 0; r < m->rows()->count(); r++)
+    QVERIFY(m->rows()->value(r, QStringLiteral("tag")).toString() != QStringLiteral("turn"));
+  s->closeExplorer();
+}
+
+void TestSolver::anAnalysisTurnsPiecesWhereTheyMayRotate() {
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(QStringLiteral("test/data/turning-disassembly.xmpuzzle")));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  s->selectRow(0);
+  const problem_c & pr = *app.document()->session().puzzle().getProblem(0);
+  // a loose model: the planner's turns pass sooner, and the test stays quick
+  app.puzzle()->refresh();
+  app.puzzle()->setRotationModel(0.081, 0.032);
+  app.puzzle()->confirmRotationModel();            // its search starts over
+  QCOMPARE(pr.getRotationModel()->play, 0.081);
+  s->selectRow(0);
+  s->deleteDisassembly(false);
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly() == nullptr);
+
+  QVERIFY(s->canAnalyse());
+  s->analyse(QStringLiteral("current"));
+  QVERIFY(QTest::qWaitFor([&] { return !s->analysing(); }, kSolveTimeout));
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly() != nullptr);
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly()->sumRotations() > 0);
+  QCOMPARE(s->playerState(), int(SolverController::Playable));
+}
+
+void TestSolver::theMovesSayTheTurnsAndThePlay() {
+  // legacy's moves line: the turns, and the play measured (burrTxt -P, Optimize turns)
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  QVERIFY(app.document()->loadPath(QStringLiteral("test/data/turning-disassembly.xmpuzzle")));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  s->selectRow(0);
+  const separation_c * d = app.document()->session().puzzle().getProblem(0)->getSavedSolution(0)->getDisassembly();
+  const unsigned turns = d->sumRotations();
+  QVERIFY(turns > 0);
+  const QString turnWords = turns == 1 ? QStringLiteral("1 turn") : QStringLiteral("%1 turns").arg(turns);
+  QCOMPARE(s->selectedMoves(), QStringLiteral("%1 · %2").arg(d->sumMoves()).arg(turnWords));
+  QVERIFY(s->selectedMovesTip().isEmpty());
+
+  app.document()->editResults([](puzzle_c & p) {
+    solutionPlay_t play;
+    play.upper = 0.004;
+    play.lower = 0.0021;
+    play.bevel = 0.03;
+    p.getProblem(0)->getSavedSolution(0)->setPlay(play);
+  });
+  QVERIFY(s->selectedMoves().endsWith(QStringLiteral(" · play 0.002–0.004")));
+  QCOMPARE(s->selectedMovesTip(),
+           QStringLiteral("It works at play 0.0040; no motion the planner tries works below 0.0021. Both at bevel 0.0300."));
 }
 
 void TestSolver::solutionsSharingANumberAreSelectedAndAnalysedApart() {
@@ -1530,4 +2008,131 @@ void TestSolver::theViewTagHasAShortAndAStackedForm() {
   QCOMPARE(s->tagText(), QStringLiteral("Solution 2 of 12"));
   QCOMPARE(s->tagShortText(), QStringLiteral("Soln 2/12"));
   QCOMPARE(s->tagStackedText(), QStringLiteral("Solution\n2 of 12"));
+}
+
+void TestSolver::skippedTurnsSayWhyAfterTheRunEnds() {
+  /* R4 of design/2026-12-13-qtgui-rotations.md: a run that skipped turns
+   * says "turns may be missing", and the Activity's tooltip says why, as
+   * burrTxt's notes do -- also once the run has ended, until the next one.
+   * A closed shell round 32 packed unit cubes: nothing slides, so turns
+   * are looked for, and 33 pieces are more than turns can address */
+  QTemporaryDir dir;
+  const QString path = dir.filePath(QStringLiteral("shell.xmpuzzle"));
+  {
+    puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+    const unsigned int result = p.addShape(4, 6, 6);
+    const unsigned int shell = p.addShape(4, 6, 6);
+    const unsigned int cube = p.addShape(1, 1, 1);
+    for (unsigned int x = 0; x < 4; x++)
+      for (unsigned int y = 0; y < 6; y++)
+        for (unsigned int z = 0; z < 6; z++) {
+          p.getShape(result)->set(x, y, z, voxel_c::VX_FILLED);
+          const bool inside = x >= 1 && x <= 2 && y >= 1 && y <= 4 && z >= 1 && z <= 4;
+          if (!inside)
+            p.getShape(shell)->set(x, y, z, voxel_c::VX_FILLED);
+        }
+    p.getShape(cube)->set(0, 0, 0, voxel_c::VX_FILLED);
+    problem_c & pr = *p.getProblem(p.addProblem());
+    pr.setResultId(result);
+    pr.setShapeMaximum(shell, 1);
+    pr.setShapeMaximum(cube, 32);
+    pr.setRotations(true);
+    p.save(std::filesystem::path(path.toStdString()));
+  }
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(path));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->resetOptions();
+  s->selectProblem(0);
+  QVERIFY(s->activityTip().isEmpty());
+
+  s->setDisassemble(true);
+  s->start();
+  QVERIFY(s->solving());
+  QVERIFY(QTest::qWaitFor([&] { return !s->solving(); }, kSolveTimeout));
+  QCOMPARE(s->assembliesText(), QStringLiteral("1"));
+  QCOMPARE(s->solutionsText(), QStringLiteral("0"));   // it cannot come apart
+  QVERIFY2(s->activityText().endsWith(QStringLiteral(", turns may be missing")), qPrintable(s->activityText()));
+  QCOMPARE(s->activityTip(), QStringLiteral("Rotation moves were not considered in (sub)problems of more than 32 pieces."));
+
+  // an Assemblies-only run turns nothing: the reason goes with the note
+  s->setDisassemble(false);
+  s->start();
+  QVERIFY(QTest::qWaitFor([&] { return !s->solving(); }, kSolveTimeout));
+  QVERIFY(!s->activityText().contains(QStringLiteral("turns may be missing")));
+  QVERIFY(s->activityTip().isEmpty());
+}
+
+void TestSolver::theExplorerSearchesTurnsAsTheSolveDoesAndStopCutsItShort() {
+  /* R4 of design/2026-12-13-qtgui-rotations.md: the Movements tree searches
+   * turns with the Rotation search a solve would use, on a worker; another
+   * Rotation search opens another tree, and Stop cuts the planner short,
+   * the tree going on as before */
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(QStringLiteral("test/data/turning-disassembly.xmpuzzle")));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  s->selectRow(0);
+  MovementsController * m = s->movements();
+  s->toggleExplorer(QStringLiteral("movements"));
+  QVERIFY(QTest::qWaitFor([&] { return m->active(); }, kSolveTimeout));
+  m->analyze();
+  QVERIFY(settled(m));
+  QVERIFY(m->rows()->count() > 1);
+
+  // Slow: the planner decides every turn the fixed paths cannot make
+  s->setRotationSearch(int(btui::RotationSearch::Slow));
+  QVERIFY(QTest::qWaitFor([&] { return m->active(); }, kSolveTimeout));
+  QCOMPARE(m->rows()->count(), 1);                 // a tree of its own, at the assembly
+  m->analyzeAll();
+  QVERIFY(m->busy());
+  QTest::qWait(300);
+  QVERIFY2(m->busy(), "a slow Analyze all of the turning file runs for longer than this");
+  QVERIFY(app.document()->busy());
+  QElapsedTimer stop;
+  stop.start();
+  m->analyzeAll();                                 // Stop
+  QVERIFY(m->busy());                              // until the worker has given up
+  QCOMPARE(m->note(), QStringLiteral("Stopping…"));
+  QVERIFY(settled(m));
+  QVERIFY2(stop.elapsed() < 3000, qPrintable(QString::number(stop.elapsed())));
+  QVERIFY(m->note().startsWith(QStringLiteral("Analyze all stopped")));
+  QVERIFY(!app.document()->busy());
+
+  // the tree goes on: the stored path, turns and all, and Analyze where it stopped
+  // (what a resumed context decides: test_ui_movementtree.cpp)
+  s->transport(QStringLiteral("end"));
+  QCOMPARE(m->pathFound(), m->pathTotal());
+  int turns = 0, fresh = -1;
+  for (int r = 0; r < m->rows()->count(); r++) {
+    if (m->rows()->value(r, QStringLiteral("tag")).toString() == QStringLiteral("turn"))
+      turns++;
+    if (fresh < 0 && m->rows()->value(r, QStringLiteral("marker")).toInt() == MovementsController::Analyze)
+      fresh = nodeAt(m, r);
+  }
+  QVERIFY(turns >= 1);
+  // the state the Stop cut short need not be among the rows shown: when every
+  // state shown was searched, there is nothing here to analyze again
+  if (fresh >= 0) {
+    m->analyzeNode(fresh);
+    QVERIFY(m->busy());
+    QVERIFY(settled(m));
+    QVERIFY2(m->note().startsWith(QStringLiteral("Found")) || m->note().startsWith(QStringLiteral("No new moves")),
+             qPrintable(m->note()));
+  }
+
+  // closing mid-search does not wait for the planner either
+  m->select(0);
+  m->analyzeAll();
+  QVERIFY(m->busy());
+  stop.restart();
+  s->closeExplorer();
+  QVERIFY(!m->busy());
+  QVERIFY2(stop.elapsed() < 3000, qPrintable(QString::number(stop.elapsed())));
+  QVERIFY(!app.document()->busy());
 }

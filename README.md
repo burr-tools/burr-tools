@@ -67,6 +67,12 @@ You can stop a running search and save the puzzle; opening the file again
 and pressing Continue picks the search up where it stopped, without
 repeating anything it already reported.
 
+Stop takes effect at once: disassemblies being worked out are interrupted,
+not finished. No assembly is lost. The interrupted ones are saved with the
+puzzle and come first when you continue, but the work done on them is lost:
+their disassembly starts again from the beginning. So a disassembly that
+takes longer than BurrTools is ever left running never finishes.
+
 This only works with the same BurrTools version that paused the search.
 A paused search saved by a different (for example an older) version cannot
 be continued: BurrTools reports that the saved search state cannot be

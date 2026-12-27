@@ -436,9 +436,15 @@ void DocumentController::undo(void) {
     // the history keeps no solutions: the session's one warning first
     if (!mayCostSolutions(m_session.undoCostsSolutions(), [this] { undo(); }))
       return;
+    const puzzleHistory_c::modelLoss_t loss = m_session.lostByUndo();
+    if (!mayDropTurns(loss, false, [this] { undo(); }))
+      return;
     emit aboutToApplyHistory();
     const bool wasStroke = m_session.inStroke();
     auto r = m_session.undo();
+    // what goes is not in the history: never back to saved
+    if (loss.any())
+      m_session.markModified();
     m_restored = r.selection;
     if (wasStroke)
       emit strokeInterrupted();
@@ -453,9 +459,14 @@ void DocumentController::redo(void) {
       return;
     if (!mayCostSolutions(m_session.redoCostsSolutions(), [this] { redo(); }))
       return;
+    const puzzleHistory_c::modelLoss_t loss = m_session.lostByRedo();
+    if (!mayDropTurns(loss, true, [this] { redo(); }))
+      return;
     emit aboutToApplyHistory();
     const bool wasStroke = m_session.inStroke();
     auto r = m_session.redo();
+    if (loss.any())
+      m_session.markModified();
     m_restored = r.selection;
     if (wasStroke)
       emit strokeInterrupted();
@@ -538,6 +549,55 @@ bool DocumentController::mayDropProblemSolutions(bool drops, const std::vector<u
   if (!drops || m_dropAnswered || m_session.keepsSolutionsOfProblems(problems))
     return true;
   return holdForWarning(std::move(retry), true);
+}
+
+bool DocumentController::mayDropTurns(const puzzleHistory_c::modelLoss_t & loss, bool redo, std::function<void()> retry) {
+  if (!loss.any() || m_turnsDropAnswered)
+    return true;
+  // one question at a time: a second undo while it is up waits for nothing
+  if (m_heldHistory)
+    return false;
+  m_heldHistory = std::move(retry);
+  // what goes, as PuzzleController::setRotationModel asks it
+  QStringList lost;
+  if (loss.searches > 0)
+    lost << (redo ? tr("Redo brings back another play or bevel, so the problem's search starts over: it may have used turns, and other pieces turn differently.")
+                  : tr("Undo brings back another play or bevel, so the problem's search starts over: it may have used turns, and other pieces turn differently."));
+  if (loss.dropped > 0)
+    lost << (redo
+      ? (loss.dropped == 1 ? tr("Redo brings back less play or a smaller bevel, which can make a turn collide, so the disassembly that turns pieces is dropped.")
+                           : tr("Redo brings back less play or a smaller bevel, which can make a turn collide, so the %1 disassemblies that turn pieces are dropped.").arg(loss.dropped))
+      : (loss.dropped == 1 ? tr("Undo brings back less play or a smaller bevel, which can make a turn collide, so the disassembly that turns pieces is dropped.")
+                           : tr("Undo brings back less play or a smaller bevel, which can make a turn collide, so the %1 disassemblies that turn pieces are dropped.").arg(loss.dropped)))
+         << tr("Their solutions stay; Analyse finds the disassemblies again.");
+  lost << (redo ? tr("Undo does not bring back what goes.") : tr("Redo does not bring back what goes."));
+  emit turnsDropRequested(modelLossTitle(loss.dropped, loss.searches > 0), lost.join(QLatin1Char(' ')),
+                          modelLossConfirm(loss.dropped));
+  return false;
+}
+
+QString DocumentController::modelLossTitle(unsigned int dropped, bool resetsSearch) {
+  if (!resetsSearch)
+    return dropped == 1 ? tr("Drop 1 disassembly?") : tr("Drop %1 disassemblies?").arg(dropped);
+  if (dropped == 0)
+    return tr("Start the search over?");
+  return dropped == 1 ? tr("Start the search over and drop 1 disassembly?")
+                      : tr("Start the search over and drop %1 disassemblies?").arg(dropped);
+}
+
+QString DocumentController::modelLossConfirm(unsigned int dropped) {
+  return dropped > 0 ? tr("Drop") : tr("Change the pieces");
+}
+
+void DocumentController::resolveTurnsDrop(bool goOn) {
+  std::function<void()> held = std::move(m_heldHistory);
+  m_heldHistory = nullptr;
+  if (!goOn || !held)
+    return;
+  // the undo or redo the answer was for goes ahead, not asked again
+  m_turnsDropAnswered = true;
+  guarded([&] { held(); });
+  m_turnsDropAnswered = false;
 }
 
 bool DocumentController::holdForWarning(std::function<void()> retry, bool tooBigToKeep) {

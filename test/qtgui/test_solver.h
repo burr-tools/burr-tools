@@ -57,6 +57,16 @@ private slots:
   void aContinueThatResetsTheSearchMarksTheFileUnsaved();
   void anUndoThatCostsSolutionsAsksOnceASession();
   void anAnalysisThatFindsNothingKeepsATurningDisassembly();
+  void aProblemWhosePiecesMayRotateIsSolvedWithTurns();
+  void anAnalysisTurnsPiecesWhereTheyMayRotate();
+  void theExplorerTurnsPiecesWhereTheyMayRotate();
+  void optimizeTurnsMeasuresAndKeepsOnlyWhenAsked();
+  void optimizeTurnsRunningLetsTheDocumentGo();
+  void quittingStopsTheExplorersSearchAndOptimizeTurns();
+  void anUndoBackToLessPlayAsksBeforeDroppingTurns();
+  void skippedTurnsSayWhyAfterTheRunEnds();
+  void theExplorerSearchesTurnsAsTheSolveDoesAndStopCutsItShort();
+  void theMovesSayTheTurnsAndThePlay();
   void solutionsSharingANumberAreSelectedAndAnalysedApart();
   void shapesOfOneNameExportToFilesOfTheirOwn();
   void theViewTagHasAShortAndAStackedForm();

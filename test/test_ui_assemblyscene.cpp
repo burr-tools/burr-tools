@@ -10,6 +10,7 @@
 #include "../src/lib/assembly.h"
 #include "../src/lib/disasmtomoves.h"
 #include "../src/lib/disassembly.h"
+#include "../src/lib/gridtype.h"
 #include "../src/lib/problem.h"
 #include "../src/lib/puzzle.h"
 #include "../src/lib/solution.h"
@@ -231,4 +232,32 @@ TEST_CASE("a shape scene of no shape is empty", "[ui][assemblyscene]") {
   auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
   REQUIRE(p);
   CHECK(buildShapeScene(*p, 9999, ColorMode::Piece).mesh.empty());
+}
+
+TEST_CASE("the STL style draws a problem's play and bevel only while its pieces may rotate",
+          "[ui][assemblyscene]") {
+  /* the model is the problem's; shapes alone (the Entities view) have none,
+   * as problems sharing them may make them differently (D5) */
+  puzzle_c puzzle(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  const unsigned int shape = puzzle.addShape(1, 1, 1);
+  problem_c & a = *puzzle.getProblem(puzzle.addProblem());
+  a.setShapeMaximum(shape, 1);
+
+  CHECK_FALSE(drawnRotationModel(nullptr));
+  CHECK_FALSE(drawnRotationModel(&a));
+  a.setRotationModel({ 0.05, 0.04 });
+  CHECK_FALSE(drawnRotationModel(&a));        // kept, but the pieces do not turn
+  a.setRotations(true);
+  REQUIRE(drawnRotationModel(&a));
+  CHECK(drawnRotationModel(&a)->play == 0.05);
+  CHECK(drawnRotationModel(&a)->chamfer == 0.04);
+
+  /* a shape scene draws the voxel style's own pieces: the same mesh as
+   * before the problem had a model */
+  puzzle.getShape(shape)->setState(0, voxel_c::VX_FILLED);
+  const SceneContent shown = buildShapeScene(puzzle, shape, ColorMode::Piece, VoxelStyle::Stl);
+  a.setRotations(false);
+  const SceneContent plain = buildShapeScene(puzzle, shape, ColorMode::Piece, VoxelStyle::Stl);
+  CHECK(shown.mesh.opaque.size() == plain.mesh.opaque.size());
+  CHECK(shown.mesh.boundsMax.x == plain.mesh.boundsMax.x);
 }

@@ -23,6 +23,7 @@
 #include "../lib/assembly.h"
 #include "../lib/disassembly.h"
 #include "../lib/problem.h"
+#include "../lib/rotationtables.h"
 #include "../lib/solution.h"
 #include "../lib/solvethread.h"
 
@@ -68,10 +69,22 @@ namespace btui {
     return searchSortAvailable(o, o.sort) ? o.sort : SearchSort::Id;
   }
 
-  int changedOptions(const SolverOptions & o) {
+  int changedOptions(const SolverOptions & o, bool rotates) {
     const SolverOptions d;
     return int(o.dropDisassemblies != d.dropDisassemblies) + int(o.thoroughRotation != d.thoroughRotation)
-         + int(o.sort != d.sort) + int(o.keepEvery != d.keepEvery) + int(o.limit != d.limit);
+         + int(o.sort != d.sort) + int(o.keepEvery != d.keepEvery) + int(o.limit != d.limit)
+         + int(rotates && o.rotation != d.rotation);
+  }
+
+  rotationMode_e rotationMode(const SolverOptions & o, bool rotates) {
+    if (!rotates)
+      return ROTATION_OFF;
+    switch (o.rotation) {
+      case RotationSearch::Fast:     return ROTATION_FAST;
+      case RotationSearch::Balanced: return ROTATION_BALANCED;
+      case RotationSearch::Slow:     return ROTATION_SLOW;
+    }
+    return ROTATION_OFF;
   }
 
   SolverOptions normalised(SolverOptions o) {
@@ -82,10 +95,11 @@ namespace btui {
     return o;
   }
 
-  SolverParameters solverParameters(const SolverOptions & opt) {
+  SolverParameters solverParameters(const SolverOptions & opt, bool rotates) {
     const SolverOptions o = normalised(opt);
     SolverParameters p;
     p.flags = solveThread_c::PAR_REDUCE;
+    if (checksDisassembly(o) && rotationMode(o, rotates) != ROTATION_OFF) p.flags |= solveThread_c::PAR_ROTATION_MOVES;
     if (o.dropDisassemblies) p.flags |= solveThread_c::PAR_DROP_DISASSEMBLIES;
     if (checksDisassembly(o)) p.flags |= solveThread_c::PAR_DISASSM;
     if (o.thoroughRotation) p.flags |= solveThread_c::PAR_COMPLETE_ROTATIONS;
@@ -178,6 +192,30 @@ namespace btui {
     }
   }
 
+  RunNote runNote(const RunFacts & f) {
+    const Activity a = activity(f);
+    if (a != Activity::Finished && a != Activity::Paused)
+      return RunNote::None;
+    if (f.otherRotationMoves)
+      return RunNote::OtherRotationMoves;
+    if (a == Activity::Finished && f.turnsSkipped)
+      return RunNote::TurnsMayBeMissing;
+    return RunNote::None;
+  }
+
+  std::vector<SkippedTurns> skippedTurns(unsigned int skipped) {
+    std::vector<SkippedTurns> out;
+    if (skipped & rotationContext_c::SKIP_RADIUS)
+      out.push_back(SkippedTurns::Radius);
+    if (skipped & rotationContext_c::SKIP_PLANNER)
+      out.push_back(SkippedTurns::Planner);
+    if (skipped & rotationContext_c::SKIP_PIECES)
+      out.push_back(SkippedTurns::Pieces);
+    if (skipped & rotationContext_c::SKIP_GROUPS)
+      out.push_back(SkippedTurns::Groups);
+    return out;
+  }
+
   TimeText timeText(double t) {
     using U = TimeText::Unit;
     const double minute = 60, hour = 60 * minute, day = 24 * hour, month = 30 * day, year = 365.2422 * day;
@@ -267,7 +305,9 @@ namespace btui {
         f.level.push_back(n);
       f.moves = int(d->sumMoves());
       if (const separation_c * tree = s.getDisassembly())
-        f.turns = tree->sumRotations() > 0;
+        f.turns = tree->sumRotations();
+      if (const std::optional<solutionPlay_t> & p = s.getPlay())
+        f.play = MeasuredPlay{ p->upper, p->lower, p->bevel, p->hasBevel, p->bevelUpper, p->bevelLower, p->bevelPlay };
     } else if (std::binary_search(cannot.begin(), cannot.end(), f.key()))
       f.da = DaState::Cannot;
     return f;
