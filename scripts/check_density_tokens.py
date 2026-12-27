@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Is every density token of burrtools-qt read by the GUI?
+"""Is every density token of burrtools read by the GUI?
 
 foundations/density.md section 1 is the authority on the GUI's geometry in
 its two densities, Standard and Minimal; its numbers are the "density"

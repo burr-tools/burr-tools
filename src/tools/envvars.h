@@ -29,7 +29,7 @@
 #include <string_view>
 
 /* Every environment variable BurrTools reads, in one place. `--help` of
- * burrtools-qt, burrTxt and burrTxt2 prints the ones that concern it, and
+ * burrtools, burrTxt and burrTxt2 prints the ones that concern it, and
  * test_envvars.cpp fails when the code reads a BURRTOOLS_ variable this
  * table does not list (or lists one nothing reads), so the help stays
  * complete.
@@ -38,8 +38,8 @@ namespace btenv {
 
   enum class Scope {
     Solver,      ///< the solver library: every program, the GUIs and the CLIs
-    Gui,         ///< both GUIs (burrtools, burrtools-qt)
-    QtGui,       ///< burrtools-qt
+    Gui,         ///< both GUIs (burrtools, burrtools-legacy)
+    QtGui,       ///< burrtools
     Tests,       ///< the test programs and scripts
   };
 
@@ -69,7 +69,7 @@ namespace btenv {
     // both GUIs
     { "BURRTOOLS_UPDATE_VERSION_OVERRIDE", Scope::Gui, "<version>", "the update check (Help > Check for updates) compares against this version instead of the program's (testing)" },
 
-    // burrtools-qt
+    // burrtools
     { "BURRTOOLS_QT_SETTINGS", Scope::QtGui, "<file>", "use this settings file instead of the user's; the pipeline caches go beside it and Qt's own disk cache is off -- for scripted runs" },
     { "BURRTOOLS_RHI", Scope::QtGui, "d3d11|d3d12|vulkan|opengl|metal", "the 3D graphics API (default: the platform's -- Direct3D 11, Metal, OpenGL)" },
     { "BURRTOOLS_OFFSCREEN_RHI", Scope::QtGui, "d3d11|vulkan|opengl|metal", "the graphics API of the image export (and the render tests)" },
@@ -93,8 +93,8 @@ namespace btenv {
   inline std::string_view scopeTitle(Scope s) {
     switch (s) {
       case Scope::Solver: return "Solver (every program)";
-      case Scope::Gui:    return "The GUIs (burrtools, burrtools-qt)";
-      case Scope::QtGui:  return "burrtools-qt";
+      case Scope::Gui:    return "The GUIs (burrtools, burrtools-legacy)";
+      case Scope::QtGui:  return "burrtools";
       case Scope::Tests:  return "Tests and scripts";
     }
     return "";

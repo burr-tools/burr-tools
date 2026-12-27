@@ -35,7 +35,7 @@
  * Android) but Qt Quick's own drawing on Windows and Linux. On Windows this
  * asks with a task dialog -- Save, Don't Save, Cancel, as Notepad and
  * Office ask; it needs version 6 of the common controls, which
- * burrtools-qt's manifest names (burrtools-qt.manifest). Linux has no
+ * burrtools's manifest names (burrtools.manifest). Linux has no
  * system message box to ask with (GTK's is GTK's, the desktop portal has
  * none), so there, and on macOS, `available` is false and the shell keeps
  * its MessageDialog.

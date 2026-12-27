@@ -1,4 +1,4 @@
-# burrtools-qt: the redesigned GUI. See the root meson.build for how it is
+# burrtools: the redesigned GUI. See the root meson.build for how it is
 # enabled; this file is only read when Qt was found.
 
 qt6 = import('qt6')
@@ -95,7 +95,7 @@ print(os.path.dirname(found[-1]) if found else "")''', check: false)
     error('-Ddxbc=enabled: fxc not found (install the Windows SDK, or put fxc on the PATH)')
   endif
 endif
-summary({'Direct3D shaders': qtgui_dxbc ? 'compiled (DXBC)' : 'HLSL source'}, section: 'burrtools-qt')
+summary({'Direct3D shaders': qtgui_dxbc ? 'compiled (DXBC)' : 'HLSL source'}, section: 'burrtools')
 
 qtgui_shaders = []
 foreach s : ['mesh.vert', 'mesh.frag', 'line.vert', 'line.frag', 'composite.vert', 'composite.frag']
@@ -125,11 +125,11 @@ if host_machine.system() == 'windows'
   qtgui_platform_deps += [cxx.find_library('user32'), cxx.find_library('advapi32')]
 endif
 # Windows: the manifest naming common controls 6, for the task dialog that
-# asks to save (nativedialogs.cpp), in burrtools-qt and test_qtgui
+# asks to save (nativedialogs.cpp), in burrtools and test_qtgui
 qtgui_win_res = []
 if host_machine.system() == 'windows'
-  qtgui_win_res = wm.compile_resources('burrtools-qt.rc',
-    depend_files: files('burrtools-qt.manifest'),
+  qtgui_win_res = wm.compile_resources('burrtools.rc',
+    depend_files: files('burrtools.manifest'),
     include_directories: include_directories('.'))
 endif
 # the system's arrow and reduce motion on macOS (*_mac.mm); elsewhere the .cpp
@@ -211,7 +211,8 @@ libburr_qtgui = static_library('burr_qtgui', [
 # A static Qt (-Dqt_static=true): the plugins have to be linked and named
 # in the program itself; scripts/qt_static_link.py works out which, from
 # the static Qt's .prl files and qmlimportscanner. Everything is linked
-# statically (-static), so the program needs nothing beside it.
+# statically (-static), so the program needs nothing beside it. Windows only,
+# as its releases are the only ones that link Qt in.
 qtgui_static_sources = []
 qtgui_static_link_args = []
 if qt_static
