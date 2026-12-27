@@ -23,6 +23,7 @@
 #include "localpath.h"
 
 #include "../lib/puzzle.h"
+#include "../uicore/commenttext.h"
 #include "../uicore/problemlist.h"
 
 #include <QDir>
@@ -284,7 +285,8 @@ void DocumentController::finishLoad(const btui::DocumentSession::LoadResult & r,
   if (r.containsStartedSearch)
     emit messageRequested(tr("Open"), tr("This puzzle file contains started but not finished search for solutions."));
   if (r.showComment)
-    emit messageRequested(tr("Comment"), comment());
+    emit messageRequested(tr("Comment"),
+                          QString::fromStdString(btui::joinedLines(comment().toStdString())));
 }
 
 void DocumentController::setStartupFiles(const QStringList & files) {

@@ -57,7 +57,8 @@
     "RadioCard.qml": 1,
     "RailButton.qml": 0,
     "RovingFocus.qml": 17,
-    "ScrollToFocus.qml": 9,
+    "ScrollKeys.qml": 3,
+    "ScrollToFocus.qml": 16,
     "SearchField.qml": 0,
     "Segmented.qml": 10,
     "SetRangeDialog.qml": 1,
@@ -75,10 +76,10 @@
     "ToolbarButton.qml": 5,
     "UpdateDialog.qml": 2,
     "VectorExportDialog.qml": 15,
-    "ViewportCard.qml": 23,
+    "ViewportCard.qml": 19,
     "VoxelEditorCard.qml": 85,
     "WorkspaceRail.qml": 10
   },
   "qt": "6.11",
-  "total": 1066
+  "total": 1072
 }

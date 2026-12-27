@@ -249,6 +249,92 @@ TestCase {
         tryVerify(() => !d.visible, 2000)
     }
 
+    function flickableOf(item) {
+        let f = item
+        while (f && !(f instanceof Flickable))
+            f = f.parent
+        verify(f !== null)
+        return f
+    }
+
+    function test_tabBringsASettingsRowIntoView() {
+        // WCAG 2.1.1, 2.4.7: rows below the fold were focused out of sight
+        activate()
+        const d = openSettings()
+        d.page = "general"
+        waitForRendering(d.contentItem)
+        const view = flickableOf(inside(d, "settings.row.density"))
+        verify(view.contentHeight > view.height, "the page is longer than its view")
+        compare(view.contentY, 0)
+        const names = ["density", "theme", "shapeColours", "undoDepth", "tooltips", "singleKeyShortcuts", "checkForUpdates"]
+        const seen = []
+        for (let i = 0; i < 40 && seen.length < names.length; i++) {
+            keyClick(Qt.Key_Tab)
+            const at = names[seen.length]
+            if (!inside(d, "settings." + at).activeFocus)
+                continue
+            seen.push(at)
+            // the row whole, its description too
+            const row = inside(d, "settings.row." + at)
+            const y = row.mapToItem(view, 0, 0).y
+            verify(y >= -1 && y + row.height <= view.height + 1, at + " spans " + y + " .. " + (y + row.height) + " of " + view.height)
+        }
+        compare(seen.length, names.length, "reached " + seen.join(", "))
+        verify(view.contentY > 0)
+    }
+
+    function test_theKeysScrollWhatHasNoFocusInside_data() {
+        return [ { tag: "settings", command: "settings", dialog: "settings.dialog", search: "settings.search", query: "e" },
+                 { tag: "shortcuts", command: "help.shortcuts", dialog: "help.shortcuts.dialog",
+                   search: "help.shortcuts.search", query: "" } ]
+    }
+    function test_theKeysScrollWhatHasNoFocusInside(data) {
+        // the shortcuts, in their window and in the settings' search
+        activate()
+        App.commands.trigger(data.command)
+        const d = findChild(win, data.dialog)
+        tryVerify(() => d.opened, 2000)
+        const search = inside(d, data.search)
+        search.text = data.query
+        waitForRendering(d.contentItem)
+        tryVerify(() => search.activeFocus, 2000)
+        const inner = data.tag === "settings" ? inside(d, "settings.row.density") : inside(d, "help.shortcuts.empty")
+        const view = flickableOf(inner)
+        const last = view.contentHeight - view.height
+        verify(last > 0)
+        keyClick(Qt.Key_Down)
+        verify(view.contentY > 0)
+        keyClick(Qt.Key_Up)
+        compare(view.contentY, 0)
+        for (let i = 0; i < 40 && view.contentY < last; i++)
+            keyClick(Qt.Key_PageDown)
+        fuzzyCompare(view.contentY, last, 1)
+        verify(search.activeFocus)                       // still typing in the field
+        for (let i = 0; i < 40 && view.contentY > 0; i++)
+            keyClick(Qt.Key_PageUp)
+        compare(view.contentY, 0)
+    }
+
+    function test_theShortcutListIsATabStop() {
+        activate()
+        App.commands.trigger("help.shortcuts")
+        const d = findChild(win, "help.shortcuts.dialog")
+        tryVerify(() => d.opened, 2000)
+        waitForRendering(d.contentItem)
+        tryVerify(() => inside(d, "help.shortcuts.search").activeFocus, 2000)
+        keyClick(Qt.Key_Tab)
+        const list = inside(d, "help.shortcuts.list")
+        verify(list.activeFocus)
+        verify(list.visualFocus)
+        const view = flickableOf(inside(d, "help.shortcuts.empty"))
+        keyClick(Qt.Key_End)
+        fuzzyCompare(view.contentY, view.contentHeight - view.height, 1)
+        keyClick(Qt.Key_Home)
+        compare(view.contentY, 0)
+        keyClick(Qt.Key_Tab)
+        verify(findChild(d.footer, "help.shortcuts.close").activeFocus)
+    }
+
     function test_theLastPageIsRemembered() {
         let d = openSettings()
         mouseClick(inside(d, "settings.nav.performance"))

@@ -91,8 +91,8 @@ namespace btui {
       p->hotspot = { hx, hy, hz };
       p->mesh = buildShapeMesh(*p->voxel, options);
       /* the wireframe: the outlines the Entities view draws round variable
-       * voxels in the flat style, whatever the voxel style -- every voxel
-       * made variable, the faces left out -- in the piece's colour, its
+       * voxels in the flat style (or, chosen, the edges style), whatever
+       * the voxel style -- every voxel made variable, the faces left out -- in the piece's colour, its
        * chip's (not the voxel colour view's), so that wireframes tell
        * apart. Spheres have no such outline (their round mesh is not
        * outlined): they keep the faces' tint. */
@@ -102,7 +102,7 @@ namespace btui {
           if (all->getState(i) != voxel_c::VX_EMPTY)
             all->setState(i, voxel_c::VX_VARIABLE);
         MeshOptions flat = options;
-        flat.style = VoxelStyle::Flat;
+        flat.style = options.style == VoxelStyle::Edges ? VoxelStyle::Edges : VoxelStyle::Flat;
         flat.variableAlpha = kVariableAlpha;
         p->wire = buildShapeMesh(*all, flat);
         if (!p->wire.edges.empty()) {
@@ -170,6 +170,40 @@ namespace btui {
       scene.radius = std::max(0.5f, length(hi - lo) * 0.5f);
     }
     return scene;
+  }
+
+  int SolutionScene::pieceAt(Vec3 origin, Vec3 dir, piecePositions_c * positions,
+                             const std::vector<PieceState> & states) const {
+    // one piece at a time through compose(), so it is met where it is drawn;
+    // for a click, not for every frame
+    int best = -1;
+    float nearest = 0;
+    ShapeMesh mesh;
+    std::vector<LineSeg> wire;
+    std::vector<PickTriangle> faces;
+    size_t count = 0;
+    for (const auto & piece : pieces)
+      count = std::max(count, size_t(piece->number) + 1);
+    for (const auto & piece : pieces) {
+      const size_t n = size_t(piece->number);
+      if ((n < states.size() ? states[n] : PieceState::Solid) != PieceState::Solid)
+        continue;
+      std::vector<PieceState> alone(count, PieceState::Hidden);
+      alone[n] = PieceState::Solid;
+      compose(mesh, wire, positions, alone, false);
+      faces.clear();
+      for (const auto * list : { &mesh.opaque, &mesh.translucent })
+        for (size_t i = 0; i + 2 < list->size(); i += 3) {
+          const auto at = [&](size_t k) { const float * p = (*list)[i + k].pos; return Vec3{ p[0], p[1], p[2] }; };
+          faces.push_back({ at(0), at(1), at(2) });
+        }
+      const PickHit hit = pick(faces, origin, dir);
+      if (hit.hit && (best < 0 || hit.t < nearest)) {
+        best = piece->number;
+        nearest = hit.t;
+      }
+    }
+    return best;
   }
 
   void SolutionScene::compose(ShapeMesh & mesh, std::vector<LineSeg> & wire, piecePositions_c * positions,

@@ -802,6 +802,14 @@ void ViewportController::click(float x, float y, Qt::KeyboardModifiers mods) {
     m_puzzle->selectPiece(piece ? m_scene.objects[size_t(hit)].shape : -1);
     return;
   }
+  if (inSolver()) {
+    // a look inside the assembly; its chip, or Show all, brings the piece back
+    if (mods == Qt::ShiftModifier) {
+      const btui::Camera::Ray r = m_camera.rayAt(x, y);
+      m_solver->hidePieceAt(r.origin, r.dir);
+    }
+    return;
+  }
   const btui::Target3d t = targetAt(x, y, mods);
   m_editor->click3d(t, mods);
   // the voxels changed under the pointer: what it now points at

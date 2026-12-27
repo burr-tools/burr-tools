@@ -479,6 +479,21 @@ QVariantList CommandController::shortcutHelp(void) const {
     row(tr("The piece's menu"), { QVariant(alt({}, tr("Right-click"))) }),
   };
 
+  // the Solver's list, sort slider and player share one key map (btui::solverKey)
+  QVariantList solver{
+    row(tr("Previous / next solution"), { QVariant(alt(keyCaps("Up"))), QVariant(alt(keyCaps("Down"))) }),
+    row(tr("A page of solutions back / forward"), { QVariant(alt(keyCaps("PgUp"))), QVariant(alt(keyCaps("PgDown"))) }),
+    row(tr("First / last solution (the player's seekbar: assembled / apart)"),
+        { QVariant(alt(keyCaps("Home"))), QVariant(alt(keyCaps("End"))) }),
+    row(tr("Play or pause the disassembly"), { QVariant(alt({ QStringLiteral("Space") })), QVariant(alt({ QStringLiteral("Enter") })) }),
+    row(tr("One move back / forward"), { QVariant(alt(keyCaps("Left"))), QVariant(alt(keyCaps("Right"))) }),
+    row(tr("Assembled / fully disassembled"), { QVariant(alt(keyCaps("Shift+Left"))), QVariant(alt(keyCaps("Shift+Right"))) }),
+    row(tr("Pause while it plays"), { QVariant(alt({ QStringLiteral("Esc") })) }),
+    row(tr("Delete the solution (the list; asks first)"), { QVariant(alt(keyCaps("Del"))), QVariant(alt(keyCaps("Backspace"))) }),
+    row(tr("Hide a piece"), { QVariant(alt({ shift }, tr("Click it in the 3D view"))) }),
+    row(tr("Solid, wireframe or hidden: the focused piece chip"), { QVariant(alt({ QStringLiteral("Space") })), QVariant(alt({ QStringLiteral("Enter") })) }),
+  };
+
   // the Solver's Movements explorer, its tree focused (MovementsController::key)
   QVariantList movements{
     row(tr("Previous / next row"), { QVariant(alt(keyCaps("Up"))), QVariant(alt(keyCaps("Down"))) }),
@@ -509,6 +524,7 @@ QVariantList CommandController::shortcutHelp(void) const {
     group(tr("Shapes list"), tr("Entities, with the list focused"), shapesList),
     group(tr("Problems list"), tr("Puzzle, with the list focused"), problemsList),
     group(tr("Pieces"), tr("Puzzle, with In this puzzle focused"), puzzlePieces),
+    group(tr("Solver"), tr("the solutions list, its slider or the player focused"), solver),
     group(tr("Movements"), tr("Solver, with the Movements tree focused"), movements),
     group(tr("Dialogs and menus"), QString(), dialogs),
   };

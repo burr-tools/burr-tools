@@ -1667,7 +1667,7 @@ void SolverController::refreshChips(void) {
   m_pieces->setRows(std::move(rows));
 }
 
-void SolverController::composeScene(void) {
+std::vector<btui::PieceState> SolverController::sceneStates(void) const {
   std::vector<btui::PieceState> states;
   for (const btui::PieceChip & c : m_chips) {
     if (size_t(c.piece) >= states.size())
@@ -1675,17 +1675,24 @@ void SolverController::composeScene(void) {
     const auto it = m_states.find(c.id);
     states[size_t(c.piece)] = it == m_states.end() ? btui::PieceState::Solid : it->second;
   }
+  // the pieces of a move hovered in the explorer
+  if (movementsOpen() && m_movements->active())
+    m_movements->highlight(states);
+  return states;
+}
+
+piecePositions_c * SolverController::scenePositions(void) const {
   if (m_moves)
     m_moves->setStep(float(m_position), true, true);
-  piecePositions_c * positions = m_moves.get();
-  if (movementsOpen() && m_movements->active()) {
-    // a state picked in the explorer, the pieces of a move hovered below it
-    if (m_movements->leadsScene())
-      positions = m_movements->scenePositions();
-    m_movements->highlight(states);
-  }
+  // a state picked in the explorer
+  if (movementsOpen() && m_movements->active() && m_movements->leadsScene())
+    return m_movements->scenePositions();
+  return m_moves.get();
+}
+
+void SolverController::composeScene(void) {
   auto mesh = std::make_shared<btui::ShapeMesh>();
-  m_scene.compose(*mesh, m_wire, positions, states, m_xray);
+  m_scene.compose(*mesh, m_wire, scenePositions(), sceneStates(), m_xray);
   m_sceneMesh = std::move(mesh);
   m_sceneRevision++;
   emit sceneChanged();
@@ -1696,7 +1703,21 @@ void SolverController::cyclePiece(int row) {
     return;
   const std::string & id = m_chips[size_t(row)].id;
   const auto it = m_states.find(id);
-  const btui::PieceState next = btui::nextPieceState(it == m_states.end() ? btui::PieceState::Solid : it->second);
+  setPieceState(id, btui::nextPieceState(it == m_states.end() ? btui::PieceState::Solid : it->second));
+}
+
+bool SolverController::hidePieceAt(btui::Vec3 origin, btui::Vec3 dir) {
+  int piece = -1;
+  guarded([&] { piece = m_scene.pieceAt(origin, dir, scenePositions(), sceneStates()); });
+  for (const btui::PieceChip & c : m_chips)
+    if (piece >= 0 && c.piece == piece) {
+      setPieceState(c.id, btui::PieceState::Hidden);
+      return true;
+    }
+  return false;
+}
+
+void SolverController::setPieceState(const std::string & id, btui::PieceState next) {
   if (next == btui::PieceState::Solid)
     m_states.erase(id);
   else

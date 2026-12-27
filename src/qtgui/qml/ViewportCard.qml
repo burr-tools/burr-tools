@@ -781,52 +781,92 @@ Rectangle {
         }
         component Dot: HintText { text: "  ·  " }
         component HintKey: KeyBadge { silent: App.viewport.hintCovered }
+        // one pair, with the dot after it: kept together where a line breaks
+        component Pair: Row { spacing: 4 }
+        // the pairs in one line, or in more where the view is too narrow (#240)
+        component HintLine: Flow {
+            id: line
+            spacing: 4
+            readonly property real wanted: {
+                let w = 0
+                for (let i = 0; i < line.children.length; i++)
+                    w += (i > 0 ? line.spacing : 0) + line.children[i].implicitWidth
+                return Math.ceil(w)
+            }
+            width: Math.min(wanted, root.width - 28)
+        }
 
         // line 1, fixed: the quick tools (Entities)
-        Row {
+        HintLine {
             objectName: "entities.viewport.hint.tools"
             visible: root.entities
-            spacing: 4
-            HintKey { text: "Shift" }
-            HintText { text: qsTr("+click") }
-            HintText { effect: true; text: qsTr("fixed voxel") }
-            Dot {}
-            HintKey { text: App.commands.variableKeyName }
-            HintText { text: qsTr("+click") }
-            HintText { effect: true; text: qsTr("variable voxel") }
-            Dot {}
-            HintKey { text: App.commands.eraseKeyName }
-            HintText { text: qsTr("+click") }
-            HintText { effect: true; text: qsTr("erase") }
+            Pair {
+                HintKey { text: "Shift" }
+                HintText { text: qsTr("+click") }
+                HintText { effect: true; text: qsTr("fixed voxel") }
+                Dot {}
+            }
+            Pair {
+                HintKey { text: App.commands.variableKeyName }
+                HintText { text: qsTr("+click") }
+                HintText { effect: true; text: qsTr("variable voxel") }
+                Dot {}
+            }
+            Pair {
+                HintKey { text: App.commands.eraseKeyName }
+                HintText { text: qsTr("+click") }
+                HintText { effect: true; text: qsTr("erase") }
+            }
         }
         // line 1 in Puzzle (C18)
-        Row {
+        HintLine {
             objectName: "puzzle.viewport.hint"
             visible: root.puzzle
-            spacing: 4
-            HintText { text: qsTr("Click a piece") }
-            HintText { effect: true; text: qsTr("select it") }
-            Dot {}
-            HintText { text: qsTr("Click empty space") }
-            HintText { effect: true; text: qsTr("deselect") }
-            Dot {}
-            HintText { text: qsTr("Drag") }
-            HintText { effect: true; text: qsTr("rotate every piece in place") }
+            Pair {
+                HintText { text: qsTr("Click a piece") }
+                HintText { effect: true; text: qsTr("select it") }
+                Dot {}
+            }
+            Pair {
+                HintText { text: qsTr("Click empty space") }
+                HintText { effect: true; text: qsTr("deselect") }
+                Dot {}
+            }
+            Pair {
+                HintText { text: qsTr("Drag") }
+                HintText { effect: true; text: qsTr("rotate every piece in place") }
+            }
+        }
+        // line 1 in the Solver: a look inside the assembly
+        HintLine {
+            objectName: "solver.viewport.hint"
+            visible: root.solver && App.solver.selectedRow >= 0
+            Pair {
+                HintKey { text: "Shift" }
+                HintText { text: qsTr("+click a piece") }
+                HintText { effect: true; text: qsTr("hide it") }
+            }
         }
         // line 2 follows the navigation mode: what a plain drag does first
-        Row {
+        HintLine {
+            id: navigationHint
             objectName: "entities.viewport.hint.navigation"
             readonly property bool orbit: App.viewport.navMode === "orbit"
-            spacing: 4
-            HintText { text: parent.orbit ? qsTr("Drag") : qsTr("Drag or middle-drag") }
-            HintText { effect: true; text: parent.orbit ? qsTr("orbit") : qsTr("pan") }
-            Dot {}
-            HintKey { text: "Shift" }
-            HintText { text: parent.orbit ? qsTr("+drag or middle-drag") : qsTr("+drag") }
-            HintText { effect: true; text: parent.orbit ? qsTr("pan") : qsTr("orbit") }
-            Dot {}
-            HintText { text: qsTr("Wheel") }
-            HintText { effect: true; text: qsTr("zoom") }
+            Pair {
+                HintText { text: navigationHint.orbit ? qsTr("Drag") : qsTr("Drag or middle-drag") }
+                HintText { effect: true; text: navigationHint.orbit ? qsTr("orbit") : qsTr("pan") }
+                Dot {}
+            }
+            Pair {
+                HintKey { text: "Shift" }
+                HintText { text: navigationHint.orbit ? qsTr("+drag or middle-drag") : qsTr("+drag") }
+                HintText { effect: true; text: navigationHint.orbit ? qsTr("pan") : qsTr("orbit") }
+                Dot {}
+            }
+            Pair {
+                HintText { text: qsTr("Wheel") }
+                HintText { effect: true; text: qsTr("zoom") }
+            }
         }
     }
 

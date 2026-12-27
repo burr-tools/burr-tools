@@ -65,6 +65,9 @@ public:
    * that; TestCase's mouseDoubleClickSequence leaves each press a first tap. */
   Q_INVOKABLE void doubleClick(QQuickItem * item, qreal x, qreal y) const;
 
+  /* the pointer the program forces everywhere (Qt.CursorShape), -1 for none */
+  Q_INVOKABLE int forcedCursor(void) const;
+
   /* The undo history's memory budget left with no room (true), so that an
    * edit dropping solutions warns they are too big to keep; false puts the
    * budget back. */

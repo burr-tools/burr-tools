@@ -62,6 +62,26 @@ TEST_CASE("an assembly scene holds each placed piece, framed on the whole", "[ui
   const size_t solidEdges = m.edges.size();     // none: Pelikan's pieces have no variable voxels
   CHECK(solidEdges == 0);
 
+  SECTION("a ray meets the piece in front, and the one behind it once that is hidden") {
+    std::vector<PieceState> states(7, PieceState::Solid);
+    const Vec3 dir{ 0, 0, -1 };
+    const Vec3 from = scene.centre + Vec3{ 0.1f, 0.1f, 100.0f };
+    std::vector<int> met;
+    for (int i = 0; i < 7; i++) {
+      const int n = scene.pieceAt(from, dir, nullptr, states);
+      if (n < 0)
+        break;
+      REQUIRE(n < 7);
+      CHECK(states[size_t(n)] == PieceState::Solid);      // never one already hidden
+      met.push_back(n);
+      // a wireframe lets the ray through as well
+      states[size_t(n)] = met.size() % 2 ? PieceState::Hidden : PieceState::Wireframe;
+    }
+    CHECK(met.size() >= 2);
+    CHECK(scene.pieceAt(from, dir, nullptr, states) == -1);
+    CHECK(scene.pieceAt(from, Vec3{ 0, 0, 1 }, nullptr, {}) == -1);   // away from it
+  }
+
   SECTION("a hidden piece is not drawn") {
     std::vector<PieceState> states(7, PieceState::Solid);
     states[0] = PieceState::Hidden;

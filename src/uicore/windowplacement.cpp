@@ -31,6 +31,15 @@ namespace btui {
     }
   }
 
+  WindowSize windowMinimum(WindowSize design, const std::vector<WindowRect> & freeAreas) {
+    for (const WindowRect & a : freeAreas)
+      if (a.width > 0 && a.height > kTitleBar) {
+        design.width = std::min(design.width, a.width);
+        design.height = std::min(design.height, a.height - kTitleBar);
+      }
+    return design;
+  }
+
   WindowPlacement placeWindow(std::optional<WindowRect> saved, bool savedMaximized,
                               const std::vector<WindowRect> & screens, WindowRect available,
                               int minWidth, int minHeight) {
@@ -43,8 +52,9 @@ namespace btui {
       for (const WindowRect & s : screens)
         if (contains(s, cx, cy)) {
           p.rect = *saved;
-          p.rect.width = std::max(minWidth, saved->width);
-          p.rect.height = std::max(minHeight, saved->height);
+          // the screen may have a larger scale since: no larger than it is
+          p.rect.width = std::max(minWidth, std::min(saved->width, s.width));
+          p.rect.height = std::max(minHeight, std::min(saved->height, s.height));
           p.restored = true;
           return p;
         }
@@ -53,7 +63,8 @@ namespace btui {
     p.rect.width = std::max(minWidth, std::min(1600, int(available.width * 0.92)));
     p.rect.height = std::max(minHeight, std::min(1000, int(available.height * 0.92)));
     p.rect.x = available.x + (available.width - p.rect.width) / 2;
-    p.rect.y = available.y + (available.height - p.rect.height) / 2;
+    // its title bar, above the rectangle, stays on the screen
+    p.rect.y = available.y + std::max((available.height - p.rect.height) / 2, kTitleBar);
     return p;
   }
 }

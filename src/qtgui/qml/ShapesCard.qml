@@ -342,6 +342,7 @@ Card {
                 onCentroidChanged: if (active) list.dragTo(row.mapToItem(list.contentItem, 0, centroid.position.y).y)
                 onCanceled: list.cancelDrag()
             }
+            DragCursor { shown: rowDrag.active && !list.dragCancelled }
 
             RowLayout {
                 anchors { fill: parent; leftMargin: 6; rightMargin: 6 }

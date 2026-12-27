@@ -201,18 +201,21 @@ QVariantMap App::windowPlacement(int minWidth, int minHeight) const {
   if (!g.isEmpty())
     saved = btui::WindowRect{ g.value(QStringLiteral("x")).toInt(), g.value(QStringLiteral("y")).toInt(),
                               g.value(QStringLiteral("width")).toInt(), g.value(QStringLiteral("height")).toInt() };
-  std::vector<btui::WindowRect> screens;
+  std::vector<btui::WindowRect> screens, freeAreas;
   for (const QScreen * s : QGuiApplication::screens()) {
-    const QRect r = s->geometry();
+    const QRect r = s->geometry(), f = s->availableGeometry();
     screens.push_back({ r.x(), r.y(), r.width(), r.height() });
+    freeAreas.push_back({ f.x(), f.y(), f.width(), f.height() });
   }
+  const btui::WindowSize least = btui::windowMinimum({ minWidth, minHeight }, freeAreas);
   const QRect a = availableGeometry();
   const btui::WindowPlacement p = btui::placeWindow(saved, g.value(QStringLiteral("maximized")).toBool(), screens,
-                                                    { a.x(), a.y(), a.width(), a.height() }, minWidth, minHeight);
+                                                    { a.x(), a.y(), a.width(), a.height() }, least.width, least.height);
   return {
     { QStringLiteral("x"), p.rect.x }, { QStringLiteral("y"), p.rect.y },
     { QStringLiteral("width"), p.rect.width }, { QStringLiteral("height"), p.rect.height },
     { QStringLiteral("maximized"), p.maximized }, { QStringLiteral("restored"), p.restored },
+    { QStringLiteral("minimumWidth"), least.width }, { QStringLiteral("minimumHeight"), least.height },
   };
 }
 

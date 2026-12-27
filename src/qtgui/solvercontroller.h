@@ -344,6 +344,9 @@ public:
 
   Q_INVOKABLE void cyclePiece(int row);
   Q_INVOKABLE void showAllPieces(void);
+  /* a Shift+click in the 3D view: the piece the ray meets is hidden, as its
+   * chip would hide it; false when it meets none */
+  bool hidePieceAt(btui::Vec3 origin, btui::Vec3 dir);
 
   /* Manage ▸ Remove assemblies (kind: btui::RemoveKind): the count, the
    * rows previewed; removeSolutions after the user confirmed */
@@ -405,6 +408,11 @@ private:
   void rebuildRows(void);
   /* the piece chips from m_chips and m_states */
   void refreshChips(void);
+  /* how each piece is shown, by its number in the assembly, and where the
+   * player or the explorer has the pieces (null: assembled) */
+  std::vector<btui::PieceState> sceneStates(void) const;
+  piecePositions_c * scenePositions(void) const;
+  void setPieceState(const std::string & id, btui::PieceState state);
   /* problems edited (Structure: added, removed or moved -- an undo or redo
    * too), or rebuilt (another document): what was kept per problem position
    * no longer names the same problem. Options follow their problem through a

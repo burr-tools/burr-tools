@@ -290,7 +290,7 @@ BtDialog {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
                 text: root.stl.error
-                color: Theme.danger
+                color: Theme.dangerText
                 font.pixelSize: Theme.fontBody
             }
         }

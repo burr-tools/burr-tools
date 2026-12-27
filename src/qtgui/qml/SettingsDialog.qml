@@ -235,6 +235,11 @@ BtDialog {
                 objectName: "settings.search"
                 placeholderText: qsTr("Search settings")
                 onTextChanged: root.query = text
+                // the page, or what the search found, without leaving the field
+                Keys.onPressed: (event) => {
+                    if ((event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier && pageKeys.press(event.key, false))
+                        event.accepted = true
+                }
             }
             Item { Layout.fillWidth: true }
             IconButton {
@@ -262,6 +267,14 @@ BtDialog {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 0
+            // the keys the page names and the controls leave
+            Keys.onPressed: (event) => {
+                if ((event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier && pageKeys.press(event.key, true))
+                    event.accepted = true
+            }
+
+            ScrollKeys { id: pageKeys; view: pageArea.contentItem as Flickable }
+            ScrollToFocus { view: pageArea.contentItem as Flickable; follow: true; rowPrefix: "settings.row." }
 
             // left navigation
             Rectangle {

@@ -819,6 +819,7 @@ TestCase {
         const used = item("puzzle.used")
         drag(chip, used, 10, chip.height / 2)
         verify(item("puzzle.used.dropZone").visible, "the zone is shown while dragging")
+        compare(Snapshots.forcedCursor(), Qt.ClosedHandCursor)
         verify(item("puzzle.used.dropZone.outline").visible, "with its dashed outline")
         verify(item("puzzle.dragGhost").visible)
         const end = used.mapToItem(win.contentItem, used.width / 2, used.height / 2)
@@ -859,9 +860,12 @@ TestCase {
         const a = grip.mapToItem(win.contentItem, grip.width / 2, grip.height / 2)
         const b = target.mapToItem(win.contentItem, 10, target.height - 2)
         mousePress(win.contentItem, a.x, a.y)
+        compare(Snapshots.forcedCursor(), -1)            // the hand closes once the drag starts
         for (let i = 1; i <= 8; i++)
             mouseMove(win.contentItem, a.x, a.y + (b.y - a.y + 6) * i / 8)
+        compare(Snapshots.forcedCursor(), Qt.ClosedHandCursor)
         mouseRelease(win.contentItem, a.x, b.y + 6)
+        compare(Snapshots.forcedCursor(), -1)
         tryVerify(() => App.puzzle.problems.value(0, "label") === "second", 1000)
         compare(App.puzzle.problem, 1)
     }
@@ -1377,6 +1381,7 @@ TestCase {
         waitForRendering(win.contentItem)
         verify(!item("puzzle.library.dropZone").visible)
         verify(!item("puzzle.dragGhost").visible)
+        compare(Snapshots.forcedCursor(), -1)
         const back = library.mapToItem(win.contentItem, library.width / 2, library.height / 2)
         mouseRelease(win.contentItem, back.x, back.y)
         compare(item("puzzle.left").dragFrom, "")

@@ -84,6 +84,32 @@ TestCase {
         menu.close()
     }
 
+    function test_edgesOnlyIsOfferedWithTheFlatStyle() {
+        // the option belongs to the flat style's outlines: no row otherwise
+        const display = item("entities.viewport.toolbar.display")
+        mouseClick(display)
+        const menu = findChild(display, "entities.viewport.display.menu")
+        tryVerify(() => menu.opened, 1000)
+        const edges = findChild(menu.contentItem, "entities.viewport.display.edgesOnly")
+        const old = App.settings.voxelStyle
+        App.settings.voxelStyle = "legacy"
+        verify(!edges.visible)
+        App.settings.voxelStyle = "stl"
+        verify(!edges.visible)
+        App.settings.voxelStyle = "flat"
+        verify(edges.visible)
+        waitForRendering(menu.contentItem)
+        verify(!edges.selected)
+        mouseClick(edges)
+        verify(App.settings.edgesOnly)
+        verify(edges.selected)
+        verify(menu.opened)
+        mouseClick(edges)
+        verify(!App.settings.edgesOnly)
+        App.settings.voxelStyle = old
+        menu.close()
+    }
+
     function test_slabRowsNeedTheVoxelEditor() {
         mouseClick(item("entities.viewport.toolbar.display"))
         const menu = findChild(item("entities.viewport.toolbar.display"), "entities.viewport.display.menu")
@@ -315,13 +341,48 @@ TestCase {
         verify(!item("entities.viewport.hint.tools").visible)
     }
 
-    // the row's words in order, the key badges' too
-    function rowText(row) {
+    // the line's words in order, pair by pair, the key badges' too
+    function rowText(line) {
         let words = []
-        for (let i = 0; i < row.children.length; i++)
-            if (row.children[i].text !== undefined)
-                words.push(String(row.children[i].text).trim())
+        for (let p = 0; p < line.children.length; p++) {
+            const pair = line.children[p]
+            for (let i = 0; i < pair.children.length; i++)
+                if (pair.children[i].text !== undefined)
+                    words.push(String(pair.children[i].text).trim())
+        }
         return words.filter(w => w.length > 0).join(" ")
+    }
+
+    function test_theHintWrapsInANarrowView() {
+        // #240: at 960 x 640 it was cut off in the middle of a word
+        const hint = item("entities.viewport.hint")
+        const view = item("entities.viewport")
+        win.width = 1600
+        waitForRendering(win.contentItem)
+        const nav = item("entities.viewport.hint.navigation")
+        const oneLine = nav.height
+        win.width = 960
+        win.height = 640
+        for (const ws of [LayoutController.Entities, LayoutController.Puzzle, LayoutController.Solver]) {
+            App.layout.workspace = ws
+            waitForRendering(win.contentItem)
+            for (const name of ["entities.viewport.hint.tools", "puzzle.viewport.hint", "solver.viewport.hint",
+                                "entities.viewport.hint.navigation"]) {
+                const line = item(name)
+                if (!line.visible)
+                    continue
+                for (let i = 0; i < line.children.length; i++) {
+                    const pair = line.children[i]
+                    const right = pair.mapToItem(view, pair.width, 0).x
+                    verify(right <= view.width, name + " pair " + i + " ends at " + right + " of " + view.width)
+                }
+            }
+        }
+        verify(nav.height > oneLine, "in more lines than one")
+        verify(hint.y >= 0)
+        App.layout.workspace = LayoutController.Entities
+        win.width = 1600
+        win.height = 1000
     }
 
     function test_theHintSaysWhatEachGestureDoes() {

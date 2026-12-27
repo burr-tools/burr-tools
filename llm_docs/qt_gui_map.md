@@ -10,6 +10,7 @@
 | `shapepicture` | a shape as a small picture from the Home angle (QPainter over `btui::shapePicture`): the Result's Change… menu |
 | `editorcontroller`, `voxelgriditem`, `editcursor` | the voxel editor: tool, Mirror and Span, plane and layer, strokes, Area mode and grid size (`App.editor`); the 2D grid (QPainter); the composed edit cursors and the Edit button's glyph |
 | `systempointer`, `systempointer_mac.mm` | the system's own arrow and pointer size for the edit cursors: Windows (registry scheme, `DrawIconEx`), macOS (`NSCursor`), Linux (Xcursor themes through `uicore/xcursor`) |
+| `dragcursor` | `DragCursor` in QML: the closed hand while a list's item is dragged |
 | `systemmotion`, `systemmotion_mac.mm` | the system's reduce-motion switch before Qt 6.12 reads it (`QAccessibilityHints`): macOS (`NSWorkspace`, watched), Windows (`SPI_GETCLIENTAREAANIMATION`); `Theme::reducedMotion` asks it |
 | `windowframe` | Linux and the BSDs: the window manager's title bar dark with a dark theme -- X11's `_GTK_THEME_VARIANT`, KDE's `KDE_COLOR_SCHEME_PATH`; a light theme leaves it to the desktop. GNOME on Wayland cannot be reached (Qt's Adwaita decoration reads the portal alone) |
 | `buildqueue` | work left for later (`App.builds`): `BuildQueue`, steps a gap apart after start-up; `BuildJob`, a card built in turn or when needed; `BatchedRows`, a list's rows a batch at a time; tests in `test_builds.cpp` |

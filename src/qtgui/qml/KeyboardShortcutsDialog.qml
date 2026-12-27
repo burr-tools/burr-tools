@@ -73,10 +73,33 @@ BtDialog {
                 implicitWidth: 220
                 placeholderText: qsTr("Search shortcuts")
                 onTextChanged: root.query = text
+                // the list scrolls without leaving the field
+                Keys.onPressed: (event) => {
+                    if ((event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier && listKeys.press(event.key, false))
+                        event.accepted = true
+                }
             }
         }
 
+        ScrollKeys { id: listKeys; view: list.contentItem as Flickable }
+
+        // a Tab stop of its own: there is nothing in the rows to focus
         ScrollView {
+            id: list
+            objectName: "help.shortcuts.list"
+            focusPolicy: Qt.TabFocus
+            padding: 4
+            Accessible.name: root.title
+            Keys.onPressed: (event) => {
+                if ((event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier && listKeys.press(event.key, true))
+                    event.accepted = true
+            }
+            background: Rectangle {
+                color: "transparent"
+                radius: Theme.radiusChip
+                border.width: list.visualFocus ? 2 : 0
+                border.color: Theme.accent
+            }
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true

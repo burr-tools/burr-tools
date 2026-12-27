@@ -74,6 +74,7 @@ qtgui_qml_files = files(
   'StatusDialog.qml',
   'SetRangeDialog.qml',
   'NumberEntry.qml',
+  'ScrollKeys.qml',
   'ScrollToFocus.qml',
   'Stepper.qml',
   'StlExportDialog.qml',

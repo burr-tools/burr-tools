@@ -272,7 +272,7 @@ else
 endif
 # the same as files, for subdirectories (burrtools-qt's update check)
 httpget_files = files(httpget_src)
-updatecheck_files = files('src/tools/updatecheck.cpp')
+updatecheck_files = files('src/tools/updatecheck.cpp', 'src/tools/updatecli.cpp')
 
 if host_machine.system() == 'windows'
   wm = import('windows')
@@ -444,7 +444,7 @@ vendored_lua_lib = static_library('vendored_lua', lua_src,
           override_options: ['werror=false'],
 	  )
 
-executable('burrtools', gui_src + httpget_src + ['src/tools/updatecheck.cpp', 'src/gui/updatechecker.cpp', 'src/gui/updatewindow.cpp', version_h],
+executable('burrtools', gui_src + httpget_src + updatecheck_files + ['src/gui/updatechecker.cpp', 'src/gui/updatewindow.cpp', version_h],
           include_directories: inc,
           link_with: [libburr_core, vendored_gui_lib, vendored_lua_lib],
           dependencies: [manifold_dep, thread_dep, zlib_dep, gl_dep, glu_dep, gdiplus_dep, fltk_dep, fltkgl_dep, fltkimages_dep, fltkpng_dep, fltkz_dep, libpng_dep, cocoa_dep, json_dep, httpget_dep],
@@ -465,6 +465,7 @@ libburr_uicore = static_library('burr_uicore', [
     'src/uicore/assemblyscene.cpp',
     'src/uicore/camera.cpp',
     'src/uicore/commands.cpp',
+    'src/uicore/commenttext.cpp',
     'src/uicore/depthsort.cpp',
     'src/uicore/documentsession.cpp',
     'src/uicore/drawcolours.cpp',
@@ -503,6 +504,7 @@ uicore_test_src = [
   'test/test_ui_assemblyscene.cpp',
   'test/test_ui_camera.cpp',
   'test/test_ui_commands.cpp',
+  'test/test_ui_commenttext.cpp',
   'test/test_ui_depthsort.cpp',
   'test/test_ui_documentsession.cpp',
   'test/test_ui_drawcolours.cpp',

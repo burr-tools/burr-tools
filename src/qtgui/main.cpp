@@ -19,7 +19,7 @@
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 
-/* burrtools-qt: the redesigned BurrTools GUI (Qt 6 Quick). */
+/* burrtools: the redesigned BurrTools GUI (Qt 6 Quick). */
 
 #include "app.h"
 #include "earlydevice.h"
@@ -30,10 +30,12 @@
 #include "iconprovider.h"
 #include "selfcheck.h"
 #include "theme.h"
+#include "updatecontroller.h"
 #include "windowframe.h"
 
 #include "../lib/bt_assert.h"
 #include "../tools/envvars.h"
+#include "../tools/updatecli.h"
 
 #ifdef QT_QML_DEBUG
 #include <QtQml/qqmldebug.h>      // its enabler lets qmlprofiler attach (-Dqml_debug=true)
@@ -236,9 +238,7 @@ namespace {
   };
 #endif
 
-  /* What burrtools-qt takes; and the environment variables that concern it
-   * (tools/envvars.h, which a test keeps complete). */
-  void printHelp(void) {
+  void useTheConsole(void) {
 #ifdef Q_OS_WIN
     /* A GUI-subsystem program has no console of its own: write to the one
      * it was started from, unless the output already goes to a file or a
@@ -249,8 +249,14 @@ namespace {
       std::cout.clear();
     }
 #endif
+  }
+
+  /* What burrtools takes; and the environment variables that concern it
+   * (tools/envvars.h, which a test keeps complete). */
+  void printHelp(void) {
+    useTheConsole();
     std::cout <<
-      "burrtools-qt [options] [puzzle file ...]\n"
+      "burrtools [options] [puzzle file ...]\n"
       "\n"
       "  puzzle file          opened once the window is up; the first that loads wins;\n"
       "                       \"-\" is a puzzle piped into standard input\n"
@@ -260,6 +266,7 @@ namespace {
       "  --command=<key>      run a command once the window is up -- a key of the\n"
       "                       command table, e.g. export.stl; given more than once,\n"
       "                       the commands run in that order\n"
+      "  --check-for-updates  ask GitHub for the latest release, print the result, quit\n"
       "  --self-check         check the program's invariants, print the result, quit\n"
       "  -h, --help           this help\n";
     btenv::print(std::cout, { btenv::Scope::QtGui, btenv::Scope::Gui, btenv::Scope::Solver });
@@ -353,16 +360,26 @@ int main(int argc, char ** argv) {
 
   // wherever they are among the arguments, as burrTxt looks for -h; the
   // help wins
-  bool help = false, check = false;
+  bool help = false, check = false, updates = false;
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0)
       help = true;
     else if (strcmp(argv[i], "--self-check") == 0)
       check = true;
+    else if (strcmp(argv[i], "--check-for-updates") == 0)
+      updates = true;
   }
   if (help) {
     printHelp();
     return 0;
+  }
+
+  if (updates) {
+    useTheConsole();
+    const int code = updatecheck::runCli(UpdateController::installedVersion().toStdString(),
+                                         UpdateController::userAgent());
+    fflush(stdout);
+    return code;
   }
 
   // a headless invariant check for CI, before any window or QML exists
@@ -451,7 +468,7 @@ int main(int argc, char ** argv) {
     else if (args.at(i) == QLatin1String("--gallery"))
       continue;
     else if (args.at(i).startsWith(QLatin1Char('-')) && args.at(i) != QLatin1String("-"))
-      fprintf(stderr, "burrtools-qt: unknown option %s ignored (--help lists the options)\n", qPrintable(args.at(i)));
+      fprintf(stderr, "burrtools: unknown option %s ignored (--help lists the options)\n", qPrintable(args.at(i)));
     else
       files << args.at(i);
   }

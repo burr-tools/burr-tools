@@ -22,8 +22,9 @@ BtDialog {
     defaultButton: okButton
     initialFocus: editor
     title: qsTr("Edit comment")
-    width: 560
-    height: 420
+    // wide enough for the lines puzzle files break their comments into (#240)
+    width: Math.min(680, (parent ? parent.width : 800) - 32)
+    height: Math.min(420, (parent ? parent.height : 700) - 32)
 
     onAboutToShow: editor.text = App.document.comment
     onAccepted: App.document.setComment(editor.text)

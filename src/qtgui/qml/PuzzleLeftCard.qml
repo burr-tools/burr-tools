@@ -519,6 +519,7 @@ Card {
                                 onCentroidChanged: if (active) list.rowDragTo(row.mapToItem(list.contentItem, 0, centroid.position.y).y)
                                 onCanceled: { list.dragCancelled = true; list.dropAt = -1 }
                             }
+                            DragCursor { shown: gripDrag.active && !list.dragCancelled }
                         }
                         Chip {
                             objectName: "puzzle.problems.row." + row.index + ".chip"
@@ -1481,6 +1482,7 @@ Card {
         }
     }
 
+    DragCursor { shown: root.dragFrom !== "" }
     Rectangle { // ⑰
         id: ghost
         objectName: "puzzle.dragGhost"

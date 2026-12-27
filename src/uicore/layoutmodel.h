@@ -65,6 +65,11 @@ namespace btui {
    * dragged wider: the player's width and its margins (density.md) */
   inline constexpr double kMinExploreCentre = 480;
 
+  /* the design's smallest window (C11), and the narrowest with both cards rails */
+  inline constexpr double kDesignWidth = 960;
+  inline constexpr double kDesignHeight = 640;
+  inline constexpr double kLeastWidth = 720;
+
   const DensityMetrics & densityMetrics(Density d);
 
   /* The horizontal split of the window body, in dp. */
@@ -142,6 +147,12 @@ namespace btui {
       void restoreCollapsed(Workspace w, bool leftC, bool rightC);
 
       ColumnWidths columns(double windowWidth, Density d) const;
+
+      /* The narrowest the window's content is laid out, for a window
+       * narrower than the design's minimum (a small screen): below it the
+       * content scrolls. kDesignWidth with both cards; a card shown as its
+       * rail gives its room away, down to what the 3D view's toolbar needs. */
+      double leastWidth(Density d) const;
 
     private:
 

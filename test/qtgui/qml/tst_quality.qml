@@ -85,8 +85,34 @@ TestCase {
         for (const fill of ["panel", "panel2"])
             verify(contrast(Theme.controlLine, Theme[fill]) >= 3,
                    "controlLine on " + fill + ": " + contrast(Theme.controlLine, Theme[fill]).toFixed(2))
-        // the scene's captions
-        verify(contrast(Theme.text, Theme.canvas) >= 4.5, "text on canvas")
+        // the scene's captions, the hint and an error over it; the text on the window's ground
+        for (const fill of ["canvas", "bg", "outer"])
+            for (const ink of ["text", "muted", "dangerText"])
+                verify(contrast(Theme[ink], Theme[fill]) >= 4.5,
+                       ink + " on " + fill + ": " + contrast(Theme[ink], Theme[fill]).toFixed(2))
+        // secondary text on a selected row or card (the dark theme's rows take the text colour)
+        if (data.theme === "light")
+            for (const fill of ["panel", "panel2"]) {
+                const s = Theme.accentSoft, b = Theme[fill]
+                const mixed = Qt.rgba(s.r * s.a + b.r * (1 - s.a), s.g * s.a + b.g * (1 - s.a), s.b * s.a + b.b * (1 - s.a), 1)
+                verify(contrast(Theme.muted, mixed) >= 4.5,
+                       "muted on accentSoft over " + fill + ": " + contrast(Theme.muted, mixed).toFixed(2))
+            }
+        // a Delete button's text
+        verify(contrast(Theme.onDanger, Theme.danger) >= 4.5,
+               "onDanger on danger: " + contrast(Theme.onDanger, Theme.danger).toFixed(2))
+    }
+
+    // a mode that is on has an edge as well: never a tint alone (WCAG 1.4.1)
+    function test_aButtonThatIsOnHasAnEdge() {
+        const orbit = findChild(win.contentItem, "entities.viewport.toolbar.orbit")
+        const pan = findChild(win.contentItem, "entities.viewport.toolbar.pan")
+        App.viewport.navMode = "orbit"
+        compare(orbit.background.border.width, 1)
+        compare(pan.background.border.width, 0)
+        App.viewport.navMode = "pan"
+        compare(orbit.background.border.width, 0)
+        compare(pan.background.border.width, 1)
     }
 
     // --- menus fit their text ----------------------------------------------------

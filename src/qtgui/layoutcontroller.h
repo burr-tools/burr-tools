@@ -45,6 +45,9 @@ class LayoutController : public QObject {
   Q_PROPERTY(bool rightShownAsRail READ rightShownAsRail NOTIFY changed FINAL)
   Q_PROPERTY(bool editorVisible READ editorVisible NOTIFY changed FINAL)
   Q_PROPERTY(double windowWidth READ windowWidth WRITE setWindowWidth NOTIFY changed FINAL)
+  /* the narrowest the content is laid out; a narrower window scrolls it. A
+   * signal of its own: windowWidth is bound to what this one decides */
+  Q_PROPERTY(double leastWidth READ leastWidth NOTIFY leastWidthChanged FINAL)
   Q_PROPERTY(double leftWidth READ leftWidth NOTIFY changed FINAL)
   Q_PROPERTY(double centreWidth READ centreWidth NOTIFY changed FINAL)
   Q_PROPERTY(double rightWidth READ rightWidth NOTIFY changed FINAL)
@@ -75,6 +78,7 @@ public:
   bool editorVisible(void) const { return m_model.editorVisible(); }
   qreal windowWidth(void) const { return m_windowWidth; }
   void setWindowWidth(qreal w);
+  qreal leastWidth(void) const { return m_leastWidth; }
   qreal leftWidth(void) const { return columns().left; }
   qreal centreWidth(void) const { return columns().centre; }
   qreal rightWidth(void) const { return columns().right; }
@@ -99,17 +103,20 @@ public:
 signals:
 
   void changed(void);
+  void leastWidthChanged(void);
 
 private:
 
   btui::ColumnWidths columns(void) const;
   btui::Density density(void) const;
   void persist(void);
+  void updateLeastWidth(void);
   template <typename Change> void changeLayout(Change change);
 
   SettingsController * m_settings;
   btui::LayoutModel m_model;
   qreal m_windowWidth = 1600;
+  qreal m_leastWidth = btui::kDesignWidth;
 };
 
 #endif

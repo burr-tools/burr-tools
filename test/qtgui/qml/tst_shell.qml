@@ -21,8 +21,9 @@ TestCase {
         // except two the headless platform gives: it renders with the software
         // backend, where the 3D view's QQuickRhiItem cannot draw (rendering is
         // tested separately, with an offscreen QRhi), and on Linux it cannot
-        // grab the keyboard for a menu that opens as a window of its own
-        failOnWarning(/^(?!No QRhi found for window|This plugin does not support grabbing the keyboard|QUnifiedTimer::stopAnimationDriver: driver is not running).*/)
+        // grab the keyboard for a menu that opens as a window of its own, or tell
+        // the window manager a size limit that changes
+        failOnWarning(/^(?!No QRhi found for window|This plugin does not support grabbing the keyboard|This plugin does not support propagateSizeHints|QUnifiedTimer::stopAnimationDriver: driver is not running).*/)
         App.layout.workspace = LayoutController.Entities
         App.layout.leftCollapsed = false
         App.layout.rightCollapsed = false
@@ -725,7 +726,7 @@ TestCase {
         waitForRendering(w.contentItem)
         compare(w.x, screen.virtualX + 10)
         compare(w.y, screen.virtualY + 20)
-        compare(w.width, 980)
+        compare(w.width, Math.min(980, screen.width))      // the headless screen is 800 wide
         compare(w.height, 660)
         compare(w.visibility, Window.Windowed)
     }
@@ -819,6 +820,85 @@ TestCase {
     }
     function within(a, b) {
         return a.x >= b.x - 0.5 && a.y >= b.y - 0.5 && a.x + a.w <= b.x + b.w + 0.5 && a.y + a.h <= b.y + b.h + 0.5
+    }
+
+    function test_aSmallScreenReachesEverythingByScrolling_data() {
+        // 1366 x 768 at 150 % and 1920 x 1080 at 200 %, less a taskbar and
+        // the title bar, the window maximised
+        return [ { tag: "150 %", w: 910, h: 432 }, { tag: "200 %", w: 960, h: 460 } ]
+    }
+    function test_aSmallScreenReachesEverythingByScrolling(data) {
+        const view = item("shell.scroller")
+        verify(!view.scrollsX && !view.scrollsY, "a large window does not scroll")
+        win.minimumWidth = data.w
+        win.minimumHeight = data.h
+        win.width = data.w
+        win.height = data.h
+        waitForRendering(win.contentItem)
+        compare(view.scrollsX, data.w < 960)
+        verify(view.scrollsY)
+        // the content is as large as in the design's smallest window
+        compare(item("shell.workspace").width, 960)
+        compare(item("shell.workspace").height + win.height - view.height, 640)
+
+        // out of sight at first; the bars reach it
+        const status = item("status")
+        const below = () => status.mapToItem(view, 0, status.height).y - view.height
+        verify(below() > 1)
+        const bar = item("shell.scroller.vertical")
+        verify(bar.visible)
+        bar.position = 1 - bar.size
+        verify(below() <= 0.5, "the status bar is " + below() + " below the window")
+        bar.position = 0
+
+        // the wheel, where nothing else takes it
+        const rail = item("rail-puzzle")
+        mouseWheel(rail, 4, 4, 0, -4 * 120)
+        tryVerify(() => view.contentY > 0, 1000)
+        view.contentY = 0
+
+        // Tab brings what it reaches into view
+        for (let i = 0; i < 60; i++) {
+            keyClick(Qt.Key_Tab)
+            const f = win.activeFocusItem
+            if (f === null || f.height > view.height - 20 || f.width > view.width - 20)
+                continue
+            const at = f.mapToItem(view, 0, 0)
+            if (!win.within(f, item("shell.workspace")))
+                continue
+            verify(at.y >= -0.5 && at.y + f.height <= view.height + 0.5, f.objectName + " at " + at.y)
+            verify(at.x >= -0.5 && at.x + f.width <= view.width + 0.5, f.objectName + " at x " + at.x)
+        }
+
+        // both cards collapsed need less width
+        App.layout.leftCollapsed = true
+        App.layout.rightCollapsed = true
+        tryVerify(() => !view.scrollsX, 1000)
+        compare(view.contentX, 0)
+    }
+
+    function test_dialogsFitASmallScreen() {
+        win.minimumWidth = 910
+        win.minimumHeight = 432
+        win.width = 910
+        win.height = 432
+        waitForRendering(win.contentItem)
+        App.document.openFile(Qt.resolvedUrl("../../../examples/PelikanBurr.xmpuzzle"))
+        for (const [command, name] of [["editcomment", "shell.comment.dialog"],
+                                       ["settings", "settings.dialog"], ["help.shortcuts", "help.shortcuts.dialog"],
+                                       ["about", "shell.about.dialog"], ["export.stl", "export.stl.dialog"],
+                                       ["export.vector", "export.vector.dialog"], ["export.image", "export.image.dialog"],
+                                       ["status", "tools.status.dialog"], ["file.convert", "tools.convert.dialog"],
+                                       ["file.importAssemblies", "tools.import.dialog"]]) {
+            App.commands.trigger(command)
+            const d = findChild(win, name)
+            verify(d !== null, "no dialog " + name + " for " + command)
+            tryVerify(() => d.opened, 2000, name)
+            verify(d.y >= 0 && d.y + d.height <= win.height + 1, name + ": " + d.y + " + " + d.height)
+            verify(d.x >= 0 && d.x + d.width <= win.width + 1, name + ": " + d.x + " + " + d.width)
+            d.close()
+            tryVerify(() => !d.visible, 2000)
+        }
     }
 
     function test_narrowWindowWithBothCardsCollapsedStaysUsable_data() {

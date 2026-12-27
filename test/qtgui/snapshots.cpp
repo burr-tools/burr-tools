@@ -6,6 +6,8 @@
 #include <QColor>
 #include <QDir>
 #include <QFileInfo>
+#include <QCursor>
+#include <QGuiApplication>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTest>
@@ -196,6 +198,11 @@ QSize Snapshots::grabSize(QQuickItem * item) const {
 
 qreal Snapshots::ratio(QQuickItem * item) const {
   return item && item->window() ? item->window()->effectiveDevicePixelRatio() : 1.0;
+}
+
+int Snapshots::forcedCursor(void) const {
+  const QCursor * c = QGuiApplication::overrideCursor();
+  return c ? static_cast<int>(c->shape()) : -1;
 }
 
 void Snapshots::leaveNoRoomForSolutions(bool full) {

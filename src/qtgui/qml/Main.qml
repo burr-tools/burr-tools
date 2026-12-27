@@ -33,8 +33,11 @@ ApplicationWindow {
 
     width: Math.min(1600, Screen.desktopAvailableWidth * 0.92)
     height: Math.min(1000, Screen.desktopAvailableHeight * 0.92)
-    minimumWidth: 960
-    minimumHeight: 640
+    // the design's minimum; less on a screen that is smaller (place)
+    readonly property int designWidth: 960
+    readonly property int designHeight: 640
+    minimumWidth: designWidth
+    minimumHeight: designHeight
     title: App.document.windowTitle
     color: Theme.bg
     font.pixelSize: Theme.fontBody
@@ -73,7 +76,9 @@ ApplicationWindow {
     // if that is still on a screen; else, and on the first start, it is
     // centred on the screen's free area (App.windowPlacement)
     function place() {
-        const p = App.windowPlacement(win.minimumWidth, win.minimumHeight)
+        const p = App.windowPlacement(win.designWidth, win.designHeight)
+        win.minimumWidth = p.minimumWidth
+        win.minimumHeight = p.minimumHeight
         win.x = p.x
         win.y = p.y
         win.width = p.width
@@ -140,7 +145,7 @@ ApplicationWindow {
     property bool quitApproved: false
     property int restoreVisibility: Window.Windowed
 
-    Binding { target: App.layout; property: "windowWidth"; value: win.width }
+    Binding { target: App.layout; property: "windowWidth"; value: scroller.contentWidth }
 
     /* Collapse and expand keep the keyboard: when a side swaps its card for
      * its rail (or back), focus that was on the button that did it moves to
@@ -325,236 +330,283 @@ ApplicationWindow {
 
     // --- layout -----------------------------------------------------------
 
-    Loader {
-        id: workspace
-        objectName: "shell.workspace"
+    /* The workspace fills the window. In one smaller than the design's
+     * minimum -- a small screen, or a large scale -- it keeps the least size
+     * it can be used at and scrolls: by the bars, by the wheel where nothing
+     * else takes it, and after the keyboard's focus. Never by dragging: a
+     * drag is the 3D view's and the grid's. */
+    Flickable {
+        id: scroller
+        objectName: "shell.scroller"
         anchors.fill: parent
-        active: win.contentStarted
-        sourceComponent: Component {
-            Item {
-                WorkspaceRail { // ②
-                    id: rail
-                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                }
+        interactive: false
+        clip: scrollsX || scrollsY
+        boundsBehavior: Flickable.StopAtBounds
+        readonly property bool scrollsX: contentWidth > width
+        readonly property bool scrollsY: contentHeight > height
+        contentWidth: Math.max(width, App.layout.leastWidth)
+        // the window's height counts the menu bar, the content's does not
+        contentHeight: height + Math.max(0, win.designHeight - win.height)
+        // room at the ends for the bars, which lie over the content
+        rightMargin: scrollsY ? verticalBar.width : 0
+        bottomMargin: scrollsX ? horizontalBar.height : 0
+        onWidthChanged: returnToBounds()
+        onHeightChanged: returnToBounds()
+        onContentWidthChanged: returnToBounds()
+        onContentHeightChanged: returnToBounds()
+        ScrollBar.vertical: ScrollBar {
+            id: verticalBar
+            objectName: "shell.scroller.vertical"
+            policy: scroller.scrollsY ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+        }
+        ScrollBar.horizontal: ScrollBar {
+            id: horizontalBar
+            objectName: "shell.scroller.horizontal"
+            policy: scroller.scrollsX ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+        }
+        WheelHandler {
+            enabled: scroller.scrollsX || scroller.scrollsY
+            acceptedModifiers: Qt.NoModifier
+            onWheel: (event) => scroller.scrollBy(-event.angleDelta.x / 2, -event.angleDelta.y / 2)
+        }
+        function scrollBy(dx: real, dy: real): void {
+            contentX = Math.max(0, Math.min(contentWidth + rightMargin - width, contentX + dx))
+            contentY = Math.max(0, Math.min(contentHeight + bottomMargin - height, contentY + dy))
+        }
+        ScrollToFocus { view: scroller; follow: scroller.scrollsX || scroller.scrollsY }
 
+        Loader {
+            id: workspace
+            objectName: "shell.workspace"
+            width: scroller.contentWidth
+            height: scroller.contentHeight
+            active: win.contentStarted
+            sourceComponent: Component {
                 Item {
-                    id: mainArea
-                    anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                    WorkspaceRail { // ②
+                        id: rail
+                        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                    }
 
                     Item {
-                        id: body
-                        objectName: "workspace"
-                        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: statusBar.top; margins: Theme.bodyPadding }
+                        id: mainArea
+                        anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
 
-                        readonly property int ws: App.layout.workspace
-                        /* Puzzle's cards are left for later (App.builds): the app opens in
-                         * Entities, and they cost its start 35-50 ms (a tile and a chip for
-                         * every piece and shape). The queue makes them a second after the
-                         * start (after the lists, App's first job), one card at a time, each over several frames (an
-                         * asynchronous Loader: a few ms a frame); or at once, when Puzzle
-                         * shows first. Then they are kept. The Solver's two follow, the
-                         * same way. */
-                        readonly property bool puzzleShown: ws === LayoutController.Puzzle
-                        readonly property bool solverShown: ws === LayoutController.Solver
-                        BuildJob { id: puzzleLeftJob; queue: App.builds; waits: true; needed: body.puzzleShown }
-                        BuildJob { id: puzzleRightJob; queue: App.builds; waits: true; needed: body.puzzleShown }
-                        BuildJob { id: solverLeftJob; queue: App.builds; waits: true; needed: body.solverShown }
-                        BuildJob { id: solverRightJob; queue: App.builds; waits: true; needed: body.solverShown }
-                        // the swap's bindings settle first, then the keyboard follows
-                        readonly property bool leftRail: App.layout.leftShownAsRail
-                        readonly property bool rightRail: App.layout.rightShownAsRail
-                        onLeftRailChanged: Qt.callLater(win.keepToggleFocus, leftSlot)
-                        onRightRailChanged: Qt.callLater(win.keepToggleFocus, rightSlot)
+                        Item {
+                            id: body
+                            objectName: "workspace"
+                            anchors { left: parent.left; right: parent.right; top: parent.top; bottom: statusBar.top; margins: Theme.bodyPadding }
 
-                        CardSlot { // ③
-                            id: leftSlot
-                            objectName: "workspace.left"
-                            anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                            target: App.layout.leftWidth
+                            readonly property int ws: App.layout.workspace
+                            /* Puzzle's cards are left for later (App.builds): the app opens in
+                             * Entities, and they cost its start 35-50 ms (a tile and a chip for
+                             * every piece and shape). The queue makes them a second after the
+                             * start (after the lists, App's first job), one card at a time, each over several frames (an
+                             * asynchronous Loader: a few ms a frame); or at once, when Puzzle
+                             * shows first. Then they are kept. The Solver's two follow, the
+                             * same way. */
+                            readonly property bool puzzleShown: ws === LayoutController.Puzzle
+                            readonly property bool solverShown: ws === LayoutController.Solver
+                            BuildJob { id: puzzleLeftJob; queue: App.builds; waits: true; needed: body.puzzleShown }
+                            BuildJob { id: puzzleRightJob; queue: App.builds; waits: true; needed: body.puzzleShown }
+                            BuildJob { id: solverLeftJob; queue: App.builds; waits: true; needed: body.solverShown }
+                            BuildJob { id: solverRightJob; queue: App.builds; waits: true; needed: body.solverShown }
+                            // the swap's bindings settle first, then the keyboard follows
+                            readonly property bool leftRail: App.layout.leftShownAsRail
+                            readonly property bool rightRail: App.layout.rightShownAsRail
+                            onLeftRailChanged: Qt.callLater(win.keepToggleFocus, leftSlot)
+                            onRightRailChanged: Qt.callLater(win.keepToggleFocus, rightSlot)
 
-                            ShapesCard {
+                            CardSlot { // ③
+                                id: leftSlot
+                                objectName: "workspace.left"
                                 anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                                width: leftSlot.cardWidth
-                                visible: body.ws === LayoutController.Entities && !App.layout.leftShownAsRail
-                            }
-                            Loader {
-                                objectName: "puzzle.left.loader"
-                                anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                                width: leftSlot.cardWidth
-                                active: puzzleLeftJob.granted
-                                // shown while loading: made at once (a Loader turned synchronous finishes)
-                                asynchronous: !puzzleLeftJob.needed
-                                onStatusChanged: if (status !== Loader.Loading) puzzleLeftJob.finish()
-                                visible: body.ws === LayoutController.Puzzle && !App.layout.leftShownAsRail
-                                sourceComponent: Component {
-                                    PuzzleLeftCard { onSetRangeRequested: win.showDialog(setRangeDialog) }
+                                target: App.layout.leftWidth
+
+                                ShapesCard {
+                                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                                    width: leftSlot.cardWidth
+                                    visible: body.ws === LayoutController.Entities && !App.layout.leftShownAsRail
+                                }
+                                Loader {
+                                    objectName: "puzzle.left.loader"
+                                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                                    width: leftSlot.cardWidth
+                                    active: puzzleLeftJob.granted
+                                    // shown while loading: made at once (a Loader turned synchronous finishes)
+                                    asynchronous: !puzzleLeftJob.needed
+                                    onStatusChanged: if (status !== Loader.Loading) puzzleLeftJob.finish()
+                                    visible: body.ws === LayoutController.Puzzle && !App.layout.leftShownAsRail
+                                    sourceComponent: Component {
+                                        PuzzleLeftCard { onSetRangeRequested: win.showDialog(setRangeDialog) }
+                                    }
+                                }
+                                Loader {
+                                    objectName: "solver.left.loader"
+                                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                                    width: leftSlot.cardWidth
+                                    active: solverLeftJob.granted
+                                    asynchronous: !solverLeftJob.needed
+                                    onStatusChanged: if (status !== Loader.Loading) solverLeftJob.finish()
+                                    visible: body.ws === LayoutController.Solver && !App.layout.leftShownAsRail
+                                    sourceComponent: Component { SolverLeftCard {} }
+                                }
+                                CollapsedRail {
+                                    objectName: "workspace.left.rail"
+                                    anchors.fill: parent
+                                    visible: App.layout.leftShownAsRail
+                                    expandIcon: "panelL"
+                                    expandObjectName: "workspace.left.rail.expand"
+                                    title: body.ws === LayoutController.Entities ? qsTr("Shapes")
+                                         : body.ws === LayoutController.Puzzle ? qsTr("Problems") : qsTr("Solver")
+                                    onExpandClicked: App.layout.leftCollapsed = false
+                                    list: [
+                                        CollapsedShapes {
+                                            anchors.fill: parent
+                                            visible: body.ws === LayoutController.Entities
+                                        },
+                                        CollapsedProblems {
+                                            anchors.fill: parent
+                                            visible: body.ws === LayoutController.Puzzle
+                                        }
+                                    ]
                                 }
                             }
-                            Loader {
-                                objectName: "solver.left.loader"
-                                anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                                width: leftSlot.cardWidth
-                                active: solverLeftJob.granted
-                                asynchronous: !solverLeftJob.needed
-                                onStatusChanged: if (status !== Loader.Loading) solverLeftJob.finish()
-                                visible: body.ws === LayoutController.Solver && !App.layout.leftShownAsRail
-                                sourceComponent: Component { SolverLeftCard {} }
-                            }
-                            CollapsedRail {
-                                objectName: "workspace.left.rail"
-                                anchors.fill: parent
-                                visible: App.layout.leftShownAsRail
-                                expandIcon: "panelL"
-                                expandObjectName: "workspace.left.rail.expand"
-                                title: body.ws === LayoutController.Entities ? qsTr("Shapes")
-                                     : body.ws === LayoutController.Puzzle ? qsTr("Problems") : qsTr("Solver")
-                                onExpandClicked: App.layout.leftCollapsed = false
-                                list: [
-                                    CollapsedShapes {
-                                        anchors.fill: parent
-                                        visible: body.ws === LayoutController.Entities
-                                    },
-                                    CollapsedProblems {
-                                        anchors.fill: parent
-                                        visible: body.ws === LayoutController.Puzzle
-                                    }
-                                ]
-                            }
-                        }
 
-                        ViewportCard { // ④
-                            id: centre
-                            anchors { left: leftSlot.right; leftMargin: Theme.cardGap; right: rightSlot.left; rightMargin: Theme.cardGap
-                                      top: parent.top; bottom: parent.bottom }
-                            // the player's Analyse gave up the keyboard: to the list, or to Manage
-                            onSolverFocusAway: (hidden) => {
-                                const card = solverRightLoader.item as SolverRightCard
-                                if (card)
-                                    card.focusAfterAnalyse(hidden)
+                            ViewportCard { // ④
+                                id: centre
+                                anchors { left: leftSlot.right; leftMargin: Theme.cardGap; right: rightSlot.left; rightMargin: Theme.cardGap
+                                          top: parent.top; bottom: parent.bottom }
+                                // the player's Analyse gave up the keyboard: to the list, or to Manage
+                                onSolverFocusAway: (hidden) => {
+                                    const card = solverRightLoader.item as SolverRightCard
+                                    if (card)
+                                        card.focusAfterAnalyse(hidden)
+                                }
                             }
-                        }
 
-                        CardSlot { // ⑤
-                            id: rightSlot
-                            objectName: "workspace.right"
-                            anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
-                            target: App.layout.rightWidth
+                            CardSlot { // ⑤
+                                id: rightSlot
+                                objectName: "workspace.right"
+                                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                                target: App.layout.rightWidth
 
-                            VoxelEditorCard {
-                                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
-                                width: rightSlot.cardWidth
-                                visible: body.ws === LayoutController.Entities && !App.layout.rightShownAsRail
-                            }
-                            Loader {
-                                objectName: "puzzle.right.loader"
-                                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
-                                width: rightSlot.cardWidth
-                                active: puzzleRightJob.granted
-                                asynchronous: !puzzleRightJob.needed
-                                onStatusChanged: if (status !== Loader.Loading) puzzleRightJob.finish()
-                                visible: body.ws === LayoutController.Puzzle && !App.layout.rightShownAsRail
-                                sourceComponent: Component { PuzzleRightCard {} }
-                            }
-                            Loader {
-                                id: solverRightLoader
-                                objectName: "solver.right.loader"
-                                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
-                                width: rightSlot.cardWidth
-                                active: solverRightJob.granted
-                                asynchronous: !solverRightJob.needed
-                                onStatusChanged: if (status !== Loader.Loading) solverRightJob.finish()
-                                visible: body.ws === LayoutController.Solver && !App.layout.rightShownAsRail
-                                sourceComponent: Component {
-                                    SolverRightCard {
-                                        onRemoveRequested: (kind) => win.askRemoveSolutions(kind)
-                                        onExportRequested: {
-                                            App.stl.solutionShapes = App.solver.selectedShapes()
-                                            App.stl.solutionProblem = App.solver.problem
-                                            win.showDialog(stlDialog)
+                                VoxelEditorCard {
+                                    anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                                    width: rightSlot.cardWidth
+                                    visible: body.ws === LayoutController.Entities && !App.layout.rightShownAsRail
+                                }
+                                Loader {
+                                    objectName: "puzzle.right.loader"
+                                    anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                                    width: rightSlot.cardWidth
+                                    active: puzzleRightJob.granted
+                                    asynchronous: !puzzleRightJob.needed
+                                    onStatusChanged: if (status !== Loader.Loading) puzzleRightJob.finish()
+                                    visible: body.ws === LayoutController.Puzzle && !App.layout.rightShownAsRail
+                                    sourceComponent: Component { PuzzleRightCard {} }
+                                }
+                                Loader {
+                                    id: solverRightLoader
+                                    objectName: "solver.right.loader"
+                                    anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                                    width: rightSlot.cardWidth
+                                    active: solverRightJob.granted
+                                    asynchronous: !solverRightJob.needed
+                                    onStatusChanged: if (status !== Loader.Loading) solverRightJob.finish()
+                                    visible: body.ws === LayoutController.Solver && !App.layout.rightShownAsRail
+                                    sourceComponent: Component {
+                                        SolverRightCard {
+                                            onRemoveRequested: (kind) => win.askRemoveSolutions(kind)
+                                            onExportRequested: {
+                                                App.stl.solutionShapes = App.solver.selectedShapes()
+                                                App.stl.solutionProblem = App.solver.problem
+                                                win.showDialog(stlDialog)
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            CollapsedRail {
-                                objectName: "workspace.right.rail"
-                                anchors.fill: parent
-                                visible: App.layout.rightShownAsRail
-                                expandIcon: "panelR"
-                                expandObjectName: "workspace.right.rail.expand"
-                                // Puzzle's rail names its sections, not the card (CollapsedSections)
-                                title: body.ws === LayoutController.Entities ? qsTr("Voxel editor")
-                                     : body.ws === LayoutController.Puzzle ? "" : qsTr("Solutions")
-                                onExpandClicked: App.layout.rightCollapsed = false
-                                // the drawing colour (C09), Default as the shape's
-                                Rectangle {
-                                    objectName: "entities.editor.colour.rail"
-                                    visible: body.ws === LayoutController.Entities
-                                    width: 28
-                                    height: 28
-                                    radius: 7
-                                    color: App.colours.drawShown.valid ? App.colours.drawShown : Theme.panel2
-                                    border.width: 1
-                                    border.color: Theme.line2
-                                    Accessible.role: Accessible.StaticText
-                                    Accessible.name: qsTr("Drawing colour: %1").arg(App.colours.drawName)
-                                    HoverHandler { id: railColourHover }
-                                    BtToolTip { shown: railColourHover.hovered; text: qsTr("Drawing colour: %1").arg(App.colours.drawName) }
-                                }
-                                list: [
-                                    CollapsedSections {
-                                        anchors.fill: parent
-                                        visible: body.ws === LayoutController.Puzzle
+                                CollapsedRail {
+                                    objectName: "workspace.right.rail"
+                                    anchors.fill: parent
+                                    visible: App.layout.rightShownAsRail
+                                    expandIcon: "panelR"
+                                    expandObjectName: "workspace.right.rail.expand"
+                                    // Puzzle's rail names its sections, not the card (CollapsedSections)
+                                    title: body.ws === LayoutController.Entities ? qsTr("Voxel editor")
+                                         : body.ws === LayoutController.Puzzle ? "" : qsTr("Solutions")
+                                    onExpandClicked: App.layout.rightCollapsed = false
+                                    // the drawing colour (C09), Default as the shape's
+                                    Rectangle {
+                                        objectName: "entities.editor.colour.rail"
+                                        visible: body.ws === LayoutController.Entities
+                                        width: 28
+                                        height: 28
+                                        radius: 7
+                                        color: App.colours.drawShown.valid ? App.colours.drawShown : Theme.panel2
+                                        border.width: 1
+                                        border.color: Theme.line2
+                                        Accessible.role: Accessible.StaticText
+                                        Accessible.name: qsTr("Drawing colour: %1").arg(App.colours.drawName)
+                                        HoverHandler { id: railColourHover }
+                                        BtToolTip { shown: railColourHover.hovered; text: qsTr("Drawing colour: %1").arg(App.colours.drawName) }
                                     }
-                                ]
+                                    list: [
+                                        CollapsedSections {
+                                            anchors.fill: parent
+                                            visible: body.ws === LayoutController.Puzzle
+                                        }
+                                    ]
+                                }
                             }
-                        }
 
-                        // the right card's edge, in the gap before it
-                        Item { // ⑨
-                            id: rightEdge
-                            objectName: "workspace.right.resize"
-                            visible: App.layout.rightResizable
-                            x: rightSlot.x - Theme.cardGap / 2 - width / 2
-                            width: Theme.cardEdgeHit
-                            anchors { top: parent.top; bottom: parent.bottom }
-                            z: 1
-                            Accessible.ignored: true    // the mouse's; the card's width is no setting
-                            property real startWidth: 0
-                            // the drag's way left, read through a binding (the handler's own
-                            // signal is not named after the property)
-                            readonly property real dragX: edgeDrag.activeTranslation.x
-                            // once the start is known (set as the drag becomes active)
-                            onDragXChanged: if (rightSlot.dragging) App.layout.dragRightWidth(rightEdge.startWidth - rightEdge.dragX)
-                            Rectangle {
-                                objectName: "workspace.right.resize.line"
-                                anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; bottom: parent.bottom }
-                                width: Theme.cardEdgeLine
-                                radius: width / 2
-                                color: Theme.accent
-                                opacity: edgeDrag.active ? 1 : edgeHover.hovered ? 0.6 : 0
-                                Behavior on opacity { NumberAnimation { duration: Theme.durSwitch } }
-                            }
-                            HoverHandler { id: edgeHover; cursorShape: Qt.SplitHCursor }
-                            DragHandler {
-                                id: edgeDrag
-                                target: null
-                                yAxis.enabled: false
-                                cursorShape: Qt.SplitHCursor
-                                onActiveChanged: {
-                                    rightSlot.dragging = edgeDrag.active
-                                    if (edgeDrag.active)
-                                        rightEdge.startWidth = App.layout.rightWidth
-                                    else
-                                        App.layout.keepRightWidth()
+                            // the right card's edge, in the gap before it
+                            Item { // ⑨
+                                id: rightEdge
+                                objectName: "workspace.right.resize"
+                                visible: App.layout.rightResizable
+                                x: rightSlot.x - Theme.cardGap / 2 - width / 2
+                                width: Theme.cardEdgeHit
+                                anchors { top: parent.top; bottom: parent.bottom }
+                                z: 1
+                                Accessible.ignored: true    // the mouse's; the card's width is no setting
+                                property real startWidth: 0
+                                // the drag's way left, read through a binding (the handler's own
+                                // signal is not named after the property)
+                                readonly property real dragX: edgeDrag.activeTranslation.x
+                                // once the start is known (set as the drag becomes active)
+                                onDragXChanged: if (rightSlot.dragging) App.layout.dragRightWidth(rightEdge.startWidth - rightEdge.dragX)
+                                Rectangle {
+                                    objectName: "workspace.right.resize.line"
+                                    anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; bottom: parent.bottom }
+                                    width: Theme.cardEdgeLine
+                                    radius: width / 2
+                                    color: Theme.accent
+                                    opacity: edgeDrag.active ? 1 : edgeHover.hovered ? 0.6 : 0
+                                    Behavior on opacity { NumberAnimation { duration: Theme.durSwitch } }
+                                }
+                                HoverHandler { id: edgeHover; cursorShape: Qt.SplitHCursor }
+                                DragHandler {
+                                    id: edgeDrag
+                                    target: null
+                                    yAxis.enabled: false
+                                    cursorShape: Qt.SplitHCursor
+                                    onActiveChanged: {
+                                        rightSlot.dragging = edgeDrag.active
+                                        if (edgeDrag.active)
+                                            rightEdge.startWidth = App.layout.rightWidth
+                                        else
+                                            App.layout.keepRightWidth()
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    StatusBar { // ⑥
-                        id: statusBar
-                        objectName: "status"
-                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                        StatusBar { // ⑥
+                            id: statusBar
+                            objectName: "status"
+                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                        }
                     }
                 }
             }
