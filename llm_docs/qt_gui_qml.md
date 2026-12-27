@@ -41,10 +41,14 @@ For `src/qtgui/qml/`. Accessibility rules are in `llm_docs/qt_gui_accessibility.
   helped (a method call through a Qt base type), update the baseline in the
   same change and say why.
 - **Dialogs:** their own file, a `Loader { active: false; source: … }` in
-  `Main.qml`, opened with `showDialog()`, counted in `modalOpen` (message
-  dialogs too). Build them on `BtDialog`: set `title` (its accessible name),
-  `defaultButton` (Enter presses it) and, where a field should take the
-  keyboard first, `initialFocus`.
+  `Main.qml`, opened with `showDialog()`, counted in `modalOpen`. Build them
+  on `BtDialog`: set `title` (its accessible name), `defaultButton` (Enter
+  presses it, unless another button has the focus) and, where a field should
+  take the keyboard first, `initialFocus`. To say or ask something use
+  `NoticeDialog`, before a loss `ConfirmDialog`; never `MessageDialog`,
+  `ColorDialog` or a system dialog (`win.askNatively` in `Main.qml` is for
+  unsaved changes and drops only). Only `FileDialog` and `FolderDialog` are
+  the platform's.
 - **Start-up:** nothing before the first frame that the first frame does
   not need (`startContent()`, dialogs on demand). Measure with
   `BURRTOOLS_STARTUP_TRACE`; the performance guide

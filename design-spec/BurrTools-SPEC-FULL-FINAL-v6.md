@@ -121,6 +121,20 @@ Preserve legacy *functional* behaviour; match the reference screenshots and the 
 
 # Revisions log
 
+## Rev 6.1 — decisions of 2026-12-27, before the Qt GUI becomes the default program
+| # | Change | Where |
+|---|---|---|
+| 1 | **Sidebars are designed not to need resizing.** First principle of this UI: a side card is never so full that a user would have to widen it. What does not fit is grouped, shortened with a tooltip, or moved. **Movements is the one exception**, because the width its tree needs varies with the puzzle. Dividers for the other cards MAY come later if a need shows | Design principles (10), C21 |
+| 2 | **The 2D grid does not draw the layer below** (legacy showed its filled cells very faintly). Where the edited layer sits in the shape is the 3D view's to show, with the active layer slab | C08, C06 |
+| 3 | **3D editing is one voxel per click**; a drag always moves the view. Legacy's drag editing is not coming back | C06 |
+| 4 | **Voxel style stays in Settings only**: it is not changed often enough for the Display menu | C06, C12 |
+| 5 | **View choices kept across restarts:** *In this puzzle* as table or chips (default now **table**), *All pieces* open, *Groups* and *Colour rules* (default now **collapsed**) and *Movement* open, solutions as list or slider, *Show through solid pieces*. No others were added | overview/03, contract, C16, C17, C20, C21 |
+| 6 | **Solutions start sorted by level, highest first** (by number while none has a level). The order is not kept across restarts. **While a search runs the selection follows the best solution**, until the user selects another | C20 |
+| 7 | **+1 All** is a button in the *In this puzzle* header; *Show as chips / Show as table* moved into its ⋯ menu | C16 |
+| 8 | **The whole window takes a dropped puzzle file** | C00 |
+| 9 | **One kind of dialog:** messages, questions and choosers are the program's own dialog. The system's are the file and folder pickers and, on Windows and macOS, the questions about unsaved changes and a dropped file | C00, C09 |
+| 10 | **The hand closes** (`grabbing`) once a drag in a list has started — a shape, a problem, a piece's chip or tile — and stays closed wherever the pointer goes, until the drop or Esc | C01, C16 |
+
 ## Rev 6.0 — final: density, keyboard, help window
 | # | Change | Where |
 |---|---|---|
@@ -285,6 +299,7 @@ The Entities tab is powerful but hard to learn and slow to use:
 | 7 | **Non-destructive by default** | Blocked operations explain why in the status bar; nothing is silently deleted (see OQ-5). |
 | 8 | **Identity is position** | Shape ids `S1…SN` are list order; reordering renumbers. |
 | 9 | **Progressive collapse** | Sidebars collapse to 48 dp rails (40 in Minimal, `Ctrl+[` / `Ctrl+]`); focus modes maximise 2D or 3D; `Esc` always steps back. |
+| 10 | **A sidebar never needs resizing** (2026-12-27) | A side card is not filled until a user would want it wider. Movements is the one exception: its tree needs a width that varies with the puzzle, so its card can be dragged wider |
 
 
 ---
@@ -406,14 +421,15 @@ Rule: **each state variable has exactly one owner**; all views derive from it. C
 | `camera` (+ `camera_animation`, `cube_hover`) | azimuth/elevation/roll/zoom/pan; 360 ms eased animation | Viewport | session | orbit/pan/zoom, view cube, `Home`/`F` | 3D, view cube |
 | `display.axes`/`bounds`/`layerSlab` | bools, **true** | Viewport | **persist** | Display menu | 3D |
 | `display.dimOtherLayers` | bool, **false** | Viewport | **persist** | Display menu | 3D |
+| `display.edgesOnly` | bool, **false** | Viewport | **persist** | Display menu ▸ **Real edges only**, shown only while Voxel style is Flat (2026-12-26) | 3D |
 | `colourView` | `piece`\|`voxel`, default `piece` | View prefs | **persist** | **Display menu ▸ Voxel colour** | 3D |
 | `projection` | `perspective`\|`orthographic`, default `perspective` | View prefs | **persist** | **Display menu ▸ Projection** | 3D |
 | `applyToAllShapes` | bool, false | Voxel editor (Grid size) | session | Grid-size switch | Grid-size edits |
-| `inspector.open.{transform,fit,repair}` | bool; transform=T, fit=F, repair=F | Inspector | **persist** | accordion headers | accordion |
+| `inspector.open.{transform,fit,repair}` | bool, all **false** (as built, 2026-10-29) | Inspector | **persist** | accordion headers | accordion |
 | `layout.leftCollapsed` / `rightCollapsed` | bool, false | Layout | **persist** | collapse/expand buttons | layout |
 | `layout.focus` | `none`\|`2d`\|`3d`, none | Layout | session (never restored) | Focus buttons, Esc | layout, toolbar compact mode |
 | `settings.*` | see C12 | Config | **persist** (config file) | Settings dialog | 3D, tooltips, undo depth, threads… |
-| `theme` | `light`, `dark` or `system` (follows the OS when available, else light); default system | Config | **persist** | Settings ▸ General | all widgets |
+| `theme` | `light`, `dark` or `system` (follows the OS when available, else light); default **light** (as built) | Config | **persist** | Settings ▸ General | all widgets |
 | `status.flash` | string + timer 2400 ms | Status bar | transient | blocked/complete messages | status text |
 
 Persist keys SHOULD go through the app's existing config mechanism (same store as legacy Config). Names: `ui.entities.<state>`.
@@ -444,8 +460,9 @@ Shape *order* is user-visible and persisted with the puzzle (legacy ←/→ reor
 | `problems[]` | list of Problem {label, result_shape, pieces{shape → {min, max, range?, group?}}, groups[], colour_rules[piece_colour][result_colour]} | Model (file) | **with file** | Puzzle controllers | Puzzle UI, Solver |
 | `problem_index` | int | Puzzle | session (per file) | problems list | everything in the tab |
 | `puzzle_selected_piece` | shape ref | Puzzle | session | tiles, chips, table, 3D click | selected-piece card, 3D "Selected" slot, frames |
-| `pieces_view` | chips \| table | Puzzle | session | segmented control | In this puzzle |
-| `all_pieces_open` | bool | Puzzle | session | header | library |
+| `pieces_view` | chips \| table, default **table** (2026-12-27) | Puzzle | **persist** | the ⋯ menu's first item | In this puzzle |
+| `all_pieces_open` | bool, true | Puzzle | **persist** (2026-12-27) | header | library |
+| `rules_open.{piece,groups,rules,movement}` | bool; piece **true**, groups and rules **false**, movement **true** (2026-12-27) | Puzzle | **persist**, but `piece`: session | section headers | right card |
 | `drag` | none \| {shape, from: library\|used} | Puzzle | transient | drag events | drop-zone highlight |
 Derived: `piece_in_puzzle = max > 0`; `piece_is_range = range flag (min ≠ max possible)`; `copies[]` = every copy of every used piece (max copies, those ≥ min are *optional*); `result_range` = fixed … fixed+variable voxels; `pieces_voxels` = Σ min·v … Σ max·v; `fits`; `holes` (derived, see C16). Camera: unchanged (C06/C13) — the same camera object drives both workspaces.
 
@@ -456,7 +473,8 @@ Derived: `piece_in_puzzle = max > 0`; `piece_is_range = range flag (min ≠ max 
 | `solutions[]` (per problem) | with file | assemblies found (+ stored disassemblies / levels) |
 | `solver_state`, progress, counters, whether Movements is open | session | transient; `assembler_step` went with Step (2026-12-12) |
 | the right card's width while Movements is open | **persist** | `layout.solver.movementsWidth` (2026-12-13) |
-| `solutions_view`, `solutions_sort`, `selected_solution`, `move_position`, `play_speed`, `piece_visibility`, `display_xray` | session | view state; `display_xray` default **on** |
+| `solutions_view`, `display_xray` | **persist** (2026-12-27) | view state; defaults **list** and **on** |
+| `solutions_sort`, `selected_solution`, `move_position`, `play_speed`, `piece_visibility` | session | view state; the sort starts by **level**, highest first |
 Undo/redo does not cover solution deletion or analysis (they mark the document modified only).
 
 ## Density and help (Rev 6.0)
@@ -780,8 +798,8 @@ Variables: `workspace` (entities|puzzle|solver; set by the **workspace rail**, C
 | `problems[]` | `{ index, id_text ("P"+(index+1)), label, result_shape, pieces{ shape → {min, max, range, group} }, groups[], colour_rules[][] }` | positional ids, editable labels |
 | `problem_index` | int | selected problem |
 | `puzzle_selected_piece` | shape ref | single selection across all views |
-| `pieces_view` | `chips`\|`table` | |
-| `all_pieces_open` | bool | |
+| `pieces_view` | `chips`\|`table` | default table; kept across restarts |
+| `all_pieces_open` | bool | default true; kept across restarts |
 | `drag` | none\|`{shape, from}` | drives `drop-ok` classes |
 | derived: `result_range`, `pieces_voxels`, `fits`, `holes`, `copies[]` | see overview/03 | `holes` is derived, never edited |
 Ids: `#pz-problems` (rows `.row[data-i]`, `#pz-new`), `#pz-result` (`#pz-change`), `#pz-used` (tiles `.ut[data-u]`, table `tr[data-u]`), `#pz-view-seg`, `#pz-more`, `#pz-lib-head`, `#pz-lib` (chips `.lc[data-u]`), `#pz-summary`, `#pz-sel` (`#pz-range` switch, steppers `[data-sf=min|max]`, group buttons `[data-grp]`), `#pz-groups`, `#pz-rules` (cells `.mxc[data-i][data-j]`, helpers `[data-rule]`).
@@ -799,12 +817,12 @@ Scene rule: object anchors are laid out in screen space; the camera rotation app
 | `solutions[]` | per found assembly `{ id, pieces, has_disassembly, level_only, cannot_disassemble, level[], moves }` | persisted with the file |
 | `solutions_shown` *(derived)* | list | `solutions` filtered by disassemblable when `disassemble ∨ drop_disassemblies`, ordered by display sort |
 | `solutions_view` | list \| slider | persists per session |
-| `solutions_sort` | `{ key (number\|level\|moves\|pieces), direction }` | click again reverses; default directions: number asc, others desc |
+| `solutions_sort` | `{ key (number\|level\|moves\|pieces), direction }` | click again reverses; default directions: number asc, others desc; starts as level desc, not kept |
 | `selected_solution` | index into `solutions_shown` | |
 | `move_position` | float 0…total_moves | player/scene |
 | `playing`, `play_speed` | bool, {0.5,1,2,4,8} | |
 | `piece_visibility` | map piece id (S2, S5.1…) → solid \| wireframe \| hidden | |
-| `display_xray` | bool (default true) | Display ▸ Show through solid pieces |
+| `display_xray` | bool (default true) | Display ▸ Show through solid pieces; kept across restarts |
 | `movements` | the Movements explorer: open, rows, selected row | `App.solver.movements` (2026-12-10); `explorer` and `assembler_step` went with Placements and Step |
 Ids: `#slv-problem`, `#slv-mode` (radio cards `[data-m=asm|dis]`, `#slv-drop`), `#slv-opts-head`, `#slv-opts`, `#slv-run` (`[data-r=prep|start|cont|stop]`), `#slv-bar`, `#slv-pct`, `#slv-stat`, `#slv-adv` (`[data-x=placements|movements|step]`), `#slv-view-seg`, `#slv-sel`, `#slv-list` (rows `.lrow[data-i][data-id]`, header `[data-sort]`), `#slv-slider`, `#slv-meta`, `#slv-player` (`[data-t=start|back|play|fwd|end]`, `#slv-speed`, `#slv-move`), `#slv-sort`, `#slv-act` (`[data-a=manage|stl]`), `#slv-pieces` (chips `.pvc[data-p]`), `#slv-show-all`, `#slv-drawer`. *(`#slv-adv` and `#slv-drawer` are gone: no Placements, Step or drawer. The implementation's ids are `solver.…` object names.)*
 Keyboard (Solver): `solver_key(context: list|slider|seek, key, shift)` implements the §8 map of `overview/04`; the view must **not** let viewport/toolbar presses take keyboard focus while a Solutions control is focused (`sticky_focus`), and must restore focus after re-rendering.
@@ -1087,7 +1105,7 @@ Machine-readable copy: `design-tokens.json`. All sizes in **dp** (× the dp rati
 | `line` | `#dde1e8` | `#2b303b` | 1 dp dividers, card borders, button borders |
 | `line2` | `#c6ccd7` | `#3a4150` | stronger borders (inputs, steppers, grid lines, dashed guides) |
 | `text` | `#1a1f29` | `#e7eaf0` | primary text |
-| `muted` | `#667085` | `#8d96a6` | secondary text, captions, inactive glyph strokes |
+| `muted` | `#5a6478` (was `#667085`; 2026-12-27, 4.5:1 on every ground) | `#8d96a6` | secondary text, captions, inactive glyph strokes |
 | `accent` | `#2f6df6` | `#5b9bff` | selection, focus ring, primary button, active states |
 | `accentSoft` | `rgba(47,109,246,.12)` | `rgba(91,155,255,.16)` | selected/hover fill |
 | `canvas` | `#e4e8ef` | `#0f1115` | 3D viewport background |
@@ -1095,6 +1113,7 @@ Machine-readable copy: `design-tokens.json`. All sizes in **dp** (× the dp rati
 | `axisY` | `#2fa85a` | `#4bd17f` | Y axis (green) |
 | `axisZ` | `#2f6df6` | `#5b9bff` | Z axis (blue) |
 | `danger` | `#d92d20` | `#ff7066` | destructive text, delete ghost, invalid placement |
+| `onDanger` | `#ffffff` | `#0b1220` | text on a `danger` button (2026-12-27, 4.5:1) |
 | `scrim` | `rgba(10,12,16,.5)` | same | modal backdrop |
 
 ### Fixed (theme-independent) palette
@@ -1422,6 +1441,22 @@ Left → right: **Brand** (18×18 rounded-5 gradient logo, "BurrTools" 13/700) �
 
 ## File ▸ New and the voxel type
 File ▸ New includes the one-time **voxel type** choice (Brick preselected; the five official types listed in C14); the type is fixed for the file's life — see **C14**.
+
+## A puzzle dropped on the window (2026-12-27)
+The whole window, menu bar and all, takes a puzzle file dragged from the file manager; while it is held over the window the window says "Open “name”". On the drop:
+| The window holds | Then |
+|---|---|
+| nothing yet (a new, untouched document) | the file opens |
+| a puzzle without unsaved changes | question: **Open here** (default) · Open in new window · Cancel |
+| a puzzle with unsaved changes | question: **Save and open here** (default) · Open in new window · Cancel |
+| a puzzle the solver is working on | question: **Open in new window** (default) · Cancel |
+| that same file | the status bar says it is already open |
+
+Not a puzzle: a message says which file and why, and names what can be opened; the open puzzle stays. Several files at once: "Drop one puzzle at a time". Nothing can be dropped while a dialog is open.
+
+## Dialogs (2026-12-27)
+Messages, questions and choosers are **one kind of dialog**, the program's own, the same on every system: a title, the text, and buttons that look like buttons, the default one filled. Focus starts on the first field, else on the default button; **Enter** presses the focused button, else the default one; **Esc** and a click outside cancel. In a question before a loss the default is Cancel. A screen reader reads the title and the text with the button focused.
+The system's own are the **file and folder pickers** and, **on Windows and macOS, the dialogs about unsaved changes and a dropped file** (the question, and the warning that it is no puzzle): a task dialog, on macOS an alert (2026-12-28), with the same texts and answers. Linux has no system message box; there the program's own dialog asks.
 
 ## Workspace switching (Rev 4.0)
 The **Entities / Puzzle / Solver switch moves from the top bar to the vertical workspace rail (C15)**. The top bar keeps the menu (File, Toggle 3D, Export, Status, Edit comment, Config, Help, About), the file name and the global buttons (Settings, theme).
@@ -1806,7 +1841,9 @@ Four tools numbered as in the tool strip: **1 Fixed · 2 Variable · 3 Erase · 
 | **Show** | ✓ Axes · ✓ Grid boundary · ✓ **Active layer slab** · ☐ **Dim other layers** | check | on, on, on, **off** | slab and dim rows are **disabled** (greyed, hint "needs Voxel editor") while the Voxel editor is not visible |
 | **Projection** | Perspective · Orthographic | radio | Perspective | replaces legacy glyph pair L92 |
 | **Voxel colour** | Piece colour · Voxel colour | radio | Piece colour | replaces legacy glyph pair L91 |
+| **Outlines** | ☐ Real edges only | check | off | shown only while *Voxel style* is Flat; lines at the real edges instead of around each voxel (legacy "edges"; added 2026-12-26, id `entities.viewport.display.edgesOnly`) |
 ids `entities.viewport.display.axes|bounds|layer|dim|persp|ortho|colourPiece|colourVoxel`. **Piece colour:** every voxel uses the shape colour. **Voxel colour:** each voxel uses its own colour index (Default = shape colour).
+*Voxel style* is not in this menu: it is changed too rarely, and stays in Settings (decided 2026-12-27).
 
 ## Overlays drawn in the scene
 | Overlay | Style | Toggle / visibility |
@@ -1832,6 +1869,7 @@ ids `entities.viewport.display.axes|bounds|layer|dim|persp|ortho|colourPiece|col
 * AC-C06-10 Ghost previews follow the table (incl. mirror/span copies, replace overlay, no ghost outside grid).
 * AC-C06-11 Hovering a 2D grid cell shows the same ghost in 3D at that cell of the active layer; clears on leave; honours quick-tool modifiers.
 * AC-C06-12 Click-vs-drag threshold 4 dp; middle/right never edit; each edit is one undo step; grid, layer dots, status update.
+* AC-C06-13 One click edits one voxel; a drag never edits, with or without a quick tool held (decided 2026-12-27; legacy edited every voxel a drag crossed).
 * AC-C06-13 Wheel zoom is smooth: one wheel notch produces an eased sequence of intermediate zoom levels over ≈ 0.3 s (no single-frame jump), consecutive notches accumulate into one continuous glide, trackpad/small deltas feel continuous, and Home/Fit or manual orbit during a zoom glide never snap.
 
 
@@ -1926,6 +1964,7 @@ ids `entities.editor.layer.<k>`.
 Background `panel2`; grid centred in the available area (both axes).
 * **Cell size** = `floor(min((areaW−70)/cols, (areaH−60)/rows))` clamped to **16…120 dp**; recomputed on resize/collapse/focus/size change.
 * **Cells**: `panel` fill; 1 dp gaps coloured `line2` (so grid lines are `line2`); outer border 1 dp `line2`; elevation shadow.
+* **Only the active layer is drawn** (decided 2026-12-27): legacy let the filled cells of the layer below show through very faintly. The 3D view shows where the layer sits, with the active layer slab.
 * **Fixed voxel**: solid fill of its colour. **Variable voxel**: diagonal hatch (45°, 6 dp stripes, colour @ 33 % / 13 %) + 2 dp dashed border (white @ 75 % over the fill, i.e. visibly dashed) in its colour. Colour = voxel colour index; **Default (index 0) renders as the shape colour**. (Grid always shows *voxel* colours, independent of the status-bar Piece/Voxel colour toggle.)
 * **Rulers**: row numbers to the left (`muted` 11, right-aligned, top = highest row index), column numbers below; a 3 dp line along the left edge in the **row-axis colour** and along the bottom edge in the **column-axis colour** (e.g. XY: green Y at left, red X at bottom — matches legacy L71 edge lines).
 * **Hover**: 2 dp `accent` inset outline on the cell; **tool cursor** (`edit-<tool in effect>`); the **same ghost preview appears in the 3D view** at that cell of the active layer (C06), for the tool in effect; status bar cursor readout "Cursor X1 Y2 · Z0" (column axis letter+index, row axis letter+index, `·`, layer-axis letter+layer index 0-based). Cleared on mouse leave.
@@ -1986,7 +2025,7 @@ Footer: padding 10×12, 1 dp top border, gap 12, aligned centre.
 Wraps to a second line if there are many colours (palette flex-wrap); the footer grows up to 3 rows then the palette scrolls.
 
 ### Colour menu (PR-11) — from `⋯` for the current colour, or right-click on any swatch (for that swatch)
-Items: **Edit colour…** · **Remove colour**. Both **disabled for Default**. Edit opens the toolkit/legacy colour chooser and updates the colour everywhere live. Remove deletes the colour; voxels using it are reassigned to Default; drawing colour becomes Default `[OQ-8]`.
+Items: **Edit colour…** · **Remove colour**. Both **disabled for Default**. Edit opens the program's own colour dialog (2026-12-27: saturation and brightness square, hue bar, hex number, the colour before and now; Enter is OK, Esc is Cancel) and updates the colour everywhere live. Remove deletes the colour; voxels using it are reassigned to Default; drawing colour becomes Default `[OQ-8]`.
 
 ### Add (`＋`)
 Opens the legacy colour chooser; on OK appends a new colour, selects it as drawing colour. (The mock appends a preset immediately — simplification.)
@@ -2138,6 +2177,8 @@ Replace the flat legacy Settings window (9 settings + Restore Defaults + Close) 
 ids: `settings.dialog`, `.search`, `.nav.<page>`, `.row.<key>`, `.reset.<page>`, `.restoreAll`, `.done`, `.close`.
 
 ## Settings catalogue (legacy → new)
+> **As built** (2026-12-26; `src/qtgui/README.md` ▸ *Settings*): `lights`, `fadePieces` and `glDisplayLists` have no row; lighting and fading are always on, and display lists do not exist. `undoDepth` is 50 by default. `theme` is Light by default. Where the text below differs, this wins.
+
 | Page | Key (config: use legacy key `[OQ-11]`) | Legacy label | New title | Control | Default | Range |
 |---|---|---|---|---|---|---|
 | General | `undoDepth` | Undo History Depth | Undo history depth | **Dropdown** with exactly **25 · 50 · 100 · 200 · 500** (PR-19) | **25** | those five values only |
@@ -2355,7 +2396,7 @@ Ids are **positional**: problems are **P1…PN** in list order (like shapes S1�
 |---|---|---|
 | 1 | **Problems** (header 36 dp: title, count chip, **+ New** primary) | List of problem rows (34 dp, max ≈ 140 dp then scrolls) |
 | 2 | **Result** (36 dp header) | The **Result card** |
-| 3 | **In this puzzle** (36 dp header, never wraps: title, count chip, **Chips ⁄ Table** segmented, **⋯** menu) | The pieces used by this problem; flexible height (≥ 96 dp), scrolls |
+| 3 | **In this puzzle** (36 dp header, never wraps: title, count chip, **+1 All**, **⋯** menu) | The pieces used by this problem; flexible height (≥ 96 dp), scrolls |
 | 4 | **All pieces** (36 dp collapsible header: title, count chip, hint "drag, double-click or + to add", chevron) | Every shape except the result, as chips; max ≈ 210 dp, scrolls; collapsible |
 | 5 | **Summary strip** (fixed at the bottom) | Fit status + totals |
 
@@ -2367,9 +2408,10 @@ Row = **grip** (drag handle, tooltip "Drag to reorder") · **P-chip** (accent-bl
 Shape chip (shape colour, id) · **name** (shape label or "Result piece") · "N voxels · can hold A–B" (fixed count … fixed + variable count) · **Change…** button → popover list of all shapes (chip, label, voxel count); choosing one makes it the result. Also available as "Set as result" in any piece's context menu. A shape chosen as result is removed from this problem's pieces. *Replaces legacy:* the "Result: S1 – Target" bar + **Set Result** (L103).
 
 ## 3. In this puzzle (the used pieces)
-**Chips view** (default): **fixed-size tiles 96 × 50 dp** (78 × 46 in Minimal; 3 per row), no hover resizing. Tile = 6 dp shape-colour stripe · grip dots · **id** · label (ellipsised) · **G-badge** (e.g. "G1") when the piece is in a group · a stepper row **[−] count [+]** that is **always visible**: the count reads **×N** for a fixed count or **min–max** for a range; **+/−** change the count (for a range: the maximum; the minimum follows if needed); at **0 the piece leaves the puzzle**. Click selects the piece (drives the selected-piece card and the 3D "Selected" slot); right-click menu: *One more, One fewer, Remove from puzzle, Set as result*. Tiles are draggable (see below).
-**Table view** (the power-edit view; replaces the legacy Problem Details dialog): columns **Shape** (shape-coloured cell, "S6 – A") · **Count** (number input; for a range two inputs "min – max") · **Range** (checkbox) · **Group** (select: –, G1…, + New). Inputs commit on change/Tab; clicking a row selects the piece. The view choice persists per session.
-**⋯ menu:** *Add one of each piece* (+1 for every shape, adding the missing ones) · **Set range for all pieces…** (opens a small dialog with two inline-label steppers **Min** (≥ 0) and **Max** (≥ 1, raised to Min if lower); **Apply** gives every piece currently in the puzzle that minimum and maximum — legacy *bulk range* window; Cancel closes) · *Remove all pieces*.
+**Chips view**: **fixed-size tiles 96 × 50 dp** (78 × 46 in Minimal; 3 per row), no hover resizing. Tile = 6 dp shape-colour stripe · grip dots · **id** · label (ellipsised) · **G-badge** (e.g. "G1") when the piece is in a group · a stepper row **[−] count [+]** that is **always visible**: the count reads **×N** for a fixed count or **min–max** for a range; **+/−** change the count (for a range: the maximum; the minimum follows if needed); at **0 the piece leaves the puzzle**. Click selects the piece (drives the selected-piece card and the 3D "Selected" slot); right-click menu: *One more, One fewer, Remove from puzzle, Set as result*. Tiles are draggable (see below).
+**Table view** (default since 2026-12-27; replaces the legacy Problem Details dialog): columns **Shape** (shape-coloured cell, "S6 – A") · **Count** (number input; for a range two inputs "min – max") · **Range** (checkbox) · **Group** (select: –, G1…, + New). Inputs commit on change/Tab; clicking a row selects the piece. The view choice is kept across restarts.
+**+1 All** (header button, tooltip "Add one of each piece"): +1 for every shape, adding the missing ones.
+**⋯ menu:** *Show as chips* / *Show as table* · **Set range for all pieces…** (opens a small dialog with two inline-label steppers **Min** (≥ 0) and **Max** (≥ 1, raised to Min if lower); **Apply** gives every piece currently in the puzzle that minimum and maximum — legacy *bulk range* window; Cancel closes) · *Remove all pieces*.
 **Empty state:** "No pieces yet. Add them from All pieces below — drag, double-click, or press +."
 
 ## 4. All pieces (the library)
@@ -2388,7 +2430,7 @@ Identical for every voxel space type; counts and voxel totals use the type's vox
 * AC-C16-02 Result card shows the result and its voxel range; Change… (or a piece's "Set as result") swaps it and removes it from the pieces.
 * AC-C16-03 Used pieces appear as fixed-size tiles with an always-visible stepper; changing counts never moves other tiles; count 0 removes the piece.
 * AC-C16-04 A piece can be added from All pieces by +, double-click, or drag; removal by − at 1, context menu, or dragging onto All pieces; drop zones are visibly highlighted while dragging.
-* AC-C16-05 Chips ⁄ Table toggle switches representation of the same data; table edits (count, range, group) are reflected in chips, scene and summary immediately.
+* AC-C16-05 *Show as chips / Show as table* (⋯ menu) switches representation of the same data; table edits (count, range, group) are reflected in chips, scene and summary immediately.
 * AC-C16-06 Summary strip and status bar report voxel totals, fit status and the derived hole count; no hole-count input exists.
 * AC-C16-07 Selecting a piece anywhere (tile, chip, row, 3D copy) highlights it everywhere and updates the selected-piece card and 3D "Selected" slot.
 * AC-C16-08 *Set range for all pieces…* sets min/max on every piece in the puzzle (Max never below Min, Max ≥ 1) and the tiles, table, scene copies (optional copies) and summary update.
@@ -2402,7 +2444,7 @@ Identical for every voxel space type; counts and voxel totals use the type's vox
 > **As built** (2026-11; `src/qtgui/README.md` ▸ *P10 decisions*): the card is "Piece & rules", its sections accordions; the selected piece has a small 3D view of its own; a piece can be in several groups, with a count in each, and the Groups section always shows; the matrix names its axes, has no Default row or column, and its cells are 30 × 24 dp. Where the text below differs, this and the deviation table win.
 
 **Phase:** P10c. **Legacy:** L105–L109, L112. **Images:** `43-puzzle-selected-piece-range.png`, `41-puzzle-tab-chips.png`. Contract: `overview/06 §10`.
-Card width **340 dp** in Standard, 320 in Minimal (same as every workspace), header "Selected piece", content scrolls.
+Card width **340 dp** in Standard, 320 in Minimal (same as every workspace), header "Selected piece", content scrolls. *Groups* and *Colour rules* start collapsed, *Movement* open; all three stay as the user leaves them, across restarts (2026-12-27).
 
 ## 1. Selected piece
 Header: shape chip · name (label or "Piece") · "N voxels · F fixed · V variable". If nothing (or the result) is selected: hint "Select a piece in the lists or click it in the 3D view…".
@@ -2542,7 +2584,7 @@ A table: sticky header row + rows (**28 dp**; 26 in Minimal), keyboard-focusable
 | **Moves** (96) | total moves + a **proportional bar** behind the number (relative to the largest in the list); "—" when unknown |
 | **Pcs** (40) | number of pieces used by the assembly |
 | **DA** (30) | status icon: ✓ *stored* · ◐ *level only* · ✕ *cannot be disassembled* · · *not checked* (tooltips) |
-**Sorting:** the column headers (#, Level, Moves, Pcs) are the sort control — click to sort (arrow ▲/▼ on the active column), click again to **reverse**; default direction is ascending for # and **descending ("best first") for Level, Moves, Pcs**; Level/Moves are disabled until some solution has disassembly information. **Selection:** click a row (this also gives the list keyboard focus); the **Solver keyboard model** below applies; **double-click** selects and **plays** the disassembly (if stored). The selected row has an accent border and `accentSoft` fill. Footer: "N solutions · ↑↓ solution · ←→ move · Space play" (hidden in Minimal).
+**Sorting:** the column headers (#, Level, Moves, Pcs) are the sort control — click to sort (arrow ▲/▼ on the active column), click again to **reverse**; default direction is ascending for # and **descending ("best first") for Level, Moves, Pcs**; Level/Moves are disabled until some solution has disassembly information. **At each start the list is by Level, highest first** (by # while no solution has a level); the order is not kept across restarts (2026-12-27). **While a search runs, the best solution is the selected one**: a better one found takes the selection, unless the user chose another row, plays or has moved the disassembly, or has Movements open; choosing the best row again resumes it. With # or Pcs there is no best one and nothing moves. **Selection:** click a row (this also gives the list keyboard focus); the **Solver keyboard model** below applies; **double-click** selects and **plays** the disassembly (if stored). The selected row has an accent border and `accentSoft` fill. Footer: "N solutions · ↑↓ solution · ←→ move · Space play" (hidden in Minimal).
 **Delete preview:** while a *Remove assemblies* item of the Manage menu is hovered, the rows it would delete are tinted red and struck through (see below).
 
 ## Selection area — Slider view
