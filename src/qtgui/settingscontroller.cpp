@@ -51,10 +51,8 @@ namespace {
   const char * const kColourView  = "view.colourView";
   const char * const kVoxelStyle  = "view.voxelStyle";
   const char * const kAntialiasing = "view.antialiasing";
-  const char * const kLighting    = "view.lighting";
-  const char * const kFade        = "view.fadePieces";
+  const char * const kEdgesOnly   = "view.display.edgesOnly";
   const char * const kThreads     = "solver.threads";
-  const char * const kDisplayLists = "view.displayLists";
   const char * const kMenuBar     = "ui.showMenuBar";
   const char * const kWinX        = "ui.window.x";
   const char * const kWinY        = "ui.window.y";
@@ -63,6 +61,7 @@ namespace {
   const char * const kWinMax      = "ui.window.maximized";
 
   constexpr std::array<int, 5> undoDepths = { 25, 50, 100, 200, 500 };
+  constexpr int kDefaultUndoDepth = 50;
 
   unsigned int hardwareThreads(void) {
     unsigned int hw = std::thread::hardware_concurrency();
@@ -150,12 +149,11 @@ QString SettingsController::defaultLegacyFile(void) {
   return QDir(settingsDir()).filePath(QStringLiteral(".burrtools.rc"));
 }
 
-/* Take over what the legacy GUI's settings mean for this one. renderstyle
- * is deliberately not carried over: the main 3D view always uses the voxel
- * style (product decision 2026-10-05). displaylists is carried over though
- * the new renderer has no use for it, so every legacy setting is present
- * (C12 AC-01). The window position is not: legacy measured it with FLTK,
- * whose frame and scaling differ.
+/* Take over what the legacy GUI's settings mean for this one (product
+ * decisions of 2026-12-26). Not taken over: lightning and fadeout, which
+ * are always on here; displaylists, which the new renderer has no use for;
+ * and the window position, which legacy measured with FLTK, whose frame and
+ * scaling differ.
  */
 void SettingsController::seedFromLegacy(const QString & legacyFile) {
   const auto legacy = btui::SettingsStore::parseFile(toPath(legacyFile));
@@ -169,11 +167,8 @@ void SettingsController::seedFromLegacy(const QString & legacyFile) {
 
   copyBool("tooltips", kTooltips);
   copyBool("checkForUpdates", kUpdateCheck);
-  copyBool("lightning", kLighting);
-  copyBool("fadeout", kFade);
   copyBool("reversescrollzoom", kReverse);
   copyBool("showviewcube", kViewCube);
-  copyBool("displaylists", kDisplayLists);
   copyBool("rubberband", kAreaMode);
 
   if (auto it = legacy.find("rotator"); it != legacy.end())
@@ -184,11 +179,25 @@ void SettingsController::seedFromLegacy(const QString & legacyFile) {
     if (auto n = std::get_if<long long>(&it->second))
       m_store.set(kThreads, *n);
 
-  // legacy stores an index into {25, 50, 100, 200}
+  /* legacy stores an index into {25, 50, 100, 200}, its default 0 too, in
+   * every file it writes: 0 is no choice of the user's, and this GUI's own
+   * default, which is larger, applies */
   if (auto it = legacy.find("undodepth"); it != legacy.end())
     if (auto n = std::get_if<long long>(&it->second))
-      if (*n >= 0 && *n < 4)
+      if (*n > 0 && *n < 4)
         m_store.set(kUndoDepth, (long long)undoDepths[size_t(*n)]);
+
+  /* the render style: 0 legacy's bevelled voxels, 1 its edges (flat faces
+   * with lines at the edges, here an option of the Flat style), 2 the STL
+   * look */
+  if (auto it = legacy.find("renderstyle"); it != legacy.end())
+    if (auto n = std::get_if<long long>(&it->second)) {
+      constexpr std::array styles = { btui::VoxelStyle::Legacy, btui::VoxelStyle::Flat, btui::VoxelStyle::Stl };
+      if (*n >= 0 && *n < (long long)styles.size())
+        m_store.set(kVoxelStyle, std::string(btui::kVoxelStyles.word(styles[size_t(*n)])));
+      if (*n == 1)
+        m_store.set(kEdgesOnly, true);
+    }
 }
 
 /* Every setter calls this: the file is written once the changes stop,
@@ -274,9 +283,7 @@ BOOL_SETTING(areaMode, setAreaMode, kAreaMode, false)
 BOOL_SETTING(checkForUpdates, setCheckForUpdates, kUpdateCheck, true)
 BOOL_SETTING(showViewCube, setShowViewCube, kViewCube, true)
 BOOL_SETTING(reverseScroll, setReverseScroll, kReverse, false)
-BOOL_SETTING(lighting, setLighting, kLighting, true)
-BOOL_SETTING(fadePieces, setFadePieces, kFade, true)
-BOOL_SETTING(displayLists, setDisplayLists, kDisplayLists, false)
+BOOL_SETTING(edgesOnly, setEdgesOnly, kEdgesOnly, false)
 BOOL_SETTING(showMenuBar, setShowMenuBar, kMenuBar, true)
 
 #undef BOOL_SETTING
@@ -311,16 +318,22 @@ void SettingsController::setShapeColours(const QString & v) {
   emit changed();
 }
 
+/* Legacy's look by default (product decision 2026-12-26) */
+btui::VoxelStyle SettingsController::voxelStyleChoice(void) const {
+  return wordSetting(kVoxelStyle, btui::kVoxelStyles, btui::kVoxelStyles.fallback);
+}
+
 btui::VoxelStyle SettingsController::voxelStyleValue(void) const {
-  return wordSetting(kVoxelStyle, btui::kVoxelStyles, btui::VoxelStyle::Flat);
+  const btui::VoxelStyle s = voxelStyleChoice();
+  return s == btui::VoxelStyle::Flat && edgesOnly() ? btui::VoxelStyle::Edges : s;
 }
 
 QString SettingsController::voxelStyle(void) const {
-  return text(btui::kVoxelStyles.word(voxelStyleValue()));
+  return text(btui::kVoxelStyles.word(voxelStyleChoice()));
 }
 
 void SettingsController::setVoxelStyle(const QString & v) {
-  if (setWordSetting(kVoxelStyle, btui::kVoxelStyles, btui::VoxelStyle::Flat, btui::kVoxelStyles.parse(v.toStdString())))
+  if (setWordSetting(kVoxelStyle, btui::kVoxelStyles, btui::kVoxelStyles.fallback, btui::kVoxelStyles.parse(v.toStdString())))
     emit changed();
 }
 
@@ -365,7 +378,7 @@ int SettingsController::snapUndoDepth(long long v) {
 }
 
 int SettingsController::undoDepth(void) const {
-  return snapUndoDepth(m_store.getInt(kUndoDepth, 25));
+  return snapUndoDepth(m_store.getInt(kUndoDepth, kDefaultUndoDepth));
 }
 
 void SettingsController::setUndoDepth(int v) {
@@ -424,11 +437,10 @@ void SettingsController::resetSection(const QString & page) {
     for (const char * k : { kTheme, kDensity, kShapeColours, kTooltips, kSingleKeys, kUndoDepth, kUpdateCheck })
       m_store.remove(k);
   } else if (page == QLatin1String("view3d")) {
-    for (const char * k : { kViewCube, kReverse, kRotation, kVoxelStyle, kAntialiasing, kLighting, kFade })
+    for (const char * k : { kViewCube, kReverse, kRotation, kVoxelStyle, kAntialiasing })
       m_store.remove(k);
   } else if (page == QLatin1String("performance")) {
     m_store.remove(kThreads);
-    m_store.remove(kDisplayLists);
   } else {
     return;
   }

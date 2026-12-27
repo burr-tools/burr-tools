@@ -58,6 +58,9 @@ namespace {
   constexpr size_t kManySolutions = 2000;
   constexpr int kFrameMs = 16;       // the player: at most once a frame
 
+  const QString kSolutionsView = QStringLiteral("solver.solutionsView");      // list, slider
+  const QString kShowThrough   = QStringLiteral("view.display.showThrough");
+
   QColor toQColor(btui::Rgb c) {
     return QColor::fromRgbF(c.r, c.g, c.b);
   }
@@ -143,6 +146,8 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
   m_rows(new RowsModel({ "number", "level", "moves", "movesFraction", "pieces", "da", "willDelete" }, this)),
   m_pieces(new RowsModel({ "pid", "chipColor", "pieceState", "tip" }, this))
 {
+  setView(m_settings->stringValue(kSolutionsView, m_view));
+  m_xray = m_settings->boolValue(kShowThrough, m_xray);
   m_movements = new MovementsController(settings, this);
   // the explorer's selection and hover move and light the pieces; a row picked stops the player
   connect(m_movements, &MovementsController::sceneChanged, this, [this] {
@@ -921,6 +926,8 @@ void SolverController::refreshSolutions(bool force) {
     sig.cannot = c == m_cannot.end() ? 0 : c->second.size();
   }
   sig.threadHere = here;
+  // the search runs, or ran at the last read: what it found last counts too
+  const bool searched = here || m_signature.threadHere;
   if (!force && sig == m_signature)
     return;
   m_signature = sig;
@@ -940,6 +947,7 @@ void SolverController::refreshSolutions(bool force) {
     m_analysed.clear();
   } else
     change = m_list.clear();
+  m_sortShown = btui::sortInEffect(m_list.all(), m_sort);
   if (change.none() && !force)
     return;
   // until refreshSelection() finds it again, the row stays inside the list
@@ -977,7 +985,7 @@ void SolverController::refreshSolutions(bool force) {
   emit solutionsChanged();
   // Manage and Analyse depend on the list too
   emit runChanged();
-  refreshSelection();
+  refreshSelection(searched);
   keepExplorer();
   // the 3D view's message follows the empty state
   if (messageChanged)
@@ -1062,8 +1070,10 @@ QString SolverController::emptyText(void) const {
   return QString();
 }
 
-void SolverController::refreshSelection(void) {
+void SolverController::refreshSelection(bool searched) {
   int row = -1;
+  if (!m_hasSelection)
+    m_followBest = true;
   if (!m_list.shown().empty()) {
     if (m_hasSelection)
       for (size_t r = 0; r < m_list.shown().size(); r++)
@@ -1073,6 +1083,11 @@ void SolverController::refreshSelection(void) {
         }
     if (row < 0)
       row = m_hasSelection ? std::clamp(m_row, 0, int(m_list.shown().size()) - 1) : 0;
+    /* on to a better one the search found, but not from under someone who
+     * takes this one apart */
+    if (searched && m_followBest && !m_playing && m_position == 0 && !movementsOpen())
+      if (const int best = btui::bestRow(m_list.all(), m_list.shown(), m_sort, row); best >= 0)
+        row = best;
   }
   const bool rowChanged = row != m_row;
   m_row = row;
@@ -1124,6 +1139,9 @@ void SolverController::selectRowNow(int row, bool deferScene) {
   m_selected = f.key();
   m_hasSelection = true;
   m_row = row;
+  // the best one chosen: the next better one follows; by Number or Pieces none is best
+  const int best = btui::bestRow(m_list.all(), m_list.shown(), m_sort, row);
+  m_followBest = best == row;
   stopPlaying();
   m_position = 0;
   if (m_preview >= 0)
@@ -1146,7 +1164,7 @@ void SolverController::clickSort(int key) {
     return;
   if (!btui::listKeyAvailable(m_list.all(), btui::ListKey(key)))
     return;
-  m_sort = btui::clickSort(m_sort, btui::ListKey(key));
+  m_sort = btui::clickSort(m_sortShown, btui::ListKey(key));
   refreshSolutions(true);
 }
 
@@ -1159,6 +1177,7 @@ void SolverController::setView(const QString & v) {
   if (n == m_view)
     return;
   m_view = n;
+  m_settings->setStringValue(kSolutionsView, n);
   emit viewChanged();
 }
 
@@ -1701,6 +1720,7 @@ void SolverController::setXray(bool v) {
   if (v == m_xray)
     return;
   m_xray = v;
+  m_settings->setBoolValue(kShowThrough, v);
   // the wireframes' outlines move between the mesh and the lines over it
   composeScene();
 }

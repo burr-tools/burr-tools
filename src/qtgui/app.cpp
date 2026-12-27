@@ -111,7 +111,7 @@ App::App(const QString & settingsFile, const QString & legacySettingsFile, QObje
   // Area mode is remembered, as legacy's "rubberband" is
   m_editor->setAreaMode(m_settings->areaMode());
   connect(m_editor, &EditorController::areaModeChanged, this, [this] { m_settings->setAreaMode(m_editor->areaMode()); });
-  m_puzzle = new PuzzleController(m_document, m_shapes, m_layout, this);
+  m_puzzle = new PuzzleController(m_settings, m_document, m_shapes, m_layout, this);
   m_solver = new SolverController(m_settings, m_document, m_layout, m_puzzle, this);
   m_viewport = new ViewportController(m_settings, m_document, m_shapes, m_layout, m_editor, m_puzzle, m_solver, this);
   m_pieceView = new PieceViewController(m_settings, m_document, m_layout, m_puzzle, m_viewport, this);

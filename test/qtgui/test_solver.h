@@ -16,6 +16,8 @@ private slots:
   void nothingChangesThePuzzleWhileBusy();
   void theListShowsWhatComesApartWhenTheDisassemblyIsChecked();
   void theHeadersSortAndReverse();
+  void theHighestLevelComesFirstAndIsFollowed();
+  void theListAndTheSeeThroughWireframesAreRemembered();
   void removingIsNotAnUndoStepAndKeepsTheSelection();
   void theRemovePreviewMarksExactlyItsRows();
   void analysingStoresDisassembliesInTheBackground();

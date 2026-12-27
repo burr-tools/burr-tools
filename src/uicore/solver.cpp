@@ -371,13 +371,6 @@ namespace btui {
       return f.da == DaState::Stored || f.da == DaState::LevelOnly;
     }
 
-    /* the sort in effect: Level and Moves fall back to Number while no
-     * solution has them, ascending */
-    ListSort sortInEffect(const std::vector<SolutionFacts> & all, ListSort sort) {
-      const ListKey key = listKeyAvailable(all, sort.key) ? sort.key : ListKey::Number;
-      return { key, key == sort.key ? sort.descending : false };
-    }
-
     /* whether a row comes before b in the sort in effect: the key in the
      * sort's direction, the number of a tie always ascending (by Number, the
      * number itself is the key) */
@@ -390,6 +383,21 @@ namespace btui {
         return a.key() > b.key();
       return a.key() < b.key();
     }
+  }
+
+  ListSort sortInEffect(const std::vector<SolutionFacts> & all, ListSort sort) {
+    const ListKey key = listKeyAvailable(all, sort.key) ? sort.key : ListKey::Number;
+    return { key, key == sort.key ? sort.descending : false };
+  }
+
+  int bestRow(const std::vector<SolutionFacts> & all, const std::vector<int> & shown, ListSort sort, int row) {
+    const ListSort eff = sortInEffect(all, sort);
+    if (shown.empty() || (eff.key != ListKey::Level && eff.key != ListKey::Moves))
+      return -1;
+    const int best = eff.descending ? 0 : int(shown.size()) - 1;
+    if (row < 0 || row >= int(shown.size()))
+      return best;
+    return compareBy(all[size_t(shown[size_t(row)])], all[size_t(shown[size_t(best)])], eff.key) == 0 ? row : best;
   }
 
   std::vector<int> shownSolutions(const std::vector<SolutionFacts> & all, bool onlyDisassemblable, ListSort sort) {

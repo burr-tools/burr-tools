@@ -53,7 +53,7 @@ TEST_CASE("the settings file's words stay those the earlier versions wrote", "[u
 TEST_CASE("the fallbacks are the defaults the settings had", "[ui][vocabulary]") {
   CHECK(kThemes.fallback == ThemeChoice::System);
   CHECK(kDensities.fallback == Density::Standard);
-  CHECK(kVoxelStyles.fallback == VoxelStyle::Flat);
+  CHECK(kVoxelStyles.fallback == VoxelStyle::Legacy);
   CHECK(kAntialiasing.fallback == Antialiasing::X4);
   CHECK(samples(Antialiasing::Off) == 1);
   CHECK(samples(Antialiasing::X8) == 8);

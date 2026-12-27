@@ -293,6 +293,32 @@ TEST_CASE("sorting by level compares the moves piece by piece, unknown last when
   CHECK(shownSolutions(all, false, { ListKey::Level, true }) == std::vector<int>{ 3, 0, 1, 2 });
 }
 
+TEST_CASE("the best row is the sort's best by level or moves, and a tie stays where it is", "[ui][solver]") {
+  std::vector<SolutionFacts> all = { fact(0, 1, 3, 5, { 3, 2 }), fact(1, 2, 3, 6, { 4, 2 }), fact(2, 3, 3, 9, { 4, 2 }),
+                                     fact(3, 4, 3) };
+  CHECK(startSort == ListSort{ ListKey::Level, true });
+  // by level: solutions 2 and 3 are equally good
+  std::vector<int> shown = shownSolutions(all, false, startSort);
+  REQUIRE(shown == std::vector<int>{ 1, 2, 0, 3 });
+  CHECK(bestRow(all, shown, startSort, -1) == 0);
+  CHECK(bestRow(all, shown, startSort, 0) == 0);
+  CHECK(bestRow(all, shown, startSort, 1) == 1);      // as good: it stays
+  CHECK(bestRow(all, shown, startSort, 2) == 0);
+  CHECK(bestRow(all, shown, startSort, 99) == 0);
+  // worst first: the best is at the end
+  const ListSort up{ ListKey::Moves, false };
+  shown = shownSolutions(all, false, up);
+  REQUIRE(shown == std::vector<int>{ 3, 0, 1, 2 });
+  CHECK(bestRow(all, shown, up, 0) == 3);
+  // nothing better or worse by number or pieces, nor without a disassembly
+  CHECK(bestRow(all, shown, { ListKey::Number, true }, 0) == -1);
+  CHECK(bestRow(all, shown, { ListKey::Pieces, true }, 0) == -1);
+  CHECK(bestRow({}, {}, startSort, -1) == -1);
+  const std::vector<SolutionFacts> plain = { fact(0, 1, 3), fact(1, 2, 3) };
+  CHECK(sortInEffect(plain, startSort) == ListSort{ ListKey::Number, false });
+  CHECK(bestRow(plain, { 0, 1 }, startSort, 0) == -1);
+}
+
 TEST_CASE("Level and Moves are offered once some solution has disassembly information", "[ui][solver]") {
   std::vector<SolutionFacts> all = { fact(0, 1, 3), fact(1, 2, 3) };
   CHECK_FALSE(listKeyAvailable(all, ListKey::Level));

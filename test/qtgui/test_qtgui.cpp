@@ -599,18 +599,67 @@ private slots:
     f.make();
     SettingsController * s = f.app->settings();
     QCOMPARE(s->tooltips(), false);
-    QCOMPARE(s->lighting(), false);
     QCOMPARE(s->rotationMethod(), QStringLiteral("arcball"));
     QCOMPARE(s->showViewCube(), false);
     QCOMPARE(s->undoDepth(), 100);
     QCOMPARE(s->workerThreads(), 1);
-    QCOMPARE(s->fadePieces(), false);
-    QCOMPARE(s->displayLists(), true);     // carried over, though unused
-    // legacy's render style is not taken over: Voxel style is a setting of
-    // the new GUI's own, Flat unless chosen
-    QVERIFY(!s->store().contains("renderstyle"));
-    QCOMPARE(s->voxelStyle(), QStringLiteral("flat"));
+    QCOMPARE(s->voxelStyle(), QStringLiteral("stl"));
     QVERIFY(QFile::exists(f.file("settings.rc")));
+    // no settings of this GUI: the light and the fade are always on, and
+    // there are no display lists
+    QFile file(f.file("settings.rc"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray written = file.readAll();
+    for (const char * word : { "view.lighting", "view.fadePieces", "view.displayLists" })
+      QVERIFY2(!written.contains(word), word);
+  }
+
+  void takesOverTheLegacyRenderStyle_data() {
+    QTest::addColumn<int>("legacy");
+    QTest::addColumn<QString>("style");
+    QTest::addColumn<bool>("edges");
+    QTest::newRow("voxels") << 0 << QStringLiteral("legacy") << false;
+    QTest::newRow("edges") << 1 << QStringLiteral("flat") << true;
+    QTest::newRow("stl") << 2 << QStringLiteral("stl") << false;
+    QTest::newRow("unknown") << 7 << QStringLiteral("legacy") << false;
+  }
+
+  void takesOverTheLegacyRenderStyle() {
+    QFETCH(int, legacy);
+    QFETCH(QString, style);
+    QFETCH(bool, edges);
+    Fixture f;
+    f.writeLegacy("renderstyle = " + QByteArray::number(legacy) + "\n");
+    f.make();
+    QCOMPARE(f.app->settings()->voxelStyle(), style);
+    QCOMPARE(f.app->settings()->edgesOnly(), edges);
+  }
+
+  void edgesOnlyIsAnOptionOfTheFlatStyle() {
+    Fixture f;
+    f.make();
+    SettingsController * s = f.app->settings();
+    QCOMPARE(s->voxelStyle(), QStringLiteral("legacy"));      // legacy's look by default
+    s->setEdgesOnly(true);
+    QVERIFY(s->voxelStyleValue() == btui::VoxelStyle::Legacy);
+    s->setVoxelStyle(QStringLiteral("flat"));
+    QVERIFY(s->voxelStyleValue() == btui::VoxelStyle::Edges);
+    QCOMPARE(s->voxelStyle(), QStringLiteral("flat"));        // the setting's word stays
+    s->setEdgesOnly(false);
+    QVERIFY(s->voxelStyleValue() == btui::VoxelStyle::Flat);
+  }
+
+  void theUndoDepthIsFiftyUnlessChosen() {
+    // legacy writes its default, 25, into every file: not a choice
+    {
+      Fixture f;
+      f.make();
+      QCOMPARE(f.app->settings()->undoDepth(), 50);
+    }
+    Fixture f;
+    f.writeLegacy("undodepth = 0\n");
+    f.make();
+    QCOMPARE(f.app->settings()->undoDepth(), 50);
   }
 
   void antialiasingIsFourTimesByDefault() {
@@ -659,13 +708,13 @@ private slots:
 
   void seedsOnlyOnce() {
     Fixture f;
-    f.writeLegacy("lightning = false\n");
+    f.writeLegacy("tooltips = false\n");
     f.make();
-    f.app->settings()->setLighting(true);
+    f.app->settings()->setTooltips(true);
     f.app.reset();
     f.make();
     // the new GUI's own choice wins over the legacy file from now on
-    QCOMPARE(f.app->settings()->lighting(), true);
+    QCOMPARE(f.app->settings()->tooltips(), true);
   }
 
   void changesPersistOnceTheyStop() {
@@ -700,18 +749,18 @@ private slots:
     Fixture f;
     f.make();
     SettingsController * s = f.app->settings();
-    s->setLighting(false);
+    s->setShowViewCube(false);
     s->setTooltips(false);
     s->resetSection(QStringLiteral("view3d"));
-    QCOMPARE(s->lighting(), true);
+    QCOMPARE(s->showViewCube(), true);
     QCOMPARE(s->tooltips(), false);
     s->restoreAllDefaults();
     QCOMPARE(s->tooltips(), true);
 
-    s->setDisplayLists(true);
-    s->setWorkerThreads(1);
+    const int threads = s->workerThreads();
+    s->setWorkerThreads(threads > 1 ? 1 : s->maxWorkerThreads());
     s->resetSection(QStringLiteral("performance"));
-    QCOMPARE(s->displayLists(), false);
+    QCOMPARE(s->workerThreads(), threads);
   }
 
   void aSmallerUndoDepthTrimsTheHistory() {

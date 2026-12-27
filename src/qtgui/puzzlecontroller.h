@@ -36,6 +36,7 @@
 #include <optional>
 
 class LayoutController;
+class SettingsController;
 class ShapesModel;
 
 /* The Puzzle workspace (C16, C17; contract section 10): which problem and
@@ -79,7 +80,7 @@ class PuzzleController : public QObject {
   Q_PROPERTY(RowsModel * colours READ colours CONSTANT FINAL)
   Q_PROPERTY(RowsModel * rules READ rules CONSTANT FINAL)
 
-  // the session's view choices (overview/03)
+  // the view choices (overview/03), kept across restarts
   Q_PROPERTY(QString piecesView READ piecesView WRITE setPiecesView NOTIFY viewChanged FINAL)
   Q_PROPERTY(bool allPiecesOpen READ allPiecesOpen WRITE setAllPiecesOpen NOTIFY viewChanged FINAL)
 
@@ -110,7 +111,8 @@ class PuzzleController : public QObject {
 
 public:
 
-  PuzzleController(DocumentController * doc, ShapesModel * shapes, LayoutController * layout, QObject * parent = nullptr);
+  PuzzleController(SettingsController * settings, DocumentController * doc, ShapesModel * shapes, LayoutController * layout,
+                   QObject * parent = nullptr);
 
   int problem(void) const { return m_problem; }
   QString problemIdText(void) const { return m_view.problemIdText; }
@@ -326,6 +328,7 @@ private:
   QString sectionTitle(int section) const;
   QString sectionKey(int section) const;
 
+  SettingsController * m_settings;
   DocumentController * m_doc;
   ShapesModel * m_shapes;
   LayoutController * m_layout;
@@ -359,9 +362,13 @@ private:
     double play, bevel;
   };
   std::optional<HeldModel> m_heldModel;
-  QString m_piecesView = QStringLiteral("chips");
+  QString m_piecesView = QStringLiteral("table");
   bool m_allPiecesOpen = true;
+  /* the sections the user opened or closed: the settings keep them, but for
+   * the selected piece's (btui::sectionRemembered), here for the session */
   std::map<QString, bool> m_sectionOpen;
+  bool sectionOpen(btui::PuzzleSection s) const;
+  void rememberSection(const QString & key, bool open);
   bool m_stale = true;
   View m_view;
 };

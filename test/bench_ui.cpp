@@ -48,6 +48,13 @@ namespace {
     o.piece = { 0, 0, 1 };
     return o;
   }
+
+  /* the default voxel style, Classic: the library's half-edge drawing mesh */
+  MeshOptions classic(void) {
+    MeshOptions o = blue();
+    o.style = VoxelStyle::Legacy;
+    return o;
+  }
 }
 
 TEST_CASE("building a shape's mesh", "[.][bench][scenemesh]") {
@@ -66,6 +73,9 @@ TEST_CASE("building a shape's mesh", "[.][bench][scenemesh]") {
         if ((x + y + z) % 2 == 0)
           chequer->setState(x, y, z, (x + y) % 5 == 0 ? voxel_c::VX_VARIABLE : voxel_c::VX_FILLED);
   BENCHMARK("16^3 chequerboard, every face exposed") { return buildShapeMesh(*chequer, blue()).opaque.size(); };
+  BENCHMARK("Classic, 8^3 solid") { return buildShapeMesh(*solid8, classic()).opaque.size(); };
+  BENCHMARK("Classic, 20^3 solid") { return buildShapeMesh(*solid20, classic()).opaque.size(); };
+  BENCHMARK("Classic, 16^3 chequerboard") { return buildShapeMesh(*chequer, classic()).opaque.size(); };
 }
 
 TEST_CASE("the Puzzle scene", "[.][bench][puzzlescene]") {

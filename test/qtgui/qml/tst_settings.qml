@@ -71,8 +71,8 @@ TestCase {
         const d = openSettings()
         const pages = {
             general: ["density", "theme", "undoDepth", "tooltips", "singleKeyShortcuts"],
-            view3d: ["viewCube", "reverseScroll", "rotationMethod", "voxelStyle", "antialiasing", "lighting", "fadePieces"],
-            performance: ["workerThreads", "displayLists"]
+            view3d: ["viewCube", "reverseScroll", "rotationMethod", "voxelStyle", "antialiasing"],
+            performance: ["workerThreads"]
         }
         for (const page in pages) {
             mouseClick(inside(d, "settings.nav." + page))
@@ -87,16 +87,16 @@ TestCase {
         const d = openSettings()
         mouseClick(inside(d, "settings.nav.view3d"))
         waitForRendering(d.contentItem)
-        const fade = inside(d, "settings." + "fadePieces")
-        verify(App.settings.fadePieces)
-        reveal(fade)
-        mouseClick(fade)
-        verify(!App.settings.fadePieces)
+        const cube = inside(d, "settings.viewCube")
+        verify(App.settings.showViewCube)
+        reveal(cube)
+        mouseClick(cube)
+        verify(!App.settings.showViewCube)
 
         mouseClick(inside(d, "settings.nav.general"))
         waitForRendering(d.contentItem)
         const undo = inside(d, "settings.undoDepth")
-        compare(undo.currentText, "25")
+        compare(undo.currentText, "50")
         compare(undo.count, 5)                      // 25 50 100 200 500 only
         undo.currentIndex = 2
         undo.activated(2)
@@ -111,15 +111,15 @@ TestCase {
     }
 
     function test_voxelStyleIsASegmentedChoice() {
-        // the redesign's flat voxels by default; legacy's look behind Classic
+        // legacy's look, Classic, by default; the redesign's flat voxels a click away
         const d = openSettings()
         mouseClick(inside(d, "settings.nav.view3d"))
         waitForRendering(d.contentItem)
-        compare(App.settings.voxelStyle, "flat")
-        mouseClick(inside(d, "settings.voxelStyle.legacy"))
         compare(App.settings.voxelStyle, "legacy")
         mouseClick(inside(d, "settings.voxelStyle.flat"))
         compare(App.settings.voxelStyle, "flat")
+        mouseClick(inside(d, "settings.voxelStyle.legacy"))
+        compare(App.settings.voxelStyle, "legacy")
     }
 
     function test_shapeColoursAreADropdownChoice() {
@@ -159,13 +159,13 @@ TestCase {
 
     function test_resetSectionTouchesOnlyItsPage() {
         // AC-C12-06
-        App.settings.lighting = false
+        App.settings.reverseScroll = true
         App.settings.tooltips = false
         const d = openSettings()
         mouseClick(inside(d, "settings.nav.view3d"))
         waitForRendering(d.contentItem)
         mouseClick(inside(d, "settings.reset.view3d"))
-        verify(App.settings.lighting)
+        verify(!App.settings.reverseScroll)
         verify(!App.settings.tooltips)
         mouseClick(inside(d, "settings.restoreAll"))
         verify(App.settings.tooltips)
@@ -178,7 +178,7 @@ TestCase {
         search.text = "zoom"
         waitForRendering(d.contentItem)
         verify(inside(d, "settings.row.reverseScroll").visible)
-        compare(findChild(d.contentItem, "settings.row.lighting"), null)
+        compare(findChild(d.contentItem, "settings.row.antialiasing"), null)
         search.text = "undo"
         waitForRendering(d.contentItem)
         verify(inside(d, "settings.row.undoDepth").visible)
@@ -268,13 +268,13 @@ TestCase {
         const undo = inside(d, "settings.undoDepth")
         undo.forceActiveFocus()
         tryVerify(() => undo.activeFocus, 2000)
-        compare(App.settings.undoDepth, 25)
-        keyClick(Qt.Key_Down)
         compare(App.settings.undoDepth, 50)
         keyClick(Qt.Key_Down)
         compare(App.settings.undoDepth, 100)
+        keyClick(Qt.Key_Down)
+        compare(App.settings.undoDepth, 200)
         keyClick(Qt.Key_Up)
-        compare(App.settings.undoDepth, 50)
+        compare(App.settings.undoDepth, 100)
     }
 
     function test_theSliderStepsWithTheArrowKeys() {

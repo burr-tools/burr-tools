@@ -95,6 +95,8 @@ namespace btui {
    * the fixed voxels in front hide them -- as the FLTK GUI draws them.
    *   Flat    the redesign's: plain faces in the voxel's colour, a thin
    *           outline round every voxel face
+   *   Edges   Flat with outlines only at the shape's edges: none between
+   *           voxels whose faces lie in one plane (Display ▸ Real edges only)
    *   Legacy  legacy BurrTools': bevelled voxels in alternating light and
    *           dark shades, variable voxels opaque with a black marker; with
    *           MeshOptions::stlModel, at its play and bevel (getDrawingMeshFor)
@@ -103,7 +105,7 @@ namespace btui {
    *           and gap): chamfered edges, no outlines, the shape's
    *           colour; the fixed voxels as one solid and the variable voxels
    *           as another, see-through, with the export's gap between them */
-  enum class VoxelStyle { Flat, Legacy, Stl };
+  enum class VoxelStyle { Flat, Edges, Legacy, Stl };
   struct MeshOptions {
     VoxelStyle style = VoxelStyle::Flat;
     ColorMode colors = ColorMode::Piece;

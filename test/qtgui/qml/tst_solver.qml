@@ -52,6 +52,7 @@ TestCase {
         App.solver.closeExplorer()            // the left card unfolds with it
         App.settings.density = "standard"
         App.solver.view = "list"
+        App.solver.xray = true
         App.layout.workspace = LayoutController.Solver
         App.layout.leftCollapsed = false
         App.layout.rightCollapsed = false

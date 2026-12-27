@@ -255,8 +255,8 @@ public:
   QString emptyText(void) const;
   QString view(void) const { return m_view; }
   void setView(const QString & v);
-  int sortKey(void) const { return int(m_sort.key); }
-  bool sortDescending(void) const { return m_sort.descending; }
+  int sortKey(void) const { return int(m_sortShown.key); }
+  bool sortDescending(void) const { return m_sortShown.descending; }
   bool levelSortable(void) const { return btui::listKeyAvailable(m_list.all(), btui::ListKey::Level); }
   int selectedRow(void) const { return m_row; }
   int selectedNumber(void) const;
@@ -396,7 +396,8 @@ private:
   void poll(void);
   void refreshRun(void);
   void refreshSolutions(bool force);
-  void refreshSelection(void);
+  /* searched: a search of this problem put solutions into the list */
+  void refreshSelection(bool searched);
   /* the thread has ended; `results` when it may have changed the problem
    * (stopped or finished), so the file reads unsaved */
   void retireThread(bool results);
@@ -512,12 +513,19 @@ private:
   bool listDue(void);
   int m_maxMoves = 0;                               ///< the rows' longest disassembly, for movesFraction
   RowsModel::Row rowOf(const btui::SolutionFacts & f, bool doomed) const;
-  btui::ListSort m_sort;
+  /* the sort asked for, and the one in effect: by Number until some
+   * solution has a level (btui::sortInEffect). Not kept across restarts. */
+  btui::ListSort m_sort = btui::startSort;
+  btui::ListSort m_sortShown;
   EmptyState m_empty = NoProblem;
   RowsModel * m_rows;
   int m_row = -1;
   btui::SolutionKey m_selected;                     ///< the selected solution, while m_hasSelection
   bool m_hasSelection = false;
+  /* The selection is the best solution (btui::bestRow), by the user's choice
+   * or for want of one: while this problem is searched it moves to each
+   * better one found, as in legacy. */
+  bool m_followBest = true;
   QString m_view = QStringLiteral("list");
   QString m_explorer;
   void keepExplorer(void);
