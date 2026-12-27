@@ -23,7 +23,8 @@
 
 /* CONTRACT, NOT YET IMPLEMENTED. Nothing includes this header and nothing
  * defines these functions: it is the interface proposed in
- * design/2026-12-07-incremental-loading-contract.md, for review. When it is
+ * design/2026-12-07-incremental-loading-contract.md (revised 2026-12-27 for the
+ * parser as it is on master). When it is
  * built, it replaces puzzleloader.h (two passes) and the monolithic loop of
  * puzzle_c::load(std::istream &, size_t) (#234), which becomes a reader
  * drained on the calling thread.
@@ -35,8 +36,10 @@
  *   PROBLEM k   problem k's definition, everything in front of its
  *               <solutions> (its shapes, result, bitmap, assembler state)
  *   SOLUTIONS k a batch of problem k's solutions, in the file's order
- *   PROBLEM_END k  the rest of problem k (its stashed assemblies), and the
- *               checks loading a whole problem makes at its end
+ *   PROBLEM_END k  the rest of problem k (its stashed assemblies), the
+ *               checks loading a whole problem makes at its end, and what
+ *               it derives from the solutions: whether the pieces may turn,
+ *               and for which model (problem_c::adoptPuzzleRotationModel)
  *   PUZZLE_END  the rest of the puzzle (its comment), and the checks
  *               loading a whole puzzle makes at its end
  *   DONE        the file is read through
@@ -74,9 +77,11 @@
 #include <functional>
 #include <iosfwd>
 #include <memory>
-#include <stop_token>
+#include <optional>
 #include <string>
 #include <vector>
+
+#include "rotationgeometry.h"
 
 class puzzle_c;
 class problem_c;
@@ -84,12 +89,6 @@ class solution_c;
 class assembly_c;
 
 namespace puzzleReader {
-
-  /* a fresh stream over the file from its start; null when it does not
-   * open. Only a reading that has to start over uses it (a document type
-   * declaration); without one (standard input) the whole read is from the
-   * stream the reader was given, buffered */
-  using opener = std::function<std::unique_ptr<std::istream>(void)>;
 
   struct options_t {
     /* the parsers besides the reader's own thread; 0: the batches are
@@ -125,6 +124,9 @@ namespace puzzleReader {
     std::string skipWhy;
     /* PROBLEM_END: the problem's <stashedAssemblies> */
     std::vector<std::unique_ptr<assembly_c>> stashed;
+    /* PROBLEM_END, and FAILED for a problem cut short: the play and bevel an
+     * older file stores for the whole puzzle, on its root element */
+    std::optional<rotationGeometry::model_t> puzzleModel;
     /* PUZZLE_END: the comment and whether it pops up on opening */
     std::string comment;
     bool commentPopup = false;
@@ -154,9 +156,9 @@ class puzzleReader_c {
 
 public:
 
-  /* `in`: the file, decompressed (openGzFile); `reopen`: see opener */
-  puzzleReader_c(std::unique_ptr<std::istream> in, puzzleReader::opener reopen,
-                 puzzleReader::options_t options = {});
+  /* `in`: the file, decompressed (openGzFile), or standard input: it is
+   * read once, from its start to its end */
+  explicit puzzleReader_c(std::unique_ptr<std::istream> in, puzzleReader::options_t options = {});
   /* stops the reading and waits for it; events not taken are dropped */
   ~puzzleReader_c(void);
 

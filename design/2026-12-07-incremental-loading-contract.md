@@ -1,17 +1,72 @@
 # Incremental Loading of Large Puzzle Files: the API Contract
 
 **Date:** 2026-12-07
+**Revised:** 2026-12-27, for the parser as it landed on master (next section).
 **Status:** Agreed 2026-12-07, decisions D1–D5 taken (end of this
 document). The contract (`src/lib/puzzlereader.h`, declarations only) is
 not implemented yet. The working baseline on this
 branch is fourth cut's two-pass staged reading, split off from #216 and
 ported to pugixml (`src/lib/puzzleloader.{h,cpp}`, `btui::DocumentSession`).
-**Branch:** `feat/staged-loading`, on `perf/chunked-solutions-xml` (#234),
-which is on #233 (pugixml) and #232 (compact solution storage).
+**Branch:** `feat/staged-loading`, rebased on master 66d59565 on 2026-12-27:
+#232 (compact solution storage), #233 (pugixml), #234 (solutions in chunks),
+#235 (zlib-ng), #243 (saving), #216, #246 and #247 (the Qt GUI) are in.
 **Scope:** `src/lib` (a reader, `puzzle_c` / `problem_c` loading split in
 two), `src/tools/gzstream` (its compressed offset), `src/uicore`
 (`DocumentSession`'s loading phases), `src/qtgui` (the read-only document,
 the reading bar, the Puzzle list as problems arrive) once fourth cut is in.
+
+## The parser as it landed (2026-12-27)
+
+The plan holds: one pass over the file in its own order, #234's scanner
+cutting it, the solutions parsed on threads. What master has that this
+contract did not know of, and what follows:
+
+| On master now | What it means here |
+|---|---|
+| **Loading ends with a step that reads the solutions** (#247). A file that does not say whether a problem's pieces may turn gets it, and the play and bevel, from its solutions (`problem_c::adoptPuzzleRotationModel`, at the end of the puzzle's constructor). An older file's `rotationPlay` / `rotationBevel` stand on `<puzzle>` | A puzzle built before its solutions gets the wrong answer, silently, and a save writes it. `PROBLEM_END` derives it, when all of problem k's solutions are in; it carries the root's model, read with `SHELL`. The two-pass baseline had this wrong after the rebase: `puzzle_c::solutionsLoaded()` mends it |
+| **Turns are refused off the cube grid**, at the same place | Seen only at the end, the document would already hold solutions nothing can draw. The reader checks each batch as it parses it, and the problem's attributes at `PROBLEM`: `FAILED`, and that batch never becomes an event |
+| **The scanner refuses a document type**, and a `<gridType>` after solutions (#234's review) | No case is left that needs the file read again: the reader has no `reopen`, and standard input stages like a file |
+| **The undo history keeps each problem's rotation settings** | Its first snapshot is taken at `DONE`, as the contract says already, not at `SHELL` |
+| **Files up to 2 MiB of XML are parsed whole**, without the scanner | Stays: `puzzle_c::load` keeps that path, and drains a reader above it |
+| **zlib-ng** (#235) | Decompressing is no bottleneck (below). `zng_gzoffset` gives the progress |
+| **An element's text can be several nodes** (`xmlText`) | Nothing: a batch is parsed with the same constructors |
+
+Measured on master + this branch, release build, on a machine two thirds
+busy with other work (so the CPU times count, and the wall times are upper
+bounds):
+
+| | `50k_sols` (101 MB) | `e-copy` (578 MB) |
+|---|---|---|
+| decompress | 0.09 s | 0.34 s (1.7 GB/s) |
+| #234's scanner alone | 0.38 GB/s | 0.54 GB/s: about 1.1 s |
+| a search from `<` to `<` | 0.81 GB/s | 0.96 GB/s: about 0.6 s |
+| whole load, one thread | 1.36 s, 218 MB | 6.84 s, 598 MB |
+| two passes, 1 thread: shown / all in | 0.15 / 1.24 s | 0.76 / 6.27 s, 633 MB |
+| two passes, 4 threads: shown / all in | 0.14 / 0.53 s | 0.79 / 2.95 s, 646 MB |
+
+* Parsing is about 5 of the 6.8 s, and it is what threads divide. One pass
+  saves the first pass (0.75 s) and shows the puzzle after its first few KB.
+* The scanner misses the 1 GB/s gate by half, so step 4's work on it is
+  needed, not optional. A block of solutions with no `!` and no `?` in it
+  (two `memchr`) holds no comment, CDATA or processing instruction; and no
+  `<` stands inside an attribute value of well-formed XML. So every
+  `</solution` in it is an end tag, and one substring search finds them,
+  which is what the two-pass scanner does at about 1.5 GB/s (its first pass,
+  0.72 s of CPU, less the decompression). Any other block
+  goes through #234's scanner as it is.
+* The baseline's memory is settled: 1.26 GB on fourth cut, 633–646 MB here,
+  against 598 MB for the whole load.
+
+**The file format.** #236 (version 3 inside a version 2 envelope) puts the
+puzzle one element deeper, behind an outer `<gridType>` and `<comment>`;
+#244/#242 is another version 3 altogether. Neither is on master. The reader
+takes the depth of the puzzle's element as a value and makes `SHELL` from
+that element, so #236 is a small change here; the other would need a reader
+of its own.
+
+**The Qt GUI** (step 6) is no longer waiting for fourth cut, which is in. It
+goes on top of #252, which changes the same open path (files dropped on the
+window, `DocumentSession::open`).
 
 ## Problem
 
@@ -63,10 +118,10 @@ What a saved puzzle holds, in the order `puzzle_c::save` and
 `problem_c::save` write it:
 
 ```
-<puzzle version=...>
+<puzzle version=... [rotationPlay= rotationBevel=]>  -- the model: older files
   <gridType/> <colors/> <shapes/>                    -- the shell
   <problems>
-    <problem name=... state=... assemblies=... ...>
+    <problem name=... state=... assemblies=... [rotations= rotationPlay= rotationBevel=] ...>
       <shapes/> <result/> <bitmap/> [<assembler/>]   -- problem k's definition
       <solutions> <solution/>... </solutions>        -- its solutions
       [<stashedAssemblies/>]                         -- the rest of problem k
@@ -94,7 +149,7 @@ on a thread of its own, and hands out events in the file's order:
 | `SHELL` | the puzzle: grid type, colours, shapes, no problems | at `<problems>` (or the end, for a puzzle without) |
 | `PROBLEM k` | `problem_c`, everything in front of its `<solutions>` | at problem k's `<solutions>`, or its `</problem>` |
 | `SOLUTIONS k` | a batch of parsed solutions (about 512 KiB of XML), the ones that did not parse counted | as each batch is parsed, in order |
-| `PROBLEM_END k` | its stashed assemblies; the end-of-problem checks run in `apply` | at `</problem>` |
+| `PROBLEM_END k` | its stashed assemblies; `apply` runs the end-of-problem checks and derives the rotation settings from the solutions (`adoptPuzzleRotationModel`) | at `</problem>` |
 | `PUZZLE_END` | the comment, `commentPopup`; the end-of-puzzle checks run in `apply` | at `</puzzle>` |
 | `DONE` / `FAILED` | nothing / the whole load's error | last |
 
@@ -105,8 +160,9 @@ on a thread of its own, and hands out events in the file's order:
   owns the document. Solutions go behind the problem's list under its
   solutions lock (`problem_c::appendLoadedSolutions`, on this branch), as a
   solve's do. `apply` may throw for the checks loading a whole problem or a
-  whole puzzle makes at its end (a result shape out of range, rotation moves
-  off the cube grid); the caller treats that as `FAILED`.
+  whole puzzle makes at its end; the caller treats that as `FAILED`.
+  Rotation moves off the cube grid are the reader's to find, before the
+  solutions that hold them become an event.
 * `progress()`: compressed bytes read over the file's size on disk
   (`gzstream` reports its compressed offset; new), so no first pass is needed
   to know the length.
@@ -208,11 +264,10 @@ bool incomplete() const;
 * New, Open and Quit during Opening or Reading call `cancelLoad()`: the half
   read document goes (nothing in it is the user's), and Quit has no unsaved
   changes to ask about.
-* Standard input is read whole, on the reader's thread with no events but
-  `SHELL ... DONE` in one `take()` (it cannot be reopened; it was never
-  staged in fourth cut either).
+* Standard input stages like a file: nothing is read twice. Its size is
+  unknown, so it has no progress, and it stays an unsaved document.
 
-### The Qt GUI (once fourth cut is in)
+### The Qt GUI (on top of #252)
 
 * `DocumentController`: `loadPhase`, `loadProgress`, `readOnly` properties;
   `busy()` includes `readOnly`, and its refusal says "Wait until the file is
@@ -251,23 +306,26 @@ tags, several `<solutions>` in one problem) and the round-trip suite, at
 | malformed XML in front of the first `<solutions>` | error | `FAILED` before `SHELL`: the previous document stays, the message says why |
 | malformed XML later (a cut-off file, a broken later problem) | error | `FAILED` after the document was shown: what was read stays, `incomplete()`, Save disabled, Save As allowed (D1) |
 | a solution that does not parse | error | left out, counted (`skipped`), the rest read; a save writes the puzzle without it, as the message says |
-| a document type declaration | read | read whole (reopen), events only at the end |
+| a document type declaration | error above 2 MiB of XML, ignored below | `FAILED` before `SHELL` |
+| turns off the cube grid | error | `FAILED`; the solutions before them stay (D1) |
+| a file cut short, or a check that fails, after `SHELL` | error | the problem cut short gets its rotation settings from the solutions read |
 | an end-of-problem or end-of-puzzle check fails | error | `apply` throws: `FAILED`, as the row above |
 
 ## How it is built
 
-1. **This contract** and the split-off baseline (this branch).
+1. **This contract** and the split-off baseline (this branch): done, rebased
+   on master 2026-12-27.
 2. `problem_c` / `puzzle_c` loading in two parts; `adoptLoadedProblem`;
    `gzstream`'s compressed offset. Equivalence tests against the whole load.
 3. `puzzleReader_c` with `threads = 0`; `puzzle_c::load(std::istream &)`
    drains it; #234's loop, its preloaded map and private constructors go.
    The round-trip and chunked tests pass unchanged.
 4. The parse pool and the bounded queue; stop; `[parallel]` tests under TSan
-   (`~/bt-tsan2`); the scanner's 1 GB/s gate.
+   (`~/bt-tsan2`); the scanner's 1 GB/s gate, by the substring search above.
 5. `DocumentSession`'s phases on the reader; `puzzleLoader` and
    `solutionReader_c` go, their tests rewritten against events (stop at
    every event boundary, an error at each stage, skipped solutions).
-6. The Qt GUI, after fourth cut merges, from what #216 had
+6. The Qt GUI, after #252 merges, from what #216 had
    (`backup/fourth-cut-pre-loading-split-1207`: commits 41072c10, ced41ff1,
    12d19a46's `loadEnded` and `m_optionsChosen`, 0ec5c57d's QML clean-up).
 7. Measured against the table above: `e-copy` shown within 50 ms of the
@@ -310,5 +368,4 @@ workspace and stays on the backup branch until step 6.
   load whole on the GUI thread, as now. There is no second threshold for the
   solutions' size: one pass has no first pass to measure them.
 * **D5. #234's scanner**, made fast inside the solutions, behind the 1 GB/s
-  gate. zlib-ng (#235) is independent and taken up separately; the targets
-  in step 7 are measured with stock zlib, and its gain comes on top.
+  gate. (2026-12-27: zlib-ng is in; the gate is not met yet, see above.)
