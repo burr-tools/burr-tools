@@ -1691,7 +1691,8 @@ piecePositions_c * SolverController::scenePositions(void) const {
 }
 
 void SolverController::composeScene(void) {
-  auto mesh = std::make_shared<btui::ShapeMesh>();
+  // every frame of an eased move and of the player: in memory used before
+  std::shared_ptr<btui::ShapeMesh> mesh = m_meshPool.take();
   m_scene.compose(*mesh, m_wire, scenePositions(), sceneStates(), m_xray);
   m_sceneMesh = std::move(mesh);
   m_sceneRevision++;

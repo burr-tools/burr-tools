@@ -322,7 +322,9 @@ void ViewportController::buildMesh(void) {
     // once per burst of selection, history and edit changes (scheduleMesh)
     m_mesh.reset();
     guarded([&] {
-      auto mesh = std::make_shared<btui::ShapeMesh>(btui::buildShapeMesh(*m_shape, opt));
+      // a stroke builds it every frame: in memory used before
+      std::shared_ptr<btui::ShapeMesh> mesh = m_meshPool.take();
+      *mesh = btui::buildShapeMesh(*m_shape, opt, std::move(*mesh));
       // the pick mesh when a pick needs it: a stroke in the 2D grid never does
       m_pick.clear();
       m_pickDirty = true;

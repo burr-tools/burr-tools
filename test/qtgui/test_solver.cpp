@@ -924,6 +924,35 @@ void TestSolver::analyzeAllRunsInSlicesAndStops() {
   QVERIFY(!m->busy());
 }
 
+void TestSolver::analyzeAllTakesManyStatesACall() {
+  /* a state takes microseconds, a trip through the event queue up to a
+   * frame: one trip a state made Analyze all take 24 s for 20,000 rows */
+  struct Trips : QObject {
+    int count = 0;
+    bool eventFilter(QObject *, QEvent * e) override {
+      if (e->type() == QEvent::MetaCall)
+        count++;
+      return false;
+    }
+  } trips;
+  SolverFixture f(false);
+  SolverController * s = f.solver();
+  MovementsController * m = s->movements();
+  s->toggleExplorer(QStringLiteral("movements"));
+  m->installEventFilter(&trips);
+  QElapsedTimer t;
+  t.start();
+  m->analyzeAll();
+  QVERIFY(settled(m));
+  int states = 0;                                  // the ones with moves: nearly all
+  for (int r = 0; r < m->rows()->count(); r++)
+    if (m->rows()->value(r, QStringLiteral("marker")).toInt() == MovementsController::Toggle)
+      states++;
+  qInfo("Analyze all: %d rows, %d states, %d trips, %lld ms", m->rows()->count(), states, trips.count, t.elapsed());
+  QVERIFY(states > 1000);
+  QVERIFY2(trips.count < states / 2, qPrintable(QString::number(trips.count)));
+}
+
 void TestSolver::moreLoopsThanLanesDrawTheLitOneAlone() {
   SolverFixture f(false);
   SolverController * s = f.solver();

@@ -3,8 +3,8 @@
 **Date:** 2026-10-08, start-up work 2026-10-09/10
 **Status:** a guide and a record. Start-up ("first paint" and "app ready")
 is reworked and measured on Windows; macOS and Linux have a plan (below).
-Rendering and interaction: P1, P2.4, P2.5, P2.7 and the cheap half of P2.1
-are done; the rest of P2 (P2.1's cheaper sort, P2.2, P2.3, P2.6) and P3 is
+Rendering and interaction: P1, P2.2, P2.4, P2.5, P2.7 and the cheap half of
+P2.1 are done; the rest of P2 (P2.1's cheaper sort, P2.3, P2.6) and P3 is
 open. The checks under "Measuring" exist.
 **Scope:** `src/qtgui`, `src/uicore`, the QML module `BurrTools.Ui`.
 
@@ -266,20 +266,35 @@ interpenetrate. A 20³ variable core is ~80k triangles, an estimated 4-6 ms
 per sort. Verify with the depth-sort benchmark (80k) and the translucency
 render tests (`innerVariableVoxelsShowThroughTheOuterOnes`).
 
-### P2.2 Build only the visible faces
+### P2.2 Build only the visible faces — done 2026-12-27
 
-- **Where:** `addFlatVoxels`, [scenemesh.cpp](../src/uicore/scenemesh.cpp).
-- **Problem:** every face of every non-empty voxel is computed
-  (`getConnectionFace`) and copied into a freshly allocated
-  `std::vector<Vec3>` before the neighbour is checked; interior faces are
-  then dropped. About six allocations and face computations per voxel for
-  nothing in a solid shape.
-- **Approach:** check the neighbour's state first; orient the normal from the
-  voxel-to-neighbour direction instead of the centroid of all faces; corners
-  in a fixed array (a grid's face has at most a handful).
-- **Verify:** `test_ui_scenemesh.cpp` (same vertices out, every grid type);
-  a benchmark of `buildShapeMesh` at 8³, 20³ and 50³. It also shortens app
-  ready (the start-up mesh, ~50 ms for PelikanBurr).
+`addFlatVoxels` ([scenemesh.cpp](../src/uicore/scenemesh.cpp)) finds the
+exposed faces from the cells' states first (a bit mask per voxel), so a
+buried voxel costs no geometry, and takes the vertices' room once. The
+edges already drawn are kept in a flat hash instead of a `std::set`.
+
+`btui::MeshPool` ([scenemesh.h](../src/uicore/scenemesh.h)) hands out the
+memory of a mesh nobody holds any more, for the two meshes made again every
+frame: an eased move or the player (`SolverController::composeScene`) and a
+stroke (`ViewportController::buildMesh`), in the Flat, Edges and Classic
+styles. Fresh memory cost more than writing the vertices. The renderer keeps
+its vertex buffer while the new mesh fits.
+
+Measured on Windows (debug build with -O2, one machine; `test_burrtools
+"[bench]"`, `test/bench_ui.cpp`):
+
+| | before | after |
+| :--- | ---: | ---: |
+| Flat mesh, 20³ solid | 3.2–3.6 ms | 1.3–2.0 ms |
+| Flat mesh, 50³ solid | 47–49 ms | 17–18 ms |
+| Flat mesh, 16³ chequerboard | 6.8–7.3 ms | 4.7–5.0 ms |
+| Classic mesh, 16³ chequerboard | 10–11 ms | 5.9–6.1 ms |
+| Solver scene, one frame of a move, Flat | 0.34 ms | 0.04 ms |
+| the same, Classic | 2.1 ms | 0.28 ms |
+| stroke to frame, 16³ half full, Classic (`theViewIsReadyInTimeAfterAStrokeSegment`) | 9.6–9.9 ms | 2.3–2.9 ms |
+
+The builder's output is the same: 5 grids × 7 fillings × 4 styles gave the
+same vertices, in the same order, before and after.
 
 ### P2.3 Animation in step with the display
 

@@ -254,6 +254,7 @@ private:
   const voxel_c * m_shape = nullptr;
   int m_shapeIndex = -1;
   std::shared_ptr<const btui::ShapeMesh> m_mesh;
+  btui::MeshPool m_meshPool;
   std::vector<QRectF> m_content;   ///< what is drawn on the view, in dp (hintCovered)
   QRectF m_hintRect;
   qreal m_topInset = 0;
