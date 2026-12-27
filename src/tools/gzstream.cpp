@@ -60,6 +60,10 @@ gzstreambuf* gzstreambuf::open( const std::filesystem::path& name, int open_mode
 #endif
 }
 
+long long gzstreambuf::compressedOffset() const {
+    return opened ? static_cast<long long>( zng_gzoffset( file)) : -1;
+}
+
 template<typename F>
 gzstreambuf* gzstreambuf::openWith( int open_mode, F && openFile) {
     if ( is_open())

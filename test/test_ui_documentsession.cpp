@@ -10,13 +10,19 @@
 #include "../src/lib/puzzle.h"
 #include "../src/lib/voxel.h"
 #include "../src/tools/gzstream.h"
+#include "../src/tools/xml.h"
 
+#include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <iterator>
 
 using btui::DocumentSession;
 
@@ -985,3 +991,317 @@ TEST_CASE("a problem change over the budget loses its solutions for good", "[ui]
   CHECK(d.isModified());
 }
 
+/* A file read while it is shown (beginLoad, continueLoad; puzzlereader.h) */
+
+namespace {
+
+  using btui::DocumentSession;
+  using LoadPhase = DocumentSession::LoadPhase;
+
+  const std::filesystem::path kBurrs = "examples/SolidSixPieceBurrs.xmpuzzle";
+
+  /* continueLoad() until pred(step), or the end; the last step */
+  template <class F> DocumentSession::LoadStep loadUntil(DocumentSession & d, F && pred,
+                                                         std::chrono::microseconds budget = std::chrono::milliseconds(8)) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (std::chrono::steady_clock::now() < until) {
+      DocumentSession::LoadStep s = d.continueLoad(budget);
+      if (s.done || pred(s))
+        return s;
+      if (!s.more)
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+    FAIL("the reading does not end");
+    return {};
+  }
+
+  DocumentSession::LoadStep loadToEnd(DocumentSession & d) {
+    return loadUntil(d, [](const auto &) { return false; });
+  }
+
+  unsigned savedOf(const puzzle_c & p) {
+    unsigned n = 0;
+    for (unsigned k = 0; k < p.getNumberOfProblems(); k++)
+      n += p.getProblem(k)->getNumberOfSavedSolutions();
+    return n;
+  }
+
+  std::string textOf(const std::filesystem::path & file) {
+    auto in = openGzFile(file);
+    REQUIRE(in);
+    return std::string(std::istreambuf_iterator<char>(*in), {});
+  }
+
+  void writeText(const std::filesystem::path & file, const std::string & text) {
+    std::ofstream out(file, std::ios::binary);
+    out << text;
+  }
+
+  std::string savedText(const puzzle_c & p) {
+    std::ostringstream out;
+    p.save(out);
+    return out.str();
+  }
+}
+
+TEST_CASE("beginLoad loads a small file at once", "[ui][document][staged][parallel]") {
+  DocumentSession d;
+  auto r = d.beginLoad(kBurrs);
+  CHECK(r.ok);
+  CHECK_FALSE(r.opening);
+  CHECK_FALSE(d.readOnly());
+  CHECK(d.fileName() == kBurrs);
+  CHECK(savedOf(d.puzzle()) > 0);
+  CHECK_FALSE(d.continueLoad().done);             // nothing being read
+  // a missing file says so at once, and changes nothing
+  r = d.beginLoad("examples/no such file.xmpuzzle");
+  CHECK_FALSE(r.ok);
+  CHECK_FALSE(r.error.empty());
+  CHECK(d.fileName() == kBurrs);
+
+  // the two sizes: a gzip file's, and any other's
+  TempDir dir;
+  const auto plain = dir.path / "plain.xmpuzzle";
+  writeText(plain, textOf(kBurrs));
+  d.setStageFrom(0, UINTMAX_MAX);
+  CHECK(d.beginLoad(kBurrs).opening);
+  CHECK_FALSE(d.beginLoad(plain).opening);
+  d.setStageFrom(UINTMAX_MAX, 0);
+  CHECK_FALSE(d.beginLoad(kBurrs).opening);
+  CHECK(d.beginLoad(plain).opening);
+}
+
+TEST_CASE("a large file is shown while it is read, and ends as load() has it", "[ui][document][staged][parallel]") {
+  DocumentSession whole;
+  REQUIRE(whole.load(kBurrs).ok);
+
+  for (unsigned threads : { 0, 1, 4 }) {
+    DocumentSession d;
+    REQUIRE(d.load("examples/PelikanBurr.xmpuzzle").ok);
+    const unsigned pelikan = d.puzzle().getNumberOfProblems();
+    d.setStageFrom(0, 0);
+    d.setLoadThreads(threads);
+    std::atomic<int> woken{0};
+    const auto r = d.beginLoad(kBurrs, [&] { woken++; });
+    REQUIRE(r.ok);
+    REQUIRE(r.opening);
+    // the document as it was until continueLoad() shows the new one
+    CHECK(d.loadPhase() == LoadPhase::Opening);
+    CHECK(d.readOnly());
+    CHECK(d.fileName() == std::filesystem::path("examples/PelikanBurr.xmpuzzle"));
+    CHECK(d.puzzle().getNumberOfProblems() == pelikan);
+
+    auto s = loadUntil(d, [](const auto & s) { return s.shown; }, std::chrono::microseconds(0));
+    REQUIRE(s.shown);
+    REQUIRE_FALSE(s.done);
+    CHECK(s.problemsBefore == 0);
+    CHECK(d.loadPhase() == LoadPhase::Reading);
+    CHECK(d.fileName() == kBurrs);
+    CHECK(d.puzzle().getNumberOfShapes() == whole.puzzle().getNumberOfShapes());
+    CHECK(d.puzzle().getNumberOfProblems() == 0);
+
+    // each step says what it brought
+    unsigned problems = 0, solutions = 0;
+    bool comment = false, told = true;
+    while (!s.done) {
+      s = loadUntil(d, [&](const auto & s) { return !s.solutionsOf.empty() || s.commentArrived ||
+                                                    d.puzzle().getNumberOfProblems() > problems; },
+                    std::chrono::microseconds(0));
+      told = told && s.problemsBefore == problems && (savedOf(d.puzzle()) == solutions || !s.solutionsOf.empty());
+      problems = d.puzzle().getNumberOfProblems();
+      solutions = savedOf(d.puzzle());
+      comment = comment || s.commentArrived;
+    }
+    CHECK(told);
+    CHECK(comment);
+    CHECK(s.error.empty());
+    CHECK(s.skipped == 0);
+    CHECK_FALSE(s.incomplete);
+    CHECK(woken > 0);
+    CHECK(d.loadPhase() == LoadPhase::None);
+    CHECK(d.loadProgress() == 1.0);
+    CHECK_FALSE(d.isModified());
+    CHECK_FALSE(d.canUndo());
+    CHECK(savedText(d.puzzle()) == savedText(whole.puzzle()));
+  }
+}
+
+TEST_CASE("a document being read is read only", "[ui][document][staged][parallel]") {
+  TempDir dir;
+  const auto copy = dir.path / "copy.xmpuzzle";
+  DocumentSession d;
+  d.setStageFrom(0, 0);
+  auto refuses = [&] {
+    int called = 0;
+    auto f = [&](puzzle_c &) { called++; return true; };
+    const auto kind = puzzleHistory_c::AK_PROBLEM_COUNT;
+    CHECK_FALSE(d.edit(kind, 0, f));
+    CHECK_FALSE(d.editVoxels(kind, 0, { 0 }, f));
+    CHECK_FALSE(d.editProblems(kind, 0, { 0 }, f));
+    d.editWithoutUndo(f);
+    d.beginStroke(puzzleHistory_c::AK_ENTITIES_GRID_PAINT, 0);
+    CHECK_FALSE(d.inStroke());
+    CHECK_FALSE(d.strokeEdit(f));
+    CHECK(called == 0);
+    const std::string comment = d.puzzle().getComment();
+    d.setComment("other");
+    CHECK(d.puzzle().getComment() == comment);
+    CHECK_FALSE(d.canUndo());
+    CHECK_FALSE(d.canRedo());
+    d.undo();
+    d.redo();
+    CHECK_FALSE(d.convert(gridType_c::GT_RHOMBIC));
+    CHECK_FALSE(d.save());
+    CHECK_FALSE(d.saveAs(copy));
+    CHECK_FALSE(std::filesystem::exists(copy));
+  };
+  // something to undo, and a stroke that is still open
+  REQUIRE(d.edit(puzzleHistory_c::AK_ENTITIES_GRID_PAINT, 0, [](puzzle_c & p) { p.addShape(2, 2, 2); return true; }));
+  d.beginStroke(puzzleHistory_c::AK_ENTITIES_GRID_PAINT, 0);
+  REQUIRE(d.strokeEdit([](puzzle_c & p) { p.getShape(0)->setState(0, voxel_c::VX_FILLED); return true; }));
+  REQUIRE(d.beginLoad(kBurrs).opening);
+  refuses();
+  REQUIRE(loadUntil(d, [](const auto & s) { return s.shown; }, std::chrono::microseconds(0)).shown);
+  REQUIRE(d.readOnly());
+  refuses();
+  REQUIRE(loadToEnd(d).error.empty());
+  CHECK_FALSE(d.canUndo());
+  CHECK(d.saveAs(copy));
+  // a loaded document is edited, and undone, as any other
+  const std::string before = savedText(d.puzzle());
+  REQUIRE(d.edit(puzzleHistory_c::AK_ENTITIES_GRID_PAINT, 0, [](puzzle_c & p) { p.addShape(1, 1, 1); return true; }));
+  REQUIRE(d.canUndo());
+  d.undo();
+  CHECK(savedText(d.puzzle()) == before);
+}
+
+TEST_CASE("a reading that is cancelled leaves the document before, or a new one", "[ui][document][staged][parallel]") {
+  DocumentSession d;
+  d.setStageFrom(0, 0);
+  REQUIRE(d.edit(puzzleHistory_c::AK_ENTITIES_GRID_PAINT, 0, [](puzzle_c & p) { p.addShape(2, 2, 2); return true; }));
+  REQUIRE(d.beginLoad(kBurrs).opening);
+  d.cancelLoad();                                 // Opening: as if it had not been asked for
+  CHECK_FALSE(d.readOnly());
+  CHECK(d.puzzle().getNumberOfShapes() == 1);
+  CHECK(d.isModified());
+  CHECK(d.canUndo());
+
+  for (int how = 0; how < 4; how++) {             // Reading: the part read goes
+    INFO(how);
+    REQUIRE(d.beginLoad(kBurrs).opening);
+    REQUIRE(loadUntil(d, [](const auto & s) { return s.shown; }, std::chrono::microseconds(0)).shown);
+    if (how == 0)
+      d.cancelLoad();
+    else if (how == 1)
+      d.newDocument(gridType_c::GT_BRICKS);
+    else if (how == 2)
+      REQUIRE(d.load("examples/PelikanBurr.xmpuzzle").ok);
+    else {
+      REQUIRE(d.beginLoad("examples/PelikanBurr.xmpuzzle").opening);
+      REQUIRE(loadToEnd(d).error.empty());
+    }
+    CHECK_FALSE(d.readOnly());
+    CHECK_FALSE(d.isModified());
+    CHECK_FALSE(d.continueLoad().done);
+    CHECK((how < 2 ? d.fileName().empty() && d.puzzle().getNumberOfShapes() == 0
+                   : d.fileName().filename() == "PelikanBurr.xmpuzzle"));
+  }
+  REQUIRE(d.beginLoad(kBurrs).opening);           // and the session may go meanwhile
+}
+
+TEST_CASE("a large file's broken solutions are left out, and counted", "[ui][document][staged][parallel]") {
+  // Burr-Glar with a broken disassembly state
+  TempDir dir;
+  const auto broken = dir.path / "broken.xmpuzzle";
+  std::string text = textOf("examples/Burr-Glar.xmpuzzle");
+  text.insert(text.rfind("<dx>") + 4, "x");
+  writeText(broken, text);
+
+  DocumentSession d;
+  d.setStageFrom(0, 0);
+  REQUIRE(d.beginLoad(broken).opening);
+  const auto s = loadToEnd(d);
+  CHECK(s.error.empty());
+  CHECK(s.skipped == 1);
+  CHECK(s.skipError.rfind("load error: solution ", 0) == 0);
+  CHECK_FALSE(d.incomplete());
+  DocumentSession whole;
+  REQUIRE(whole.load("examples/Burr-Glar.xmpuzzle").ok);
+  CHECK(savedOf(d.puzzle()) == savedOf(whole.puzzle()) - 1);
+  CHECK_FALSE(d.isModified());
+}
+
+TEST_CASE("a large file that is no puzzle leaves the document as it is", "[ui][document][staged][parallel]") {
+  TempDir dir;
+  const auto file = dir.path / "other.xmpuzzle";
+  writeText(file, "<puzzle version=\"9\"><problems/></puzzle>");
+  DocumentSession d;
+  REQUIRE(d.load("examples/PelikanBurr.xmpuzzle").ok);
+  d.setStageFrom(0, 0);
+  REQUIRE(d.beginLoad(file).opening);
+  const auto s = loadToEnd(d);
+  CHECK(s.error.rfind("load error: ", 0) == 0);
+  CHECK_FALSE(s.shown);
+  CHECK_FALSE(s.incomplete);
+  CHECK_FALSE(d.incomplete());
+  CHECK_FALSE(d.readOnly());
+  CHECK(d.fileName().filename() == "PelikanBurr.xmpuzzle");
+}
+
+TEST_CASE("a large file cut short keeps what was read, and is not saved over", "[ui][document][staged][parallel]") {
+  TempDir dir;
+  const auto file = dir.path / "cut.xmpuzzle", other = dir.path / "other.xmpuzzle";
+  std::string text = textOf(kBurrs);
+  text.resize(text.size() / 2);
+  writeText(file, text);
+
+  DocumentSession d;
+  d.setStageFrom(0, 0);
+  auto open = [&] {
+    REQUIRE(d.beginLoad(file).opening);
+    const auto s = loadToEnd(d);
+    CHECK_FALSE(s.error.empty());
+    CHECK(s.incomplete);
+    REQUIRE(d.incomplete());
+    CHECK_FALSE(d.readOnly());
+    CHECK(d.fileName() == file);
+    CHECK_FALSE(d.isModified());
+    CHECK(savedOf(d.puzzle()) > 0);
+  };
+  open();
+  CHECK_FALSE(d.save());
+  CHECK_FALSE(d.saveAs(file));
+  CHECK_FALSE(d.saveAs(dir.path / "." / "cut"));   // the same, spelled otherwise
+  CHECK(d.incomplete());
+  CHECK(textOf(file) == text);
+
+  // it is edited as any other, and still not saved over the file
+  REQUIRE(d.edit(puzzleHistory_c::AK_ENTITIES_GRID_PAINT, 0, [](puzzle_c & p) { p.addShape(1, 1, 1); return true; }));
+  CHECK_FALSE(d.save());
+  const unsigned kept = savedOf(d.puzzle());
+  // another file makes it an ordinary document
+  CHECK(d.saveAs(other));
+  CHECK_FALSE(d.incomplete());
+  CHECK(d.save());
+  DocumentSession again;
+  REQUIRE(again.load(other).ok);
+  CHECK(savedOf(again.puzzle()) == kept);
+
+  // so does another document, but not one that fails to open, or a conversion of it
+  open();
+  const auto none = dir.path / "none.xmpuzzle";
+  writeText(none, "no puzzle");
+  REQUIRE(d.beginLoad(none).opening);
+  const auto failed = loadToEnd(d);
+  CHECK_FALSE(failed.error.empty());
+  CHECK_FALSE(failed.incomplete);
+  CHECK(d.incomplete());
+  CHECK_FALSE(d.save());
+  if (d.convert(gridType_c::GT_RHOMBIC)) {
+    CHECK(d.incomplete());
+    CHECK_FALSE(d.save());
+  }
+  d.newDocument(gridType_c::GT_BRICKS);
+  CHECK_FALSE(d.incomplete());
+  CHECK(textOf(file) == text);
+}

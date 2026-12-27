@@ -32,7 +32,6 @@
 #include <string>
 #include <memory>
 #include <filesystem>
-#include <map>
 #include <optional>
 #include <utility>
 
@@ -127,17 +126,33 @@ public:
   /** load the puzzle from an XML stream (already decompressed) */
   static std::unique_ptr<puzzle_c> load(std::istream & in);
 
-  /** default stream size (bytes) above which load() streams `<solutions>` in chunks */
+  /** default stream size (bytes) above which load() reads the solutions a batch at a time */
   static constexpr size_t kDefaultChunkThreshold = 2 * 1024 * 1024;
 
-  /** load the puzzle from an XML stream, streaming `<solutions>` in chunks when
-   *  the uncompressed stream exceeds chunkThreshold bytes (0 disables chunking) */
+  /** load the puzzle from an XML stream, its solutions a batch at a time
+   *  (puzzlereader.h) when the uncompressed stream exceeds chunkThreshold
+   *  bytes (0: never, the whole text is parsed at once) */
   static std::unique_ptr<puzzle_c> load(std::istream & in, size_t chunkThreshold);
 
   /** load the puzzle from a file (handles gzip and uncompressed), any
    *  format: v3 (standalone or in the v2 envelope) or a released v1 or v2.
    *  Throws xmlParserException_c for a file it cannot read. */
   static std::unique_ptr<puzzle_c> load(const std::filesystem::path & filename);
+
+  /** \name loading in parts
+   * what the constructor does with a <puzzle> node, for a file read a part
+   * at a time (puzzlereader.h) */
+  //@{
+  /** Read the children of another <puzzle> node as if they came behind the
+   *  ones this puzzle was loaded from */
+  void continueLoading(const pugi::xml_node & node);
+  /** Put a problem made for this puzzle behind the others */
+  void adoptLoadedProblem(std::unique_ptr<problem_c> problem);
+  /** Load a version 3 puzzle of which `start` is read already and `in` has
+   *  the rest. Throws xmlParserException_c, newerFormatException_c for a
+   *  version this BurrTools does not read */
+  static std::unique_ptr<puzzle_c> loadV3Rest(const std::string & start, std::istream & in, size_t batchBytes);
+  //@}
 
   /** save the puzzle, uncompressed, in the given format */
   void save(std::ostream & out, puzzleSaveFormat_e format = puzzleSaveFormat_e::Auto) const;
@@ -281,24 +296,13 @@ public:
   void setCommentPopup(bool val) { commentPopup = val; }
   //@}
 
-public:
-
 private:
 
-  using preloadedSolutions_t = std::map<std::pair<size_t, size_t>, std::vector<std::unique_ptr<solution_c>>>;
-
-  /** internal helper used by streaming-chunked puzzle_c::load() */
-  puzzle_c(const pugi::xml_node & node,
-           std::unique_ptr<gridType_c> preloadedGt,
-           preloadedSolutions_t * preloadedSolutions);
+  /** a file that names no grid type has cubes */
+  void assumeCubes(void);
 
   /* save the puzzle as v2 using the given XML-writer */
   void saveV2(xmlWriter_c & xml) const;
-
-  /* the children of <puzzle> (v1, v2) */
-  void loadBody(const pugi::xml_node & body,
-                std::unique_ptr<gridType_c> & preloadedGt,
-                preloadedSolutions_t * preloadedSolutions);
 
   // no copying and assigning
   puzzle_c(const puzzle_c&) = delete;

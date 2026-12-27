@@ -24,10 +24,12 @@
 #include "../lib/problem.h"
 #include "../lib/ps3dloader.h"
 #include "../lib/puzzle.h"
+#include "../lib/puzzlereader.h"
 #include "../lib/voxel.h"
 
 #include "../tools/cliargs.h"
 #include "../tools/fileexists.h"
+#include "../tools/gzstream.h"
 #include "../tools/xml.h"
 
 #include <algorithm>
@@ -48,6 +50,9 @@ namespace btui {
   DocumentSession::~DocumentSession(void) = default;
 
   void DocumentSession::adopt(std::unique_ptr<puzzle_c> p) {
+    reader.reset();                   // it reads the puzzle that goes, or would replace this one
+    phase = LoadPhase::None;
+    partOfFile = false;
     stroking = strokeDirty = false;   // the history starts afresh: the stroke goes with the old puzzle
     strokeLost.clear();
     puz = std::move(p);
@@ -59,28 +64,59 @@ namespace btui {
     fname.clear();
   }
 
-  DocumentSession::LoadResult DocumentSession::load(const std::filesystem::path & file) {
+  bool DocumentSession::startedSearch(void) const {
+    for (unsigned int p = 0; p < puz->getNumberOfProblems(); p++)
+      if (puz->getProblem(p)->getSolveState() == SS_SOLVING)
+        return true;
+    return false;
+  }
 
+  DocumentSession::LoadResult DocumentSession::loadWhole(std::istream & in, const std::filesystem::path & file) {
     LoadResult r;
-
-    if (file.empty() || !fileExists(file)) {
-      r.error = "The file does not exist.";
+    std::unique_ptr<puzzle_c> p;
+    try {
+      p = puzzle_c::load(in);
+    }
+    catch (newerFormatException_c & e) {
+      r.error = e.what();   // a message for users already
       return r;
     }
+    catch (xmlParserException_c & e) {
+      r.error = std::string("load error: ") + e.what();
+      return r;
+    }
+    adopt(std::move(p));
+    fname = file;
+    r.containsStartedSearch = startedSearch();
+    r.showComment = puz->getCommentPopup();
+    r.ok = true;
+    return r;
+  }
 
+  /* the file open to read, or null and why not */
+  static std::unique_ptr<std::istream> openToRead(const std::filesystem::path & file, std::string & error) {
+    if (file.empty() || !fileExists(file)) {
+      error = "The file does not exist.";
+      return nullptr;
+    }
     // openGzFile() can still fail after fileExists() passed: the file may
     // have gone in between, or may not be readable
-    auto str = openGzFile(file);
-    if (!str) {
-      r.error = "The file could not be opened.";
-      return r;
-    }
+    auto in = openGzFile(file);
+    if (!in)
+      error = "The file could not be opened.";
+    return in;
+  }
 
-    return read(*str, file);
+  DocumentSession::LoadResult DocumentSession::load(const std::filesystem::path & file) {
+    LoadResult r;
+    auto in = openToRead(file, r.error);
+    if (!in)
+      return r;
+    return loadWhole(*in, file);
   }
 
   DocumentSession::LoadResult DocumentSession::loadUnnamed(std::istream & in) {
-    LoadResult r = read(in, {});
+    LoadResult r = loadWhole(in, {});
     if (r.ok)
       hist->markModified();
     return r;
@@ -97,33 +133,139 @@ namespace btui {
     return loadUnnamed(*str);
   }
 
-  DocumentSession::LoadResult DocumentSession::read(std::istream & in, const std::filesystem::path & name) {
+  static bool isGzip(const std::filesystem::path & file) {
+    std::ifstream in(file, std::ios::binary);
+    return in.get() == 0x1f && in.get() == 0x8b;
+  }
 
+  DocumentSession::LoadResult DocumentSession::beginLoad(const std::filesystem::path & file, std::function<void()> wake) {
+    std::error_code ec;
+    const std::uintmax_t size = std::filesystem::file_size(file, ec);
+    if (ec || size < (isGzip(file) ? stageGzip : stagePlain))
+      return load(file);        // a missing file says so at once, too
     LoadResult r;
-    std::unique_ptr<puzzle_c> np;
-
-    try {
-      np = puzzle_c::load(in);
-    }
-    catch (newerFormatException_c & e) {
-      r.error = e.what();   // a message for users already
+    auto in = openToRead(file, r.error);
+    if (!in)
       return r;
-    }
-    catch (xmlParserException_c & e) {
-      r.error = std::string("load error: ") + e.what();
+    return beginReading(std::move(in), file, size, std::move(wake));
+  }
+
+  DocumentSession::LoadResult DocumentSession::beginLoadStdin(std::function<void()> wake) {
+    LoadResult r;
+    auto in = btcli::openStdin(r.error);
+    if (!in)
       return r;
-    }
+    return beginReading(std::move(in), {}, 0, std::move(wake));
+  }
 
-    for (unsigned int p = 0; p < np->getNumberOfProblems(); p++)
-      if (np->getProblem(p)->getSolveState() == SS_SOLVING)
-        r.containsStartedSearch = true;
-
-    r.showComment = np->getCommentPopup();
-
-    adopt(std::move(np));
-    fname = name;
-    r.ok = true;
+  DocumentSession::LoadResult DocumentSession::beginReading(std::unique_ptr<std::istream> in,
+                                                            const std::filesystem::path & file,
+                                                            std::uintmax_t bytes, std::function<void()> wake) {
+    cancelLoad();
+    endStroke();                // read only from here on
+    puzzleReader::options_t o;
+    o.threads = loadThreads;
+    o.fileBytes = size_t(bytes);
+    o.ready = std::move(wake);
+    readerFile = file;
+    readerSkipped = 0;
+    readerSkipError.clear();
+    reader = std::make_unique<puzzleReader_c>(std::move(in), std::move(o));
+    phase = LoadPhase::Opening;
+    LoadResult r;
+    r.ok = r.opening = true;
     return r;
+  }
+
+  bool DocumentSession::applyRead(puzzleReader::event_t & e, LoadStep & s) {
+
+    using puzzleReader::kind_e;
+
+    if (e.kind == kind_e::SHELL) {
+      // as adopt(), but for the reader, which goes on with this puzzle
+      partOfFile = false;
+      strokeLost.clear();
+      puz = std::move(e.shell);
+      hist->reset(puz.get());
+      fname = readerFile;
+      phase = LoadPhase::Reading;
+      s.shown = true;
+      s.problemsBefore = 0;
+      return true;
+    }
+
+    // before the document is shown there is nothing to put a FAILED into
+    if (phase == LoadPhase::Reading)
+      puzzleReader::apply(*puz, e);
+
+    switch (e.kind) {
+      case kind_e::SOLUTIONS:
+        if (std::find(s.solutionsOf.begin(), s.solutionsOf.end(), e.problem) == s.solutionsOf.end())
+          s.solutionsOf.push_back(e.problem);
+        if (e.skipped && !readerSkipped)
+          readerSkipError = "load error: " + e.skipWhy;
+        readerSkipped += e.skipped;
+        return true;
+      case kind_e::PUZZLE_END:
+        s.commentArrived = true;
+        return true;
+      case kind_e::SHELL:
+      case kind_e::PROBLEM:
+      case kind_e::PROBLEM_END:
+        return true;
+      case kind_e::DONE:
+      case kind_e::FAILED:
+        break;
+    }
+
+    s.done = true;
+    s.skipped = readerSkipped;
+    s.skipError = readerSkipError;
+    if (e.kind == kind_e::FAILED)
+      s.error = "load error: " + e.error;
+    if (phase == LoadPhase::Reading) {   // else the document is the one before, as it was
+      s.incomplete = partOfFile = e.kind == kind_e::FAILED;
+      hist->reset(puz.get());     // the arrival of its parts is no step
+      if (fname.empty())
+        hist->markModified();
+      s.containsStartedSearch = startedSearch();
+      s.showComment = puz->getCommentPopup();
+    }
+    phase = LoadPhase::None;
+    return false;
+  }
+
+  DocumentSession::LoadStep DocumentSession::continueLoad(std::chrono::microseconds budget) {
+    LoadStep s;
+    s.problemsBefore = puz->getNumberOfProblems();
+    if (!reader)
+      return s;
+    const auto until = std::chrono::steady_clock::now() + budget;
+    std::vector<puzzleReader::event_t> one;
+    while (reader->take(one, 1)) {
+      const bool goesOn = applyRead(one.front(), s);
+      one.clear();
+      if (!goesOn) {
+        reader.reset();
+        return s;
+      }
+      if (std::chrono::steady_clock::now() >= until) {
+        s.more = reader->ready();
+        break;
+      }
+    }
+    return s;
+  }
+
+  void DocumentSession::cancelLoad(void) {
+    if (phase == LoadPhase::Reading)
+      newDocument(puz->getGridType()->getType());
+    reader.reset();             // stops it, waits for its threads and drops what it read
+    phase = LoadPhase::None;
+  }
+
+  double DocumentSession::loadProgress(void) const {
+    return reader ? reader->progress() : 1.0;
   }
 
   DocumentSession::LoadResult DocumentSession::importPuzzleSolver3D(const std::filesystem::path & file) {
@@ -224,10 +366,14 @@ namespace btui {
   }
 
   bool DocumentSession::convert(gridType_c::gridType to) {
+    if (readOnly())
+      return false;
     puzzle_c * p = doConvert(puz.get(), to);
     if (!p)
       return false;
+    const bool part = partOfFile;     // and so is what it is converted to
     adopt(std::unique_ptr<puzzle_c>(p));
+    partOfFile = part;
     hist->markModified();
     return true;
   }
@@ -252,10 +398,16 @@ namespace btui {
     }
   }
 
+  static bool sameFile(const std::filesystem::path & a, const std::filesystem::path & b) {
+    std::error_code ec;
+    return std::filesystem::equivalent(a, b, ec) || a.lexically_normal() == b.lexically_normal();
+  }
+
   bool DocumentSession::save(std::filesystem::path * keptCopy) {
     if (keptCopy)
       keptCopy->clear();
-    if (fname.empty())
+    // the file would lose what is not read yet, or could not be read
+    if (fname.empty() || readOnly() || partOfFile)
       return false;
     splitStroke();
     if (!writePuzzle(*puz, fname, keptCopy))
@@ -267,11 +419,16 @@ namespace btui {
   bool DocumentSession::saveAs(const std::filesystem::path & file, std::filesystem::path * keptCopy) {
     if (keptCopy)
       keptCopy->clear();
+    if (readOnly())
+      return false;
     std::filesystem::path target = withPuzzleExtension(file);
+    if (partOfFile && sameFile(target, fname))
+      return false;
     splitStroke();
     if (!writePuzzle(*puz, target, keptCopy))
       return false;
     fname = target;
+    partOfFile = false;
     hist->markSaved();
     return true;
   }
@@ -286,16 +443,18 @@ namespace btui {
    * comment is not puzzle structure.
    */
   void DocumentSession::setComment(const std::string & comment) {
-    if (comment == puz->getComment())
+    if (readOnly() || comment == puz->getComment())
       return;
     puz->setComment(comment);
     hist->markModified();
   }
 
-  bool DocumentSession::canUndo(void) const { return hist->canUndo() || strokeChanged(); }
-  bool DocumentSession::canRedo(void) const { return hist->canRedo(); }
+  bool DocumentSession::canUndo(void) const { return !readOnly() && (hist->canUndo() || strokeChanged()); }
+  bool DocumentSession::canRedo(void) const { return !readOnly() && hist->canRedo(); }
 
   puzzleHistory_c::undoResult_t DocumentSession::undo(void) {
+    if (readOnly())
+      return { puzzleHistory_c::NO_SHAPE, puzzleHistory_c::TAB_ENTITIES };
     endStroke();
     const long held = solutionsHeld();
     const puzzleHistory_c::undoResult_t r = hist->undo(puz.get());
@@ -304,6 +463,8 @@ namespace btui {
   }
 
   puzzleHistory_c::undoResult_t DocumentSession::redo(void) {
+    if (readOnly())
+      return { puzzleHistory_c::NO_SHAPE, puzzleHistory_c::TAB_ENTITIES };
     endStroke();
     const long held = solutionsHeld();
     const puzzleHistory_c::undoResult_t r = hist->redo(puz.get());
@@ -312,11 +473,13 @@ namespace btui {
   }
 
   void DocumentSession::beginStep(const puzzleHistory_c::selection_t & selection, unsigned int coalesceKey) {
-    hist->beginStep(selection, coalesceKey);
+    if (!readOnly())
+      hist->beginStep(selection, coalesceKey);
   }
 
   void DocumentSession::endStep(const puzzleHistory_c::selection_t & selection) {
-    hist->endStep(selection);
+    if (!readOnly())
+      hist->endStep(selection);
   }
 
   long DocumentSession::solutionsHeld(void) const {
@@ -334,6 +497,8 @@ namespace btui {
   }
 
   void DocumentSession::beginStroke(puzzleHistory_c::actionKind_e kind, unsigned int selectedShape) {
+    if (readOnly())
+      return;
     endStroke();
     stroking = true;
     strokeDirty = false;
