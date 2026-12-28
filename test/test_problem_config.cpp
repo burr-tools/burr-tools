@@ -611,10 +611,7 @@ namespace {
 std::unique_ptr<puzzle_c> reloadEdited(const puzzle_c & puzzle,
                                        const std::function<void(std::string &)> & edit) {
   std::ostringstream saved;
-  {
-    xmlWriter_c xml(saved);
-    puzzle.save(xml);
-  }
+  puzzle.save(saved);
   std::string text = saved.str();
   edit(text);
   std::istringstream in(text);
@@ -694,16 +691,18 @@ TEST_CASE("problem: whether the pieces turn, and their play and bevel, are saved
   f.problem->setRotationModel({ 0.0126, 0.0317 });
   auto p = reloadEdited(*f.puzzle, [](std::string & text) {
     /* on the problem: problems that share shapes may be made differently.
-     * Version 2: without turns 0.8 can open the file, it skips the model */
-    CHECK(text.find("<puzzle version=\"2\">") != std::string::npos);
-    CHECK(text.find("rotations=\"1\" rotationPlay=\"0.0126\" rotationBevel=\"0.0317\"") != std::string::npos);
+     * Version 3: 0.8 would drop them without a word */
+    CHECK(text.find("<burrtools version=\"3\">") != std::string::npos);
+    CHECK(text.find("rotations=\"true\"") != std::string::npos);
+    CHECK(text.find("<physicalModel play=\"0.0126\" bevel=\"0.0317\" />") != std::string::npos);
   });
   REQUIRE(p->getProblem(0)->getRotationModel());
   CHECK(p->getProblem(0)->getRotationModel()->play == 0.0126);
   CHECK(p->getProblem(0)->getRotationModel()->chamfer == 0.0317);
   CHECK(p->getProblem(0)->getRotations());
-  /* the other problem keeps its own: none */
-  CHECK_FALSE(p->getProblem(1)->getRotationModel());
+  /* the other problem keeps its own: the one in force */
+  REQUIRE(p->getProblem(1)->getRotationModel());
+  CHECK(p->getProblem(1)->getRotationModel()->play == defaultRotationModel(false).play);
   CHECK_FALSE(p->getProblem(1)->getRotations());
 
   /* a copied problem, and a copied puzzle, keep them */
@@ -720,63 +719,6 @@ TEST_CASE("problem: whether the pieces turn, and their play and bevel, are saved
   CHECK(rotationModelOf(*f.problem).play == rotationSettings_t{}.model.play);
 }
 
-TEST_CASE("problem: a file with the play and bevel on the puzzle gives them to every problem",
-          "[problem][rotations]") {
-  /* before 2026-12 the model was the puzzle's: every problem takes it
-   * over; a problem whose search was made with turns may rotate, one made
-   * without, or never solved, may not (design/2026-12-13-qtgui-rotations.md D4) */
-  SolvingFixture f = makeSolvingFixture(1, 1);
-  f.problem->removeAllSolutions();
-  f.problem->noteSolveRotationMode(ROTATION_BALANCED);
-  f.problem->setAssembler(std::make_unique<assembler_0_c>(*f.problem, bttest::settings()));
-  f.problem->finishedSolving();
-  f.puzzle->addProblem();
-  const unsigned off = f.puzzle->addProblem(f.problem);
-  f.puzzle->getProblem(off)->noteSolveRotationMode(ROTATION_OFF);
-  f.puzzle->getProblem(off)->setAssembler(std::make_unique<assembler_0_c>(*f.puzzle->getProblem(off), bttest::settings()));
-  f.puzzle->getProblem(off)->finishedSolving();
-  auto p = reloadEdited(*f.puzzle, [](std::string & text) {
-    replaceOnce(text, "<puzzle version=\"2\">", "<puzzle version=\"2\" rotationPlay=\"0.05\" rotationBevel=\"0.04\">");
-    // a file of then does not say whether the pieces may turn (the problem
-    // solved with turns has the switch off here: saved as rotations="0")
-    replaceOnce(text, " rotations=\"0\"", "");
-  });
-  REQUIRE(p->getNumberOfProblems() == 3);
-  for (unsigned i = 0; i < 3; i++) {
-    INFO("problem " << i);
-    REQUIRE(p->getProblem(i)->getRotationModel());
-    CHECK(p->getProblem(i)->getRotationModel()->play == 0.05);
-    CHECK(p->getProblem(i)->getRotationModel()->chamfer == 0.04);
-  }
-  CHECK(p->getProblem(0)->getRotations());          // solved with turns
-  CHECK_FALSE(p->getProblem(1)->getRotations());    // never solved
-  CHECK_FALSE(p->getProblem(off)->getRotations());  // solved without
-  // nothing reset on the way in
-  CHECK(p->getProblem(0)->getSolveState() == SS_SOLVED);
-
-  /* a file of then without a model: turns were checked for the default of
-   * then, the pieces of slides, not for today's default of turning pieces */
-  auto none = reloadEdited(*f.puzzle, [](std::string & text) { replaceOnce(text, " rotations=\"0\"", ""); });
-  REQUIRE(none->getProblem(0)->getRotationModel());
-  CHECK(none->getProblem(0)->getRotationModel()->play == slideModel.play);
-  CHECK(none->getProblem(0)->getRotations());
-  CHECK_FALSE(none->getProblem(1)->getRotationModel());
-
-  /* a file that says whether the pieces may turn is of today: a problem
-   * without a model that turned has none after a save either */
-  f.puzzle->getProblem(0)->setRotations(true);
-  auto today = reloadEdited(*f.puzzle, [](std::string & text) { CHECK(text.find(" rotations=\"1\"") != std::string::npos); });
-  CHECK(today->getProblem(0)->getRotations());
-  CHECK_FALSE(today->getProblem(0)->getRotationModel());
-  CHECK(rotationModelOf(*today->getProblem(0)).play == turnModel.play);
-
-  /* saved again: on the problems, no longer on the puzzle */
-  reloadEdited(*p, [](std::string & text) {
-    CHECK(text.find("<puzzle version=\"2\">") != std::string::npos);
-    CHECK(text.find("rotationPlay=\"0.05\"") != std::string::npos);
-  });
-}
-
 TEST_CASE("problem: an invalid rotation model is refused, in a file and by the setter",
           "[problem][rotations]") {
   Fixture f = makeFixture(1);
@@ -788,30 +730,63 @@ TEST_CASE("problem: an invalid rotation model is refused, in a file and by the s
   CHECK_FALSE(f.problem->getRotationModel());
 
   f.problem->setRotationModel({ 0.05, 0.03 });
-  for (auto [from, to] : { std::pair{ "rotationPlay=\"0.05\"", "rotationPlay=\"0\"" },
-                           { "rotationPlay=\"0.05\"", "rotationPlay=\"0.05x\"" },
-                           { "rotationPlay=\"0.05\"", "" },
-                           { "rotationBevel=\"0.03\"", "rotationBevel=\"0.6\"" } }) {
+  for (auto [from, to] : { std::pair{ " play=\"0.05\"", " play=\"0\"" },
+                           { " play=\"0.05\"", " play=\"0.05x\"" },
+                           { " play=\"0.05\"", "" },
+                           { " bevel=\"0.03\"", " bevel=\"0.6\"" } }) {
     INFO(from << " -> " << to);
     CHECK_THROWS(reloadEdited(*f.puzzle, [&](std::string & text) { replaceOnce(text, from, to); }));
   }
-  /* the same on the puzzle, as files from before 2026-12 have it */
-  f.problem->clearRotationModel();
-  CHECK_THROWS(reloadEdited(*f.puzzle, [&](std::string & text) {
-    replaceOnce(text, "<puzzle version=\"2\">", "<puzzle version=\"2\" rotationPlay=\"0\" rotationBevel=\"0.03\">");
-  }));
 }
 
-TEST_CASE("puzzle: the rotation play and bevel need the cube grid", "[problem][rotations]") {
+TEST_CASE("problem: any rotation setting makes the file version 3", "[problem][rotations]") {
+  auto isV3 = [](const puzzle_c & p) {
+    std::ostringstream out;
+    p.save(out);
+    CHECK(p.needsV3() == (out.str().find("<burrtools version=\"3\">") != std::string::npos));
+    if (p.needsV3())
+      CHECK_THROWS(p.save(out, puzzleSaveFormat_e::V2));
+    return p.needsV3();
+  };
   Fixture f = makeFixture(1);
-  auto toPrisms = [](std::string & text) { replaceOnce(text, "<gridType type=\"0\"", "<gridType type=\"1\""); };
-  /* the same file without the model loads on the other grid */
-  CHECK_NOTHROW(reloadEdited(*f.puzzle, toPrisms));
+  CHECK_FALSE(isV3(*f.puzzle));
   f.problem->setRotations(true);
-  CHECK_THROWS(reloadEdited(*f.puzzle, toPrisms));
+  CHECK(isV3(*f.puzzle));
   f.problem->setRotations(false);
+  CHECK_FALSE(isV3(*f.puzzle));
   f.problem->setRotationModel({ 0.05, 0.03 });
-  CHECK_THROWS(reloadEdited(*f.puzzle, toPrisms));
+  CHECK(isV3(*f.puzzle));
+
+  /* a search with turns, whatever it found */
+  for (rotationMode_e mode : { ROTATION_OFF, ROTATION_FAST }) {
+    SolvingFixture s = makeSolvingFixture(1, 1);
+    s.problem->removeAllSolutions();
+    s.problem->noteSolveRotationMode(mode);
+    CHECK_FALSE(isV3(*s.puzzle));   // no search state yet
+    s.problem->setAssembler(std::make_unique<assembler_0_c>(*s.problem, bttest::settings()));
+    s.problem->finishedSolving();
+    CHECK(isV3(*s.puzzle) == (mode != ROTATION_OFF));
+  }
+}
+
+TEST_CASE("problem: a v2 file has no rotation settings", "[problem][rotations]") {
+  /* unreleased versions wrote these attributes; nothing reads them */
+  SolvingFixture f = makeSolvingFixture(1, 1);
+  f.problem->finishedSolving();
+  auto p = reloadEdited(*f.puzzle, [](std::string & text) {
+    REQUIRE(text.find("<burrtools") == std::string::npos);
+    CHECK(text.find("rotation") == std::string::npos);
+    replaceOnce(text, "<problem ", "<problem rotations=\"1\" rotationPlay=\"0.05\" rotationBevel=\"9\" rotationMode=\"slow\" ");
+  });
+  const problem_c & pr = *p->getProblem(0);
+  CHECK_FALSE(pr.getRotations());
+  CHECK_FALSE(pr.getRotationModel());
+  /* its search was one without turns */
+  REQUIRE(pr.getSolveState() == SS_SOLVED);
+  CHECK(pr.solvedWithRotationMode(ROTATION_OFF));
+  CHECK_FALSE(pr.solvedWithRotationMode(ROTATION_SLOW));
+  CHECK_FALSE(pr.searchDependsOnRotationModel());
+  CHECK_FALSE(p->needsV3());
 }
 
 TEST_CASE("solution: the measured bevel is saved with the play", "[problem][rotations]") {
@@ -828,7 +803,7 @@ TEST_CASE("solution: the measured bevel is saved with the play", "[problem][rota
   s->setPlay({ 0.0616, 0.0348, 0.032, true, 0.0453, 0.0441, 0.0126 });
 
   auto p = reloadEdited(*f.puzzle, [](std::string & text) {
-    CHECK(text.find("bevelUpper=\"0.0453\" bevelLower=\"0.0441\" bevelPlay=\"0.0126\"") != std::string::npos);
+    CHECK(text.find("<bevel lower=\"0.0441\" upper=\"0.0453\" atPlay=\"0.0126\" />") != std::string::npos);
   });
   REQUIRE(p->getProblem(0)->getSavedSolution(0)->getPlay());
   const solutionPlay_t back = *p->getProblem(0)->getSavedSolution(0)->getPlay();
@@ -840,36 +815,15 @@ TEST_CASE("solution: the measured bevel is saved with the play", "[problem][rota
 
   /* without it, none of the three is written */
   s->setPlay({ 0.0616, 0.0348, 0.032 });
-  reloadEdited(*f.puzzle, [](std::string & text) { CHECK(text.find("bevelUpper") == std::string::npos); });
+  reloadEdited(*f.puzzle, [](std::string & text) { CHECK(text.find("<bevel ") == std::string::npos); });
 
   /* in a file, all three or none, and valid */
   s->setPlay({ 0.0616, 0.0348, 0.032, true, 0.0453, 0.0441, 0.0126 });
-  for (auto [from, to] : { std::pair{ " bevelPlay=\"0.0126\"", "" },
-                           { "bevelLower=\"0.0441\"", "bevelLower=\"0.05\"" },
-                           { "bevelUpper=\"0.0453\"", "bevelUpper=\"x\"" } }) {
+  for (auto [from, to] : { std::pair{ " atPlay=\"0.0126\"", "" },
+                           { "lower=\"0.0441\"", "lower=\"0.05\"" },
+                           { "upper=\"0.0453\"", "upper=\"x\"" } }) {
     INFO(from << " -> " << to);
     CHECK_THROWS(reloadEdited(*f.puzzle, [&](std::string & text) { replaceOnce(text, from, to); }));
-  }
-}
-
-TEST_CASE("xmlDouble: as short as it can be, and exact", "[problem][rotations]") {
-  /* turns are certified at the exact play, so the file must keep it */
-  CHECK(xmlDouble(0.081) == "0.081");
-  CHECK(xmlDouble(0.032) == "0.032");
-  double play = 0.01, hi = 0.2;
-  for (int i = 0; i < 20; i++)
-    play = 0.5 * (play + hi);   // a play a bisection could reach
-  for (double v : { 0.1 + 0.2, 1.0 / 3, play, 0.08099999999999999 }) {
-    double back = 0;
-    INFO(xmlDouble(v));
-    REQUIRE(xmlParseDouble(xmlDouble(v), &back));
-    CHECK(back == v);
-  }
-  /* only the whole text as one finite number */
-  double back = 0;
-  for (const char * text : { "", "inf", "-inf", "nan", "0.5x", "0.5 ", "x" }) {
-    INFO(text);
-    CHECK_FALSE(xmlParseDouble(text, &back));
   }
 }
 
@@ -907,24 +861,26 @@ TEST_CASE("problem: which rotation mode the solve state comes from, saved with i
   p.finishedSolving();
   CHECK_FALSE(p.solvedWithRotationMode(ROTATION_FAST));
 
-  /* the file keeps the mode with the search state */
+  /* the file of a finished search says that it used turns, not which mode */
   auto back = reloadEdited(*f.puzzle, [](std::string & text) {
-    CHECK(text.find("rotationMode=\"slow\"") != std::string::npos);
+    CHECK(text.find(" turns=\"true\"") != std::string::npos);
   });
-  CHECK(back->getProblem(0)->solvedWithRotationMode(ROTATION_SLOW));
-  CHECK_FALSE(back->getProblem(0)->solvedWithRotationMode(ROTATION_FAST));
+  CHECK(back->getProblem(0)->solvedWithRotationMode(ROTATION_FAST));
+  CHECK(back->getProblem(0)->searchDependsOnRotationModel());
 
-  /* mixed runs stay mixed; a name this version does not know is unknown */
-  auto mixed = reloadEdited(*f.puzzle, [](std::string & text) {
-    replaceOnce(text, "rotationMode=\"slow\"", "rotationMode=\"mixed\"");
-  });
-  CHECK_FALSE(mixed->getProblem(0)->solvedWithRotationMode(ROTATION_SLOW));
-  CHECK(mixed->getProblem(0)->searchDependsOnRotationModel());
-  auto unknown = reloadEdited(*f.puzzle, [](std::string & text) {
-    replaceOnce(text, "rotationMode=\"slow\"", "rotationMode=\"sideways\"");
-  });
-  CHECK(unknown->getProblem(0)->solvedWithRotationMode(ROTATION_FAST));
-  CHECK(unknown->getProblem(0)->searchDependsOnRotationModel());
+  /* a paused one keeps the mode, mixed runs stay mixed */
+  for (const char * mode : { "slow", "mixed" }) {
+    INFO(mode);
+    auto paused = reloadEdited(*f.puzzle, [mode](std::string & text) {
+      replaceOnce(text, "state=\"solved\"", "state=\"solving\"");
+      replaceOnce(text, "</results>", std::string("<resume engine=\"x\" rotationMode=\"") + mode +
+                  "\"><state>1</state></resume></results>");
+    });
+    const problem_c & pr = *paused->getProblem(0);
+    CHECK(pr.solvedWithRotationMode(ROTATION_SLOW) == (std::string(mode) == "slow"));
+    CHECK_FALSE(pr.solvedWithRotationMode(ROTATION_FAST));
+    CHECK(pr.searchDependsOnRotationModel());
+  }
 
   /* without a search state there is no mode to save */
   p.removeAllSolutions();
@@ -1074,7 +1030,10 @@ TEST_CASE("solution: the measured play is saved with the solution", "[problem][r
   s->setPlay({ 0.0616, 0.0348, 0.032 });
 
   auto p = reloadEdited(*f.puzzle, [](std::string & text) {
-    CHECK(text.find("<puzzle version=\"3\">") != std::string::npos);
+    /* only v3 keeps it: the file is v3 in the v2 envelope */
+    CHECK(text.find("<puzzle version=\"2\">") != std::string::npos);
+    CHECK(text.find("<burrtools version=\"3\">") != std::string::npos);
+    CHECK(text.find("<play lower=\"0.0348\" upper=\"0.0616\" atBevel=\"0.032\" />") != std::string::npos);
   });
   const problem_c * pr = p->getProblem(0);
   REQUIRE(pr->getNumberOfSavedSolutions() == 2);
@@ -1090,9 +1049,9 @@ TEST_CASE("solution: the measured play is saved with the solution", "[problem][r
 
   /* in a file, all three or none, and valid */
   s->setPlay({ 0.0616, 0.0348, 0.032 });
-  for (auto [from, to] : { std::pair{ " playBevel=\"0.032\"", "" },
-                           { "playLower=\"0.0348\"", "playLower=\"0.07\"" },
-                           { "playUpper=\"0.0616\"", "playUpper=\"high\"" } }) {
+  for (auto [from, to] : { std::pair{ " atBevel=\"0.032\"", "" },
+                           { "lower=\"0.0348\"", "lower=\"0.07\"" },
+                           { "upper=\"0.0616\"", "upper=\"high\"" } }) {
     INFO(from << " -> " << to);
     CHECK_THROWS(reloadEdited(*f.puzzle, [&](std::string & text) { replaceOnce(text, from, to); }));
   }
