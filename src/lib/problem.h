@@ -73,7 +73,12 @@ typedef enum {
  * occurrences are possible) that need to be assembles into the given solution
  * shape the class also handles the solutions that belong to the problem
  */
+namespace v3 { struct BridgeAccess; }
+
 class problem_c {
+
+  friend struct v3::BridgeAccess;   // the v3 file bridge (io/xmpuzzle_v3_bridge.cpp)
+
 
 private:
 
@@ -191,8 +196,8 @@ private:
   /**
    * the rotation mode the solve state was found with (noteSolveRotationMode),
    * unset when unknown; mixed: runs with different modes. In memory only,
-   * like the GUI's choice it comes from; saved with the search state
-   * (the problem's rotationMode attribute). runRotationMode: the
+   * like the GUI's choice it comes from; saved with the search state (v3;
+   * a v2 file's search is one without turns). runRotationMode: the
    * mode of the latest run, which is what a solve state that run starts
    * over (removeAllSolutions) is found with. Guarded by solutionMutex: the
    * solver thread starts over too
@@ -209,12 +214,6 @@ private:
    */
   bool rotations = false;
   std::optional<rotationGeometry::model_t> rotationModel;
-  /* the file said whether they may turn (load): nothing is inferred then
-   * (adoptPuzzleRotationModel) */
-  bool rotationsStated = false;
-  /* a solve turned the pieces: a disassembly or a measured play, or a
-   * search state found with turns */
-  bool turnedBefore(void) const;
 
   /**
    * number of holes maximally allowed
@@ -257,7 +256,7 @@ public:
   ~problem_c(void);
 
   /**
-   * save the problem into the returned XML node
+   * save the problem into the given v2 XML writer
    */
   void save(xmlWriter_c & xml) const;
 
@@ -479,15 +478,6 @@ public:
   bool resetByRotationModel(const rotationGeometry::model_t & model) const;
   /** rotationGeometry::minPlay (0.001) <= play < 1 and 0 <= bevel < half the cube */
   static bool validRotationModel(const rotationGeometry::model_t & model);
-  /** A file from before the model was the problem's (2026-12) stored one
-   *  for the whole puzzle: it becomes this problem's, and the pieces may
-   *  rotate when a solve already turned them (a disassembly or a measured
-   *  play) or a search state was found with turns, unless the file says
-   *  whether they may (rotations="0", which save writes for that case).
-   *  Without a model anywhere such a file's turns were checked for
-   *  slideModel, which is stored; a file that says whether the pieces may
-   *  rotate is newer, and its problem keeps the default. */
-  void adoptPuzzleRotationModel(const std::optional<rotationGeometry::model_t> & model);
   //@}
 
   /**
