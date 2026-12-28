@@ -140,7 +140,7 @@ public:
   static std::unique_ptr<puzzle_c> load(const std::filesystem::path & filename);
 
   /** \name loading in parts
-   * what the constructor does with a <puzzle> node, for a file read a part
+   * what the constructor does with a puzzle node, for a file read a part
    * at a time (puzzlereader.h) */
   //@{
   /** Read the children of another puzzle node as if they came behind the
