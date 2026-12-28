@@ -1316,3 +1316,32 @@ TEST_CASE("a step outside the Puzzle workspace says nothing of its selection", "
   CHECK(h.undo(puzzle.get()).selection.problem == puzzleHistory_c::NO_PROBLEM);
   CHECK(h.redo(puzzle.get()).selection.problem == puzzleHistory_c::NO_PROBLEM);
 }
+
+TEST_CASE("every step has a number of its own; what coalesces keeps it", "[gui][history]") {
+  auto puzzle = makePuzzleWithShapes(2);
+  puzzleHistory_c h;
+  CHECK(h.currentStep() == 0);
+  h.reset(puzzle.get());
+  const auto base = h.currentStep();
+  CHECK(base != 0);
+
+  puzzle->getShape(0)->setState(0, voxel_c::VX_FILLED);
+  h.record(puzzle.get(), puzzleHistory_c::AK_ENTITIES_GRID_PAINT, 0);
+  const auto first = h.currentStep();
+  CHECK(first != base);
+  puzzle->getShape(0)->setState(0, voxel_c::VX_VARIABLE);
+  h.record(puzzle.get(), puzzleHistory_c::AK_ENTITIES_GRID_PAINT, 0);
+  CHECK(h.currentStep() == first);
+
+  h.undo(puzzle.get());
+  CHECK(h.currentStep() == base);
+  h.redo(puzzle.get());
+  CHECK(h.currentStep() == first);
+  h.undo(puzzle.get());
+  puzzle->getShape(1)->setState(0, voxel_c::VX_FILLED);
+  h.record(puzzle.get(), puzzleHistory_c::AK_ENTITIES_STRUCTURAL, 1);
+  CHECK(h.currentStep() != first);           // the redo it replaced is not this
+  const auto last = h.currentStep();
+  h.reset(puzzle.get());
+  CHECK(h.currentStep() > last);             // another document's steps are others
+}

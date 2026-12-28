@@ -956,6 +956,38 @@ TEST_CASE("the fast pick mesh picks what the library's flat mesh does, for every
   }
 }
 
+TEST_CASE("a ray meets the same cube from cell to cell as in the pick mesh", "[ui][scenemesh]") {
+  gridType_c gt(gridType_c::GT_BRICKS);
+  auto v = bttest::makeVoxel(gt, 7, 5, 6);
+  CHECK_FALSE(cubeOnRay(*v, { 3, 2, 20 }, { 0, 0, -1 }));            // empty
+  for (unsigned x = 0; x < 7; x++)
+    for (unsigned y = 0; y < 5; y++)
+      for (unsigned z = 0; z < 6; z++)
+        if ((x * 7 + y * 3 + z * 5) % 3 == 0)
+          v->setState(x, y, z, (x + y + z) % 5 == 0 ? voxel_c::VX_VARIABLE : voxel_c::VX_FILLED);
+  const auto mesh = buildPickMesh(*v);
+  const Vec3 middle{ 3.5f, 2.5f, 3 };
+  int compared = 0, hits = 0;
+  // from all round, straight on and slanted, some beside it
+  for (const Vec3 & from : { Vec3{ 0, 0, 1 }, Vec3{ 0, 0, -1 }, Vec3{ 0, 1, 0 }, Vec3{ 0, -1, 0 }, Vec3{ 1, 0, 0 }, Vec3{ -1, 0, 0 },
+                             Vec3{ 1, 2, 3 }, Vec3{ -3, 1, 2 }, Vec3{ 2, -3, -1 }, Vec3{ -1, -1, -1 } })
+    for (int i = 0; i < 15; i++)
+      for (int j = 0; j < 15; j++) {
+        const Vec3 d = -normalize(from);
+        const Vec3 u = normalize(cross(d, std::abs(d.x) < 0.9f ? Vec3{ 1, 0, 0 } : Vec3{ 0, 1, 0 })), w = cross(d, u);
+        const Vec3 o = middle - d * 30.0f + u * ((float(i) - 7.13f) * 0.61f) + w * ((float(j) - 6.87f) * 0.61f);
+        const PickHit a = pick(mesh, o, d);
+        const std::optional<std::uint32_t> b = cubeOnRay(*v, o, d);
+        compared++;
+        hits += a.hit;
+        CHECK(a.hit == b.has_value());
+        if (a.hit && b)
+          CHECK(a.voxel == *b);
+      }
+  CHECK(hits > compared / 5);
+  CHECK(hits < compared);
+}
+
 TEST_CASE("picking works through the camera on an example of every grid", "[ui][scenemesh]") {
   // one example per grid type from examples/; a ray through the centre of the
   // view of a framed, non-empty shape always meets it

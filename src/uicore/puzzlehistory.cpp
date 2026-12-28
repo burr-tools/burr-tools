@@ -496,6 +496,7 @@ puzzleHistory_c::restored_t puzzleHistory_c::restore(puzzle_c * puzzle, const sn
 void puzzleHistory_c::reset(puzzle_c * puzzle) {
   clearSnapshots();
   snapshots.push_back(capture(puzzle, NO_SHAPE, AK_NONE, nullptr));
+  snapshots.back()->serial = nextSerial++;
   cursor = 0;
   savedCursor = 0;
 }
@@ -552,11 +553,13 @@ void puzzleHistory_c::pushOrReplace(puzzle_c * puzzle, actionKind_e kind,
     discarded_t discarded = std::move(snapshots[cursor]->discarded);   // the step's, still
     recount(*snapshots[cursor]);
     const selection_t before = snapshots[cursor]->before;    // the burst's first
+    const unsigned long long serial = snapshots[cursor]->serial;
     snapshots[cursor] = capture(puzzle, selectedShape, kind, prevSnap);
     snapshots[cursor]->discarded = std::move(discarded);
     recount(*snapshots[cursor]);
     snapshots[cursor]->before = before;
     snapshots[cursor]->after = stepBefore;
+    snapshots[cursor]->serial = serial;
   } else {
     /* A save point in the redo tail goes with it: the new step would land on
      * its index, and the document would read as saved though it differs. */
@@ -567,6 +570,7 @@ void puzzleHistory_c::pushOrReplace(puzzle_c * puzzle, actionKind_e kind,
 
     const snapshot_t * prevSnap = snapshots.empty() ? nullptr : snapshots[cursor].get();
     snapshots.push_back(capture(puzzle, selectedShape, kind, prevSnap));
+    snapshots.back()->serial = nextSerial++;
     cursor = (unsigned int)(snapshots.size() - 1);
     if (stepOpen)
       snapshots[cursor]->before = snapshots[cursor]->after = stepBefore;

@@ -151,6 +151,8 @@ namespace btui {
        */
       bool canUndo(void) const;
       bool canRedo(void) const;
+      /* the undo step the puzzle stands at (puzzleHistory_c::currentStep) */
+      unsigned long long currentStep(void) const { return hist->currentStep(); }
       /* whether the undo / redo would drop solutions or a search state a
        * problem holds (the history keeps neither), for the warning before it */
       bool undoCostsSolutions(void) const { return hist->undoCostsSolutions(puz.get()); }
