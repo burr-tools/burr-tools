@@ -49,7 +49,7 @@ class stlExport_c : public stlExportDialog_c {
 
     std::unique_ptr<Polyhedron> previewMesh(std::string & text) override;
 
-    /* the pieces the puzzle's rotation moves are checked for */
+    /* the pieces the problem's rotation moves are checked for */
     rotationGeometry::model_t expectedModel(void) const override;
 
   public:
