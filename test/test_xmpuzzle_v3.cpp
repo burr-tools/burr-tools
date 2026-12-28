@@ -9,6 +9,7 @@
 #include "lib/io/xmpuzzle_v3.h"
 #include "lib/io/xmpuzzle_v3_bridge.h"
 
+#include "lib/assembler_0.h"
 #include "lib/assembly.h"
 #include "lib/disassembly.h"
 #include "lib/gridtype.h"
@@ -1403,6 +1404,82 @@ TEST_CASE("v3: every example puzzle survives toV3, the codec and fromV3", "[v3][
   /* the examples cover all five original grids (prisms, rhombic and tetra-octa
    * converted to NG's grids on load) */
   CHECK(grids.size() == 5);
+}
+
+TEST_CASE("v3: a piece is placed right in every orientation and at every shift", "[v3][bridge]")
+{
+  /* fromV3 finds a placement once per orientation and shift modulo the
+   * grid's period; toV3 works each one out from the cells */
+  for (gridType_c::gridType type : {gridType_c::GT_BRICKS, gridType_c::GT_TRIANGULAR_PRISM, gridType_c::GT_SPHERES,
+                                    gridType_c::GT_RHOMBIC, gridType_c::GT_TETRA_OCTA}) {
+    INFO("grid " << type);
+    /* the document with the shape placed in every orientation; which native
+     * position is one of the grid depends on the orientation */
+    Document d;
+    std::vector<Place> turns;
+    const gridType_c gt(type);
+    const unsigned int nt = gt.getSymmetries()->getNumTransformations();
+    for (unsigned int t = 0; t < nt; t++) {
+      bool found = false;
+      for (int at = 0; at < 216 && !found; at++) {
+        puzzle_c p(std::make_unique<gridType_c>(type));
+        const unsigned int sh = p.addShape(bttest::legalShape(*p.getGridType(), 6, 5));
+        problem_c * pr = p.getProblem(p.addProblem());
+        pr->setResultId(sh);
+        pr->setShapeMaximum(sh, 1);
+        pr->setAssembler(std::make_unique<assembler_0_c>(*pr, bttest::settings()));
+        auto as = std::make_unique<assembly_c>(p.getGridType());
+        as->addPlacement(t, at % 6, at / 6 % 6, at / 36);
+        pr->addSolution(as.release());
+        pr->finishedSolving();
+        try {
+          d = toV3(p);
+        } catch (const FormatError &) {
+          continue;
+        }
+        turns.push_back(d.problems[0].solutions[0].assembly.places[0]);
+        found = true;
+      }
+    }
+    /* most of the 120 sphere turns take a piece off the sphere packing */
+    if (type == gridType_c::GT_SPHERES)
+      REQUIRE(turns.size() >= 24);
+    else
+      REQUIRE(turns.size() == nt);
+    d.problems[0].solutions.clear();
+    d.problems[0].solveStatus = SolveStatus{SolveState::Unknown, 0, 0, 0, std::nullopt};
+    size_t i = 0;
+    for (int x = -7; x <= 7; x++)
+      for (int y = -7; y <= 7; y++)
+        for (int z = -7; z <= 7; z++) {
+          Solution s;
+          Place pl = turns[i++ % turns.size()];
+          pl.t = {x, y, z};
+          s.assembly.places = {pl};
+          /* some shifts split the rhombic cells, which no native piece can */
+          if (type == gridType_c::GT_RHOMBIC) {
+            Document one = d;
+            one.problems[0].solutions = {s};
+            try {
+              fromV3(one);
+            } catch (const FormatError &) {
+              continue;
+            }
+          }
+          d.problems[0].solutions.push_back(s);
+        }
+    REQUIRE(d.problems[0].solutions.size() > i / 3);
+    const Document back = toV3(*fromV3(d));
+    REQUIRE(back.problems[0].solutions.size() == d.problems[0].solutions.size());
+    size_t wrong = 0;
+    for (size_t k = 0; k < d.problems[0].solutions.size(); k++) {
+      const Place & a = d.problems[0].solutions[k].assembly.places[0];
+      const Place & b = back.problems[0].solutions[k].assembly.places[0];
+      if (a.t != b.t || a.rot != b.rot || a.q != b.q)
+        wrong++;
+    }
+    CHECK(wrong == 0);
+  }
 }
 
 TEST_CASE("v3: an inverted turn is saved as the others following the path", "[v3][bridge][rotations]")
