@@ -455,7 +455,7 @@ Child elements MUST appear in the streaming order shown above (`<physicalModel>`
 - Unplaced copies of range parts are simply omitted (no `x` placeholders).
 - `t` (required): 3-integer lattice translation vector `tx ty tz` in $\mathbb{Z}^3$.
 - **`rot` (required — unified orientation attribute):**
-  - On finite-turn grids: accepts either a symbolic turn name from the grid's normative turn table below, or the primitive integer quaternion `w x y z` of the same turn (canonicalised to the symbolic name on write). Every turn of $O$ has one; of $D_6$ only `id`, `z180`, `f0` and `f90` do, the other 8 need $\sqrt3$ and only have their names.
+  - On finite-turn grids: a symbolic turn name from the grid's normative turn table below.
   - On `spheres`: accepts either an octahedral $O$ symbolic turn name (for the 24 cubic rotations, written symbolically on save) or a **primitive integer quaternion** `w x y z` ($\gcd(|w|, |x|, |y|, |z|) = 1$, canonical sign: first non-zero component positive) representing the exact proper rational 3D rotation $R_q(v) = q v \bar{q} / |q|^2$.
 
 #### Exact Placement Semantics (No Hotspot!)

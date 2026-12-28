@@ -1020,7 +1020,7 @@ TEST_CASE("v3: unified rot (named + quaternion), coordinated <step>, and <worksp
           "[v3][codec]")
 {
   /* 1. Unified rot: spheres use TurnO names for cubic turns and quaternions for others;
-   *    bricks accept integer quaternions and canonicalise them to TurnO names. */
+   *    the other grids take names only. */
   {
     Document sp;
     sp.grid = GridId::Spheres;
@@ -1051,22 +1051,21 @@ TEST_CASE("v3: unified rot (named + quaternion), coordinated <step>, and <worksp
     /* TurnD6 names like f0 and f90 must not be accepted on spheres */
     CHECK_THROWS_AS(read(edit(xml, "rot=\"x90\"", "rot=\"f0\"")), FormatError);
     CHECK_THROWS_AS(read(edit(xml, "rot=\"x90\"", "rot=\"f90\"")), FormatError);
+    CHECK_THROWS_AS(read(edit(xml, "rot=\"3 1 1 1\"", "rot=\"3 1 1\"")), FormatError);
   }
   {
-    /* Bricks accepting an integer quaternion in rot="..." and canonicalising to x90 */
-    const std::string brickQuat =
+    const std::string brick =
         "<?xml version=\"1.0\"?>\n"
         "<burrtools version=\"3\">"
         "<grid id=\"bricks\"/>"
         "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
         "<problems><problem id=\"pr1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><parts><part id=\"p1\" shape=\"s1\" count=\"1\"/></parts>"
         "<results><solutions><solution><assembly>"
-        "<place id=\"p1\" part=\"p1\" rot=\"1 1 0 0\" t=\"0 0 0\"/>"
+        "<place id=\"p1\" part=\"p1\" rot=\"x90\" t=\"0 0 0\"/>"
         "</assembly></solution></solutions></results></problem></problems>"
         "</burrtools>";
-    const Document d = read(brickQuat);
-    REQUIRE(d.problems[0].solutions[0].assembly.places[0].rot == std::optional<std::string>("x90"));
-    CHECK(write(d, Envelope::Standalone).find("rot=\"x90\"") != std::string::npos);
+    CHECK(read(brick).problems[0].solutions[0].assembly.places[0].rot == std::optional<std::string>("x90"));
+    CHECK_THROWS_AS(read(edit(brick, "rot=\"x90\"", "rot=\"1 1 0 0\"")), FormatError);
   }
 
   /* 2. Coordinated <step>: two or more disjoint piece groups sliding in different directions */

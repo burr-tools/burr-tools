@@ -137,12 +137,13 @@ bool canonicalQuaternion(const IntQuat & q)
 
 namespace {
 
+/* the cube turns a sphere piece can make */
 struct NamedQuat {
   const char * name;
   IntQuat q;
 };
 
-constexpr NamedQuat kNamedQuatsO[] = {
+constexpr NamedQuat kNamedQuats[] = {
   {"id", {1, 0, 0, 0}},
   {"x90", {1, 1, 0, 0}}, {"x180", {0, 1, 0, 0}}, {"x270", {1, -1, 0, 0}},
   {"y90", {1, 0, 1, 0}}, {"y180", {0, 0, 1, 0}}, {"y270", {1, 0, -1, 0}},
@@ -156,46 +157,21 @@ constexpr NamedQuat kNamedQuatsO[] = {
   {"-xyz120", {1, -1, 1, 1}}, {"-xyz240", {1, 1, -1, -1}},
 };
 
-constexpr NamedQuat kNamedQuatsD6[] = {
-  {"id", {1, 0, 0, 0}}, {"z180", {0, 0, 0, 1}},
-  {"f0", {0, 1, 0, 0}}, {"f90", {0, 0, 1, 0}},
-};
-
 } // namespace
 
-std::optional<IntQuat> namedQuaternion(GridId g, std::string_view name)
+std::optional<IntQuat> namedQuaternion(std::string_view name)
 {
-  switch (turnGroup(g)) {
-    case TurnGroup::O:
-    case TurnGroup::Quaternion:
-      for (const auto & e : kNamedQuatsO)
-        if (name == e.name)
-          return e.q;
-      return std::nullopt;
-    case TurnGroup::D6:
-      for (const auto & e : kNamedQuatsD6)
-        if (name == e.name)
-          return e.q;
-      return std::nullopt;
-  }
+  for (const auto & e : kNamedQuats)
+    if (name == e.name)
+      return e.q;
   return std::nullopt;
 }
 
-std::optional<std::string_view> quaternionName(GridId g, const IntQuat & q)
+std::optional<std::string_view> quaternionName(const IntQuat & q)
 {
-  switch (turnGroup(g)) {
-    case TurnGroup::O:
-    case TurnGroup::Quaternion:
-      for (const auto & e : kNamedQuatsO)
-        if (q == e.q)
-          return e.name;
-      return std::nullopt;
-    case TurnGroup::D6:
-      for (const auto & e : kNamedQuatsD6)
-        if (q == e.q)
-          return e.name;
-      return std::nullopt;
-  }
+  for (const auto & e : kNamedQuats)
+    if (q == e.q)
+      return e.name;
   return std::nullopt;
 }
 
@@ -922,28 +898,14 @@ Assembly Reader::assembly(pugi::xml_node n)
     pl.id = reqId(p, "id");
     pl.part = reqId(p, "part");
     std::string_view rot = req(p, "rot");
-    const bool looksLikeQuat = rot.find(' ') != std::string_view::npos ||
-                               rot.find('\t') != std::string_view::npos ||
-                               (!rot.empty() && (isDigit(rot[0]) || (rot[0] == '-' && rot.size() > 1 && isDigit(rot[1]))));
-    if (turnGroup(currentGrid) == TurnGroup::Quaternion) {
-      if (looksLikeQuat) {
-        pl.q = quat(p, "rot", rot);
-      } else if (auto q = namedQuaternion(currentGrid, rot)) {
-        pl.q = *q;
-      } else {
-        fail(p, "'" + std::string(rot) + "' is neither a named rotation nor a primitive integer quaternion");
-      }
-    } else {
-      if (looksLikeQuat) {
-        const IntQuat q = quat(p, "rot", rot);
-        auto nm = quaternionName(currentGrid, q);
-        if (!nm)
-          fail(p, "quaternion '" + std::string(rot) + "' is not a turn of the " + gridName(currentGrid) + " grid");
-        pl.rot = std::string(*nm);
-      } else {
-        pl.rot = std::string(rot);
-      }
-    }
+    if (turnGroup(currentGrid) != TurnGroup::Quaternion)
+      pl.rot = std::string(rot);
+    else if (auto q = namedQuaternion(rot))
+      pl.q = *q;
+    else if (splitWs(rot).size() == 4)
+      pl.q = quat(p, "rot", rot);
+    else
+      fail(p, "'" + std::string(rot) + "' is neither a named rotation nor a primitive integer quaternion");
     pl.t = ivec3(p, "t", req(p, "t"));
     Children(*this, p).end();
     a.places.push_back(std::move(pl));
@@ -2123,7 +2085,7 @@ void Writer::assembly(pugi::xml_node parent, const Assembly & a)
     if (p.rot) {
       attr(x, "rot", *p.rot);
     } else if (p.q) {
-      if (auto nm = quaternionName(GridId::Spheres, *p.q))
+      if (auto nm = quaternionName(*p.q))
         attr(x, "rot", std::string(*nm));
       else
         attr(x, "rot", fmtList(*p.q));

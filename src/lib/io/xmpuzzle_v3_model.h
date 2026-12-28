@@ -79,15 +79,12 @@ using IntQuat = std::array<long long, 4>;
 /** Primitive (gcd 1), non-zero and with its first non-zero component positive. */
 bool canonicalQuaternion(const IntQuat & q);
 
-/** Exact canonical primitive integer quaternion for a named rotation on grid `g`
- *  (TurnO on bricks/rhombic/tetra-octa/spheres, rational TurnD6 on triangular
- *  prisms); nullopt if unknown or irrational (such as z60). */
-std::optional<IntQuat> namedQuaternion(GridId g, std::string_view name);
+/** On spheres the 24 cube turns go by their TurnO names as well: the
+ *  quaternion of a name, none if unknown. */
+std::optional<IntQuat> namedQuaternion(std::string_view name);
 
-/** Canonical symbolic name of an integer quaternion on grid `g` (TurnO on
- *  bricks/rhombic/tetra-octa/spheres, rational TurnD6 on triangular
- *  prisms); nullopt when the turn has no symbolic name on `g`. */
-std::optional<std::string_view> quaternionName(GridId g, const IntQuat & q);
+/** The TurnO name of a sphere turn, none if it is no cube turn. */
+std::optional<std::string_view> quaternionName(const IntQuat & q);
 
 /* ---- metadata (section 3.2) ---- */
 

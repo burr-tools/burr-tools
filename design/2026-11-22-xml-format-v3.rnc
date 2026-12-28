@@ -511,9 +511,9 @@ Place =
     # Explicit required orientation:
     #   - Named turn from TurnO / TurnD6 for the grid's turn group
     #     (cubic sphere turns may use TurnO names).
-    #   - Primitive integer quaternion `w x y z` (IntQuat) for proper rational
-    #     3D rotation v -> q v q* / |q|^2 when a rotation has no name (e.g.
-    #     non-cubic sphere turns).
+    #   - Only on `spheres` (a semantic invariant): the primitive integer
+    #     quaternion `w x y z` (IntQuat) of the proper rational 3D rotation
+    #     v -> q v q* / |q|^2, for turns without a name.
     attribute rot { TurnToken | IntQuat },
     # 3-integer lattice translation vector `tx ty tz` in Z^3.
     attribute t { IntVec3 }
