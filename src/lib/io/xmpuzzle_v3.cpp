@@ -849,8 +849,8 @@ Part Reader::part(pugi::xml_node n)
       fail(n, "<part> needs count, or both min and max");
     p.min = uint32(n, "min", *mn);
     p.max = uint32(n, "max", *mx, 1);
-    if (p.min >= p.max)
-      fail(n, "<part> needs min < max (use count for a fixed number)");
+    if (p.min > p.max)
+      fail(n, "<part> needs min <= max");
   }
   Children c(*this, n);
   for (auto g : c.many("group")) {
@@ -1476,7 +1476,7 @@ void Validator::problem(const Problem & p)
     if (!shapeIds.count(part.shape))
       fail(pctx, "unknown shape '" + part.shape + "'");
     if (part.max < 1 || part.min > part.max)
-      fail(pctx, "the count must be at least 1, a range needs min < max");
+      fail(pctx, "the count must be at least 1, a range needs min <= max");
     std::set<std::string> gids;
     for (const auto & g : part.groups) {
       if (!isIdentifier(g.id))

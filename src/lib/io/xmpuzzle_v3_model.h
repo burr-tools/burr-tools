@@ -163,7 +163,7 @@ struct PartGroup {
 struct Part {
   std::string id;
   std::string shape;
-  /** count="N" is min == max == N; a range has min < max */
+  /** a fixed number, written as count="N", is min == max */
   unsigned int min = 1;
   unsigned int max = 1;
   std::vector<PartGroup> groups;

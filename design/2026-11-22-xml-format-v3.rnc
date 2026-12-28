@@ -36,7 +36,7 @@
 #   Cross-element value invariants (scoped ID uniqueness/resolution,
 #   grid-specific turn group and kindCount bounds, turns only on bricks about
 #   cube centres or corners, pairwise-disjoint piece sets, non-zero slides,
-#   primitive exits, min < max, lower <= upper, bevel < (1 - play) / 2,
+#   primitive exits, min <= max, lower <= upper, bevel < (1 - play) / 2,
 #   <resume rotationMode> agreeing with <solveStatus turns>, etc.) are
 #   documented inline and MUST be enforced by every v3 reader (Spec §5.1).
 # =============================================================================
@@ -340,8 +340,8 @@ Part =
     attribute shape { Identifier },
     # Piece count specification — strictly explicit (no hidden default):
     #   - count="N" (N >= 1)  -> fixed count N
-    #   - min="M" max="N"     -> range [M, N] (semantic invariant: 0 <= M < N)
-    # Omitting both, mixing count with min/max, or min >= max is rejected.
+    #   - min="M" max="N"     -> range [M, N] (semantic invariant: 0 <= M <= N)
+    # Omitting both, mixing count with min/max, or min > max is rejected.
     ( attribute count { PositiveInt }
     | ( attribute min { NonNegativeInt },
         attribute max { PositiveInt }

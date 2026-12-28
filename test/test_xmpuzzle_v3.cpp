@@ -803,7 +803,7 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     {"<goal shape=\"s2\"/>", "<result shape=\"s2\"/>"},
     {"goal=\"c1\"/>", "result=\"c1\"/>"},
     {"count=\"2\"", "count=\"2\" min=\"1\""},
-    {"count=\"2\"", "min=\"2\" max=\"2\""},
+    {"count=\"2\"", "min=\"0\" max=\"0\""},
     {"count=\"2\"", "min=\"3\" max=\"2\""},
     {"count=\"2\"", "count=\"0\""},
     {"count=\"2\"/>", "count=\"2\"><group id=\"g1\" count=\"0\"/></part>"},
@@ -1007,6 +1007,12 @@ TEST_CASE("v3: every turn of the master grids takes cells to cells and composes"
   CHECK(grids::sphereCell({6, 1, 3}) == IVec3{1, 2, 3});
   CHECK(grids::sphereCell({-2, 0, 0}) == IVec3{-1, -1, 0});
   CHECK_FALSE(grids::sphereCell({1, 0, 0}));
+}
+
+TEST_CASE("v3: a range of one number is the same as a count, and written as one", "[v3][codec]")
+{
+  CHECK(write(read(edit(base, "count=\"2\"", "min=\"2\" max=\"2\""))) == write(read(base)));
+  CHECK(write(read(base)).find("count=\"2\"") != std::string::npos);
 }
 
 TEST_CASE("v3: a solved problem keeps solutions of fewer pieces than a minimum", "[v3][codec]")
