@@ -205,7 +205,7 @@ Color =
 #   - Every kind in a cell's `k` lies in [0, K).
 #   - Every `color` attribute references a defined <color id="...">.
 #   - No cell (n, k) may be given more than once within the same <shape>,
-#     by a kind listed twice or by two <cell>s.
+#     by a kind listed twice, <cell>s or overlapping <cellArea>s.
 #   - All shapes together have at most 2^24 cells, every kind counted.
 Shapes =
   element shapes {
@@ -222,7 +222,7 @@ Shape =
     # a weight go there).
     attribute weight { xsd:int { pattern = "0|-?[1-9][0-9]*" } }?,
     Workspace?,
-    Cell*
+    (Cell | CellArea)*
   }
 
 # The region an editor shows for the shape.
@@ -248,17 +248,29 @@ Workspace =
     }?
   }
 
-# The cell (n, k) for each kind k listed. The only way to give a shape's cells.
+# The cell (n, k) for each kind k listed.
 Cell =
   element cell {
     attribute n { IntVec3 },
-    # One or more different cell kinds in [0, K); defaults to "0".
-    attribute k { list { NonNegativeInt+ } }?,
-    # Cell state; defaults to "filled". Strict: unknown states fail closed.
-    attribute state { "filled" | "variable" }?,
-    # Colour reference into <colors>; omitted means neutral (matches any colour).
-    attribute color { Identifier }?
+    CellLook
   }
+
+# Every cell (m, k) with n_j <= m_j < n_j + size_j and k listed: the same as a
+# <cell> for each m. A slanted box where the lattice axes are not at right angles.
+CellArea =
+  element cellArea {
+    attribute n { IntVec3 },
+    attribute size { PositiveIntVec3 },
+    CellLook
+  }
+
+CellLook =
+  # One or more different cell kinds in [0, K); defaults to "0".
+  attribute k { list { NonNegativeInt+ } }?,
+  # Cell state; defaults to "filled". Strict: unknown states fail closed.
+  attribute state { "filled" | "variable" }?,
+  # Colour reference into <colors>; omitted means neutral (matches any colour).
+  attribute color { Identifier }?
 
 
 # =============================================================================

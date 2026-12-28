@@ -1,6 +1,6 @@
 # BurrTools XML File Format v3 (Embedded in v2)
 
-**Date:** 2026-11-22 (updated 2026-11-30: one format version per file, tabled features, labelled summaries, workspaces; 2026-12-01: turns as grid symmetries in degrees, primitive exits, per-kind cell tables, `turns` and the paused search's rotation mode, colour rule semantics, one lattice basis for spheres and octahedral-tetrahedra, release-only version comparison; 2026-12-08: unified `rot`, coordinated `<step>` of `<slide>`s; 2026-12-12: single-version rule, 5 normative grids, strict `<workspace><param name="box">`; 2026-12-24: flat disassemblies, lists of cell kinds, `<goal>`, what a slide is, one clock per `<step>`, rules for later grids)  
+**Date:** 2026-11-22 (updated 2026-11-30: one format version per file, tabled features, labelled summaries, workspaces; 2026-12-01: turns as grid symmetries in degrees, primitive exits, per-kind cell tables, `turns` and the paused search's rotation mode, colour rule semantics, one lattice basis for spheres and octahedral-tetrahedra, release-only version comparison; 2026-12-08: unified `rot`, coordinated `<step>` of `<slide>`s; 2026-12-12: single-version rule, 5 normative grids, strict `<workspace><param name="box">`; 2026-12-23: `<cellArea>`; 2026-12-24: flat disassemblies, lists of cell kinds, `<goal>`, what a slide is, one clock per `<step>`, rules for later grids)  
 **Status:** Specification for file format version 3.  
 **Schema:** [`design/2026-11-22-xml-format-v3.rnc`](2026-11-22-xml-format-v3.rnc) (RELAX NG Compact; verified with `trang`, `jing -c`, and `xmllint --relaxng`)  
 **Scope:** A clean-slate XML puzzle file format (`<burrtools version="3">`) embedded inside a legacy `<puzzle version="2">` compatibility shell (issue #218), covering rotation moves ([`design/2026-10-19-rotation-moves.md`](2026-10-19-rotation-moves.md)), `(n, k)` grid cell addressing, integer quaternion sphere turns, coordinated simultaneous slides (`<step>`), and clean separation between the v3 XML codec and core solver classes.
@@ -280,7 +280,7 @@ Describes the physical geometry of a problem's pieces (used by rotation moves, S
 
 ### 3.6 Shapes (`<shapes>`, `<shape>`)
 
-A shape is a finite set of non-empty cells over `(n, k)`, with **no bounding box and no hotspot**. Its children are `<cell>` elements, each the cells at one position; there is no other way to give cells (an empty shape simply has no child elements):
+A shape is a finite set of non-empty cells over `(n, k)`, with **no bounding box and no hotspot**. Its children are `<cell>` elements, the cells at one position, and `<cellArea>` elements, those at many positions, in any order (an empty shape simply has no child elements):
 
 ```xml
 <shapes>
@@ -291,6 +291,11 @@ A shape is a finite set of non-empty cells over `(n, k)`, with **no bounding box
     <cell n="2 0 0"/>
     <cell n="0 1 0" color="c1"/>
     <cell n="0 2 0" state="variable" color="c2"/>
+  </shape>
+
+  <!-- Solid 6 x 6 x 6 goal -->
+  <shape id="s4" name="Cube">
+    <cellArea n="0 0 0" size="6 6 6"/>
   </shape>
 
   <!-- Octahedra and tetrahedra: one octahedron, four cells of different kinds at one n -->
@@ -321,22 +326,29 @@ A shape is a finite set of non-empty cells over `(n, k)`, with **no bounding box
 - `state` (optional, default `"filled"`): `"filled"` or `"variable"`. (Empty cells are never stored.)
 - `color` (optional, default neutral): Must reference a `<color id="…">`.
 
-*(One encoding only: there is deliberately no block or run primitive such as `<box>`. File size is left to gzip.)*
+#### `<cellArea>`
+`<cellArea n="nx ny nz" size="sx sy sz"/>` stands for every cell `(n', k)` with $n_j \le n'_j < n_j + s_j$ and `k` one of the listed kinds: the same as one `<cell>` for each `n'`, with the same `k`, `state` and `color`. Attributes:
+- `n` (required), `k`, `state`, `color`: as for `<cell>`.
+- `size` (required): three positive integers.
+
+The bounds are on lattice coordinates, so the area looks like a box only on `bricks`, where the lattice axes are at right angles; on the other grids it is slanted.
 
 **Validation & Canonicalisation:**
-- A cell `(n, k)` given twice within the same `<shape>`, by a kind listed twice or by two `<cell>`s, MUST be rejected as a parse error.
-- The shapes of a file have at most $2^{24}$ cells together, every kind counted.
-- A reader accepts any division of the cells at one position into `<cell>`s. A canonical writer SHOULD put the kinds with equal `state` and `color` at one `n` into one list, ascending, and sort the `<cell>`s by `n` (lexicographically), then by the first kind, so that the same shape gives the same text and diffs stay small.
+- A cell `(n, k)` given twice within the same `<shape>`, by a kind listed twice, by `<cell>`s or by overlapping `<cellArea>`s, MUST be rejected as a parse error.
+- The shapes of a file have at most $2^{24}$ cells together, every kind counted. A reader MUST check this before it expands a `<cellArea>`: a short tag can name any number of cells.
+- A reader accepts any division of a shape into cells and areas. A canonical writer SHOULD always choose this one, so that the same shape gives the same text and diffs stay small: (1) at every `n`, put the kinds with equal `state` and `color` into one list, ascending; then, of the positions with equal kind list, `state` and `color`, (2) join neighbours along the third coordinate into the longest runs, (3) join runs of equal extent that are neighbours along the second coordinate, (4) join the results of equal extent that are neighbours along the first. What is left at a single position is written as `<cell>`, everything else as `<cellArea>`, sorted by `n` (lexicographically), then by the first kind.
 
-> **Design trade-off — kind lists:**  
-> On grids with several kinds, most positions a piece uses hold several of its cells. Elements for the cells of the example puzzles:
+> **Design trade-off — kind lists and areas:**  
+> Each helps where the other does not. Elements for the cells of the example puzzles:
 >
-> | Grid | one per cell | kind lists |
-> |---|---|---|
-> | `bricks` | 7,008 | 7,008 |
-> | `triangular-prism` | 905 | 599 |
-> | `rhombic-tetrahedra` | 14,088 | 1,916 |
-> | `octahedral-tetrahedra` | 156 | 56 |
+> | Grid | one per cell | areas only | kind lists only | both |
+> |---|---|---|---|---|
+> | `bricks` | 7,008 | 711 | 7,008 | 711 |
+> | `triangular-prism` | 905 | 252 | 599 | 219 |
+> | `rhombic-tetrahedra` | 14,088 | 7,153 | 1,916 | 1,831 |
+> | `octahedral-tetrahedra` | 156 | 103 | 56 | 47 |
+>
+> Step (1) comes first because the other order, areas for each kind and then joining equal areas, needs more elements (2,212 on `rhombic-tetrahedra`).
 
 > **Design trade-off — XML elements vs. custom text micro-syntax:**  
 > A text micro-syntax (e.g. `0,0,0 1,0,0 4,1,0:c1`) would save ~15 bytes per cell uncompressed, but would reintroduce a custom parser, escape/delimiter rules, and opaque syntax that XML schemas cannot validate. Because `.xmpuzzle` files are gzipped, repeated `<cell>` tags compress to a few bytes each while remaining 100% standard XML.
@@ -459,7 +471,7 @@ Child elements MUST appear in the streaming order shown above (`<physicalModel>`
   (which is exact on the FCC packing for every valid turn $q$ of $S$, independent of global shifts of $S$). **A valid turn keeps the piece on the packing:** $R_q(v - v_0)$ is an FCC point (integer, even coordinate sum) for every cell of $S$. A one-ball piece takes any turn; a file with any other turn is invalid. Adding or removing a cell can change $c_0$ and so the meaning of saved placements. That is intended: any edit of a shape invalidates the solutions of every problem using it, and BurrTools never keeps them across such an edit (v2's sphere hotspot, the filled sphere nearest the box corner, likewise moved with every edit). No separate anchor is stored.
 
 > **Design trade-off — why only spheres turn about their first cell:**  
-> The other grids turn about the lattice origin, which needs no look at the shape. Using the first cell everywhere would be one rule instead of two, but: on a cylinder (section 3.10) the sectors are cyclic, so which cell comes first depends on where the piece is drawn; on grids with several cell kinds a turn changes the kind of the first cell, so `t` would only say which `n` it lands on; a piece drawn where it sits in the assembly would no longer have `t="0 0 0"`; every reader would have to find the first cell; and an empty shape has none. Spheres need it: a turn that keeps the balls of one piece on the packing need not map the rest of the lattice onto itself, so about the origin it could take the piece off the packing.
+> The other grids turn about the lattice origin, which needs no look at the shape. Using the first cell everywhere would be one rule instead of two, but: on a cylinder (section 3.10) the sectors are cyclic, so which cell comes first depends on where the piece is drawn; on grids with several cell kinds a turn changes the kind of the first cell, so `t` would only say which `n` it lands on; a piece drawn where it sits in the assembly would no longer have `t="0 0 0"`; every reader would have to find the first cell, inside `<cellArea>`s too; and an empty shape has none. Spheres need it: a turn that keeps the balls of one piece on the packing need not map the rest of the lattice onto itself, so about the origin it could take the piece off the packing.
 
 #### Normative Symbolic Turn Tables (`rot`)
 
@@ -602,7 +614,7 @@ So that the parts that are developed side by side fit together, and nothing in v
 
 - **Version:** as section 2.3 says, one for the whole file. Results that need a newer feature make the whole file need it.
 - **`n` on prism-like grids:** the third coordinate is the one along the axis, as on `triangular-prism`. This holds for cylinders too:
-  - Cells: `n` = `sector 0 layer`, `k` = ring, with the sector in $[0, N)$ for $N$ sectors. The rings at one sector and layer are one `<cell n="2 0 0" k="0 1 2"/>`.
+  - Cells: `n` = `sector 0 layer`, `k` = ring, with the sector in $[0, N)$ for $N$ sectors. Whole rings are `<cellArea n="0 0 l" size="N 1 layers" k="0 1 2"/>`. An area does not run on past sector $N - 1$; what crosses sector 0 is two areas.
   - Placements: `t` = `sectors 0 layers`, the sectors in $[0, N)$. A turn takes `(sector, layer)` to `(−sector, −layer)` for the flip, about the origin like on every lattice grid.
   - Exits along the axis: `dn="0 0 1"` or `"0 0 -1"`.
 - **`<slide>` on grids with an axis** (section 3.9 defines a slide by the path the grid gives it, not as a straight line):
@@ -742,7 +754,7 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
 Every v3 reader MUST enforce:
 1. **Strict numeric parsing (`std::from_chars`):** No `atoi`, no leading `+` on numbers, no trailing garbage, no overflow, no `NaN` or `Inf`.
 2. **Referential integrity:** Every `color`, `shape`, `part`, and `piece` ID must resolve to a defined ID in its enclosing scope; duplicate IDs in the same scope are rejected.
-3. **Geometry invariants:** Every `n`, `t`, `dn`, and `size` is a 3-tuple; every kind in `k` is in `[0, K)`; no cell appears twice in a `<shape>` (`k` lists expanded), and all shapes together have at most $2^{24}$; `rot` belongs to the enclosing grid's turn group; sphere `q` is non-zero, primitive, and canonical-sign.
+3. **Geometry invariants:** Every `n`, `t`, `dn`, and `size` is a 3-tuple; every kind in `k` is in `[0, K)`; no cell appears twice in a `<shape>` (`k` lists and `<cellArea>`s expanded), and all shapes together have at most $2^{24}$; `rot` belongs to the enclosing grid's turn group; sphere `q` is non-zero, primitive, and canonical-sign.
 4. **Problem invariants:** On `bricks` every `<problem>` has a `<physicalModel>`; on the other grids none has one, nor `rotations="true"`. `<results>` carries no `version` attribute and, when present, is non-empty. `<resume rotationMode>` requires `<solveStatus turns>`, `"false"` exactly for `"off"`. Fixed `<part count="N">` has `N >= 1`; ranged `<part min="M" max="N">` has `0 <= M < N`; `<assembly>` placed-copy counts satisfy `count <= max`. They may be below `min`: released files hold such solutions (a problem edited after its search), and a reader keeps them.
 5. **Disassembly invariants:**
    - Empty `<disassembly/>` or `<disassemblySummary/>` is valid only when the assembly contains a single placed piece or all placed pieces belong to one indivisible `<group>`.
@@ -762,7 +774,7 @@ Every v3 reader MUST enforce:
   - `v3_grids.{h,cpp}` — normative grid geometry (Appendix A) for `bricks`, `triangular-prism`, `rhombic-tetrahedra`, `octahedral-tetrahedra`, and `spheres`.
   - `xmpuzzle_v3_bridge.{h,cpp}` — converts between `puzzle_c` and `v3::Document` (`toV3`, `fromV3`, `writeV3`, `loadStreaming`), mapping all five grids, preserving shapes' editor coordinates (absorbing `voxel_c` hotspots into `t`), mapping `stateRotation_t` and `<disassemblySummary>`, and keeping `<resume>` search state and `<pending>` stash items across v3 saves and loads.
 - **Performance & size:**
-  - A shape's payload grows with its number of cells, those at one position in one `<cell>`, not with its bounding box: sparse shapes on non-cubic grids no longer pay for the unused positions of dense embedded boxes.
+  - A shape's payload grows with its number of cells at most (solid parts are one `<cellArea>`, the kinds at one position one list), not with its bounding box: sparse shapes on non-cubic grids no longer pay for the unused positions of dense embedded boxes.
   - A disassembly names only the pieces that move or leave, never those that stay. Compared with nested `<stage>`s that repeat them, a file with 50,000 solutions is 33% smaller as XML and 44% smaller gzipped.
   - Delta `<slide>` steps shrink disassembly payloads compared to repeating `<dx><dy><dz>` for every piece in every state, and pure turns omit `<waypoints>` completely.
   - Gzip compression reduces repetitive XML tag overhead (`<cell>`, `<place>`, `<slide>`) to a few bytes per element.

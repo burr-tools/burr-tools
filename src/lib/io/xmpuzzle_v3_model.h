@@ -120,14 +120,17 @@ struct Color {
 
 enum class CellState { Filled, Variable };
 
-/** One cell (n, k) of a shape. A `<cell>` element lists several when they
- *  differ only in their kind: the reader takes them apart, the writer puts
- *  them together. */
+/** Cells of one kind: the cell (n, k), or an area, every cell (m, k) with
+ *  n <= m < n + size in each coordinate. A `<cell>` or `<cellArea>` element
+ *  lists several kinds when that is all they differ in: the reader makes one
+ *  ShapeCell of each, the writer puts them together. An area can stand for
+ *  millions of cells, so what reads them goes by areas where it can. */
 struct ShapeCell {
   IVec3 n = {0, 0, 0};
   unsigned int k = 0;
   CellState state = CellState::Filled;
   std::optional<std::string> color;
+  IVec3 size = {1, 1, 1};
 };
 
 /** An arbitrary GUI-specific parameter stored inside `<workspace>`. */

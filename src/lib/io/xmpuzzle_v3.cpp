@@ -23,6 +23,8 @@
 #include <pugixml.hpp>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <charconv>
 #include <climits>
 #include <cmath>
@@ -35,6 +37,9 @@
 #include <numbers>
 #include <set>
 #include <sstream>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
 
 namespace v3 {
 
@@ -403,6 +408,7 @@ std::string otherVersionNotice(pugi::xml_node root, std::string_view ver)
 /* a lattice vector (n, t, dn, size): components up to 2^24 in size,
  * so that a program can add many of them without overflow */
 constexpr long long kMaxComponent = 1 << 24;
+constexpr long long kMaxCells = 1 << 24;   ///< of all shapes together
 constexpr long long kMaxQuatComponent = 1LL << 40;
 /* how deep <exit>s nest: the reader, the validator and the
  * bridge go down them recursively, so a hostile file must not nest them
@@ -767,10 +773,14 @@ Meta Reader::meta(pugi::xml_node n)
   return m;
 }
 
-/* a <cell>: one cell for each kind it lists */
+/* a <cell> or a <cellArea>, once for each kind it lists */
 void Reader::cells(pugi::xml_node n, std::vector<ShapeCell> & to)
 {
-  attrs(n, {"n", "k", "state", "color"});
+  const bool area = std::string_view(n.name()) == "cellArea";
+  if (area)
+    attrs(n, {"n", "size", "k", "state", "color"});
+  else
+    attrs(n, {"n", "k", "state", "color"});
   ShapeCell b;
   b.n = ivec3(n, "n", req(n, "n"));
   if (auto s = opt(n, "state")) {
@@ -780,6 +790,8 @@ void Reader::cells(pugi::xml_node n, std::vector<ShapeCell> & to)
   }
   if (auto col = opt(n, "color"))
     b.color = id(n, "color", *col);
+  if (area)
+    b.size = ivec3(n, "size", req(n, "size"), 1);
   Children(*this, n).end();
   if (auto k = opt(n, "k")) {
     const auto kinds = splitWs(*k);
@@ -831,8 +843,14 @@ Shape Reader::shape(pugi::xml_node n)
       fail(w, "<workspace> must have n/size or at least one <param>");
     s.workspace = std::move(ws);
   }
-  for (auto x : c.many("cell"))
+  for (;;) {
+    auto x = c.opt("cell");
+    if (!x)
+      x = c.opt("cellArea");
+    if (!x)
+      break;
     cells(x, s.cells);
+  }
   c.end();
   return s;
 }
@@ -1214,7 +1232,7 @@ class Validator {
     const Document & doc;
     std::set<std::string> colorIds;
     std::set<std::string> shapeIds;
-    size_t cellCount = 0;   ///< of all shapes
+    long long cellCount = 0;   ///< cells of all shapes so far
     unsigned int depth = 0;
 
     struct Deeper {
@@ -1312,6 +1330,70 @@ void Validator::run(void)
   }
 }
 
+/* The cells of a shape so far, a bit each, in blocks of 8 x 8 x 8. Areas are
+ * added by the block, so that a large one costs little time and memory. */
+class CellSet {
+  public:
+    /* adds the cells of an area; returns one that was there already, if any */
+    std::optional<IVec3> add(const ShapeCell & a)
+    {
+      IVec3 lo, hi;       // the first and the last block
+      for (int i = 0; i < 3; i++) {
+        lo[i] = a.n[i] >> 3;
+        hi[i] = (a.n[i] + a.size[i] - 1) >> 3;
+      }
+      for (int bx = lo[0]; bx <= hi[0]; bx++)
+        for (int by = lo[1]; by <= hi[1]; by++)
+          for (int bz = lo[2]; bz <= hi[2]; bz++) {
+            Block & b = block({bx, by, bz, static_cast<int>(a.k)});
+            int from[3], to[3];       // in the block, both included
+            const int at[3] = {bx, by, bz};
+            for (int i = 0; i < 3; i++) {
+              from[i] = std::max(a.n[i] - at[i] * 8, 0);
+              to[i] = std::min(a.n[i] + a.size[i] - 1 - at[i] * 8, 7);
+            }
+            const unsigned int run = (0xFFu << from[2]) & (0xFFu >> (7 - to[2]));
+            for (int x = from[0]; x <= to[0]; x++)
+              for (int y = from[1]; y <= to[1]; y++) {
+                std::uint8_t & bits = b[static_cast<size_t>(x * 8 + y)];
+                if (const unsigned int twice = bits & run)
+                  return IVec3{bx * 8 + x, by * 8 + y, bz * 8 + std::countr_zero(twice)};
+                bits = static_cast<std::uint8_t>(bits | run);
+              }
+          }
+      return std::nullopt;
+    }
+
+  private:
+    using Key = std::array<int, 4>;
+    using Block = std::array<std::uint8_t, 64>;
+    struct Hash {
+      size_t operator()(const Key & k) const
+      {
+        std::uint64_t h = 0;
+        for (int x : k) {
+          h = (h ^ static_cast<std::uint32_t>(x)) * 0x9E3779B97F4A7C15ull;
+          h ^= h >> 32;
+        }
+        return static_cast<size_t>(h);
+      }
+    };
+
+    /* neighbours mostly come one after the other */
+    Block & block(const Key & k)
+    {
+      if (!last || k != lastKey) {
+        last = &blocks.try_emplace(k, Block{}).first->second;
+        lastKey = k;
+      }
+      return *last;
+    }
+
+    std::unordered_map<Key, Block, Hash> blocks;
+    Key lastKey{};
+    Block * last = nullptr;
+};
+
 void Validator::shape(const Shape & s)
 {
   const std::string ctx = "shape '" + s.id + "'";
@@ -1347,30 +1429,30 @@ void Validator::shape(const Shape & s)
     }
   }
 
-  constexpr size_t maxCells = size_t(1) << 24;
-  std::vector<std::array<long long, 4>> all;
-
+  CellSet seen;
   for (const auto & b : s.cells) {
-    if (!validIvec3(b.n))
+    if (!validIvec3(b.n) || !validIvec3(b.size, 1))
       fail(ctx, "cell coordinates out of range");
     if (b.color && !colorIds.count(*b.color))
       fail(ctx, "unknown colour '" + *b.color + "'");
     if (b.k >= K)
       fail(ctx, "cell kinds must lie in [0, " + std::to_string(K) + ")");
-    if (++cellCount > maxCells)
-      fail(ctx, "more than 2^24 cells in all shapes together");
-    all.push_back({(long long)b.n[0], (long long)b.n[1], (long long)b.n[2], (long long)b.k});
+    long long count = 1;
+    for (int i = 0; i < 3; i++) {
+      count *= b.size[i];       // at most kMaxCells * 2^24
+      if (count > kMaxCells - cellCount)
+        fail(ctx, "more than 2^24 cells in all shapes together");
+      const long long end = (long long)b.n[i] + b.size[i];
+      if (end - 1 > kMaxComponent)
+        fail(ctx, "cell coordinates out of range");
+      if (s.workspace && s.workspace->n && s.workspace->size &&
+          (b.n[i] < (*s.workspace->n)[i] || end > (long long)(*s.workspace->n)[i] + (*s.workspace->size)[i]))
+        fail(ctx, "a cell outside the shape's workspace");
+    }
+    cellCount += count;
+    if (const auto twice = seen.add(b))
+      fail(ctx, "the cell n=\"" + fmtList(*twice) + "\" k=\"" + std::to_string(b.k) + "\" is given twice");
   }
-  if (s.workspace && s.workspace->n && s.workspace->size)
-    for (const auto & c : all)
-      for (int i = 0; i < 3; i++)
-        if (c[i] < (*s.workspace->n)[i] || c[i] >= (long long)(*s.workspace->n)[i] + (*s.workspace->size)[i])
-          fail(ctx, "a cell outside the shape's workspace");
-  std::sort(all.begin(), all.end());
-  auto d = std::adjacent_find(all.begin(), all.end());
-  if (d != all.end())
-    fail(ctx, "the cell n=\"" + std::to_string((*d)[0]) + " " + std::to_string((*d)[1]) + " " +
-              std::to_string((*d)[2]) + "\" k=\"" + std::to_string((*d)[3]) + "\" is given twice");
 }
 
 void Validator::turnOrQuat(const std::optional<std::string> & rot, const std::optional<IntQuat> & q,
@@ -1710,6 +1792,111 @@ void Validator::summary(const std::vector<SummaryExit> & list, const std::string
 /* the writer                                                             */
 /* ===================================================================== */
 
+/* A set of cell kinds, a bit each: no grid has more than 32. */
+using Kinds = std::uint32_t;
+
+std::string kindList(Kinds kinds)
+{
+  std::string s;
+  for (; kinds; kinds &= kinds - 1)
+    s += (s.empty() ? "" : " ") + std::to_string(std::countr_zero(kinds));
+  return s;
+}
+
+/* The same kinds in one state and colour at every position in [n, n + size). */
+struct CellArea {
+  IVec3 n;
+  IVec3 size;
+  Kinds kinds;
+  unsigned int group;       ///< equal for equal states and colours
+  const ShapeCell * look;   ///< a cell with this state and colour
+};
+
+/* The areas a shape's cells are written as. The same cells, however divided,
+ * always give the same areas: at each n the kinds that look the same are put
+ * together; then come the longest runs of equal kinds along the last axis,
+ * then equal runs next to each other joined along the middle axis, then equal
+ * areas along the first; sorted by their first cell. */
+std::vector<CellArea> cellAreas(const std::vector<ShapeCell> & cells)
+{
+  std::vector<const ShapeCell *> looks;   // of each group
+  {
+    std::map<std::pair<CellState, std::optional<std::string>>, unsigned int> groups;
+    const ShapeCell * last = nullptr;
+    for (const auto & c : cells) {
+      if (last && last->state == c.state && last->color == c.color)
+        continue;
+      last = &c;
+      if (groups.try_emplace({c.state, c.color}, static_cast<unsigned int>(looks.size())).second)
+        looks.push_back(&c);
+    }
+  }
+
+  /* Where a kind starts or ends in a line along the last axis. No cell is
+   * given twice, so toggling a kind's bit at each gives the kinds between. */
+  struct Edge {
+    unsigned int group;
+    IVec3 n;
+    Kinds kind;
+  };
+  std::vector<Edge> edges;
+  edges.reserve(2 * cells.size());
+  unsigned int g = 0;
+  for (const auto & c : cells) {
+    auto isLook = [&](const ShapeCell * l) { return l->state == c.state && l->color == c.color; };
+    if (!isLook(looks[g]))
+      g = static_cast<unsigned int>(std::find_if(looks.begin(), looks.end(), isLook) - looks.begin());
+    const Kinds kind = Kinds(1) << c.k;
+    for (int x = 0; x < c.size[0]; x++)
+      for (int y = 0; y < c.size[1]; y++) {
+        edges.push_back({g, {c.n[0] + x, c.n[1] + y, c.n[2]}, kind});
+        edges.push_back({g, {c.n[0] + x, c.n[1] + y, c.n[2] + c.size[2]}, kind});
+      }
+  }
+  auto before = [](const Edge & a, const Edge & b) { return a.group != b.group ? a.group < b.group : a.n < b.n; };
+  if (!std::is_sorted(edges.begin(), edges.end(), before))
+    std::sort(edges.begin(), edges.end(), before);
+  std::vector<CellArea> r;
+  r.reserve(edges.size() / 2);
+  Kinds kinds = 0;
+  for (size_t i = 0; i + 1 < edges.size(); i++) {
+    const Edge & e = edges[i];
+    kinds ^= e.kind;
+    const int length = edges[i + 1].n[2] - e.n[2];
+    if (kinds && length > 0)       // no kinds are left at the end of a line
+      r.push_back({e.n, {1, 1, length}, kinds, e.group, looks[e.group]});
+  }
+
+  for (int axis = 2; axis >= 0; axis--) {
+    /* areas that can be joined along the axis get next to each other */
+    const int p = axis == 0 ? 1 : 0, q = axis == 2 ? 1 : 2;
+    auto key = [&](const CellArea & a) {
+      return std::tuple(a.group, a.kinds, a.n[p], a.n[q], a.size[p], a.size[q], a.n[axis]);
+    };
+    auto less = [&](const CellArea & a, const CellArea & b) { return key(a) < key(b); };
+    if (!std::is_sorted(r.begin(), r.end(), less))
+      std::sort(r.begin(), r.end(), less);
+    size_t n = 0;
+    for (size_t i = 0; i < r.size(); i++) {
+      if (n > 0) {
+        CellArea & a = r[n - 1];
+        const CellArea & b = r[i];
+        if (a.group == b.group && a.kinds == b.kinds && a.n[p] == b.n[p] && a.n[q] == b.n[q] &&
+            a.size[p] == b.size[p] && a.size[q] == b.size[q] && a.n[axis] + a.size[axis] == b.n[axis]) {
+          a.size[axis] += b.size[axis];
+          continue;
+        }
+      }
+      r[n++] = r[i];
+    }
+    r.erase(r.begin() + static_cast<std::ptrdiff_t>(n), r.end());
+  }
+  std::sort(r.begin(), r.end(), [](const CellArea & a, const CellArea & b) {
+    return a.n != b.n ? a.n < b.n : std::countr_zero(a.kinds) < std::countr_zero(b.kinds);
+  });
+  return r;
+}
+
 class Writer {
   public:
     explicit Writer(const Document & d) : doc(d) {}
@@ -1735,7 +1922,6 @@ class Writer {
     static std::string ivec(const IVec3 & v) { return fmtList(v); }
 
     void assembly(pugi::xml_node parent, const Assembly & a);
-    void cells(pugi::xml_node parent, const std::vector<ShapeCell> & all);
     void moveList(pugi::xml_node parent, const std::vector<Separation> & list);
     void summary(pugi::xml_node parent, const std::vector<SummaryExit> & list);
 };
@@ -1789,46 +1975,15 @@ void Writer::header(pugi::xml_node root)
           attr(pe, "value", pm.value);
         }
       }
-      cells(e, s.cells);
-    }
-  }
-}
-
-/* sorted by n, the kinds that look the same at one n together */
-void Writer::cells(pugi::xml_node parent, const std::vector<ShapeCell> & all)
-{
-  std::vector<const ShapeCell *> sorted;
-  sorted.reserve(all.size());
-  for (const auto & c : all)
-    sorted.push_back(&c);
-  std::sort(sorted.begin(), sorted.end(), [](const ShapeCell * a, const ShapeCell * b) {
-    return a->n != b->n ? a->n < b->n : a->k < b->k;
-  });
-
-  struct Look {
-    const ShapeCell * first;
-    std::string kinds;
-  };
-  std::vector<Look> looks;   // at one n
-  for (size_t i = 0; i < sorted.size();) {
-    const IVec3 & n = sorted[i]->n;
-    looks.clear();
-    for (; i < sorted.size() && sorted[i]->n == n; i++) {
-      const ShapeCell * c = sorted[i];
-      auto same = std::find_if(looks.begin(), looks.end(), [&](const Look & l) {
-        return l.first->state == c->state && l.first->color == c->color;
-      });
-      if (same == looks.end())
-        looks.push_back({c, std::to_string(c->k)});
-      else
-        same->kinds += " " + std::to_string(c->k);
-    }
-    for (const auto & l : looks) {
-      auto e = parent.append_child("cell");
-      attr(e, "n", ivec(n));
-      if (l.kinds != "0") attr(e, "k", l.kinds);
-      if (l.first->state == CellState::Variable) attr(e, "state", "variable");
-      if (l.first->color) attr(e, "color", *l.first->color);
+      for (const auto & a : cellAreas(s.cells)) {
+        const bool single = a.size == IVec3{1, 1, 1};
+        auto c = e.append_child(single ? "cell" : "cellArea");
+        attr(c, "n", ivec(a.n));
+        if (!single) attr(c, "size", ivec(a.size));
+        if (a.kinds != 1) attr(c, "k", kindList(a.kinds));
+        if (a.look->state == CellState::Variable) attr(c, "state", "variable");
+        if (a.look->color) attr(c, "color", *a.look->color);
+      }
     }
   }
 }

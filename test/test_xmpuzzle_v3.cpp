@@ -1243,3 +1243,77 @@ TEST_CASE("v3: validator rejects out-of-range and non-finite fields", "[v3][code
     CHECK_THROWS_AS(validate(sp), FormatError);
   }
 }
+
+/* a document with one shape of the given children */
+static std::string shapeText(const std::string & cells, const std::string & grid = "bricks")
+{
+  return "<burrtools version=\"3\"><grid id=\"" + grid + "\"/><colors><color id=\"c1\" rgb=\"#000000\"/></colors>"
+         "<shapes><shape id=\"s1\">" + cells + "</shape></shapes></burrtools>";
+}
+
+/* the <cell> and <cellArea> lines the writer gives a shape */
+static std::vector<std::string> cellLines(const Document & d)
+{
+  std::vector<std::string> r;
+  std::istringstream in(write(d, Envelope::Standalone));
+  for (std::string l; std::getline(in, l);)
+    if (l.find("<cell") != std::string::npos)
+      r.push_back(l.substr(l.find('<')));
+  return r;
+}
+
+TEST_CASE("v3: a <cellArea> is the cells it names", "[v3][codec]")
+{
+  using Lines = std::vector<std::string>;
+  const Document d = read(shapeText("<cell n=\"5 0 0\"/><cellArea n=\"-1 0 2\" size=\"2 1 3\" state=\"variable\" color=\"c1\"/>"));
+  REQUIRE(d.shapes[0].cells.size() == 2);
+  CHECK(d.shapes[0].cells[1].size == IVec3{2, 1, 3});
+  CHECK(cellLines(d) == Lines{"<cellArea n=\"-1 0 2\" size=\"2 1 3\" state=\"variable\" color=\"c1\" />", "<cell n=\"5 0 0\" />"});
+
+  /* however a shape is divided, it is written the same way */
+  const Lines solid = {"<cellArea n=\"0 0 0\" size=\"2 2 2\" />"};
+  CHECK(cellLines(read(shapeText("<cellArea n=\"0 0 0\" size=\"2 2 2\"/>"))) == solid);
+  CHECK(cellLines(read(shapeText("<cellArea n=\"1 0 0\" size=\"1 2 2\"/><cell n=\"0 1 1\"/><cellArea n=\"0 0 0\" size=\"1 2 1\"/>"
+                                 "<cellArea n=\"0 0 1\" size=\"1 1 1\"/>"))) == solid);
+  /* runs along the last axis first, and only equal ones are joined */
+  CHECK(cellLines(read(shapeText("<cellArea n=\"0 0 0\" size=\"3 1 1\"/><cell n=\"0 0 1\"/>"))) ==
+        Lines{"<cellArea n=\"0 0 0\" size=\"1 1 2\" />", "<cellArea n=\"1 0 0\" size=\"2 1 1\" />"});
+  /* kinds that look the same go together first, states and colours stay apart */
+  CHECK(cellLines(read(shapeText("<cellArea n=\"0 0 0\" size=\"1 1 2\"/><cellArea n=\"0 0 0\" size=\"1 1 2\" k=\"1\"/>"
+                                 "<cell n=\"0 0 2\" color=\"c1\"/><cell n=\"0 0 3\" state=\"variable\"/>", "triangular-prism"))) ==
+        Lines{"<cellArea n=\"0 0 0\" size=\"1 1 2\" k=\"0 1\" />",
+              "<cell n=\"0 0 2\" color=\"c1\" />", "<cell n=\"0 0 3\" state=\"variable\" />"});
+
+  /* a run ends where the kinds change, and goes on for equal kind lists */
+  CHECK(cellLines(read(shapeText("<cellArea n=\"0 0 0\" size=\"1 1 5\"/><cellArea n=\"0 0 1\" size=\"1 1 3\" k=\"1\"/>"
+                                 "<cellArea n=\"0 1 1\" size=\"1 1 3\" k=\"1 0\"/>", "triangular-prism"))) ==
+        Lines{"<cell n=\"0 0 0\" />", "<cellArea n=\"0 0 1\" size=\"1 2 3\" k=\"0 1\" />", "<cell n=\"0 0 4\" />"});
+
+  /* overlaps are found across the blocks they are looked for in */
+  CHECK_NOTHROW(read(shapeText("<cellArea n=\"-9 -9 -9\" size=\"18 18 18\"/><cell n=\"9 0 0\"/><cell n=\"0 -10 0\"/><cell n=\"0 0 9\"/>")));
+  for (const char * cell : {"-9 -9 -9", "8 8 8", "-1 0 7", "0 -8 -8"}) {
+    INFO(cell);
+    CHECK_THROWS_AS(read(shapeText("<cellArea n=\"-9 -9 -9\" size=\"18 18 18\"/><cell n=\"" + std::string(cell) + "\"/>")), FormatError);
+  }
+
+  /* every kind counts for the 2^24 cells, and none may be listed twice */
+  CHECK_THROWS_AS(read(shapeText("<cellArea n=\"0 0 0\" size=\"4096 2049 1\" k=\"0 1\"/>", "triangular-prism")), FormatError);
+  CHECK_THROWS_AS(read(shapeText("<cellArea n=\"0 0 0\" size=\"2 2 2\" k=\"1 1\"/>", "triangular-prism")), FormatError);
+
+  for (const char * bad : {
+         "<cellArea n=\"0 0 0\"/>", "<cellArea size=\"1 1 1\"/>", "<cellArea n=\"0 0 0\" size=\"1 0 1\"/>",
+         "<cellArea n=\"0 0 0\" size=\"1 1\"/>", "<cellArea n=\"0 0 0\" size=\"2 1 1\" k=\"1\"/>",
+         "<cellArea n=\"0 0 0\" size=\"2 1 1\" color=\"c2\"/>", "<cell n=\"0 0 0\" size=\"1 1 1\"/>",
+         "<cellArea n=\"16777216 0 0\" size=\"2 1 1\"/>",
+         /* given twice */
+         "<cellArea n=\"0 0 0\" size=\"2 2 2\"/><cell n=\"1 1 1\"/>",
+         "<cellArea n=\"0 0 0\" size=\"2 2 2\"/><cellArea n=\"1 1 1\" size=\"2 2 2\"/>",
+         /* outside the workspace */
+         "<workspace n=\"0 0 0\" size=\"2 2 2\"/><cellArea n=\"0 0 0\" size=\"1 1 3\"/>",
+         /* far more cells than memory */
+         "<cellArea n=\"0 0 0\" size=\"16777216 16777216 16777216\"/>",
+         "<cell n=\"-1 0 0\"/><cellArea n=\"0 0 0\" size=\"4096 4096 1\"/>"}) {
+    INFO(bad);
+    CHECK_THROWS_AS(read(shapeText(bad)), FormatError);
+  }
+}
