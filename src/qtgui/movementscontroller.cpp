@@ -21,6 +21,7 @@
 #include "movementscontroller.h"
 
 #include "guarded.h"
+#include "logevent.h"
 #include "settingscontroller.h"
 #include "theme.h"
 
@@ -639,8 +640,10 @@ void MovementsController::placeView(void) {
 
 void MovementsController::setNote(const QString & text, bool announce) {
   m_note = text;
-  if (announce && !text.isEmpty())
+  if (announce && !text.isEmpty()) {
     emit announceRequested(text);
+    logEvent(btui::LogCategory::Solver, tr("Movements: %1").arg(text), { { tr("Tree"), title() }, { tr("States"), countsText() } });
+  }
 }
 
 // --- selection, hover and the scene -------------------------------------------------------------

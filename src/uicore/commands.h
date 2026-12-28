@@ -45,7 +45,7 @@ namespace btui {
     // View
     ToggleMenuBar, Status, FullScreen, Focus3d,
     WorkspaceEntities, WorkspacePuzzle, WorkspaceSolver,
-    ToggleLeftCard, ToggleRightCard,
+    ToggleLeftCard, ToggleRightCard, ToggleLog,
     // Export
     ExportImage, ExportVector, ExportStl, ExportPuzzleCad,
     // Help

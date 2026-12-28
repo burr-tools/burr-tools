@@ -48,6 +48,8 @@ qtgui_qml_files = files(
   'KeyBadge.qml',
   'LibraryChip.qml',
   'KeyboardShortcutsDialog.qml',
+  'LogChip.qml',
+  'LogPanel.qml',
   'Main.qml',
   'MatrixToggle.qml',
   'MovementsPanel.qml',

@@ -83,6 +83,14 @@ void CommandController::setBlocked(bool b) {
   emit revisionChanged();
 }
 
+void CommandController::setLogOpen(bool open) {
+  if (open == m_logOpen)
+    return;
+  m_logOpen = open;
+  m_revision++;
+  emit revisionChanged();
+}
+
 bool CommandController::menuItemsOwnShortcuts(void) {
 #ifdef Q_OS_MACOS
   return true;
@@ -286,6 +294,7 @@ bool CommandController::isEnabled(const QString & key) const {
     case Command::ToggleMenuBar: case Command::Status: case Command::FullScreen:
     case Command::Focus3d: case Command::WorkspaceEntities: case Command::WorkspacePuzzle:
     case Command::WorkspaceSolver: case Command::ToggleLeftCard: case Command::ToggleRightCard:
+    case Command::ToggleLog:
     case Command::ExportVector:
     case Command::HelpGuide: case Command::HelpShortcuts: case Command::CheckForUpdates:
     case Command::About:
@@ -303,12 +312,14 @@ bool CommandController::isEnabled(const QString & key) const {
 }
 
 bool CommandController::isCheckable(const QString & key) const {
-  return key == QLatin1String("view.menuBar");
+  return key == QLatin1String("view.menuBar") || key == QLatin1String("view.log");
 }
 
 bool CommandController::isChecked(const QString & key) const {
   if (key == QLatin1String("view.menuBar"))
     return m_settings->showMenuBar();
+  if (key == QLatin1String("view.log"))
+    return m_logOpen;
   return false;
 }
 
@@ -393,6 +404,7 @@ QVariantList CommandController::shortcutHelp(void) const {
     row(tr("Keyboard shortcuts (this list)"), keysOf({ Command::HelpShortcuts })),
     row(tr("Settings"), keysOf({ Command::Settings })),
     row(tr("Collapse or expand the left / right sidebar"), keysOf({ Command::ToggleLeftCard, Command::ToggleRightCard })),
+    row(tr("Show or hide the log"), keysOf({ Command::ToggleLog })),
     row(tr("Focus the 3D view (toggle)"), keysOf({ Command::Focus3d })),
     row(tr("Full screen (toggle)"), keysOf({ Command::FullScreen })),
     row(tr("Step back: close dialog → close menu → exit focus mode"), { QVariant(alt({ QStringLiteral("Esc") })) }),
@@ -534,7 +546,11 @@ QVariantList CommandController::shortcutHelp(void) const {
 
 void CommandController::trigger(const QString & key) {
   const btui::CommandInfo * c = btui::findCommand(key.toStdString());
-  if (!c || !isEnabled(key))
+  if (!c)
+    return;
+  const bool enabled = isEnabled(key);
+  emit triggered(key, enabled);
+  if (!enabled)
     return;
   try {
     run(c->id);
@@ -580,6 +596,7 @@ void CommandController::run(Command c) {
     case Command::WorkspaceSolver:  m_layout->setWorkspace(LayoutController::Solver); break;
     case Command::ToggleLeftCard:   m_layout->toggleLeft(); break;
     case Command::ToggleRightCard:  m_layout->toggleRight(); break;
+    case Command::ToggleLog:        emit logToggleRequested(); break;
     case Command::ViewOrbit:        m_viewport->setNavMode(QStringLiteral("orbit")); emit toolbarModeUsed(); break;
     case Command::ViewPan:          m_viewport->setNavMode(QStringLiteral("pan")); emit toolbarModeUsed(); break;
     case Command::ViewHome:         m_viewport->home(); break;

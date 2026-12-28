@@ -65,6 +65,7 @@ namespace btui {
     constexpr sv scSolver[]      = { "Ctrl+3" };
     constexpr sv scLeftCard[]    = { "Ctrl+[" };
     constexpr sv scRightCard[]   = { "Ctrl+]" };
+    constexpr sv scLog[]         = { "Ctrl+J" };
     constexpr sv scOrbit[]       = { "O" };
     constexpr sv scPan[]         = { "P" };
     constexpr sv scHome[]        = { "Home" };
@@ -158,6 +159,7 @@ namespace btui {
       { Command::WorkspaceSolver,  "workspace.solver",      "S&olver",                Menu::View,   false, scSolver,     none,       "", "", "", Menu::None },
       { Command::ToggleLeftCard,   "layout.toggleLeft",     "Collapse or expand the &left sidebar",  Menu::View, true,  scLeftCard,  none, "", "", "", Menu::None },
       { Command::ToggleRightCard,  "layout.toggleRight",    "Collapse or expand the &right sidebar", Menu::View, false, scRightCard, none, "", "", "", Menu::None },
+      { Command::ToggleLog,        "view.log",              "Show lo&g",              Menu::View,   false, scLog,        none,       "", "", "", Menu::None },
 
       { Command::ExportImage,      "export.image",          "&Image…",                Menu::Export, false, none,         none,       "ImageExport", "", "", Menu::None },
       { Command::ExportVector,     "export.vector",         "&Vector image…",         Menu::Export, false, none,         none,       "ImageExportVector", "", "", Menu::None },

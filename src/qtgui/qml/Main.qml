@@ -20,9 +20,11 @@ import BurrTools.Ui
 //   │Ent │ Shapes      │ 3D view                 │ Voxel editor │
 //   │Puz │ (Problems,  │ (ViewportCard)          │ (Selected    │
 //   │Sol │  Solver)    │                         │  piece, ...) │
-//   │    ├─────────────┴─────────────────────────┴──────────────┤
-//   │    │ ⑥ status                                             │
-//   └────┴──────────────────────────────────────────────────────┘
+//   ├────┴─────────────┴─────────────────────────┴──────────────┤
+//   │ ⑩ the log, while it is open: its top edge dragged         │
+//   ├───────────────────────────────────────────────────────────┤
+//   │ ⑥ status                                    log's counters │
+//   └───────────────────────────────────────────────────────────┘
 //   ⑦ until the first frame: this outline, no text
 //   ⑧ the dialogs, each made when first opened
 //   ⑨ the Solver's right card's left edge, while Movements is open: a line
@@ -284,7 +286,7 @@ ApplicationWindow {
         }
         Rectangle {
             id: outlineRail
-            anchors { left: parent.left; top: outlineMenuBar.bottom; bottom: parent.bottom }
+            anchors { left: parent.left; top: outlineMenuBar.bottom; bottom: outlineStatus.top }
             width: Theme.workspaceRail
             color: Theme.panel
             Rectangle {
@@ -295,7 +297,7 @@ ApplicationWindow {
         }
         Rectangle {
             id: outlineStatus
-            anchors { left: outlineRail.right; right: parent.right; bottom: parent.bottom }
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             height: Theme.statusBar
             color: Theme.panel
             Rectangle {
@@ -385,17 +387,17 @@ ApplicationWindow {
                 Item {
                     WorkspaceRail { // ②
                         id: rail
-                        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                        anchors { left: parent.left; top: parent.top; bottom: logSlot.top }
                     }
 
                     Item {
                         id: mainArea
-                        anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                        anchors { left: rail.right; right: parent.right; top: parent.top; bottom: logSlot.top }
 
                         Item {
                             id: body
                             objectName: "workspace"
-                            anchors { left: parent.left; right: parent.right; top: parent.top; bottom: statusBar.top; margins: Theme.bodyPadding }
+                            anchors { fill: parent; margins: Theme.bodyPadding }
 
                             readonly property int ws: App.layout.workspace
                             /* Puzzle's cards are left for later (App.builds): the app opens in
@@ -601,12 +603,80 @@ ApplicationWindow {
                                 }
                             }
                         }
+                    }
 
-                        StatusBar { // ⑥
-                            id: statusBar
-                            objectName: "status"
-                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                    Item { // ⑩
+                        id: logSlot
+                        objectName: "shell.log"
+                        anchors { left: parent.left; right: parent.right; bottom: statusBar.top }
+                        // the workspace keeps enough height to work in, the rail to show its buttons
+                        readonly property real most: Math.max(Theme.logMinHeight, statusBar.y - Math.max(300, rail.contentHeight))
+                        readonly property real panelHeight: Math.round(logSlot.clamped(App.log.height > 0 ? App.log.height : Theme.logHeight))
+                        function clamped(h: real): real { return Math.max(Theme.logMinHeight, Math.min(logSlot.most, h)) }
+                        // it slides up over the status bar, and down again
+                        property real openness: App.log.open ? 1 : 0
+                        Behavior on openness { NumberAnimation { duration: Theme.durCollapse; easing.type: Easing.InOutQuad } }
+                        height: Math.round(logSlot.openness * logSlot.panelHeight)
+                        clip: logSlot.openness < 1
+
+                        /* It takes the keyboard as it opens; closed, the keyboard goes
+                         * back to where it was. */
+                        property Item before: null
+                        Connections {
+                            target: App.log
+                            function onOpenChanged() {
+                                const f = win.activeFocusItem
+                                if (App.log.open)
+                                    logSlot.before = f
+                                else if (f !== null && win.within(f, logSlot)) {
+                                    const to = logSlot.before !== null && logSlot.before.visible ? logSlot.before : statusBar.logButton
+                                    to.forceActiveFocus()
+                                }
+                            }
                         }
+                        Loader {
+                            objectName: "shell.log.loader"
+                            anchors { left: parent.left; right: parent.right; top: parent.top }
+                            height: logSlot.panelHeight
+                            active: App.log.open || logSlot.openness > 0
+                            sourceComponent: Component { LogPanel {} }
+                        }
+                        Item {
+                            id: logEdge
+                            objectName: "shell.log.resize"
+                            visible: App.log.open
+                            y: -height / 2
+                            height: Theme.cardEdgeHit
+                            anchors { left: parent.left; right: parent.right }
+                            z: 1
+                            Accessible.ignored: true    // the mouse's; the height is no setting
+                            property real startHeight: 0
+                            readonly property real dragY: logDrag.activeTranslation.y
+                            onDragYChanged: if (logDrag.active) App.log.height = logSlot.clamped(logEdge.startHeight - logEdge.dragY)
+                            Rectangle {
+                                objectName: "shell.log.resize.line"
+                                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
+                                height: Theme.cardEdgeLine
+                                radius: height / 2
+                                color: Theme.accent
+                                opacity: logDrag.active ? 1 : logEdgeHover.hovered ? 0.6 : 0
+                                Behavior on opacity { NumberAnimation { duration: Theme.durSwitch } }
+                            }
+                            HoverHandler { id: logEdgeHover; cursorShape: Qt.SplitVCursor }
+                            DragHandler {
+                                id: logDrag
+                                target: null
+                                xAxis.enabled: false
+                                cursorShape: Qt.SplitVCursor
+                                onActiveChanged: if (logDrag.active) logEdge.startHeight = logSlot.panelHeight
+                            }
+                        }
+                    }
+
+                    StatusBar { // ⑥
+                        id: statusBar
+                        objectName: "status"
+                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                     }
                 }
             }

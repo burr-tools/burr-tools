@@ -22,7 +22,9 @@
 #include "guarded.h"
 #include "commandcontroller.h"
 #include "documentcontroller.h"
+#include "inputlog.h"
 #include "layoutcontroller.h"
+#include "logcontroller.h"
 #include "settingscontroller.h"
 #include "shapesmodel.h"
 #include "statuscontroller.h"
@@ -43,6 +45,8 @@
 #include <QProcess>
 #include <QQmlEngine>
 #include <QScreen>
+#include <QSysInfo>
+#include <QThread>
 
 #include <filesystem>
 
@@ -104,6 +108,8 @@ App::App(const QString & settingsFile, const QString & legacySettingsFile, QObje
   }
   m_settings = new SettingsController(settingsFile, legacySettingsFile, this);
   m_document = new DocumentController(this);
+  // before the others: it hears of an edit first, and a refusal before it is flashed
+  m_log = new LogController(m_document, this);
   m_layout = new LayoutController(m_settings, this);
   m_status = new StatusController(this);
   m_shapes = new ShapesModel(m_document, this);
@@ -127,6 +133,7 @@ App::App(const QString & settingsFile, const QString & legacySettingsFile, QObje
   connect(m_puzzle, &PuzzleController::announceRequested, m_status, &StatusController::announce);
   connect(m_solver, &SolverController::flashRequested, m_status, &StatusController::flash);
   connect(m_solver, &SolverController::announceRequested, m_status, &StatusController::announce);
+  connect(m_document, &DocumentController::busyRefused, m_log, &LogController::refused);
   connect(m_document, &DocumentController::busyRefused, m_status, &StatusController::flash);
   connect(m_document, &DocumentController::flashRequested, m_status, &StatusController::flash);
   // the solutions a problem holds: the Puzzle lists count them
@@ -162,6 +169,7 @@ App::App(const QString & settingsFile, const QString & legacySettingsFile, QObje
   connect(m_commands, &CommandController::checkForUpdatesRequested, m_updates, &UpdateController::checkNow);
   m_popupStyle = new PopupWindowStyle(this);
   m_nativeDialogs = new NativeDialogs(this);
+  connectLog();
   m_document->setWindowOpener([](const QString & path) {
     // each puzzle has a process of its own. An AppImage's program goes with
     // the process that mounted it: the image itself is started again
@@ -188,6 +196,50 @@ App::App(const QString & settingsFile, const QString & legacySettingsFile, QObje
   connect(m_solver, &SolverController::runChanged, this, &App::updateStatusText);
   connect(m_solver, &SolverController::problemChanged, this, &App::updateStatusText);
   updateStatusText();
+}
+
+/* What the log hears besides the document's edits, which it follows itself,
+ * and what the controllers tell it (logEvent). */
+void App::connectLog(void) {
+  using btui::LogCategory;
+  using btui::LogLevel;
+  connect(m_status, &StatusController::flashed, m_log, &LogController::flash);
+  connect(m_commands, &CommandController::logToggleRequested, m_log, [this] { m_log->setOpen(!m_log->isOpen()); });
+  connect(m_log, &LogController::openChanged, m_commands, [this] { m_commands->setLogOpen(m_log->isOpen()); });
+  // the message boxes
+  connect(m_document, &DocumentController::messageRequested, m_log, [this](const QString & title, const QString & text) {
+    // a puzzle's comment shown as it opens is no complaint
+    m_log->message(title, text, title == tr("Comment") ? LogLevel::Info : LogLevel::Warning);
+  });
+  connect(m_solver, &SolverController::messageRequested, m_log, [this](const QString & title, const QString & text) {
+    m_log->message(title, text, LogLevel::Warning);
+  });
+  connect(m_updates, &UpdateController::message, m_log, [this](const QString & title, const QString & text) {
+    m_log->message(title, text, LogLevel::Info);
+  });
+  connect(m_updates, &UpdateController::offer, m_log, [this](const QString & heading) {
+    m_log->message(tr("Updates"), heading, LogLevel::Info);
+  });
+  // the exports
+  connect(m_stl, &StlExportController::exported, m_log, [](const QString & file) {
+    logEvent(LogCategory::File, tr("STL exported"), { { tr("File"), file } });
+  });
+  connect(m_stl, &StlExportController::failed, m_log, [](const QString & why) {
+    logEvent(LogCategory::File, tr("STL export failed: %1").arg(why), {}, LogLevel::Error);
+  });
+  connect(m_images, &ImageExportController::finished, m_log, [](int pages, const QString & first) {
+    logEvent(LogCategory::File, pages == 1 ? tr("Image exported") : tr("%1 images exported").arg(pages), { { tr("File"), first } });
+  });
+  connect(m_images, &ImageExportController::failed, m_log, [](const QString & why) {
+    logEvent(LogCategory::File, tr("Image export failed: %1").arg(why), {}, LogLevel::Error);
+  });
+  // last of the event filters, so the first to hear: KeyboardCues keeps some keys to itself
+  m_inputLog = new InputLog(this);
+  logEvent(LogCategory::File, tr("BurrTools %1 started with a new %2 puzzle").arg(version(), m_document->gridTypeName()),
+           { { tr("Qt"), QString::fromLatin1(qVersion()) },
+             { tr("System"), QSysInfo::prettyProductName() + QStringLiteral(", ") + QSysInfo::currentCpuArchitecture() },
+             { tr("Processor threads"), QString::number(QThread::idealThreadCount()) },
+             { tr("Settings file"), QDir::toNativeSeparators(m_settings->file()) } });
 }
 
 App::~App() {
@@ -316,6 +368,8 @@ QString App::rescueSave(void) {
 
 void App::handleInternalError(const std::exception & e) {
   QString saved = rescueSave();
+  if (m_log)
+    m_log->internalError(e, saved);
   QString msg = QStringLiteral("I'm sorry there is a bug in this program. It needs to be closed.\n\n%1\n\n")
                   .arg(QString::fromLocal8Bit(e.what()));
   msg += saved.isEmpty() ? QStringLiteral("The puzzle could not be saved.")

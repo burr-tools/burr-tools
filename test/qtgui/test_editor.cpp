@@ -3,6 +3,7 @@
  * testing, painting and pointer input.
  */
 #include "test_editor.h"
+#include "budget.h"
 
 #include "app.h"
 #include "coloursmodel.h"
@@ -34,16 +35,6 @@
 #include <algorithm>
 #include <memory>
 #include <vector>
-
-/* A time budget (AC-C08-08's 16 ms and the like): checked against the
- * code as built for use, only reported in a coverage or sanitizer build,
- * whose counters and checks make the hot loops several times slower than
- * any user sees them. */
-#ifdef BURRTOOLS_INSTRUMENTED_BUILD
-#define VERIFY_BUDGET(ms, budget)   qInfo("%.2f ms against a %.0f ms budget: not checked in an instrumented build", double(ms), double(budget))
-#else
-#define VERIFY_BUDGET(ms, budget)   QVERIFY2((ms) < (budget), qPrintable(QString::number(ms) + QStringLiteral(" ms")))
-#endif
 
 namespace {
 
@@ -539,6 +530,10 @@ void TestEdit3d::hoveringShowsTheGhostAndNamesTheTarget() {
   Edit3dFixture f;
   f.fill(1, 1, 1);
   f.v->pointerHover(160, 120, Qt::NoModifier);
+  // the voxel under the pointer says its colour, with no tool there too
+  QCOMPARE(f.app->status()->voxelColourName(), QStringLiteral("Default"));
+  QCOMPARE(f.app->status()->voxelColour(), ShapesModel::chipColor(0));
+  QCOMPARE(f.app->status()->cursorText(), QStringLiteral("Cursor at (1, 1, 1)"));
   QVERIFY(f.editor()->preview().empty());
   QCOMPARE(f.v->editCursorTool(), -1);
   QVERIFY(!f.editor()->quickHeld3d());
@@ -552,7 +547,8 @@ void TestEdit3d::hoveringShowsTheGhostAndNamesTheTarget() {
   QCOMPARE(p.size(), size_t(1));
   QVERIFY((p[0].cell == btui::Cell3{ 1, 1, 2 }));
   QVERIFY(!f.v->frame(1).ghostFaces.empty());
-  QVERIFY(f.app->status()->cursorText().contains(QStringLiteral("X1 Y1 Z2")));
+  QVERIFY(f.app->status()->cursorText().contains(QStringLiteral("Cursor at (1, 1, 2)")));
+  QCOMPARE(f.app->status()->voxelColourName(), QStringLiteral("Default"));   // of the voxel, not the cell in front
 
   f.v->pointerHover(160, 120, kErase);                   // Erase: the voxel itself
   p = f.editor()->preview();
@@ -563,6 +559,7 @@ void TestEdit3d::hoveringShowsTheGhostAndNamesTheTarget() {
   const QPointF c01 = f.at(0, 1);
   f.v->pointerHover(float(c01.x()), float(c01.y()), Qt::ShiftModifier);
   QVERIFY(f.app->status()->cursorText().contains(QStringLiteral("active layer")));
+  QVERIFY(f.app->status()->voxelColourName().isEmpty());
 
   // a drag hides the ghost; leaving clears it
   f.v->pointerPress(Qt::LeftButton, 160, 120, Qt::NoModifier);
@@ -575,6 +572,7 @@ void TestEdit3d::hoveringShowsTheGhostAndNamesTheTarget() {
   QVERIFY(f.editor()->preview().empty());
   QVERIFY(f.v->frame(1).ghostFaces.empty());
   QVERIFY(f.app->status()->cursorText().isEmpty());
+  QVERIFY(f.app->status()->voxelColourName().isEmpty());
 }
 
 void TestEdit3d::theGhostTakesEachToolsLook() {
@@ -751,19 +749,75 @@ void TestEditor::theCursorReadoutNamesThePlanesAxes() {
   EditorFixture f(4, 3, 5);
   EditorController * e = f.editor();
   e->hover(2, 1);
-  QCOMPARE(f.app->status()->cursorText(), QStringLiteral("Cursor X2 Y1 · Z0"));
+  QCOMPARE(f.app->status()->cursorText(), QStringLiteral("Cursor at (2, 1, 0)"));
   e->setPlane(EditorController::XZ);
   e->setLayer(2);
   e->hover(3, 4);
-  QCOMPARE(f.app->status()->cursorText(), QStringLiteral("Cursor X3 Z4 · Y2"));
+  QCOMPARE(f.app->status()->cursorText(), QStringLiteral("Cursor at (3, 2, 4)"));
   e->setPlane(EditorController::YZ);
   e->hover(0, 1);
-  QCOMPARE(f.app->status()->cursorText(), QStringLiteral("Cursor Z0 Y1 · X2"));
+  QCOMPARE(f.app->status()->cursorText(), QStringLiteral("Cursor at (2, 1, 0)"));
   e->hover(-1, -1);
   QVERIFY(f.app->status()->cursorText().isEmpty());
+  // the other grids say it the same way ...
+  {
+    EditorFixture s(4, 4, 4, gridType_c::GT_SPHERES);
+    s.editor()->hover(2, 1);
+    QCOMPARE(s.app->status()->cursorText(), QStringLiteral("Cursor at (2, 1, 0)"));
+    QCOMPARE(s.editor()->cursorText(btui::Cell3{ 1, 2, 3 }), QStringLiteral("Cursor at (1, 2, 3)"));
+  }
+  {
+    EditorFixture t(4, 4, 4, gridType_c::GT_TRIANGULAR_PRISM);
+    QCOMPARE(t.editor()->cursorText(btui::Cell3{ 1, 2, 3 }), QStringLiteral("Cursor at (1, 2, 3)"));
+  }
+  // ... and those whose cubes are many voxels, which cube it is
+  {
+    EditorFixture r(20, 20, 20, gridType_c::GT_RHOMBIC);
+    r.editor()->setLayer(3);
+    r.editor()->hover(12, 7);
+    QCOMPARE(r.app->status()->cursorText(), QStringLiteral("Cursor at (12, 7, 3) · cube (2, 1, 0)"));
+  }
+  {
+    EditorFixture o(9, 9, 9, gridType_c::GT_TETRA_OCTA);
+    QCOMPARE(o.editor()->cursorText(btui::Cell3{ 2, 3, 8 }), QStringLiteral("Cursor at (2, 3, 8) · cube (0, 1, 2)"));
+  }
   // a click in YZ reaches the voxel the mapping names
   f.click(4, 2);
   QCOMPARE(f.state(2, 2, 4), int(voxel_c::VX_FILLED));
+}
+
+void TestEditor::theVoxelUnderThePointerSaysItsColour() {
+  EditorFixture f(4, 3, 5);
+  EditorController * e = f.editor();
+  const StatusController * s = f.app->status();
+  f.app->colours()->addColour();
+  f.app->colours()->select(1);
+  f.click(2, 1);
+  f.app->colours()->select(0);
+  f.click(1, 1);
+
+  e->hover(0, 0);                                       // no voxel
+  QVERIFY(s->voxelColourName().isEmpty() && !s->voxelColour().isValid());
+  e->hover(2, 1);
+  QCOMPARE(s->voxelColourName(), QStringLiteral("C1"));
+  QCOMPARE(s->voxelColour(), f.app->colours()->colourOf(1));
+  e->hover(1, 1);                                       // Default: the shape's own
+  QCOMPARE(s->voxelColourName(), QStringLiteral("Default"));
+  QCOMPARE(s->voxelColour(), ShapesModel::chipColor(0));
+
+  // it follows what changes under a still pointer
+  f.app->colours()->select(1);
+  e->setTool(EditorController::Paint);
+  f.click(1, 1);
+  QCOMPARE(s->voxelColourName(), QStringLiteral("C1"));
+  f.app->document()->undo();
+  QCOMPARE(s->voxelColourName(), QStringLiteral("Default"));
+  e->setLayer(1);
+  QVERIFY(s->voxelColourName().isEmpty());
+  e->setLayer(0);
+  QCOMPARE(s->voxelColourName(), QStringLiteral("Default"));
+  e->hover(-1, -1);
+  QVERIFY(s->voxelColourName().isEmpty());
 }
 
 void TestEditor::gridSizeStepsAndIsBlockedBeforeCuttingVoxels() {

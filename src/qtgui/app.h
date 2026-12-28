@@ -34,6 +34,7 @@
 #include "updatecontroller.h"
 #include "popupwindowstyle.h"
 #include "layoutcontroller.h"
+#include "logcontroller.h"
 #include "nativedialogs.h"
 #include "settingscontroller.h"
 #include "shapesmodel.h"
@@ -53,6 +54,7 @@
 
 #include <exception>
 
+class InputLog;
 class QJSEngine;
 class QQmlEngine;
 class Theme;
@@ -91,6 +93,8 @@ class App : public QObject {
   Q_PROPERTY(UpdateController * updates READ updates CONSTANT FINAL)
   Q_PROPERTY(PopupWindowStyle * popupStyle READ popupStyle CONSTANT FINAL)
   Q_PROPERTY(NativeDialogs * nativeDialogs READ nativeDialogs CONSTANT FINAL)
+  // the log console: edits, solver runs, inputs, messages
+  Q_PROPERTY(LogController * log READ log CONSTANT FINAL)
   // work that can wait: after start-up, a step at a time (buildqueue.h)
   Q_PROPERTY(BuildQueue * builds READ builds CONSTANT FINAL)
   Q_PROPERTY(QString version READ version CONSTANT FINAL)
@@ -134,6 +138,8 @@ public:
   PopupWindowStyle * popupStyle(void) const { return m_popupStyle; }
   NativeDialogs * nativeDialogs(void) const { return m_nativeDialogs; }
   BuildQueue * builds(void) const { return m_builds; }
+  LogController * log(void) const { return m_log; }
+  InputLog * inputLog(void) const { return m_inputLog; }
 
   /* the primary screen's area for windows (without taskbar or dock) */
   Q_INVOKABLE QRect availableGeometry(void) const;
@@ -170,6 +176,7 @@ signals:
 private:
 
   void updateStatusText(void);
+  void connectLog(void);
 
   Theme * m_theme;
   SettingsController * m_settings;
@@ -194,6 +201,8 @@ private:
   PopupWindowStyle * m_popupStyle;
   NativeDialogs * m_nativeDialogs;
   BuildQueue * m_builds;
+  LogController * m_log = nullptr;
+  InputLog * m_inputLog = nullptr;
 };
 
 #endif

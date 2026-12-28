@@ -21,10 +21,12 @@
 #include "documentcontroller.h"
 #include "guarded.h"
 #include "localpath.h"
+#include "logevent.h"
 
 #include "../lib/puzzle.h"
 #include "../uicore/commenttext.h"
 #include "../uicore/problemlist.h"
+#include "../uicore/puzzledigest.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -48,6 +50,35 @@ namespace {
     } catch (const std::exception &) {
       return false;
     }
+  }
+
+  /* what a document holds, for the log's line about a file */
+  QList<LogLine> documentLines(const DocumentController & doc) {
+    const puzzle_c & p = doc.session().puzzle();
+    QList<LogLine> out;
+    if (!doc.fileName().isEmpty())
+      out << LogLine{ DocumentController::tr("File"), doc.filePath() };
+    out << LogLine{ DocumentController::tr("Grid type"), doc.gridTypeName() }
+        << LogLine{ DocumentController::tr("Shapes"), QString::number(p.getNumberOfShapes()) };
+    if (p.colorNumber() > 0)
+      out << LogLine{ DocumentController::tr("Colours"), QString::number(p.colorNumber()) };
+    out << LogLine{ DocumentController::tr("Problems"), QString::number(p.getNumberOfProblems()) };
+    for (unsigned int i = 0; i < p.getNumberOfProblems() && i < 10; i++) {
+      const problem_c & pr = *p.getProblem(i);
+      out << LogLine{ QString::fromStdString(btui::problemTitle(int(i), pr.getName())),
+                      DocumentController::tr("piece shapes: %1, solutions kept: %2").arg(pr.getNumberOfParts()).arg(pr.getNumberOfSavedSolutions()) };
+    }
+    return out;
+  }
+
+  void logFile(const DocumentController & doc, const QString & text) {
+    logEvent(btui::LogCategory::File, text, documentLines(doc));
+  }
+
+  // a file not read or written; the message box that follows is a detail of it
+  void logFailure(const QString & text, const QString & path) {
+    logEvent(btui::LogCategory::File, text.arg(QFileInfo(path).fileName().isEmpty() ? path : QFileInfo(path).fileName()),
+             { { DocumentController::tr("File"), path } }, btui::LogLevel::Error);
   }
 
   QString saveFailureText(const QString & base, const std::filesystem::path & keptCopy) {
@@ -290,11 +321,13 @@ void DocumentController::resolveDiscard(int choice) {
         } else {
           std::filesystem::path kept;
           if (saveCatching(m_session, &kept)) {
+            logFile(*this, tr("Saved %1").arg(fileName()));
             emit stateChanged();
             proceed();
           } else {
             // the work must not be thrown away after a failed save
             setPending(Pending::None);
+            logFailure(tr("Could not save %1"), filePath());
             emit messageRequested(tr("Save"), saveFailureText(tr("The puzzle could not be saved."), kept));
           }
         }
@@ -319,6 +352,7 @@ void DocumentController::newDocument(int type) {
     if (m_pending == Pending::New)
       setPending(Pending::None);
     emit documentReplaced();
+    logFile(*this, tr("New %1 puzzle").arg(gridTypeName()));
     emit fileChanged();
     emit stateChanged();
   });
@@ -326,12 +360,14 @@ void DocumentController::newDocument(int type) {
 
 void DocumentController::finishLoad(const btui::DocumentSession::LoadResult & r, const QString & path) {
   if (!r.ok) {
+    logFailure(tr("Could not open %1"), path);
     emit messageRequested(tr("Open"), r.error.empty() ? tr("Could not open %1").arg(path)
                                                       : QString::fromStdString(r.error));
     return;
   }
 
   emit documentReplaced();
+  logFile(*this, tr("Opened %1 (%2)").arg(fileName().isEmpty() ? path : fileName(), gridTypeName()));
   emit fileChanged();
   emit stateChanged();
 
@@ -414,10 +450,12 @@ void DocumentController::importFile(const QUrl & file) {
       r.error = e.what();
     }
     if (!r.ok) {
+      logFailure(tr("Could not import %1"), path);
       emit messageRequested(tr("Import"), QString::fromStdString(r.error));
       return;
     }
     emit documentReplaced();
+    logFile(*this, tr("Imported %1").arg(QFileInfo(path).fileName()));
     emit fileChanged();
     emit stateChanged();
   });
@@ -433,8 +471,12 @@ void DocumentController::save(void) {
       return;
     }
     std::filesystem::path kept;
-    if (!saveCatching(m_session, &kept))
+    if (saveCatching(m_session, &kept))
+      logFile(*this, tr("Saved %1").arg(fileName()));
+    else {
+      logFailure(tr("Could not save %1"), filePath());
       emit messageRequested(tr("Save"), saveFailureText(tr("The puzzle was NOT saved."), kept));
+    }
     emit stateChanged();
   });
 }
@@ -464,11 +506,13 @@ void DocumentController::saveAsFile(const QUrl & file) {
     if (!ok) {
       if (m_continueAfterSaveAs)
         setPending(Pending::None);
+      logFailure(tr("Could not save %1"), path.isEmpty() ? file.toDisplayString() : path);
       emit messageRequested(tr("Save"), saveFailureText(tr("The puzzle was NOT saved."), kept));
       emit stateChanged();
       return;
     }
 
+    logFile(*this, tr("Saved as %1").arg(fileName()));
     emit fileChanged();
     emit stateChanged();
 
@@ -532,7 +576,10 @@ void DocumentController::redo(void) {
 
 void DocumentController::setComment(const QString & text) {
   guarded([&] {
+    const QString was = comment();
     m_session.setComment(text.toStdString());
+    if (comment() != was)
+      logNoUndo(logEvent(btui::LogCategory::File, tr("Comment changed"), { { tr("Before"), was }, { tr("Now"), comment() } }));
     emit stateChanged();
   });
 }
@@ -546,6 +593,7 @@ bool DocumentController::convertTo(int type) {
       return false;
     }
     emit documentReplaced();
+    logFile(*this, tr("Converted to %1").arg(gridTypeName()));
     emit stateChanged();
     return true;
   });

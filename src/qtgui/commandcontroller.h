@@ -74,6 +74,8 @@ public:
   int revision(void) const { return m_revision; }
   bool blocked(void) const { return m_blocked; }
   void setBlocked(bool b);
+  /* View > Show log's check mark (App: the log is made after this) */
+  void setLogOpen(bool open);
   static bool menuItemsOwnShortcuts(void);
   static bool menuBarHideable(void);
   static QString variableKeyName(void);
@@ -140,6 +142,10 @@ signals:
 
   void revisionChanged(void);
 
+  /* a command was asked for, by a key, a menu or a button: about to run, or
+   * not available now (the log, InputLog) */
+  void triggered(const QString & key, bool available);
+  void logToggleRequested(void);
   void aboutRequested(void);
   void checkForUpdatesRequested(void);
   void commentRequested(void);
@@ -171,6 +177,7 @@ private:
   PuzzleController * m_puzzle;
   int m_revision = 0;
   bool m_blocked = false;
+  bool m_logOpen = false;
 };
 
 #endif

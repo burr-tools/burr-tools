@@ -34,19 +34,19 @@ if qt6_test_dep.found()
   endif
   # a coverage build's counters and the sanitizers' checks slow the hot
   # loops several-fold: their time budgets are reported, not checked
-  # (VERIFY_BUDGET, test_editor.cpp)
+  # (VERIFY_BUDGET, budget.h)
   if get_option('b_coverage') or get_option('b_sanitize') != 'none'
     qt_test_args += ['-DBURRTOOLS_INSTRUMENTED_BUILD=1']
   endif
 
   test_qtgui = executable('test_qtgui',
     ['test_qtgui.cpp', 'test_viewport.cpp', 'test_editor.cpp', 'test_inspector.cpp', 'test_voxeltypes.cpp',
-     'test_saving.cpp', 'test_puzzle.cpp', 'test_builds.cpp', 'test_solver.cpp',
+     'test_saving.cpp', 'test_puzzle.cpp', 'test_builds.cpp', 'test_solver.cpp', 'test_log.cpp',
      '../alloccount.cpp',
      qtgui_win_res,
      qt6.compile_moc(sources: 'test_qtgui.cpp',
                      headers: ['test_viewport.h', 'test_editor.h', 'test_inspector.h', 'test_voxeltypes.h',
-                               'test_saving.h', 'test_puzzle.h', 'test_builds.h', 'test_solver.h'],
+                               'test_saving.h', 'test_puzzle.h', 'test_builds.h', 'test_solver.h', 'test_log.h'],
                      dependencies: qt6_test_dep)],
     include_directories: [inc, include_directories('../../src/qtgui')],
     link_whole: libburr_qtgui,

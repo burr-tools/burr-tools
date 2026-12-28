@@ -722,12 +722,11 @@ bool ViewportController::slabShown(void) const {
 
 // --- 3D editing (C06) ------------------------------------------------------------
 
-btui::Target3d ViewportController::targetAt(float x, float y, Qt::KeyboardModifiers mods) {
+btui::PickHit ViewportController::faceUnder(float x, float y) {
   if (m_meshDirty)
     buildMesh();           // pick against the shape as it is
   const voxel_c * s = m_editor->shape();
-  const std::optional<btui::Tool> tool = m_editor->viewportAction(mods);
-  if (!s || !tool || m_layout->workspace() != LayoutController::Entities)
+  if (!s || m_layout->workspace() != LayoutController::Entities)
     return {};
   if (m_pickDirty) {
     m_pickDirty = false;
@@ -737,7 +736,19 @@ btui::Target3d ViewportController::targetAt(float x, float y, Qt::KeyboardModifi
     });
   }
   const btui::Camera::Ray r = m_camera.rayAt(x, y);
-  const btui::PickHit voxel = btui::pick(m_pick, r.origin, r.dir);
+  return btui::pick(m_pick, r.origin, r.dir);
+}
+
+btui::Target3d ViewportController::targetAt(float x, float y, Qt::KeyboardModifiers mods) {
+  return targetAt(x, y, mods, faceUnder(x, y));
+}
+
+btui::Target3d ViewportController::targetAt(float x, float y, Qt::KeyboardModifiers mods, const btui::PickHit & face) {
+  const voxel_c * s = m_editor->shape();
+  const std::optional<btui::Tool> tool = m_editor->viewportAction(mods);
+  if (!s || !tool || m_layout->workspace() != LayoutController::Entities)
+    return {};
+  const btui::Camera::Ray r = m_camera.rayAt(x, y);
   const bool shown = slabShown();
   if (shown && m_layerPickDirty) {
     m_layerPickDirty = false;
@@ -747,7 +758,7 @@ btui::Target3d ViewportController::targetAt(float x, float y, Qt::KeyboardModifi
     });
   }
   const btui::PickHit slab = shown ? btui::pick(m_layerPick, r.origin, r.dir) : btui::PickHit{};
-  return guarded([&] { return btui::target3d(*s, *tool, voxel, slab, shown); });
+  return guarded([&] { return btui::target3d(*s, *tool, face, slab, shown); });
 }
 
 void ViewportController::pointerHover(float x, float y, Qt::KeyboardModifiers mods) {
@@ -764,30 +775,48 @@ void ViewportController::pointerHover(float x, float y, Qt::KeyboardModifiers mo
   m_hoverY = y;
   if (navigating() || x < 0)
     return;
-  const btui::Target3d t = targetAt(x, y, mods);
-  m_editor->hover3d(t, mods);
+  /* the voxel under the pointer, whatever a click does there. Where a click
+   * edits nothing no face is needed, and for cubes no pick mesh, which each
+   * edit would have made anew */
+  const voxel_c * s = m_editor->shape();
+  std::optional<std::uint32_t> under;
+  btui::Target3d t;
+  if (s && !m_editor->viewportAction(mods) && s->getGridType()->getType() == gridType_c::GT_BRICKS) {
+    const btui::Camera::Ray r = m_camera.rayAt(x, y);
+    if (m_layout->workspace() == LayoutController::Entities)
+      under = btui::cubeOnRay(*s, r.origin, r.dir);
+  } else {
+    const btui::PickHit face = faceUnder(x, y);
+    t = targetAt(x, y, mods, face);
+    if (face.hit)
+      under = face.voxel;
+  }
+  std::optional<btui::Cell3> on;
+  if (unsigned int vx = 0, vy = 0, vz = 0; s && under && s->indexToXYZ(*under, &vx, &vy, &vz))
+    on = btui::Cell3{ int(vx), int(vy), int(vz) };
+  m_editor->hover3d(t, mods, on);
 
   // the status bar names the target (C06; product decision 2026-10-27)
   const btui::PlaneAxes a = btui::planeAxes(m_editor->planeValue());
-  auto cell = [&](const btui::Cell3 & c) {
-    return tr("X%1 Y%2 Z%3").arg(c.x).arg(c.y).arg(c.z);
-  };
   QString text;
   switch (t.source) {
     case btui::TargetSource::Face:
-      text = tr("Cursor %1").arg(cell(t.cell));
+      text = m_editor->cursorText(t.cell);
       break;
     case btui::TargetSource::Slab:
-      text = tr("Cursor %1 · in the active layer (%2%3)").arg(cell(t.cell))
+      text = tr("%1 · in the active layer (%2%3)").arg(m_editor->cursorText(t.cell))
                  .arg(QChar::fromLatin1(btui::axisLetter(a.layer))).arg(m_editor->layer());
       break;
     case btui::TargetSource::Origin:
-      text = tr("Cursor %1 · the first voxel goes to the origin").arg(cell(t.cell));
+      text = tr("%1 · the first voxel goes to the origin").arg(m_editor->cursorText(t.cell));
       break;
     case btui::TargetSource::Rejected:
       text = tr("Outside the grid: nothing to place here");
       break;
     case btui::TargetSource::None:
+      // a click would edit nothing: where the voxel under the pointer is
+      if (on)
+        text = m_editor->cursorText(*on);
       break;
   }
   if (StatusController * st = m_editor->status())

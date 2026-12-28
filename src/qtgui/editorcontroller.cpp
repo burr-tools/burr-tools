@@ -92,6 +92,7 @@ EditorController::EditorController(DocumentController * doc, ShapesModel * shape
   for (auto s : { &EditorController::toolChanged, &EditorController::modifiersChanged,
                   &EditorController::revisionChanged, &EditorController::drawColourChanged })
     connect(this, s, this, &EditorController::previewChanged);
+  connect(this, &EditorController::previewChanged, this, &EditorController::publishVoxelColour);
   refreshShape();
 }
 
@@ -141,7 +142,7 @@ bool EditorController::quickHeld3d(void) const {
   return m_over3d && btui::quickTool(btui::currentPlatform(), keysOf(m_keys3d)).has_value();
 }
 
-void EditorController::hover3d(const btui::Target3d & t, Qt::KeyboardModifiers m) {
+void EditorController::hover3d(const btui::Target3d & t, Qt::KeyboardModifiers m, std::optional<btui::Cell3> voxel) {
   const Tool before = toolInEffect();
   const bool wasActive = viewportActive();
   const bool wasHeld = quickHeld3d();
@@ -150,6 +151,8 @@ void EditorController::hover3d(const btui::Target3d & t, Qt::KeyboardModifiers m
   m_over3d = true;
   m_keys3d = m;
   m_target3d = t;
+  m_voxel3d = voxel;
+  publishVoxelColour();
   if (toolInEffect() != before || viewportActive() != wasActive || quickHeld3d() != wasHeld)
     emit toolChanged();
   if (changed)
@@ -162,6 +165,7 @@ void EditorController::leave3d(void) {
   m_over3d = false;
   m_keys3d = Qt::NoModifier;
   m_target3d = {};
+  m_voxel3d.reset();
   emit toolChanged();          // the tool in effect, viewportActive, quickHeld3d
   emit previewChanged();
 }
@@ -398,12 +402,16 @@ void EditorController::setSize(int axis, int steps) {
 
 // --- strokes (C08 Drawing interactions) ---------------------------------------------
 
+QString EditorController::cursorText(const btui::Cell3 & c) const {
+  const QString at = tr("Cursor at (%1, %2, %3)").arg(c.x).arg(c.y).arg(c.z);
+  const int step = btui::sizeStep(gridType_c::gridType(m_doc->gridType()));
+  if (step == 1)
+    return at;
+  return tr("%1 · cube (%2, %3, %4)").arg(at).arg(c.x / step).arg(c.y / step).arg(c.z / step);
+}
+
 QString EditorController::cursorText(int col, int row) const {
-  const btui::PlaneAxes a = btui::planeAxes(planeValue());
-  return tr("Cursor %1%2 %3%4 · %5%6")
-      .arg(QChar::fromLatin1(btui::axisLetter(a.col))).arg(col)
-      .arg(QChar::fromLatin1(btui::axisLetter(a.row))).arg(row)
-      .arg(QChar::fromLatin1(btui::axisLetter(a.layer))).arg(m_layer);
+  return cursorText(btui::voxelAt(planeValue(), col, row, m_layer));
 }
 
 void EditorController::hover(int col, int row) {
@@ -418,6 +426,25 @@ void EditorController::hover(int col, int row) {
   if (toolInEffect() != before)
     emit toolChanged();
   emit previewChanged();
+}
+
+/* The voxel under the pointer says its colour, whatever the views draw it in
+ * (the 3D view's Piece colours, the 2D grid's tones). */
+void EditorController::publishVoxelColour(void) {
+  const voxel_c * s = shape();
+  std::optional<btui::Cell3> c;
+  if (m_hoverCol >= 0 && m_hoverRow >= 0)
+    c = btui::voxelAt(planeValue(), m_hoverCol, m_hoverRow, m_layer);
+  else if (m_over3d)
+    c = m_voxel3d;
+  // the shape may have shrunk since; an area being dragged is no one voxel
+  if (!s || !c || areaDragging() || c->x < 0 || c->y < 0 || c->z < 0 || unsigned(c->x) >= s->getX() ||
+      unsigned(c->y) >= s->getY() || unsigned(c->z) >= s->getZ() || s->isEmpty(unsigned(c->x), unsigned(c->y), unsigned(c->z))) {
+    m_status->setVoxelColour({}, {});
+    return;
+  }
+  const int id = int(s->getColor(unsigned(c->x), unsigned(c->y), unsigned(c->z)));
+  m_status->setVoxelColour(ColoursModel::nameOf(id), id > 0 ? m_colours->colourOf(id) : ShapesModel::chipColor(m_shapeIndex));
 }
 
 /* One hover preview, whichever pointer is active (C06 hover_preview): the

@@ -175,7 +175,7 @@ public:
   // --- the pointer over the grid, in cells of the plane's current layer ----
 
   /* the cell under the pointer, (-1, -1) when it left the grid; the status
-   * bar's cursor readout follows */
+   * bar's cursor readout and voxel colour follow */
   void hover(int col, int row);
   int hoverCol(void) const { return m_hoverCol; }
   int hoverRow(void) const { return m_hoverRow; }
@@ -196,8 +196,12 @@ public:
   std::vector<btui::Cell3> area(void) const;
   Q_INVOKABLE void cancelArea(void);
 
-  /* "Cursor X1 Y2 · Z0" for a cell of the current plane and layer */
+  /* "Cursor at (1, 2, 0)" for a cell of the current plane and layer, X, Y
+   * and Z whatever the plane; a rhombic or tetra-octa grid's cubes are many
+   * voxels (btui::sizeStep), and there it says which: "... · cube (0, 0, 0)" */
   QString cursorText(int col, int row) const;
+  /* the same for a voxel in the 3D view */
+  QString cursorText(const btui::Cell3 & c) const;
 
   /* The hover preview (C06, AC-C08-10): what the tool in effect would do at
    * the cell under the pointer, Mirror and Span included -- the 3D view
@@ -214,8 +218,9 @@ public:
   bool quickHeld3d(void) const;
   /* The pointer is over the 3D view with these modifiers, and a click would
    * act on `t` (ViewportController picks it); the hover preview follows.
-   * leave3d(): it left, or a drag began. */
-  void hover3d(const btui::Target3d & t, Qt::KeyboardModifiers m);
+   * `voxel` is the one it is on, whatever a click does: the status bar shows
+   * its colour. leave3d(): it left, or a drag began. */
+  void hover3d(const btui::Target3d & t, Qt::KeyboardModifiers m, std::optional<btui::Cell3> voxel = std::nullopt);
   void leave3d(void);
   bool over3d(void) const { return m_over3d; }
   const btui::Target3d & target3d(void) const { return m_target3d; }
@@ -242,6 +247,8 @@ signals:
   void areaModeChanged(void);
 
 private:
+
+  void publishVoxelColour(void);           ///< the status bar's, of the voxel under the pointer
 
   void refreshShape(void);
   void contentEdited(void);
@@ -270,6 +277,7 @@ private:
   bool m_over3d = false;                   ///< the pointer is over the 3D view
   Qt::KeyboardModifiers m_keys3d;          ///< held over it
   btui::Target3d m_target3d;
+  std::optional<btui::Cell3> m_voxel3d;    ///< the voxel under it there
   bool m_stroking = false;
   bool m_rightDown = false;
   btui::Tool m_strokeTool = btui::Tool::Fixed;

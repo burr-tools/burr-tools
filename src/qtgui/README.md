@@ -126,13 +126,14 @@ editor); it is not a stable interface yet.
 | `LayoutController` | workspaces, card collapse, Focus 2D / 3D, the column widths |
 | `ColoursModel` | the drawing colour and the puzzle's colours: add and edit through the colour chooser, remove (asks first when solutions would go), each one `AK_COLOR_PALETTE` undo step through `btui::drawcolours` |
 | `ShapesModel`, `StatusController` | the shape list and its actions (new, duplicate, delete, rename, weight, reorder, each one undo step through `btui::shapelist`), and the status bar |
-| `EditorController` | the voxel editor: tool and quick tool, Mirror and Span, plane and layer, the 2D grid's strokes (one undo step each, `DocumentSession::beginStroke`), grid size; the cursor readout |
+| `EditorController` | the voxel editor: tool and quick tool, Mirror and Span, plane and layer, the 2D grid's strokes (one undo step each, `DocumentSession::beginStroke`), grid size; the cursor readout and the colour of the voxel under the pointer |
 | `ViewportController` (a `SceneController`) | the 3D view: camera, gestures, display options, the frame to draw (the slab from the editor's plane and layer, the ghosts, a Transform button's preview) |
 | `PuzzleController` | the Puzzle workspace (C16, C17): the selected problem and piece, the lists as `RowsModel`s, every change to a problem through `btui::problemlist` as one undo step, the status sentence |
 | `SolverController` | the Solver workspace (C19–C21): the problem and its search options, the one `solveThread_c` (polled ten times a second for the counters and the bar; legacy's `update()` runs once a second), the background analysis, the solutions as the list shows them (`btui::SolutionList`: a read during a solve takes only the new solutions and inserts their rows where they belong, five times a second, twice past 2,000 solutions, and not while another workspace shows), the player, the piece chips, Manage, the scene of the selected solution (`btui::SolutionScene`); the rules are `btui::solver`'s. Results change the puzzle through `DocumentController::editResults` (unsaved, no undo step); while it runs the document is busy |
 | `MovementsController` | the Movements explorer (C21, `App.solver.movements`): the selected solution's moves as a tree (`btui::MovementTree`, legacy's movement analysis without its window): Analyze a state, Analyze all (each state's search on a worker, as many states a call as fit in 8 ms), Prune; loops point back to the state they reach; the solution's path in the accent. A picked row leads the 3D scene (eased over the move); the player playing leads it back and the tree follows its step |
 | `RowsModel` | a list of rows handed over whole, keeping delegates through a change; what a controller works out from the puzzle |
 | `InspectorController` | the inspector: its sections' open state, the voxel type's Transform buttons, whether each operation may run and why not, running it (one undo step) through `btui::shapeops`, the 3D preview of a Transform button |
+| `LogController`, `InputLog` | the log console (`App.log`, Ctrl+J, `LogPanel.qml`) and the status bar's counters: every edit, undo and redo (told from the puzzle itself, `btui::diffOf`), the solver's runs with their settings, files, messages, refusals and errors, and every key and click with what it did (`design/2026-12-28-qtgui-log-console.md`). A new edit is logged by itself; anything else a controller does that a user would look for later goes through `logEvent()`, and a new state an input can change belongs in `InputLog::makeWatches()` |
 | `StlExportController`, `PuzzleCadExportController`, `ImageExportController`, `ToolsController` | the export dialogs and the puzzle tools |
 | `KeyboardCues`, `PopupWindowStyle` | Windows' access-key underlines; Windows 11 menu corners and borders |
 | `UpdateController` | Help ▸ Check for updates and the launch check (GitHub Releases, as legacy) |
@@ -163,7 +164,7 @@ another way (`InspectorController::tasks`).
 Two aids tie what is on screen to the code that draws it.
 
 **Wireframes.** Every panel (`Main`, `WorkspaceRail`, `CollapsedRail`, the
-cards, `StatusBar`, `AppMenuBar`, `DisplayMenu`) and every dialog
+cards, `StatusBar`, `LogPanel`, `AppMenuBar`, `DisplayMenu`) and every dialog
 (`*Dialog.qml` but the shared frame `BtDialog`) opens with a drawing of
 itself, under its description comment:
 

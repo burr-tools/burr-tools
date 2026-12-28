@@ -495,17 +495,20 @@ TestCase {
                 "entities.editor.size.applyAll",
                 "entities.editor.size.x.input", "entities.editor.size.y.input", "entities.editor.size.z.input",
                 "entities.editor.colour.info", "entities.editor.colour.add", "entities.editor.colour.more",
-                "entities.editor.colour.palette" ] },
+                "entities.editor.colour.palette",
+                // the status bar: the log's counters, one stop, and its button
+                "status.log.0", "status.log.toggle" ] },
             { tag: "rails", rails: true, order: [
                 "rail-entities", "rail-puzzle", "rail-solver",
                 "workspace.left.rail.expand", "entities.shapes.rail.row.0", "entities.shapes.rail.new",
                 "entities.viewport.toolbar", "entities.viewport.surface",
-                "workspace.right.rail.expand" ] },
+                "workspace.right.rail.expand",
+                "status.log.0", "status.log.toggle" ] },
         ]
     }
     function test_tabStopsOnlyOnControlsInReadingOrder(data) {
         // WCAG 2.4.3 / 2.1.1: Tab reaches every control once, in the order the
-        // eye reads the window (rail, left card, 3D toolbar, right card), and
+        // eye reads the window (rail, left card, 3D toolbar, right card, status bar), and
         // stops on nothing that does nothing -- no chip, label, read-only voxel
         // type, row action (the list is one stop; its keys and menu have
         // those) or disabled button. The 3D canvas is one (its keys, P5), after

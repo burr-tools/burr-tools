@@ -241,7 +241,13 @@
         3
       ],
       "pieceChip": 26,
-      "movementRow": 24
+      "movementRow": 24,
+      "logRow": 24,
+      "logPanel": [
+        240,
+        120,
+        320
+      ]
     },
     "minimal": {
       "topBar": 32,
@@ -302,6 +308,12 @@
       ],
       "pieceChip": 24,
       "movementRow": 22,
+      "logRow": 21,
+      "logPanel": [
+        220,
+        110,
+        280
+      ],
       "toolbarAutoHide": {
         "revealZone": 72,
         "hideDelayMs": 700,
