@@ -53,6 +53,7 @@
 #include <optional>
 #include <set>
 #include <sstream>
+#include <tuple>
 
 namespace v3 {
 
@@ -588,15 +589,6 @@ std::optional<IVec3> translationBetween(const std::vector<Cell> & a, const std::
         b[i].n[2] != a[i].n[2] + d[2])
       return std::nullopt;
   return d;
-}
-
-/* refuses cells moved too far for the arithmetic of the moves after them */
-void farAway(const std::vector<Cell> & cells)
-{
-  constexpr int kFar = 1 << 26;
-  for (const auto & c : cells)
-    if (std::abs(c.n[0]) > kFar || std::abs(c.n[1]) > kFar || std::abs(c.n[2]) > kFar)
-      unsupported("a piece moved more than 2^26 cells away");
 }
 
 std::vector<Cell> applyFrame(const Frame & f, const std::vector<Cell> & c)
@@ -1394,10 +1386,159 @@ Solution ToV3::convertSolution(const problem_c & pr, const solution_c & sol, con
 /* fromV3                                                                 */
 /* ===================================================================== */
 
+/* The native placements of the pieces of a file. The same shapes come in
+ * the same few orientations over and over, in every solution and after every
+ * move, so a piece is an orientation (a number, the cells of its shape
+ * turned about the origin) and a shift, and what it takes to find its native
+ * placement is done once per orientation. */
+class PlacementCache {
+  public:
+    PlacementCache(const NativeGrid & g, ShapeCache & sc) : grid(g), shapes(sc)
+    {
+      /* native() is not linear in the shift on every grid, but it repeats:
+       * shifting a cell by kPeriod along a lattice axis shifts its native
+       * cell by the same vector wherever the cell is (rhombic cells repeat
+       * every 6 embedded units, prisms every 2 native cells). Bricks and
+       * spheres are linear, so every shift is a period there */
+      period = grid.bricks() || grid.spheres() ? 1 : kPeriod;
+    }
+
+    /* the number of a shape placed with native transformation `trans` at no
+     * shift; `cells` makes its cells when it is new */
+    template<typename F>
+    unsigned int placed(unsigned int shape, unsigned int trans, F && cells)
+    {
+      const auto key = std::make_pair(shape, trans);
+      auto it = byTrans.find(key);
+      if (it == byTrans.end())
+        it = byTrans.emplace(key, add(shape, cells())).first;
+      return it->second;
+    }
+
+    /* the number of an orientation turned about the origin by f's rotation */
+    unsigned int turned(unsigned int o, const Frame & f)
+    {
+      if (f.identityRotation())
+        return o;
+      std::array<int, 9> R;
+      std::copy(f.R, f.R + 9, R.begin());
+      const auto key = std::make_pair(o, R);
+      auto it = byTurn.find(key);
+      if (it == byTurn.end()) {
+        Frame rot = f;
+        rot.T = {0, 0, 0};
+        it = byTurn.emplace(key, add(orientations[o].shape, applyFrame(rot, orientations[o].cells))).first;
+      }
+      return it->second;
+    }
+
+    /* refuses cells moved too far for the arithmetic of the moves after them */
+    void checkNear(unsigned int o, const IVec3 & t) const
+    {
+      constexpr int kFar = 1 << 26;
+      if (orientations[o].cells.empty())
+        return;
+      for (int a = 0; a < 3; a++)
+        if (orientations[o].lo[a] + t[a] < -kFar || orientations[o].hi[a] + t[a] > kFar)
+          unsupported("a piece moved more than 2^26 cells away");
+    }
+
+    /* the first cell of an orientation, none for an empty shape */
+    std::optional<Cell> firstCell(unsigned int o) const
+    {
+      if (orientations[o].cells.empty())
+        return std::nullopt;
+      return orientations[o].cells[0];
+    }
+
+    /* the native placement of orientation o shifted by t, trying `prefer`
+     * first; false if there is none (see ShapeCache::solve) */
+    bool solve(unsigned int o, const IVec3 & t, unsigned int prefer, unsigned int * trans, N3 * pos)
+    {
+      const Orientation & ori = orientations[o];
+      IVec3 whole, rest;
+      for (int a = 0; a < 3; a++) {
+        whole[a] = floorDiv(t[a], period);
+        rest[a] = t[a] - period * whole[a];
+      }
+      const auto key = std::make_tuple(o, prefer, rest);
+      auto it = solved.find(key);
+      if (it == solved.end()) {
+        std::vector<Cell> w = ori.cells;
+        shift(w, rest);
+        std::pair<unsigned int, N3> p;
+        if (!shapes.solve(ori.shape, toNative(grid, w), prefer, &p.first, &p.second))
+          return false;
+        it = solved.emplace(key, p).first;
+      }
+      *trans = it->second.first;
+      *pos = it->second.second;
+      if (!ori.cells.empty())   // an empty shape is at the same place always
+        for (int a = 0; a < 3; a++)
+          for (int i = 0; i < 3; i++)
+            (*pos)[i] += whole[a] * ori.step[a][i];
+      return true;
+    }
+
+  private:
+    static constexpr int kPeriod = 6;
+
+    struct Orientation {
+      unsigned int shape = 0;
+      std::vector<Cell> cells;             ///< sorted
+      IVec3 lo = {0, 0, 0}, hi = {0, 0, 0};
+      std::array<N3, 3> step{};            ///< the native shift of a period along each axis
+    };
+
+    static void shift(std::vector<Cell> & cells, const IVec3 & t)
+    {
+      for (auto & c : cells)   // stays sorted
+        for (int a = 0; a < 3; a++)
+          c.n[a] += t[a];
+    }
+
+    unsigned int add(unsigned int shape, std::vector<Cell> cells)
+    {
+      /* turns about the origin lead back to the same few cell sets */
+      for (unsigned int i = 0; i < orientations.size(); i++)
+        if (orientations[i].shape == shape && orientations[i].cells == cells)
+          return i;
+      Orientation o;
+      o.shape = shape;
+      if (!cells.empty()) {
+        o.lo = o.hi = cells[0].n;
+        for (const auto & c : cells)
+          for (int a = 0; a < 3; a++) {
+            o.lo[a] = std::min(o.lo[a], c.n[a]);
+            o.hi[a] = std::max(o.hi[a], c.n[a]);
+          }
+        const N3 at = grid.native(cells[0]);
+        for (int a = 0; a < 3; a++) {
+          Cell c = cells[0];
+          c.n[a] += period;
+          const N3 n = grid.native(c);
+          o.step[a] = {n[0] - at[0], n[1] - at[1], n[2] - at[2]};
+        }
+      }
+      o.cells = std::move(cells);
+      orientations.push_back(std::move(o));
+      return static_cast<unsigned int>(orientations.size() - 1);
+    }
+
+    const NativeGrid & grid;
+    ShapeCache & shapes;
+    int period;
+    std::vector<Orientation> orientations;
+    std::map<std::pair<unsigned int, unsigned int>, unsigned int> byTrans;
+    std::map<std::pair<unsigned int, std::array<int, 9>>, unsigned int> byTurn;
+    std::map<std::tuple<unsigned int, unsigned int, IVec3>, std::pair<unsigned int, N3>> solved;
+};
+
 struct PieceState {
-  std::vector<Cell> cells;   ///< v3 frame
-  unsigned int trans = 0;    ///< master
-  N3 pos = {0, 0, 0};        ///< master
+  unsigned int orientation = 0;   ///< of the PlacementCache, v3 frame
+  IVec3 shift = {0, 0, 0};        ///< v3 frame
+  unsigned int trans = 0;         ///< master
+  N3 pos = {0, 0, 0};             ///< master
 };
 
 /* the cells of a document shape one by one, however it is divided into areas */
@@ -1463,6 +1604,7 @@ class FromV3 {
     std::unique_ptr<puzzle_c> puz;
     std::unique_ptr<NativeGrid> grid;
     std::unique_ptr<ShapeCache> shapes;
+    std::unique_ptr<PlacementCache> placements;
     std::map<std::string, unsigned int> colorIdx;   ///< 1-based
     std::map<std::string, unsigned int> shapeIdx;
     std::map<std::string, size_t> docShapeIdx;
@@ -1473,7 +1615,6 @@ class FromV3 {
     /* per solution */
     struct Pieces {
       std::map<std::string, unsigned int> global;   ///< place id -> global piece number
-      std::map<unsigned int, unsigned int> shape;   ///< global piece number -> puzzle shape
       std::map<unsigned int, PieceState> state;
       bool anyTurn = false;
     };
@@ -1483,6 +1624,7 @@ class FromV3 {
     std::vector<state_c> separation(const Separation & s, const std::vector<unsigned int> & glob, Frame & G,
                                     Pieces & pcs);
     void solveMaster(Pieces & pcs, unsigned int g, const Frame & G);
+    void move(PieceState & ps, const Frame & X);
 };
 
 void FromV3::initBase(const Document & doc)
@@ -1510,27 +1652,43 @@ void FromV3::initBase(const Document & doc)
   for (size_t si = 0; si < doc.shapes.size(); si++) {
     const Shape & s = doc.shapes[si];
     docShapeIdx[s.id] = si;
-    /* the native cells, each with all of its v3 cells, state and colour */
-    std::map<N3, std::pair<std::vector<Cell>, voxel_type>> nat;
+    /* every v3 cell with its native cell, state and colour, sorted so that
+     * the v3 cells of one native cell are next to each other */
+    struct Entry {
+      N3 n;
+      Cell c;
+      voxel_type vt;
+    };
+    std::vector<Entry> entries;
+    entries.reserve(s.cells.size());
     for (const auto & b : singleCells(s)) {
       const voxel_type vt = (b.state == CellState::Variable ? voxel_c::VX_VARIABLE : voxel_c::VX_FILLED) |
                             ((b.color ? colorIdx.at(*b.color) : 0) << 2);
       const Cell c{b.n, b.k};
-      auto & e = nat[grid->native(c)];
-      if (!e.first.empty() && e.second != vt)
-        unsupported("the two halves of a rhombic cell in different states or colours");
-      e.first.push_back(c);
-      e.second = vt;
+      entries.push_back({grid->native(c), c, vt});
     }
+    std::sort(entries.begin(), entries.end(),
+              [](const Entry & a, const Entry & b) { return a.n != b.n ? a.n < b.n : a.c < b.c; });
+    std::vector<std::pair<N3, voxel_type>> nat;
+    nat.reserve(entries.size());
     N3 mn = {0, 0, 0}, mx = {0, 0, 0};
     bool first = true;
     std::vector<Cell> tmp;
-    for (auto & [n, e] : nat) {
+    for (size_t i = 0; i < entries.size();) {
+      const N3 n = entries[i].n;
+      const voxel_type vt = entries[i].vt;
       grid->cells(n[0], n[1], n[2], tmp);
       std::sort(tmp.begin(), tmp.end());
-      std::sort(e.first.begin(), e.first.end());
-      if (tmp != e.first)
+      size_t count = 0;
+      bool whole = true;
+      for (; i < entries.size() && entries[i].n == n; i++, count++) {
+        if (entries[i].vt != vt)
+          unsupported("the two halves of a rhombic cell in different states or colours");
+        whole = whole && count < tmp.size() && entries[i].c == tmp[count];
+      }
+      if (!whole || count != tmp.size())
         unsupported("a rhombic tetrahedron without the other half of its rhombic cell");
+      nat.emplace_back(n, vt);
       for (int a = 0; a < 3; a++) {
         mn[a] = first ? n[a] : std::min(mn[a], n[a]);
         mx[a] = first ? n[a] : std::max(mx[a], n[a]);
@@ -1580,11 +1738,11 @@ void FromV3::initBase(const Document & doc)
       unsupported("a shape with more than 2^30 voxels");
     std::unique_ptr<voxel_c> v(puz->getGridType()->getVoxel(size[0], size[1], size[2], voxel_c::VX_EMPTY));
     v->skipRecalcBoundingBox(true);
-    for (const auto & [n, e] : nat) {
+    for (const auto & [n, vt] : nat) {
       const int x = n[0] + shift[0], y = n[1] + shift[1], z = n[2] + shift[2];
       if (!v->validCoordinate(x, y, z))
         throw FormatError("a cell the grid cannot hold");
-      v->set(x, y, z, e.second);
+      v->set(x, y, z, vt);
     }
     v->skipRecalcBoundingBox(false);
     if (s.name)
@@ -1594,6 +1752,7 @@ void FromV3::initBase(const Document & doc)
     docCells.push_back(shapeCells(s));
   }
   shapes = std::make_unique<ShapeCache>(*puz, *grid);
+  placements = std::make_unique<PlacementCache>(*grid, *shapes);
 }
 
 std::unique_ptr<puzzle_c> FromV3::finish(
@@ -1622,13 +1781,22 @@ std::unique_ptr<puzzle_c> FromV3::finish(
 void FromV3::solveMaster(Pieces & pcs, unsigned int g, const Frame & G)
 {
   PieceState & ps = pcs.state.at(g);
-  const std::vector<N3> w = toNative(*grid, applyFrame(G, ps.cells));
+  const Frame at = G * Frame::translation(ps.shift);
   unsigned int t;
   N3 pos;
-  if (!shapes->solve(pcs.shape.at(g), w, ps.trans, &t, &pos))
+  if (!placements->solve(placements->turned(ps.orientation, G), at.T, ps.trans, &t, &pos))
     throw FormatError("a disassembly step that changes a piece's shape");
   ps.trans = t;
   ps.pos = pos;
+}
+
+/* moves a piece by X. Each move adds at most a few 2^24 (the reader's limit
+ * on vectors and pivots): checked after every one, the sums cannot overflow */
+void FromV3::move(PieceState & ps, const Frame & X)
+{
+  ps.shift = (X * Frame::translation(ps.shift)).T;
+  ps.orientation = placements->turned(ps.orientation, X);
+  placements->checkNear(ps.orientation, ps.shift);
 }
 
 std::unique_ptr<assembly_c> FromV3::assembly(const Problem & p, const Assembly & a, Pieces & pcs)
@@ -1699,15 +1867,18 @@ std::unique_ptr<assembly_c> FromV3::assembly(const Problem & p, const Assembly &
         prefer = tm.toTrans.at(*grids::turnIndex(grid->id, *pl.rot));
       }
       PieceState ps;
-      ps.cells = placedCells(*grid, docCells[docShape], pl);
-      const std::vector<N3> w = toNative(*grid, ps.cells);
-      if (!shapes->solve(sh, w, prefer, &ps.trans, &ps.pos))
+      ps.orientation = placements->placed(sh, prefer, [&] {
+        Place atOrigin = pl;
+        atOrigin.t = {0, 0, 0};
+        return placedCells(*grid, docCells[docShape], atOrigin);
+      });
+      ps.shift = pl.t;
+      if (!placements->solve(ps.orientation, ps.shift, prefer, &ps.trans, &ps.pos))
         throw FormatError("a placement that is no turn of its shape");
       if (std::abs(ps.pos[0]) > 30000 || std::abs(ps.pos[1]) > 30000 || std::abs(ps.pos[2]) > 30000)
         unsupported("a piece placed more than 30000 cells away");
       placed[g] = std::make_pair(ps.trans, ps.pos);
       pcs.global[pl.id] = g;
-      pcs.shape[g] = sh;
       pcs.state[g] = std::move(ps);
     }
   }
@@ -1788,11 +1959,8 @@ std::vector<state_c> FromV3::separation(const Separation & s, const std::vector<
     if (const auto * cs = std::get_if<CoordinatedStep>(&mo)) {
       for (const auto & sl : cs->moves) {
         const Frame X = Frame::translation(sl.dn);
-        for (const auto & id : sl.pieces) {
-          const unsigned int g = pcs.global.at(id);
-          pcs.state.at(g).cells = applyFrame(X, pcs.state.at(g).cells);
-          farAway(pcs.state.at(g).cells);
-        }
+        for (const auto & id : sl.pieces)
+          move(pcs.state.at(pcs.global.at(id)), X);
       }
       for (unsigned int g : glob)
         solveMaster(pcs, g, G);
@@ -1826,11 +1994,7 @@ std::vector<state_c> FromV3::separation(const Separation & s, const std::vector<
       turn = d;
     }
     for (unsigned int g : moving)
-      pcs.state.at(g).cells = applyFrame(X, pcs.state.at(g).cells);
-    /* each move adds at most a few 2^24 (the reader's limit on vectors and
-     * pivots): checked after every one, the sums cannot overflow */
-    for (unsigned int g : moving)
-      farAway(pcs.state.at(g).cells);
+      move(pcs.state.at(g), X);
 
     const bool zeroMoves = turn && std::find(moving.begin(), moving.end(), zero) != moving.end();
     const Frame Gold = G;
@@ -1889,13 +2053,15 @@ std::vector<state_c> FromV3::separation(const Separation & s, const std::vector<
   if (!grid->bricks()) {
     bool found = false;
     for (unsigned int g : removed) {
-      const std::vector<Cell> mc = applyFrame(G, pcs.state.at(g).cells);
-      if (mc.empty())
+      const PieceState & ps = pcs.state.at(g);
+      const std::optional<Cell> cell = placements->firstCell(ps.orientation);
+      if (!cell)
         continue;
-      Cell moved = mc[0];
+      const Cell from = (G * Frame::translation(ps.shift))(*cell);   // G only shifts, off bricks
+      Cell moved = from;
       for (int a = 0; a < 3; a++)
         moved.n[a] += dm[a];
-      const N3 a0 = grid->native(mc[0]), a1 = grid->native(moved);
+      const N3 a0 = grid->native(from), a1 = grid->native(moved);
       dnat = {a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2]};
       found = true;
       break;
