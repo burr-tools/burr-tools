@@ -21,6 +21,8 @@
 #ifndef __UPDATECHECK_H__
 #define __UPDATECHECK_H__
 
+#include "versionnumber.h"
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -34,28 +36,10 @@
  */
 namespace updatecheck {
 
-  /* Field names avoid major/minor, which older glibc defines as macros. */
-  struct Version {
-    unsigned vMajor = 0;
-    unsigned vMinor = 0;
-    unsigned vPatch = 0;
-    bool isDev = false;   ///< commits past the tag, or a dirty worktree
-  };
-
-  /* Components are capped so packVersion() fits a 32-bit int. */
-  inline constexpr unsigned MAX_COMPONENT = 999;
-
-  /* Accepts "X.Y.Z" with an optional leading "v", optionally followed by
-   * git describe's "-N-gHASH" and/or "-dirty" (either makes it a dev
-   * version). Anything else -- "temp-64-bit", "0.8.0-unknown", a bare
-   * hash -- has no comparable version and yields nullopt.
-   */
-  std::optional<Version> parseVersion(std::string_view s);
-
-  /* <0, 0, >0 by (major, minor, patch). isDev does not participate: a dev
-   * build is compared as the release it was built from.
-   */
-  int compareVersions(const Version & a, const Version & b);
+  using versionnumber::MAX_COMPONENT;
+  using versionnumber::Version;
+  using versionnumber::compareVersions;
+  using versionnumber::parseVersion;
 
   /* "X.Y.Z" */
   std::string toString(const Version & v);

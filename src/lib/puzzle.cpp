@@ -411,6 +411,33 @@ void parseSolutionsChunk(std::string & chunk,
   }
 }
 
+/* a load error with the hint that a newer BurrTools wrote the file */
+class newerWriterException_c : public xmlParserException_c
+{
+  public:
+    newerWriterException_c(const xmlParserException_c & e, const std::string & hint)
+      : xmlParserException_c(e.what() + hint, plain_t{}) {}
+};
+
+/* run a v3 loader and turn what it throws into this class's exceptions;
+ * start: the beginning of the file */
+template <class Loader>
+std::unique_ptr<puzzle_c> loadV3(std::string_view start, Loader && load)
+{
+  auto failed = [&](const xmlParserException_c & e) {
+    return newerWriterException_c(e, v3::newerWriterHint(start, burrToolsVersion()));
+  };
+  try {
+    return load();
+  } catch (const v3::NewerFormatError & e) {
+    throw newerFormatException_c(e.what());
+  } catch (const xmlParserException_c & e) {
+    throw failed(e);
+  } catch (const std::exception & e) {
+    throw failed(xmlParserException_c(e.what()));
+  }
+}
+
 } // namespace
 
 std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in)
@@ -444,17 +471,7 @@ std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshol
     const std::string_view sv(initial.data(), initial.size());
     if (v3::detect(sv) != v3::FileKind::Legacy)
     {
-      std::unique_ptr<puzzle_c> p;
-      try {
-        p = v3::fromV3(v3::read(sv));
-      } catch (const v3::NewerFormatError & e) {
-        throw newerFormatException_c(e.what());
-      } catch (const xmlParserException_c &) {
-        throw;
-      } catch (const std::exception & e) {
-        throw xmlParserException_c(e.what());
-      }
-      return p;
+      return loadV3(sv, [&] { return v3::fromV3(v3::read(sv)); });
     }
 
     pugi::xml_document doc;
@@ -652,17 +669,7 @@ std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshol
           pending.shrink_to_fit();
           solChunk.clear();
           solChunk.shrink_to_fit();
-          std::unique_ptr<puzzle_c> p;
-          try {
-            p = v3::loadStreaming(prefix, in, targetChunk);
-          } catch (const v3::NewerFormatError & e) {
-            throw newerFormatException_c(e.what());
-          } catch (const xmlParserException_c &) {
-            throw;
-          } catch (const std::exception & e) {
-            throw xmlParserException_c(e.what());
-          }
-          return p;
+          return loadV3(prefix, [&] { return v3::loadStreaming(prefix, in, targetChunk); });
         }
         else if (depth == bodyDepth && !seenGridType && name == "gridType")
         {

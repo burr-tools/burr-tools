@@ -162,7 +162,7 @@ The v3 `<puzzle version="3">` versions the **entire** file — both the puzzle d
 - **No rotation data in v2:** a v2 file holds what BurrTools 0.8 knows and nothing else. Whether pieces may turn, a chosen play and bevel, and a search made with turns make the file v3, as turns and measured clearances do: 0.8 would drop them on saving without a word. The attributes unreleased versions wrote for them on a v2 `<problem>` (`rotations`, `rotationPlay`, `rotationBevel`, `rotationMode`) are not read.
 - **Strict everywhere:** unknown elements or attributes are errors everywhere, `<meta>` and `<results>` included.
 - **No XML namespace:** version 3 uses no `xmlns` declaration so files stay concise and unambiguous.
-- **Within a version, a newer writer:** a file of version 3 written by a newer BurrTools release loads like any other, without a notice: since reading is strict, a writer that adds anything must also raise the version, so a file of a version the reader knows holds nothing it would lose or misread. `<generator version>` is never compared.
+- **Within a version, a newer writer:** a file of version 3 written by a newer BurrTools release loads like any other, without a notice: since reading is strict, a writer that adds anything must also raise the version, so a file of a version the reader knows holds nothing it would lose or misread. `<generator version>` never decides whether a file loads. Only when a version 3 file does not load (it is invalid, or valid but holds something the program cannot handle yet) and a later BurrTools release wrote it, the error message says so and links to the release page; development builds count as the release they come after.
 
 ### 2.4 Write Policy
 
