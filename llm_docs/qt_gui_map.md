@@ -18,6 +18,8 @@
 | `solvercontroller` | the Solver workspace (C19–C21): the solver thread and the background analysis, polled; the solutions, the player, the piece chips, Manage; the busy gate it sets on the document (`App.solver`) |
 | `movementscontroller` | the Movements explorer (C21, `App.solver.movements`): `btui::MovementTree` as tree rows with their lines and loop lanes, the selection and the scene it leads, the hover highlight, following the player, Analyze and Analyze all on a worker thread (Stop cuts a planner run short); drawn by `MovementsPanel.qml`, the lower part of `SolverRightCard.qml` while open |
 | `movelinesitem` | a Movements row's tree lines or loop lanes, one scene graph item (`MoveLines` in QML) |
+| `logcontroller`, `logevent.h` | the log console (`App.log`): the entries (`btui::EventLog`) as a filtered list model, the status bar's counters, the selected entry's details; edits logged at the document's signals by comparing digests (`btui::diffOf`), undo and redo by step number; `logEvent()` is how any other controller adds an entry; Qt's messages; drawn by `LogPanel.qml` |
+| `inputlog` | the log's inputs: an application event filter that opens an entry at a key or button press and closes it a moment after its release with what it did (entries made meanwhile, the watched controller properties that differ), or why nothing (`App.inputLog()`) |
 | `optimizecontroller` | Optimize turns (`App.solver.optimize`): `btui::TurnOptimizer` polled, its progress and report worded; Keep goes through `SolverController::keepOptimizedTurns`; drawn by `OptimizeTurnsDialog.qml` |
 | `inspectorcontroller` | the inspector (C03–C05): sections' open state, each voxel type's Transform buttons, whether an operation may run and why not, running it through `btui::shapeops`, its 3D preview |
 | `voxelviewport`, `viewcubeitem`, `scenerenderer`, `offscreenrenderer`, `pipelinecache`, `earlydevice`, `shaders/` | the 3D view on QRhi: render thread, offscreen renders, pipeline cache, shaders compiled by `qsb` |
@@ -28,7 +30,7 @@
 
 Tests live in `test/qtgui/` (`test_qtgui.cpp`; `test_viewport.cpp`,
 `test_editor.cpp`, `test_inspector.cpp`, `test_puzzle.cpp`,
-`test_solver.cpp`,
+`test_solver.cpp`, `test_log.cpp`,
 `test_voxeltypes.cpp` -- every voxel type edited end to end --, `test_saving.cpp` -- every kind of edit
 saved and read back --; `qml/tst_*.qml`; snapshots) and
 `test/test_ui_*.cpp` for uicore.
