@@ -24,6 +24,7 @@
 #include <memory>
 #include <numeric>
 #include <set>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -419,6 +420,25 @@ TEST_CASE("the tree knows the disassembly it marks, move for move", "[ui][moveme
   CHECK_FALSE(t->holdsSolution(other->getProblem(0)->getSavedSolution(0)->getDisassembly()));
   CHECK(treeOf(prob, false)->holdsSolution(nullptr));
   CHECK_FALSE(treeOf(prob, false)->holdsSolution(d));
+}
+
+TEST_CASE("the tree tells disassemblies apart that differ only in a turn", "[ui][movements][rotations]") {
+  auto p = puzzle_c::load("test/data/turning-disassembly.xmpuzzle");
+  REQUIRE(p);
+  auto t = treeOf(*p->getProblem(0));
+  CHECK(t->holdsSolution(p->getProblem(0)->getSavedSolution(0)->getDisassembly()));
+
+  // the same moves, one turn a little later on its path
+  std::ostringstream out;
+  p->save(out);
+  std::string text = out.str();
+  const std::string waypoint = "9.140625 ";
+  const size_t at = text.find(waypoint);
+  REQUIRE(at != std::string::npos);
+  text.replace(at, waypoint.size(), "9.150625 ");
+  std::istringstream in(text);
+  auto other = puzzle_c::load(in);
+  CHECK_FALSE(t->holdsSolution(other->getProblem(0)->getSavedSolution(0)->getDisassembly()));
 }
 
 TEST_CASE("without a stored disassembly nothing is on a path, and no step has a node", "[ui][movements]") {
@@ -847,8 +867,9 @@ TEST_CASE("a stored disassembly that turns pieces is followed through its turns,
     REQUIRE_FALSE(n.pieces.empty());
     CHECK(n.trans.size() == n.pieces.size());
     CHECK(n.turn->pieces == n.pieces);
-    // the path as the file saved it: the motion the player shows
-    CHECK(n.turn->path.kind == rotationGeometry::PATH_PLANNED);
+    // the path as the file saved it, the motion the player shows: a
+    // polyline, or none for the pure turn
+    CHECK((n.turn->path.kind == rotationGeometry::PATH_PLANNED || n.turn->path.kind == rotationGeometry::PATH_PURE));
     player.setStep(float(g) - 0.5f);
     std::vector<unsigned> turningNow;
     for (unsigned p = 0; p < prob.getNumberOfPieces(); p++) {

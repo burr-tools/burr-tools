@@ -410,9 +410,11 @@ static int solve(int argv, char* args[]) {
 
   std::ostream & result = fromStdin ? cout : ostr;
 
-  {
-    xmlWriter_c xml(result);
-    p.save(xml);
+  try {
+    p.save(result);
+  } catch (const std::exception & e) {
+    log << "could not write the result: " << e.what() << "\n";
+    return 2;
   }
 
   // a full disk or a closed pipe shows only here

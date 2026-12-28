@@ -121,18 +121,17 @@ before review.
 pieces, not how the solver searches. The shapes are shared between
 problems, which is why it was the puzzle's at first (2026-10-31); since
 2026-12-13 each problem stores its own (`problem_c::setRotationModel`,
-`rotations`, `rotationPlay` and `rotationBevel` on `<problem>`), as
+`rotations` and `<physicalModel>` of a v3 `<problem>`), as
 problems that share shapes may be made differently (#220, the user's
-decision; `design/2026-12-13-qtgui-rotations.md`). A file with the model on
-`<puzzle>` gives it to every problem, and marks a problem's pieces as
-turning when it was solved with turns. Invalid values are
+decision; `design/2026-12-13-qtgui-rotations.md`). Unreleased
+files with the model on `<puzzle>` are read without it. Invalid values are
 refused in the file and by the setter, and so is rotation data on a
 grid other than the cube grid. Other pieces are an edit of the
 problem (`problem_c::piecesChanged`): its solutions become unknown, so
 the user solves again, unless its search was made with rotation moves
 off (`problem_c::searchDependsOnRotationModel`; the mode is saved with
-the search state as the problem's `rotationMode`, a file without it
-counts as made with turns). The FLTK GUI asks first whenever a search
+the search state in a v3 file, which without it counts as made with turns;
+a v2 file holds only searches without turns). The FLTK GUI asks first whenever a search
 starts over or disassemblies are dropped, since undo does not bring
 them back. Less play or a smaller bevel, which adds
 material, also drops the disassemblies that turn (their assemblies stay):
@@ -342,7 +341,7 @@ prints a note for each, the GUI says "finished, turns may be missing".
 The GUI also says "finished, with other rotation moves" when the solve
 state was found (in whole or in part) with another mode than the one now
 chosen (`problem_c::solvedWithRotationMode`; saved with the search state
-as the problem's `rotationMode`: off, fast, balanced, slow or mixed).
+in a v3 file: off, fast, balanced, slow or mixed).
 
 **Cost when off**: none. Without the option no tables are requested,
 every disassembler gets an empty context, and the rotation phase is one
@@ -356,36 +355,18 @@ block.
   (axis, sense), the path index in `amount`, the pivot in former padding:
   the node stays 48 bytes (implicit; an explicit move tag would be clearer
   if the layout is revisited).
-* `state_c` gets piece orientations (`<dt>`) and the rotation leading into
-  it: `<rotation axis pu pv angle pieces waypoints/>`, with `axis` x, y
-  or z, `angle` 90 or -90 degrees (right-handed about the axis), `pieces`
-  the pieces that follow the path and `waypoints` the path's polyline,
-  `θ du dv` per pose. Every turn is written as its polyline
-  (`makePath`), whether the family or the planner found it: the file does
-  not name family paths, so the family can change without the format. A
-  loaded turn is a `PATH_PLANNED` path; animation, `optimizeTurns` (the
-  recorded path is certified again) and `burrTxt -p` ("path of N poses")
-  only need the polyline. A disassembly that uses no turn saves exactly
-  as one without rotation moves. A puzzle saved with turns (a rotation
-  disassembly or a solution's `playUpper`/`playLower`/`playBevel`) writes
-  `<puzzle version="3">` so older BurrTools versions reject it cleanly
-  instead of skipping `<dt>` and `<rotation>`; every other puzzle stays at
-  `version="2"`, also with a problem's `rotations`, `rotationPlay`/`rotationBevel` or
-  a problem's `rotationMode`: 0.8 ignores attributes it does not know, and
-  without turns nothing depends on them. The loader also refuses a turn
-  whose pivot has mixed parity (an edge midpoint) or that names a piece
-  twice.
-  Waypoints are saved with 17
-  digits, so the loaded polyline is bit for bit the certified one; the
-  loader rejects truncated paths, paths that do not run from the identity
-  to the quarter turn, shifts beyond two cells or turns beyond half a turn
-  (no search makes them), and impossible orientations. The polylines
-  cost room: a wiggle is 17 poses, some 650 bytes. Crowell's TIC_Box_I
-  solved at `-m 0.081,0` (24 solutions, 72 turns, 57 of them wiggles)
-  saves 110 kB uncompressed and 6.5 kB gzipped (the `.xmpuzzle`), against
-  64 kB and 3.5 kB with family names. Rotation
-  moves are in no release, so the format changes freely (AGENTS.md
-  "Compatibility").
+* `state_c` gets piece orientations and the rotation leading into it. Only
+  the v3 format keeps them (`<rotation>`, with the path as a polyline:
+  `design/2026-11-22-xml-format-v3.md` section 3.9): a puzzle with turns, a
+  measured play or rotation settings of a problem is saved as v3 in a v2 envelope, which BurrTools 0.8 opens as
+  an empty puzzle telling to upgrade; every other puzzle stays v2, which
+  holds no rotation data. The earlier `<dt>` and `<rotation>` of `<puzzle version="3">` were in no
+  release and are not read. Every turn is written as its polyline
+  (`makePath`), whether the family or the planner found it, so the family
+  can change without the format; a loaded turn other than the pure one is a
+  `PATH_PLANNED` path, which is all that animation, `optimizeTurns` (the
+  recorded path is certified again) and `burrTxt -p` need. The shifts are
+  saved with all their digits.
 * `poseAt(makePath(spec), t)` drives the FLTK animation
   (`piecePositions_c::getTrans/getTurn`, `voxelFrame_c` draws
   `T(P + d) · R(θ) · T(−P)`): what is shown is what was checked. A test
@@ -1061,7 +1042,7 @@ like-for-like comparison.
 | 2026-10-30 | Optimize Turns | the measured tightest play is the result designers want |
 | 2026-11-11 | The planner decides turns in the space of poses (`decideTurn`); the grid planner is gone | three sound answers instead of "found" and "gave up", narrow passages no longer lost between grid cells, and 3 to 27 times less planner time |
 | 2026-11-13 | Rotation modes off / fast / balanced (default) / slow; gate play + max(play, 0.04); a model change always resets; Optimize Turns only reports | one question for every front end, the planner by default, a slow mode without the gate's heuristic; the printer fixes the play |
-| 2026-12-13 | The model moves to the problem, with a saved "pieces may rotate" flag; old files give the puzzle's to every problem | the user's decision (#220): problems that share shapes may be made differently, and only problems that rotate need a model |
+| 2026-12-13 | The model moves to the problem, with a saved "pieces may rotate" flag | the user's decision (#220): problems that share shapes may be made differently, and only problems that rotate need a model |
 
 ## Open
 

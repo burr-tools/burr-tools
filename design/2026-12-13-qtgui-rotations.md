@@ -30,7 +30,7 @@ definition decides). #220 is still open on GitHub; this plan closes it so.
 | D1 | Where play and bevel live | **The problem** (`problem_c`), not the puzzle | the user's call; problems that share shapes may be printed differently, and only problems that rotate need a model at all (#220's body says the same) |
 | D2 | "Pieces may rotate" | **A problem flag** (`problem_c::rotations`), saved; the model fields beside it, kept when the flag goes off | one switch the user understands; switching off and on again keeps the values typed |
 | D3 | Search effort Fast / Balanced / Slow | **Per solve, for the session** (Settings-free, default Balanced), shown only for a problem whose pieces may rotate; "Off" is the flag | the design doc: the effort is the solve's, the pieces' facts the problem's. The mode a solve ran with stays saved (`rotationMode`) |
-| D4 | Old files with `<puzzle rotationPlay rotationBevel>` | each problem gets the model; `rotations` on where the problem has a turning disassembly or a saved `rotationMode` other than off | nothing turns that did not before; nothing released has the attributes, so no long tail |
+| D4 | Old files with `<puzzle rotationPlay rotationBevel>` | not read any more (the v3 format, #242): nothing released has the attributes, nor turns in a v2 file | first every problem took the model over, and `rotations` was inferred from the solutions |
 | D5 | The Entities view's STL style and the shapes' STL export | ~~the current problem's model~~ **none**: the Entities view keeps its own look (user, 2026-12-13); the Puzzle and Solver tabs show the problem's | shapes are shared between problems |
 | D6 | Movements explorer and turns | **in scope**, last phase: the tree passes the problem's rotation context; a turn is a row with its axis and sense | the analysator already supports turns; slides-only would hide the move that matters |
 
@@ -48,9 +48,9 @@ with play 0.02 and bevel 0.05 (`turnModel`; the solver, the Play and Bevel
 fields, burrTxt `-R`, Python); one that never turns keeps the STL export's
 0.002 and 0.03 (`slideModel`), so it exports and draws as before.
 `rotationModelOf` picks between them by the flag, the views' STL style draws
-a turning problem at its model even when none is stored, and a file whose
-turns were found before any model was stored (no `rotationPlay` at all)
-gets `slideModel`, the default they were checked for then.
+a turning problem at its model even when none is stored. A v3 file always
+has the model: saving writes the one `rotationModelOf` gives, and loading
+stores it.
 
 One consequence for the library (R2): `rotationContextFor` does **not** gate
 on the flag. burrTxt `-R`, Python `solve(rotations=...)` and the FLTK
@@ -107,8 +107,7 @@ The player plays a turning disassembly instead of refusing it.
   * the reset rules of `puzzle_c::setRotationModel` move here, applied to
     the one problem: a change makes the problem's results unknown, a
     tighter model drops the disassemblies that turn.
-* `puzzle_c`: the model members and methods go; the loader copies
-  `<puzzle rotationPlay rotationBevel>` into each problem (D4);
+* `puzzle_c`: the model members and methods go;
   `validRotationModel` becomes a free function in `rotationgeometry.h`.
 * `rotationModelOf(problem)` reads the problem (the search already asks
   for the problem's model, so the solver does not change);
@@ -116,8 +115,8 @@ The player plays a turning disassembly instead of refusing it.
 * `rotationContextFor` does not look at the flag (see the decisions);
   `storeSolveRotationModel(problem, settings)` stores the model when the
   problem has none and switches the flag on.
-* File format: `<problem rotations="1" rotationPlay= rotationBevel=>`; the
-  `version="3"` rule (turns or measured play force 3) is unchanged.
+* File format: v3 only, `<problem rotations="true"><physicalModel play=
+  bevel=/>`; the flag or a play and bevel make the file v3 (#242).
 * Callers:
   * `burrTxt -m` sets the model of the problems it solves;
   * Python: `Problem.rotation_model`, `Problem.rotations`, and
@@ -294,7 +293,7 @@ review size, R1 and R2 can go first as their own PR.
 | Phase | State |
 |---|---|
 | R1 | built 2026-12-13: `SolutionScene` keeps a mesh per orientation, built when first shown, and turns a piece in `compose`; `PlayerState::HasTurns` is gone. Tests: "a piece turns through a rotation move without a jump" (`[ui][solutionscene]`), and the Qt test plays the turning file through. The renderer's per-piece matrices are not measured yet (R8). |
-| R2 | built 2026-12-13: `problem_c` holds `rotations` and its own model, saved as `<problem rotations="1" rotationPlay rotationBevel>`; a legacy `<puzzle rotationPlay rotationBevel>` goes to every problem and switches `rotations` on where the problem was solved with turns (D4). burrTxt `-m`, FLTK's Rotation model dialog, Python `Problem.rotations` / `Problem.rotation_model`, undo, the STL style and the STL export follow the problem; the Entities view and the shapes' export draw no model (D5). |
+| R2 | built 2026-12-13: `problem_c` holds `rotations` and its own model, saved with the problem (v3 only since #242). burrTxt `-m`, FLTK's Rotation model dialog, Python `Problem.rotations` / `Problem.rotation_model`, undo, the STL style and the STL export follow the problem; the Entities view and the shapes' export draw no model (D5). |
 | R3 | built 2026-12-13: a Movement section in the right card, on the cube grid only (elsewhere it is left out rather than holding a line that says so): "Pieces may rotate", then Play and Bevel while it is on. Each is one undo step (`btui::setRotations`, `btui::setRotationModel`, checked by `btui::checkRotationModel`); a value out of range is refused under the fields with the range. A tighter model asks first, naming how many disassemblies it drops; the undo step brings the play and bevel back, not them (a solution cannot be copied into the step), so the file stays unsaved past an undo. The Solver lets go of its player on any change made while it is out of sight. Undo to a tighter model drops turning disassemblies that were sound at it (the library's rule: tighter than now drops); R8's prompt covers it. |
 | R4 | built 2026-12-13: Rotation search (Fast, Balanced, Slow) in Search options, while the problem's pieces may rotate; it is one of the per-problem session options (`btui::SolverOptions::rotation`) and counts as changed only there. `btui::rotationMode` gives the mode, `btui::solverParameters` adds `PAR_ROTATION_MOVES` with the disassembly check. A fresh solve with turns stores the model (`storeSolveRotationModel`); every solve that disassembles records its mode (`noteSolveRotationMode`, `off` too, as FLTK). The Activity adds "with other rotation moves" and "turns may be missing" (`btui::runNote`). Analyse builds its rotation context in its worker and Stop cuts the planner short (`rotationContext_c::stop`); the tables go when the document is replaced. 2026-12-14: the Activity's tooltip gives the reasons turns were skipped, in burrTxt's words (`btui::skippedTurns`), kept per problem after the run until the next; Stop no longer waits for the disassemblies in flight: they give up, are salvaged and done again on Continue (`disassemblerPool_c::requestStop`; `spec/DisasmPool.tla`, `Pipeline.tla` model it), 12 s → 16 ms on the turning file, and a test bounds it. |
 | R5 | built 2026-12-13: `SolutionFacts::turns` counts the turns, `SolutionFacts::play` holds the measured play; the Moves tile says "12 · 3 turns · play 0.002–0.004" and its tooltip what the play means (legacy `movesTooltip`). |
@@ -309,9 +308,8 @@ Fixed on the branch, each with a test unless said:
 - **Rotation data off the cube grid**: Convert drops `rotations` and the
   model (the loader refuses them elsewhere); Python's `problem.rotations =
   True` and `problem.rotation_model = ...` raise on other grids.
-- **"Pieces may rotate" off survives a save**: written `rotations="0"` when a
-  solve turned the pieces, and the load infers the flag only when the
-  attribute is missing (`problem_c::turnedBefore`).
+- **"Pieces may rotate" off survives a save**: the load takes the flag from
+  the file alone and infers nothing from the solutions.
 - **Quit stops everything that keeps the document busy**:
   `SolverController::stopAll` also stops the Movements search and dismisses
   Optimize turns.
