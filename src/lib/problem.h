@@ -248,7 +248,7 @@ public:
   problem_c(puzzle_c & puz, const pugi::xml_node & node);
 
   /**
-   * Read the children of another <problem> node as if they came behind the
+   * Read the children of another problem node as if they came behind the
    * ones this problem was loaded from: the constructor reads its children
    * with it, and a problem whose solutions arrive separately
    * (puzzlereader.h) what the file holds behind them. Throws

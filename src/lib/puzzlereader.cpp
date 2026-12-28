@@ -273,7 +273,7 @@ namespace {
 
     /* the events in the file's order, the solutions as batches to parse.
      * bytes: the XML the event was made of */
-    virtual void emit(event_t && e, size_t bytes) = 0;
+    virtual void send(event_t && e, size_t bytes) = 0;
     virtual void emitBatch(batch_t && b) = 0;
     /* before each read of the stream, which may wait for its bytes, and
      * after it, with them; throw stopped_t. Between a read that comes back
@@ -662,7 +662,7 @@ namespace {
     event_t e(kind_e::SHELL);
     shell = made.get();
     e.shell = std::move(made);
-    emit(std::move(e), bytes);
+    send(std::move(e), bytes);
   }
 
   void cutter_c::giveProblem(void) {
@@ -677,7 +677,7 @@ namespace {
     event_t e(kind_e::PROBLEM);
     e.problem = problem;
     e.definition = std::move(made);
-    emit(std::move(e), bytes);
+    send(std::move(e), bytes);
     given = true;
   }
 
@@ -693,7 +693,7 @@ namespace {
       giveProblem();
     e.problem = problem;
     e.puzzleModel = model;
-    emit(std::move(e), bytes);
+    send(std::move(e), bytes);
     given = false;
     problem++;
   }
@@ -725,8 +725,8 @@ namespace {
       bytes = puzzleText.size();
       e.rest = std::make_unique<part_t>(std::move(puzzleText));
     }
-    emit(std::move(e), bytes);
-    emit(event_t(kind_e::DONE), 0);
+    send(std::move(e), bytes);
+    send(event_t(kind_e::DONE), 0);
   }
 
   /* apply(), but for a FAILED event; throws what is wrong */
@@ -768,7 +768,7 @@ namespace {
 
   protected:
 
-    void emit(event_t && e, size_t) override {
+    void send(event_t && e, size_t) override {
       if (e.kind == kind_e::SHELL)
         puzzle = std::move(e.shell);
       else {
@@ -863,7 +863,7 @@ struct puzzleReader_c::state_t : private cutter_c {
       if (t.joinable())
         t.join();
     std::lock_guard<std::mutex> g(m);
-    slots.clear();
+    queued.clear();
     toParse.clear();
     held = 0;
     ended.store(true, std::memory_order_release);
@@ -874,7 +874,7 @@ struct puzzleReader_c::state_t : private cutter_c {
     {
       std::lock_guard<std::mutex> g(m);
       for (; n < max && isReady(); n++) {
-        slot_t & s = *slots.front();
+        slot_t & s = *queued.front();
         if (s.event.kind == kind_e::PROBLEM) {
           before = 0;
           turned = false;
@@ -891,7 +891,7 @@ struct puzzleReader_c::state_t : private cutter_c {
           s.event.turned = turned;
         held -= s.bytes;
         out.push_back(std::move(s.event));
-        slots.pop_front();
+        queued.pop_front();
       }
       announced = isReady();
     }
@@ -925,7 +925,7 @@ private:
     parsed_t parsed;
   };
 
-  bool isReady(void) const { return !slots.empty() && slots.front()->ready; }
+  bool isReady(void) const { return !queued.empty() && queued.front()->ready; }
 
   /* true when the front end is to be told, once the lock is released */
   bool announce(void) {
@@ -952,14 +952,14 @@ private:
         ended.store(true, std::memory_order_release);
       if (!s->ready)
         toParse.push_back(s);
-      slots.push_back(std::move(s));
+      queued.push_back(std::move(s));
       call = announce();
     }
     work.notify_one();
     tell(call);
   }
 
-  void emit(event_t && e, size_t bytes) override {
+  void send(event_t && e, size_t bytes) override {
     auto s = std::make_shared<slot_t>();
     s->event = std::move(e);
     s->bytes = bytes;
@@ -1016,7 +1016,7 @@ private:
     }
     if (!why.empty())
       try {
-        emit(failure(why), 0);
+        send(failure(why), 0);
       } catch (...) {
       }
     {
@@ -1070,10 +1070,10 @@ private:
     s.event.afterShell = s.event.cutShort = true;
     s.event.puzzleModel = puzzleModel();
     s.parsed = parsed_t();
-    while (slots.back().get() != &s) {
-      slots.back()->dropped = true;
-      held -= slots.back()->bytes;
-      slots.pop_back();
+    while (queued.back().get() != &s) {
+      queued.back()->dropped = true;
+      held -= queued.back()->bytes;
+      queued.pop_back();
     }
     failed = true;
     ended.store(true, std::memory_order_release);
@@ -1092,9 +1092,9 @@ private:
   std::condition_variable room;    // for the reader: events taken
   std::condition_variable work;    // for the parsers: a batch, or none to come
   std::condition_variable idle;    // for stop(): `reading` or `cutAll` changed
-  std::deque<std::shared_ptr<slot_t>> slots;
+  std::deque<std::shared_ptr<slot_t>> queued;
   std::deque<std::shared_ptr<slot_t>> toParse;
-  size_t held = 0;                 // the slots' bytes
+  size_t held = 0;                 // the queued events' bytes
   unsigned before = 0;             // the current problem's solutions in the events taken,
   bool turned = false;             // and whether one of them turns pieces
   bool announced = false;          // options.ready was called, and not all is taken

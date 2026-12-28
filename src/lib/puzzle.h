@@ -143,7 +143,7 @@ public:
    * what the constructor does with a <puzzle> node, for a file read a part
    * at a time (puzzlereader.h) */
   //@{
-  /** Read the children of another <puzzle> node as if they came behind the
+  /** Read the children of another puzzle node as if they came behind the
    *  ones this puzzle was loaded from */
   void continueLoading(const pugi::xml_node & node);
   /** Put a problem made for this puzzle behind the others */
