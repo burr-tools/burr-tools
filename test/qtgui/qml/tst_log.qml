@@ -355,7 +355,10 @@ TestCase {
         App.shapes.addShape()
         keyClick(Qt.Key_Z, Qt.ControlModifier)
         verifyNewest(/^Undo: .*S1.* \|  \| .*Undo$/)
-        keyClick(Qt.Key_Y, Qt.ControlModifier)
+        if (Qt.platform.os === "osx")
+            keyClick(Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+        else
+            keyClick(Qt.Key_Y, Qt.ControlModifier)
         verifyNewest(/^Redo: .*S1.* \|  \| .*Redo$/)
         // the edit names the key it came from
         App.log.pickCategory(tc.kEntities, false)
