@@ -499,3 +499,72 @@ TEST_CASE("file version: the envelope repeats a sanitized copy of the comment", 
   auto back = loadText(saveText(*barPuzzle(true, rich)));
   CHECK(back->getComment() == rich);
 }
+
+TEST_CASE("file version: a file that does not load says when a newer BurrTools wrote it", "[fileversion][chunked]") {
+  const std::string newer = "<generator name=\"BurrTools\" version=\"999.0.0-5-gabcdef0\"/>";
+  auto loadError = [](const std::string & text, size_t threshold) -> std::string {
+    std::istringstream in(text);
+    try {
+      puzzle_c::load(in, threshold);
+    }
+    catch (const newerFormatException_c &) {
+      return "refused as another version";
+    }
+    catch (const xmlParserException_c & e) {
+      return e.what();
+    }
+    return "";
+  };
+
+  for (bool envelope : { true, false })
+    for (size_t threshold : { size_t(0), size_t(64) }) {
+      INFO((envelope ? "envelope" : "standalone") << ", chunk threshold " << threshold);
+
+      /* a file that loads: no notice */
+      CHECK(loadError(v3File("3", newer, envelope), threshold) == "");
+
+      /* invalid: an attribute this version does not know. And valid, but
+       * more than this version handles */
+      std::string invalid = v3File("3", newer, envelope), tooMuch = invalid;
+      replaceOnce(invalid, "<shape id=\"s1\">", "<shape id=\"s1\" glow=\"1\">");
+      std::string colours = "<colors>";
+      for (int i = 1; i <= 64; i++)
+        colours += "<color id=\"c" + std::to_string(i) + "\" rgb=\"#102030\"/>";
+      replaceOnce(tooMuch, "<shapes>", colours + "</colors><shapes>");
+      for (const auto & [text, says] : { std::pair{ invalid, "glow" }, { tooMuch, "63 colours" } }) {
+        INFO(says);
+        const std::string error = loadError(text, threshold);
+        CHECK(error.find(says) != std::string::npos);
+        CHECK(error.find("written by BurrTools 999.0.0-5-gabcdef0, which is newer than this version") != std::string::npos);
+        CHECK(error.find(v3::releasesUrl) != std::string::npos);
+
+        /* by no newer BurrTools, or not saying: just the error */
+        for (const char * other : { "<generator name=\"BurrTools\" version=\"0.1.0\"/>",
+                                    "<generator name=\"BurrTools\"/>",
+                                    "<generator name=\"Other\" version=\"999.0.0\"/>",
+                                    "<generator name=\"BurrTools\" version=\"999.0.0 http://x.example\"/>" }) {
+          INFO(other);
+          std::string plain = text;
+          replaceOnce(plain, newer, other);
+          const std::string e = loadError(plain, threshold);
+          CHECK(e.find(says) != std::string::npos);
+          CHECK(e.find("written by") == std::string::npos);
+        }
+      }
+    }
+}
+
+TEST_CASE("file version: which writers are newer", "[fileversion]") {
+  auto hint = [](const std::string & writer, const std::string & installed) {
+    return !v3::newerWriterHint(v3File("3", "<generator name=\"BurrTools\" version=\"" + writer + "\"/>"), installed).empty();
+  };
+  CHECK(hint("0.10.0", "0.9.0"));
+  CHECK(hint("0.9.1", "0.9.0-12-gabcdef0"));
+  CHECK_FALSE(hint("0.9.0", "0.9.0"));
+  CHECK_FALSE(hint("0.9.0", "0.10.0"));
+  /* development builds: only the release they come after counts */
+  CHECK_FALSE(hint("0.9.0-300-gabcdef0", "0.9.0-12-gabcdef0"));
+  CHECK_FALSE(hint("1.0.0", "0.8.0-unknown"));
+  CHECK(v3::newerWriterHint("<burrtools version=\"3\"><meta><generator name=\"BurrTools\"", "0.9.0").empty());
+  CHECK(v3::newerWriterHint("", "0.9.0").empty());
+}

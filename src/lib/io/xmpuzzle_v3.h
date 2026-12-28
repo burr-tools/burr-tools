@@ -76,6 +76,13 @@ enum class FileKind {
  *  legacy reader reports it as before. */
 FileKind detect(std::string_view xml);
 
+/** For the message of a v3 file that did not load: when its `<generator>` says
+ *  that a BurrTools of a later release than `installed` wrote it, a sentence
+ *  naming that version and `releasesUrl`, else "". `start` is the file's text
+ *  up to `</meta>` or further. Development builds count as the release they
+ *  come after. */
+std::string newerWriterHint(std::string_view start, std::string_view installed);
+
 /** Read a v3 document, standalone or in the v2 envelope. Throws FormatError. */
 Document read(std::string_view xml);
 

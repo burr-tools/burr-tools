@@ -20,6 +20,8 @@
  */
 #include "xmpuzzle_v3.h"
 
+#include "../../tools/versionnumber.h"
+
 #include <pugixml.hpp>
 
 #include <algorithm>
@@ -2202,6 +2204,29 @@ Document read(std::string_view xml)
 void validate(const Document & doc)
 {
   Validator(doc).run();
+}
+
+std::string newerWriterHint(std::string_view start, std::string_view installed)
+{
+  /* the rest of the file is what did not load, so only <meta> is parsed */
+  start.remove_prefix(std::min(start.find("<burrtools"), start.size()));
+  start.remove_prefix(std::min(start.find("<meta"), start.size()));
+  constexpr std::string_view close = "</meta>";
+  const size_t end = start.find(close);
+  if (end == std::string_view::npos)
+    return "";
+  pugi::xml_document d;
+  if (!d.load_buffer(start.data(), end + close.size()))
+    return "";
+  const pugi::xml_node g = d.child("meta").child("generator");
+  const std::string version = g.attribute("version").value();
+  const auto theirs = versionnumber::parseVersion(version), ours = versionnumber::parseVersion(installed);
+  if (std::string_view(g.attribute("name").value()) != "BurrTools" || !theirs || !ours ||
+      versionnumber::compareVersions(*theirs, *ours) <= 0)
+    return "";
+  // nothing but digits, dots and git describe's suffix: parseVersion took it
+  return "\n\nThis file was written by BurrTools " + version + ", which is newer than this version (" +
+         std::string(installed) + "). Updating may help:\n" + releasesUrl;
 }
 
 std::string envelopeNotice(const Document & doc)
