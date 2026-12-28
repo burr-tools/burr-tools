@@ -1144,6 +1144,32 @@ Shape toShape(const NativeGrid & g, const voxel_c & v, unsigned int idx)
                             {{std::string(kBoxParam), std::to_string(v.getX()) + " " + std::to_string(v.getY()) + " " +
                                                           std::to_string(v.getZ())}}};
 
+  auto cell = [&](const Cell & c, voxel_type vt) {
+    ShapeCell sc;
+    sc.n = c.n;
+    sc.k = c.k;
+    sc.state = (vt & 3) == voxel_c::VX_VARIABLE ? CellState::Variable : CellState::Filled;
+    if (vt >> 2)
+      sc.color = colorId((vt >> 2) - 1u);
+    s.cells.push_back(std::move(sc));
+  };
+  if (g.bricks()) {       // runs of equal cells
+    for (unsigned int x = 0; x < v.getX(); x++)
+      for (unsigned int y = 0; y < v.getY(); y++) {
+        voxel_type run = voxel_c::VX_EMPTY;
+        for (unsigned int z = 0; z < v.getZ(); z++) {
+          const voxel_type vt = v.isEmpty(x, y, z) ? voxel_type(voxel_c::VX_EMPTY) : v.get(x, y, z);
+          if (vt == voxel_c::VX_EMPTY)
+            ;
+          else if (vt == run)
+            s.cells.back().size[2]++;
+          else
+            cell({{(int)x, (int)y, (int)z}, 0}, vt);
+          run = vt;
+        }
+      }
+    return s;
+  }
   std::vector<Cell> tmp;
   for (unsigned int z = 0; z < v.getZ(); z++)
     for (unsigned int y = 0; y < v.getY(); y++)
@@ -1151,16 +1177,8 @@ Shape toShape(const NativeGrid & g, const voxel_c & v, unsigned int idx)
         if (v.isEmpty(x, y, z))
           continue;
         g.cells(x, y, z, tmp);
-        const unsigned int col = v.getColor(x, y, z);
-        for (const auto & c : tmp) {
-          ShapeCell sc;
-          sc.n = c.n;
-          sc.k = c.k;
-          sc.state = v.getState(x, y, z) == voxel_c::VX_VARIABLE ? CellState::Variable : CellState::Filled;
-          if (col)
-            sc.color = colorId(col - 1);
-          s.cells.push_back(sc);
-        }
+        for (const auto & c : tmp)
+          cell(c, v.get(x, y, z));
       }
   std::sort(s.cells.begin(), s.cells.end(), [](const ShapeCell & a, const ShapeCell & b) {
     return a.n != b.n ? a.n < b.n : a.k < b.k;
@@ -1625,32 +1643,52 @@ struct PieceState {
   N3 pos = {0, 0, 0};       ///< master
 };
 
-/* the cells of a document shape one by one, however it is divided into areas */
-std::vector<ShapeCell> singleCells(const Shape & s)
+/* calls f with each cell of an area */
+template<typename F>
+void eachCell(const ShapeCell & a, F && f)
 {
-  std::vector<ShapeCell> r;
-  for (const auto & a : s.cells) {
-    ShapeCell c = a;
-    c.size = {1, 1, 1};
-    for (int x = 0; x < a.size[0]; x++)
-      for (int y = 0; y < a.size[1]; y++)
-        for (int z = 0; z < a.size[2]; z++) {
-          c.n = {a.n[0] + x, a.n[1] + y, a.n[2] + z};
-          r.push_back(c);
-        }
-  }
-  return r;
+  for (int x = 0; x < a.size[0]; x++)
+    for (int y = 0; y < a.size[1]; y++)
+      for (int z = 0; z < a.size[2]; z++)
+        f(Cell{{a.n[0] + x, a.n[1] + y, a.n[2] + z}, a.k});
 }
 
-/* the cells of a document shape, sorted */
-std::vector<Cell> shapeCells(const Shape & s)
-{
-  std::vector<Cell> r;
-  for (const auto & c : singleCells(s))
-    r.push_back({c.n, c.k});
-  std::sort(r.begin(), r.end());
-  return r;
-}
+/* The cells of a document shape. Only placing a piece needs them one by one,
+ * so they are made then: result shapes are large and never placed. */
+class DocCells {
+  public:
+    explicit DocCells(const Shape & s)
+    {
+      areas.reserve(s.cells.size());
+      for (const auto & c : s.cells)
+        areas.push_back({c.n, c.k, c.size});
+    }
+
+    /* all cells, sorted */
+    const std::vector<Cell> & all(void)
+    {
+      if (cells.empty()) {
+        for (const auto & a : areas) {
+          ShapeCell c;
+          c.n = a.n;
+          c.k = a.k;
+          c.size = a.size;
+          eachCell(c, [&](const Cell & x) { cells.push_back(x); });
+        }
+        std::sort(cells.begin(), cells.end());
+      }
+      return cells;
+    }
+
+  private:
+    struct Area {
+      IVec3 n;
+      unsigned int k;
+      IVec3 size;
+    };
+    std::vector<Area> areas;
+    std::vector<Cell> cells;
+};
 
 bool hasTurn(const std::vector<Separation> & list)
 {
@@ -1693,7 +1731,7 @@ class FromV3 {
     std::map<std::string, unsigned int> colorIdx;   ///< 1-based
     std::map<std::string, unsigned int> shapeIdx;
     std::map<std::string, size_t> docShapeIdx;
-    std::vector<std::vector<Cell>> docCells;         ///< the document's cells of each shape
+    std::vector<DocCells> docCells;                  ///< the document's cells of each shape
 
     void problem(const Problem & p, size_t idx, std::vector<std::unique_ptr<solution_c>> * preloadedSolutions);
 
@@ -1749,52 +1787,30 @@ void FromV3::initBase(const Document & doc)
   for (size_t si = 0; si < doc.shapes.size(); si++) {
     const Shape & s = doc.shapes[si];
     docShapeIdx[s.id] = si;
-    /* every v3 cell with its native cell, state and colour, sorted so that
-     * the v3 cells of one native cell are next to each other */
-    struct Entry {
-      N3 n;
-      Cell c;
-      voxel_type vt;
-    };
-    std::vector<Entry> entries;
-    entries.reserve(s.cells.size());
-    for (const auto & b : singleCells(s)) {
-      const voxel_type vt = (b.state == CellState::Variable ? voxel_c::VX_VARIABLE : voxel_c::VX_FILLED) |
-                            ((b.color ? colorIdx.at(*b.color) : 0) << 2);
-      const Cell c{b.n, b.k};
-      entries.push_back({grid->native(c), c, vt});
-    }
-    std::sort(entries.begin(), entries.end(),
-              [](const Entry & a, const Entry & b) { return a.n != b.n ? a.n < b.n : a.c < b.c; });
-    std::vector<std::pair<N3, voxel_type>> nat;
-    nat.reserve(entries.size());
+    /* the native cell of every v3 cell, and their extent; on bricks they are
+     * the same, and the areas' corners give the extent */
+    std::vector<N3> nat;
     N3 mn = {0, 0, 0}, mx = {0, 0, 0};
     bool first = true;
-    std::vector<Cell> tmp;
-    for (size_t i = 0; i < entries.size();) {
-      const N3 n = entries[i].n;
-      const voxel_type vt = entries[i].vt;
-      grid->cells(n[0], n[1], n[2], tmp);
-      std::sort(tmp.begin(), tmp.end());
-      size_t count = 0;
-      bool whole = true;
-      for (; i < entries.size() && entries[i].n == n; i++, count++) {
-        if (entries[i].vt != vt)
-          unsupported("the two halves of a rhombic cell in different states or colours");
-        whole = whole && count < tmp.size() && entries[i].c == tmp[count];
-      }
-      if (!whole || count != tmp.size())
-        unsupported("a rhombic tetrahedron without the other half of its rhombic cell");
-      nat.emplace_back(n, vt);
+    auto extend = [&](const N3 & lo, const N3 & hi) {
       for (int a = 0; a < 3; a++) {
-        mn[a] = first ? n[a] : std::min(mn[a], n[a]);
-        mx[a] = first ? n[a] : std::max(mx[a], n[a]);
+        mn[a] = first ? lo[a] : std::min(mn[a], lo[a]);
+        mx[a] = first ? hi[a] : std::max(mx[a], hi[a]);
       }
       first = false;
+    };
+    for (const auto & b : s.cells) {
+      if (grid->bricks())
+        extend(b.n, {b.n[0] + b.size[0] - 1, b.n[1] + b.size[1] - 1, b.n[2] + b.size[2] - 1});
+      else
+        eachCell(b, [&](const Cell & c) {
+          nat.push_back(grid->native(c));
+          extend(nat.back(), nat.back());
+        });
     }
     /* the editor's box: on bricks the workspace is it exactly (the other
      * grids' boxes are no boxes of cells, and are not written) */
-    bool sized = !nat.empty();
+    bool sized = !s.cells.empty();
     if (s.workspace && s.workspace->n && s.workspace->size && grid->bricks()) {
       for (int a = 0; a < 3; a++) {
         const int lo = (*s.workspace->n)[a], hi = (*s.workspace->n)[a] + (*s.workspace->size)[a] - 1;
@@ -1835,18 +1851,34 @@ void FromV3::initBase(const Document & doc)
       unsupported("a shape with more than 2^30 voxels");
     std::unique_ptr<voxel_c> v(puz->getGridType()->getVoxel(size[0], size[1], size[2], voxel_c::VX_EMPTY));
     v->skipRecalcBoundingBox(true);
-    for (const auto & [n, vt] : nat) {
-      const int x = n[0] + shift[0], y = n[1] + shift[1], z = n[2] + shift[2];
-      if (!v->validCoordinate(x, y, z))
-        throw FormatError("a cell the grid cannot hold");
-      v->set(x, y, z, vt);
+    size_t next = 0, filled = 0;
+    for (const auto & b : s.cells) {
+      const voxel_type vt = static_cast<voxel_type>(
+          (b.state == CellState::Variable ? voxel_c::VX_VARIABLE : voxel_c::VX_FILLED) |
+          ((b.color ? colorIdx.at(*b.color) : 0) << 2));
+      eachCell(b, [&](const Cell & c) {
+        const N3 & n = grid->bricks() ? c.n : nat[next++];
+        const int x = n[0] + shift[0], y = n[1] + shift[1], z = n[2] + shift[2];
+        if (!v->validCoordinate(x, y, z))
+          throw FormatError("a cell the grid cannot hold");
+        const voxel_type old = v->get(x, y, z);
+        if (old == voxel_c::VX_EMPTY) {
+          v->set(x, y, z, vt);
+          filled++;
+        } else if (old != vt)
+          unsupported("the two halves of a rhombic cell in different states or colours");
+      });
     }
+    /* no v3 cell is given twice, so the native cells are whole when there
+     * are as many v3 cells as they have together */
+    if (grid->type == gridType_c::GT_RHOMBIC && nat.size() != 2 * filled)
+      unsupported("a rhombic tetrahedron without the other half of its rhombic cell");
     v->skipRecalcBoundingBox(false);
     if (s.name)
       v->setName(*s.name);
     v->setWeight(s.weight);
     shapeIdx[s.id] = puz->addShape(std::move(v));
-    docCells.push_back(shapeCells(s));
+    docCells.emplace_back(s);
   }
   shapes = std::make_unique<ShapeCache>(*puz, *grid);
   poses = std::make_unique<PoseCache>(*grid, *shapes);
@@ -1993,7 +2025,7 @@ std::unique_ptr<assembly_c> FromV3::assembly(const Problem & p, size_t problem, 
     ps.pose = poses->turnedShape(shapeIdx.at(shape), prefer, [&] {
       Place atOrigin = pl;
       atOrigin.t = {0, 0, 0};
-      return placedCells(*grid, docCells[docShapeIdx.at(shape)], atOrigin);
+      return placedCells(*grid, docCells[docShapeIdx.at(shape)].all(), atOrigin);
     });
     ps.pose = poses->through(Frame::translation(pl.t), ps.pose);
     if (!poses->toNative(ps.pose, prefer, &ps.trans, &ps.pos))
