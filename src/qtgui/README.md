@@ -1343,7 +1343,9 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
   Solver opens and nothing runs (legacy keeps a separate selector).
 - **The busy gate** is `DocumentController::busy`: every path that changes
   or replaces the puzzle asks first and says "Stop the solver first" in the
-  status bar ("Stop the analysis first" while Manage ▸ Analyse runs);
+  status bar ("Stop the analysis first" while Manage ▸ Analyse runs; "Wait
+  until the file is read" while a large file comes in, which only what
+  replaces it may interrupt);
   quitting stops the solve as legacy's window does. The solver's results go
   in through `editResults`.
 - **The scene** builds each piece's mesh once per solution and voxel style
@@ -1508,18 +1510,41 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
   - Movements was disabled and the explorer drawer gone until the
     Movements explorer (2026-12-10, above). Placements was removed on
     2026-12-10, Step on 2026-12-12.
-- **Opening a large file in stages moved to a branch of its own**
-  (2026-12-07). Reading a large puzzle's definitions first and its
-  solutions after, on threads (now `src/lib/puzzlereader`), the open on a
-  thread, the Solutions card's reading bar, leaving out a solution that
-  does not read, and the solve thread placing a sorted solution by halving
-  (`problem_c::placeSorted`) are on `feat/staged-loading`, redone on the XML stack
-  of #232-#234 as a reader in one pass (2026-12-28), which this GUI does not
-  use yet: `DocumentSession::beginLoad`, and
-  `design/2026-12-07-incremental-loading-contract.md`. The faster
-  XML parser and a disassembly state in one block left too: #233 replaces
-  the parser with pugixml and #232 stores the states compactly. Here a file
-  opens whole, on the GUI thread, with that parser (`puzzle_c::load`).
+- **A large file shows while it is read** (2026-12-28; from 2 MiB of gzip,
+  5 MiB of plain XML, and standard input;
+  `design/2026-12-07-incremental-loading-contract.md`). `loadPath` starts
+  `DocumentSession::beginOpen`; a word from the reader's thread, or a 100 ms
+  poll, makes `DocumentController::continueLoading` put in what is there, 8 ms
+  at a time. The shapes come first, then each problem with its solutions
+  behind it.
+  - **Until all of it is in, the document is read only**
+    (`DocumentController::readOnly`, part of `busy`): no edit of a piece or a
+    problem, no undo, comment, convert or save, no Prepare, Start or Continue,
+    no Analyse, Optimize, Remove or Movements. The commands are greyed out;
+    whatever is tried all the same says "Wait until the file is read", as an
+    edit does while the solver runs. That holds from the moment the file is
+    asked for, while the document before it still shows (#216's review: a
+    solve could start in a document about to be replaced). Looking, selecting,
+    the camera, the player and the exports go on, and Search options can be
+    chosen.
+  - The session refuses the same (`btui::DocumentSession::readOnly`), so an
+    edit path that forgets to ask changes nothing.
+  - **New, Open, Import, a dropped file and Quit** go ahead and stop the
+    reading; nothing half read is the user's, so nothing is asked.
+  - It is said in the status bar in every workspace ("Reading *name*, 37 % —
+    read only until all of it is in"), by a bar over the Solutions list, and by
+    a last line under the problem lists, as a file does not say how many
+    problems it holds.
+  - A problem's first options come from its stored solutions, which are not
+    there yet when it shows: they are derived again at the end, but for a
+    problem whose options were chosen meanwhile (`loadEnded`).
+  - **A file that ends early, or changed while it was read**, keeps what was
+    read: "(incomplete)" in the title, Save refused, Save as to another file
+    allowed. A solution that does not read is left out, and the count said.
+  - At start-up the window waits for the file to show, half a second at the
+    most, so that its workspace is made once.
+- **The solve thread places a sorted solution by halving**
+  (`problem_c::placeSorted`) on a branch of its own, `perf/sorted-insert`.
 - **From the review of 2026-12-04** (2026-12-07). A Continue whose saved
   search does not restore (another version's, damaged, or a parallel one
   interrupted) drops it, and an interrupted one's solutions: the document

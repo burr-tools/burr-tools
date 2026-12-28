@@ -3,10 +3,11 @@
 **Date:** 2026-12-07
 **Revised:** 2026-12-27, for the parser as it landed on master (next section).
 **Status:** Agreed 2026-12-07, decisions D1–D5 taken (end of this
-document). The library and the document session are built (2026-12-28,
-"As built" below): `src/lib/puzzlereader.{h,cpp}`,
-`btui::DocumentSession::beginLoad` / `continueLoad`. The Qt GUI (step 6) is
-not: nothing calls `beginLoad` yet.
+document). Built 2026-12-28 ("As built" below): the library
+(`src/lib/puzzlereader.{h,cpp}`), the document session
+(`btui::DocumentSession::beginLoad` / `continueLoad`), and on
+`feat/staged-loading-qt`, on top of #252, the Qt GUI
+(`DocumentController::continueLoading`).
 **Branch:** `feat/staged-loading`, rebased on master 66d59565 on 2026-12-27:
 #232 (compact solution storage), #233 (pugixml), #234 (solutions in chunks),
 #235 (zlib-ng), #243 (saving), #216, #246 and #247 (the Qt GUI) are in.
@@ -74,7 +75,32 @@ What differs from the text below, which is the contract as it was agreed:
 * A file without a `<gridType>` now has cubes from `<problems>` on too, not
   only from `<shapes>`; one that comes after either is refused.
 
-Not measured: the time in the GUI (step 6), a slow disk, macOS.
+The Qt GUI (step 6) differs from its section below in this:
+
+* **No `loadPhase` property**: `readOnly` (a file is being read) and `reading`
+  (it is shown) say what QML asks. `loadProgress` is -1 for standard input.
+* **The solver's list polls** while a file is read, as during a solve;
+  `solutionsArrived`, about twice a second, is for the counts elsewhere.
+  A signal for every batch would read the list a hundred times a second.
+* **Commands that change the puzzle are greyed out**, and say why when a key
+  asks for them all the same. The fields and tools stay as they are during a
+  solve: they refuse, with the same words.
+* **Movements closes** when a file is asked for: its tree reads the document
+  that is about to go.
+* **At most four parsers**, of Settings' worker threads.
+* **At start-up** the window waits for the puzzle to show, half a second at the
+  most.
+
+Measured in the GUI (offscreen, no window drawn; 4 parsers; the machine busy
+with other work), `e-copy` in the Solver workspace: shown in 3 to 13 ms and all
+in after 1.5 to 2.5 s, where the open held the window for 6.8 s before. The
+steps themselves stay under 10 ms. The Solver's list is above the 16 ms aimed
+for: each of its refreshes, four during this load, walks the whole list and
+takes 45 to 55 ms at 42,873 solutions (up to 140 ms with every core taken), as
+during a solve that has found as many. In the other workspaces nothing the load
+does takes longer than about 20 ms.
+
+Not measured: a slow disk, macOS.
 
 ## The parser as it landed (2026-12-27)
 

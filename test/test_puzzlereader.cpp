@@ -73,6 +73,7 @@ namespace {
     unsigned skipped = 0;
     std::string skipWhy;
     std::string error;
+    bool nothing = false;
     bool afterShell = false;
     bool ended = false;
 
@@ -89,6 +90,7 @@ namespace {
       skipped += e.skipped;
       if (e.kind == kind_e::FAILED) {
         error = e.error;
+        nothing = e.nothing;
         afterShell = e.afterShell;
       }
       ended = e.kind == kind_e::DONE || e.kind == kind_e::FAILED;
@@ -425,7 +427,9 @@ TEST_CASE("puzzle reader: a file cut off anywhere fails, and never crashes", "[p
     const document d = read(text.substr(0, n), n % 3);
     CHECK(d.kinds.back() == kind_e::FAILED);
     CHECK(d.afterShell == (d.puzzle != nullptr));
+    CHECK(d.nothing == (n == 0));
   }
+  CHECK_FALSE(read(" ").nothing);
   CHECK_THAT(read("").error, Catch::Matchers::ContainsSubstring("there is no puzzle in it"));
 }
 

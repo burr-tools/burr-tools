@@ -130,6 +130,8 @@ namespace puzzleReader {
     std::optional<rotationGeometry::model_t> puzzleModel;
     /* FAILED: what is wrong with the file */
     std::string error;
+    /* FAILED: there was nothing at all to read, not one byte */
+    bool nothing = false;
     /* FAILED: SHELL was made before it, so a document holds what was read */
     bool afterShell = false;
     /* FAILED: a PROBLEM without its PROBLEM_END is the last one; apply()

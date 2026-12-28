@@ -27,8 +27,11 @@
 #include "../uicore/problemlist.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
+#include <QThread>
 
+#include <cmath>
 #include <utility>
 
 namespace {
@@ -60,6 +63,19 @@ namespace {
 DocumentController::DocumentController(QObject * parent) : QObject(parent) {
   // an edit waiting for the solutions warning was an edit of the document that went
   connect(this, &DocumentController::documentReplaced, this, [this] { m_heldEdit = nullptr; });
+  m_loadPoll = new QTimer(this);
+  m_loadPoll->setInterval(100);
+  connect(m_loadPoll, &QTimer::timeout, this, [this] {
+    if (!m_loadHeld)
+      continueLoading();
+    if (!readOnly())
+      return;
+    emit loadChanged();
+    if (++m_pollsSince >= 5 && std::exchange(m_solutionsNew, false)) {
+      m_pollsSince = 0;
+      guarded([&] { emit solutionsArrived(); });
+    }
+  });
 }
 
 QString DocumentController::fileName(void) const {
@@ -78,7 +94,9 @@ QString DocumentController::filePath(void) const {
  */
 QString DocumentController::windowTitle(void) const {
   const QString name = m_session.fileName().empty() ? tr("Untitled")
-                                                    : QFileInfo(fileName()).completeBaseName();
+                                                    : m_session.incomplete()
+                                                      ? tr("%1 (incomplete)").arg(QFileInfo(fileName()).completeBaseName())
+                                                      : QFileInfo(fileName()).completeBaseName();
   const bool dirty = m_session.isModified();
 #if defined(Q_OS_MACOS)
   return dirty ? tr("%1 — Edited").arg(name) : name;
@@ -150,10 +168,10 @@ void DocumentController::start(Pending p, const char * action) {
       m_requestStop();
       return;
     }
-    if (refuseWhileBusy())
+    if (refuseWhileBusy(true))
       return;
     setPending(p);
-    if (m_session.isModified())
+    if (hasUnsaved())
       emit confirmDiscardRequested(QString::fromLatin1(action));
     else
       proceed();      // may open a file (requestOpenPath)
@@ -165,7 +183,7 @@ void DocumentController::continueQuit(void) {
     if (!m_quitAfterStop || m_pending != Pending::Quit || m_busy)
       return;
     m_quitAfterStop = false;
-    if (refuseWhileBusy()) {
+    if (refuseWhileBusy(true)) {
       setPending(Pending::None);
       return;
     }
@@ -195,6 +213,7 @@ void DocumentController::proceed(void) {
       // loadPath() reports a failure itself
       QString path = m_pendingPath;
       setPending(Pending::None);
+      endStartup();
       loadPath(path);
       break;
     }
@@ -210,7 +229,7 @@ void DocumentController::requestImport(void) { start(Pending::Import, "import an
 void DocumentController::requestQuit(void) { start(Pending::Quit, "quit"); }
 
 void DocumentController::requestOpenPath(const QString & path) {
-  if (m_pending != Pending::None || refuseWhileBusy())
+  if (m_pending != Pending::None || refuseWhileBusy(true))
     return;
   m_pendingPath = path;
   start(Pending::OpenPath, "open that puzzle");
@@ -238,14 +257,15 @@ void DocumentController::dropFiles(const QList<QUrl> & files) {
       emit flashRequested(tr("%1 is already open here").arg(name));
       return;
     }
-    if (m_session.isBlank() && !m_busy) {
+    if (m_session.isBlank() && !m_busy && !reading()) {
+      endStartup();
       loadPath(path);
       return;
     }
     m_pendingPath = path;
     setPending(Pending::Drop);
     emit dropQuestionRequested(name, m_session.fileName().empty() ? tr("Untitled") : fileName(),
-                               m_session.isModified(), !m_busy);
+                               hasUnsaved(), !m_busy);
   });
 }
 
@@ -254,9 +274,9 @@ void DocumentController::resolveDrop(int choice) {
     if (m_pending != Pending::Drop)
       return;
     const QString path = m_pendingPath;
-    if (choice == OpenHere && !refuseWhileBusy()) {
+    if (choice == OpenHere && !refuseWhileBusy(true)) {
       setPending(Pending::OpenPath);
-      if (m_session.isModified())
+      if (hasUnsaved())
         resolveDiscard(Save);        // goes on to the file once saved
       else
         proceed();
@@ -284,7 +304,8 @@ void DocumentController::resolveDiscard(int choice) {
           setPending(Pending::None);
           break;
         }
-        if (m_session.fileName().empty()) {
+        // an incomplete one goes to another file, or its own could not be repaired
+        if (m_session.fileName().empty() || m_session.incomplete()) {
           m_continueAfterSaveAs = true;
           emit saveAsRequested();
         } else {
@@ -309,7 +330,7 @@ void DocumentController::resolveDiscard(int choice) {
 
 void DocumentController::newDocument(int type) {
   guarded([&] {
-    if (refuseWhileBusy()) {
+    if (refuseWhileBusy(true)) {
       setPending(Pending::None);
       return;
     }
@@ -318,10 +339,16 @@ void DocumentController::newDocument(int type) {
     m_session.newDocument(gridType_c::gridType(type));
     if (m_pending == Pending::New)
       setPending(Pending::None);
-    emit documentReplaced();
-    emit fileChanged();
-    emit stateChanged();
+    replaced();
+    followLoad();
+    endStartup();
   });
+}
+
+void DocumentController::replaced(void) {
+  emit documentReplaced();
+  emit fileChanged();
+  emit stateChanged();
 }
 
 void DocumentController::finishLoad(const btui::DocumentSession::LoadResult & r, const QString & path) {
@@ -331,13 +358,15 @@ void DocumentController::finishLoad(const btui::DocumentSession::LoadResult & r,
     return;
   }
 
-  emit documentReplaced();
-  emit fileChanged();
-  emit stateChanged();
+  replaced();
 
-  if (r.containsStartedSearch)
+  saidOnOpening(r.containsStartedSearch, r.showComment);
+}
+
+void DocumentController::saidOnOpening(bool startedSearch, bool showComment) {
+  if (startedSearch)
     emit messageRequested(tr("Open"), tr("This puzzle file contains started but not finished search for solutions."));
-  if (r.showComment)
+  if (showComment)
     emit messageRequested(tr("Comment"),
                           QString::fromStdString(btui::joinedLines(comment().toStdString())));
 }
@@ -347,50 +376,205 @@ void DocumentController::setStartupFiles(const QStringList & files) {
 }
 
 void DocumentController::loadStartupFiles(void) {
+  nextStartupFile();
+  /* The window makes its workspace after this: with the puzzle, where it
+   * shows within the moment a small one takes to load, not with an empty one
+   * that is replaced at once. A slow pipe or disk is not waited for. */
+  QElapsedTimer waited;
+  waited.start();
+  while (m_startupWaiting && !m_loadHeld && waited.elapsed() < (reading() ? 100 : 500)) {
+    continueLoading();
+    if (m_startupWaiting)
+      QThread::msleep(1);
+  }
+}
+
+void DocumentController::nextStartupFile(void) {
+  m_startupWaiting = false;
   guarded([&] {
-    const QStringList files = std::exchange(m_startupFiles, {});
-    for (const QString & f : files)
-      if ((m_startupLoaded = f == QLatin1String("-") ? loadStdin() : loadPath(f)))
-        break;
+    while (!m_startupFiles.isEmpty()) {
+      const QString f = m_startupFiles.takeFirst();
+      if (!(f == QLatin1String("-") ? loadStdin() : loadPath(f)))
+        continue;
+      m_startupWaiting = readOnly();      // endLoading() goes on from here
+      m_startupLoaded = !m_startupWaiting;
+      if (m_startupLoaded)
+        m_startupFiles.clear();
+      break;
+    }
   });
+  if (!m_startupWaiting)
+    emit startupFilesLoaded();
+}
+
+void DocumentController::endStartup(void) {
+  if (!m_startupWaiting)
+    return;
+  m_startupFiles.clear();
+  m_startupWaiting = false;
   emit startupFilesLoaded();
 }
 
 bool DocumentController::loadPath(const QString & path) {
   btui::DocumentSession::LoadResult r;
   try {
-    r = m_session.open(toPath(path));
+    r = m_session.beginOpen(toPath(path), [this] { wakeLoading(); });
   } catch (const std::exception & e) {
     r.ok = false;
     r.error = e.what();
   }
-  finishLoad(r, path);
-  return r.ok;
+  if (r.opening)
+    m_loadingSized = true;
+  return begun(r, path, QFileInfo(path).fileName());
 }
 
 bool DocumentController::loadStdin(void) {
   btui::DocumentSession::LoadResult r;
   try {
-    r = m_session.loadStdin();
+    r = m_session.beginLoadStdin([this] { wakeLoading(); });
   } catch (const std::exception & e) {
     r.ok = false;
     r.error = e.what();
   }
-  finishLoad(r, tr("standard input"));
+  if (r.opening)
+    m_loadingSized = false;
+  return begun(r, tr("standard input"), tr("standard input"));
+}
+
+bool DocumentController::begun(const btui::DocumentSession::LoadResult & r, const QString & path, const QString & name) {
+  if (r.opening) {
+    m_loadingName = name;
+    m_solutionsNew = false;
+    m_pollsSince = 0;
+    m_loadPoll->start();
+    /* the file read before, if one was, stopped with its document: a new,
+     * empty one stands in for it until this one shows */
+    if (m_phaseTold == LoadPhase::Reading)
+      replaced();
+  } else
+    finishLoad(r, path);
+  followLoad();
   return r.ok;
+}
+
+// --- a large file, shown while it is read -----------------------------------------------
+
+double DocumentController::loadProgress(void) const {
+  if (!readOnly())
+    return 1.0;
+  return m_loadingSized ? m_session.loadProgress() : -1.0;
+}
+
+QString DocumentController::loadProgressText(void) const {
+  const double p = loadProgress();
+  // never "100 %" before the end
+  return p < 0 ? QString() : tr("%1 %").arg(std::min(99, int(std::floor(p * 100.0))));
+}
+
+void DocumentController::holdLoadingForTesting(bool hold) {
+  m_loadHeld = hold;
+  if (!hold)
+    wakeLoading();
+}
+
+// on the reader's thread: no more than a word to this object's
+void DocumentController::wakeLoading(void) {
+  QMetaObject::invokeMethod(this, [this] {
+    if (!m_loadHeld)
+      continueLoading();
+  }, Qt::QueuedConnection);
+}
+
+void DocumentController::followLoad(void) {
+  const LoadPhase now = m_session.loadPhase();
+  const LoadPhase told = std::exchange(m_phaseTold, now);
+  if (now == told)
+    return;
+  if (now == LoadPhase::None)
+    m_loadPoll->stop();
+  if (!m_busy && (now == LoadPhase::None) != (told == LoadPhase::None))
+    emit busyChanged();
+  emit loadChanged();
+  emit stateChanged();       // what may be done now
+}
+
+void DocumentController::continueLoading(std::chrono::microseconds budget) {
+  if (!readOnly())
+    return;
+  guarded([&] {
+    const btui::DocumentSession::LoadStep s = m_session.continueLoad(budget);
+    const int problems = int(m_session.puzzle().getNumberOfProblems());
+    // the views let go of the document before first of all
+    if (s.shown) {
+      if (m_startupWaiting) {      // the first of the command line's that loads
+        m_startupLoaded = true;
+        m_startupFiles.clear();
+      }
+      replaced();
+    }
+    followLoad();
+    if (!s.shown && problems > int(s.problemsBefore))
+      emit problemsAppended(int(s.problemsBefore), problems - int(s.problemsBefore));
+    if (!s.solutionsOf.empty())
+      m_solutionsNew = true;
+    if (s.done)
+      endLoading(s);
+    else if (s.more)
+      wakeLoading();         // after what else waits: a click, a frame
+  });
+}
+
+void DocumentController::endLoading(const btui::DocumentSession::LoadStep & s) {
+  /* nothing of it was shown: the document is the one before, as it was. One
+   * read in part has an error too, and is kept. */
+  const bool failed = !s.error.empty() && !s.incomplete;
+  if (!failed) {
+    emit resultsChanged();
+    emit loadFinished();
+    emit stateChanged();
+  }
+  if (!s.error.empty()) {
+    const QString why = QString::fromStdString(s.error);
+    if (failed)
+      emit messageRequested(tr("Open"), why);
+    else
+      emit messageRequested(tr("Open"),
+                            tr("The file was read only in part. The puzzle shows what was read, and cannot be saved "
+                               "over the file; Save as keeps it in another one.\n\n%1").arg(why));
+  } else {
+    unsigned long n = 0;
+    const puzzle_c & p = m_session.puzzle();
+    for (unsigned k = 0; k < p.getNumberOfProblems(); k++)
+      n += p.getProblem(k)->getNumberOfSavedSolutions();
+    if (n > 0)
+      emit flashRequested(n == 1 ? tr("1 solution read") : tr("%1 solutions read").arg(qulonglong(n)));
+  }
+  if (s.skipped > 0) {
+    /* the others are in; a save writes the puzzle without these, as one
+     * that removes them would */
+    const QString left = s.skipped == 1 ? tr("1 solution in the file could not be read and was left out.")
+                                        : tr("%1 solutions in the file could not be read and were left out.").arg(s.skipped);
+    emit messageRequested(tr("Open"), tr("%1 Saving the puzzle writes it without them.\n\n%2")
+                                        .arg(left, QString::fromStdString(s.skipError)));
+  }
+  if (!failed)
+    saidOnOpening(s.containsStartedSearch, s.showComment);
+  if (m_startupWaiting)
+    nextStartupFile();
 }
 
 void DocumentController::openFile(const QUrl & file) {
   guarded([&] {
     if (m_pending == Pending::Open)
       setPending(Pending::None);
-    if (refuseWhileBusy())
+    if (refuseWhileBusy(true))
       return;
     const QString path = localPath(file);
     if (path.isEmpty()) {
       emit messageRequested(tr("Open"), tr("Could not open %1").arg(file.toDisplayString()));
       return;
     }
+    endStartup();
     loadPath(path);
   });
 }
@@ -399,7 +583,7 @@ void DocumentController::importFile(const QUrl & file) {
   guarded([&] {
     if (m_pending == Pending::Import)
       setPending(Pending::None);
-    if (refuseWhileBusy())
+    if (refuseWhileBusy(true))
       return;
     const QString path = localPath(file);
     if (path.isEmpty()) {
@@ -417,9 +601,9 @@ void DocumentController::importFile(const QUrl & file) {
       emit messageRequested(tr("Import"), QString::fromStdString(r.error));
       return;
     }
-    emit documentReplaced();
-    emit fileChanged();
-    emit stateChanged();
+    replaced();
+    followLoad();
+    endStartup();
   });
 }
 
@@ -428,6 +612,10 @@ void DocumentController::save(void) {
     // the solver changes the problem as it writes (legacy cb_Save)
     if (refuseWhileBusy())
       return;
+    if (m_session.incomplete() && !m_session.fileName().empty()) {
+      emit busyRefused(tr("The file was read only in part: use Save as, to another file"));
+      return;
+    }
     if (m_session.fileName().empty()) {
       emit saveAsRequested();
       return;
@@ -453,6 +641,14 @@ void DocumentController::saveAsFile(const QUrl & file) {
       return;
     }
     const QString path = localPath(file);
+    if (m_session.incomplete() && !path.isEmpty() &&
+        m_session.isFile(btui::DocumentSession::withPuzzleExtension(toPath(path)))) {
+      if (m_continueAfterSaveAs)
+        setPending(Pending::None);
+      emit messageRequested(tr("Save"), tr("%1 was read only in part. Choose another file, so that this one can "
+                                           "still be repaired.").arg(fileName()));
+      return;
+    }
     bool ok = false;
     std::filesystem::path kept;
     try {
@@ -532,6 +728,9 @@ void DocumentController::redo(void) {
 
 void DocumentController::setComment(const QString & text) {
   guarded([&] {
+    // a solve does not read it: only a file being read refuses
+    if (readOnly() && refuseWhileBusy())
+      return;
     m_session.setComment(text.toStdString());
     emit stateChanged();
   });
@@ -563,18 +762,24 @@ void DocumentController::setBusy(bool busy, const QString & why) {
   if (busy == m_busy)
     return;
   m_busy = busy;
-  emit busyChanged();
+  if (!readOnly())
+    emit busyChanged();
   /* the solver Quit waits for has stopped: on from the event loop, not
    * from inside the solver's poll that said so */
   if (!busy && m_quitAfterStop)
     QMetaObject::invokeMethod(this, [this] { continueQuit(); }, Qt::QueuedConnection);
 }
 
-bool DocumentController::refuseWhileBusy(void) {
-  if (!m_busy)
-    return false;
-  emit busyRefused(m_busyText.isEmpty() ? tr("Stop the solver first") : m_busyText);
-  return true;
+bool DocumentController::refuseWhileBusy(bool replacing) {
+  if (m_busy) {
+    emit busyRefused(m_busyText.isEmpty() ? tr("Stop the solver first") : m_busyText);
+    return true;
+  }
+  if (readOnly() && !replacing) {
+    emit busyRefused(tr("Wait until the file is read"));
+    return true;
+  }
+  return false;
 }
 
 bool DocumentController::mayCostSolutions(bool costs, std::function<void()> retry) {

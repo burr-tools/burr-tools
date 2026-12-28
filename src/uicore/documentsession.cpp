@@ -246,7 +246,7 @@ namespace btui {
       s.error = "The file was changed while it was read, so this may be part of the old one and part of the new. "
                 "Open it again.";
     else if (e.kind == kind_e::FAILED)
-      s.error = "load error: " + e.error;
+      s.error = e.nothing && readerFile.empty() ? "no puzzle on standard input" : "load error: " + e.error;
     if (phase == LoadPhase::Reading) {   // else the document is the one before, as it was
       s.incomplete = partOfFile = !s.error.empty();
       hist->reset(puz.get());     // the arrival of its parts is no step
@@ -336,6 +336,10 @@ namespace btui {
 
   DocumentSession::LoadResult DocumentSession::open(const std::filesystem::path & file) {
     return isPuzzleSolver3D(file) ? importPuzzleSolver3D(file) : load(file);
+  }
+
+  DocumentSession::LoadResult DocumentSession::beginOpen(const std::filesystem::path & file, std::function<void()> wake) {
+    return isPuzzleSolver3D(file) ? importPuzzleSolver3D(file) : beginLoad(file, std::move(wake));
   }
 
   namespace {

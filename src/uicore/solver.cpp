@@ -733,11 +733,13 @@ namespace btui {
 
   EmptyList emptyList(const ListFacts & f) {
     if (!f.problem)
-      return EmptyList::NoProblem;
+      return f.reading ? EmptyList::Reading : EmptyList::NoProblem;
     if (f.rowsShown)
       return EmptyList::NotEmpty;
     if (f.threadHere)
       return EmptyList::Searching;
+    if (f.reading)
+      return EmptyList::Reading;
     if (f.anySaved)
       return EmptyList::NoneDisassemblable;
     if (f.solveState == SS_UNSOLVED || f.solveState == SS_UNKNOWN)

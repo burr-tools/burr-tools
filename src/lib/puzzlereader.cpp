@@ -303,6 +303,7 @@ namespace {
     event_t failure(const std::string & why) const {
       event_t e(kind_e::FAILED);
       e.error = why;
+      e.nothing = eof && !damaged && !end && !rootSeen && puzzleText.empty();
       e.afterShell = shell != nullptr;
       e.cutShort = given;
       e.problem = problem;

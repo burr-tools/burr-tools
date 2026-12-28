@@ -131,6 +131,8 @@ namespace btui {
        * A file smaller than setStageFrom() says loads at once, as load(). */
       enum class LoadPhase { None, Opening, Reading };
       LoadResult beginLoad(const std::filesystem::path & file, std::function<void()> wake = {});
+      /* ... of a file as open() takes it: a PuzzleSolver3D file is imported */
+      LoadResult beginOpen(const std::filesystem::path & file, std::function<void()> wake = {});
       /* The same from standard input, of any size: it has no loadProgress(),
        * and stays unsaved and without a file name, as loadStdin()'s */
       LoadResult beginLoadStdin(std::function<void()> wake = {});

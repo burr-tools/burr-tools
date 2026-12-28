@@ -113,6 +113,9 @@ PuzzleController::PuzzleController(SettingsController * settings, DocumentContro
   connect(shapes, &ShapesModel::shapesRenumbering, this, [this] { m_doc->beginStep(m_problem, m_piece, 0); });
   connect(shapes, &ShapesModel::shapesRenumbered, this, &PuzzleController::followShapes);
   connect(doc, &DocumentController::puzzleEdited, this, [this] { stale(); });
+  // a large file being read: its problems one after the other, their solutions counted
+  connect(doc, &DocumentController::problemsAppended, this, [this] { stale(); });
+  connect(doc, &DocumentController::solutionsArrived, this, [this] { stale(); });
   if (const Theme * t = Theme::instance())
     connect(t, &Theme::shapeColoursChanged, this, [this] { stale(); });
   connect(layout, &LayoutController::changed, this, [this] {
@@ -801,7 +804,7 @@ void PuzzleController::setRotationModel(double play, double bevel) {
   guarded([&] {
     const puzzle_c & p = m_doc->session().puzzle();
     const btui::RotationModelCheck c = btui::checkRotationModel(p, m_problem, play, bevel);
-    if (!c.valid || !c.changes)
+    if (!c.valid || !c.changes || (m_doc->readOnly() && m_doc->refuseWhileBusy()))
       return;
     m_heldModel = HeldModel{ m_problem, play, bevel };
     if (c.dropped == 0 && !c.resetsSearch) {

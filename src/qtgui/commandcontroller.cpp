@@ -51,6 +51,23 @@ namespace {
     return QString::fromUtf8(s.data(), qsizetype(s.size()));
   }
 
+  /* the commands that change the puzzle, or write it: none while a file is
+   * being read (DocumentController::readOnly) */
+  bool changesPuzzle(Command c) {
+    switch (c) {
+      case Command::Undo: case Command::Redo: case Command::EditComment:
+      case Command::Save: case Command::SaveAs: case Command::Convert: case Command::ImportAssemblies:
+      case Command::ShapeRename: case Command::ShapeDuplicate: case Command::ShapeDelete:
+      case Command::ShapeMoveEarlier: case Command::ShapeMoveLater:
+      case Command::ProblemRename: case Command::ProblemDuplicate: case Command::ProblemDelete:
+      case Command::ProblemMoveEarlier: case Command::ProblemMoveLater:
+      case Command::PieceMore: case Command::PieceFewer: case Command::PieceRemove:
+        return true;
+      default:
+        return false;
+    }
+  }
+
   btui::Menu menuForKey(const QString & key) {
     for (const auto & m : btui::menuBar())
       if (str(m.key) == key)
@@ -231,7 +248,7 @@ QString CommandController::keyInScope(const QString & scope, int key, int modifi
 
 bool CommandController::isEnabled(const QString & key) const {
   const btui::CommandInfo * c = btui::findCommand(key.toStdString());
-  if (!c)
+  if (!c || (m_doc->readOnly() && changesPuzzle(c->id)))
     return false;
   const int shape = m_shapes->selected();
   const bool inEntities = m_layout->workspace() == LayoutController::Entities;
@@ -534,6 +551,11 @@ QVariantList CommandController::shortcutHelp(void) const {
 
 void CommandController::trigger(const QString & key) {
   const btui::CommandInfo * c = btui::findCommand(key.toStdString());
+  // greyed out in the menus; a key pressed all the same says why
+  if (c && m_doc->readOnly() && changesPuzzle(c->id)) {
+    m_doc->refuseWhileBusy();
+    return;
+  }
   if (!c || !isEnabled(key))
     return;
   try {

@@ -194,6 +194,26 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
     m_problem = -1;
     documentChanged();
   });
+  /* A large file being read: nothing runs until all of it is in, and the
+   * list follows the solutions as it follows a solve's (poll). */
+  connect(m_doc, &DocumentController::loadChanged, this, [this] {
+    const bool loading = m_doc->readOnly();
+    if (loading && !m_poll.isActive())
+      m_poll.start();
+    if (std::exchange(m_wasLoading, loading) && !loading)
+      loadEnded();
+    if (loading != m_facts.busy)
+      refreshRun();
+  });
+  // its first problem: selected; the ones after it wait in the picker
+  connect(m_doc, &DocumentController::problemsAppended, this, [this] {
+    if (!shown())
+      m_stale = true;
+    else if (m_problem < 0)
+      documentChanged();
+    else if (m_empty == Reading)
+      refreshSolutions(true);      // this one's solutions are all in: there were none
+  });
   // an edit may renumber or rebuild problems: what was kept per position goes
   connect(m_doc, &DocumentController::puzzleEdited, this, [this](int, DocumentController::Change c) {
     forgetProblemState(c == DocumentController::Change::Structure ? Forget::Structure : Forget::Edited);
@@ -301,6 +321,7 @@ void SolverController::forgetProblemState(Forget how) {
     return;
   if (how == Forget::Rebuilt) {
     m_optionsOf.clear();
+    m_optionsChosen.clear();
   } else {
     // the problems that went: their options with them (a new problem may reuse the address)
     const puzzle_c & p = m_doc->session().puzzle();
@@ -308,6 +329,7 @@ void SolverController::forgetProblemState(Forget how) {
     for (unsigned i = 0; i < p.getNumberOfProblems(); i++)
       live.insert(p.getProblem(i));
     std::erase_if(m_optionsOf, [&](const auto & e) { return !live.contains(e.first); });
+    std::erase_if(m_optionsChosen, [&](const problem_c * pr) { return !live.contains(pr); });
   }
   m_hasSelection = false;
   if (m_problem >= 0) {
@@ -338,6 +360,31 @@ btui::SolverOptions SolverController::optionsFor(int problem) const {
   if (problem >= 0 && unsigned(problem) < p.getNumberOfProblems())
     return btui::defaultOptions(*p.getProblem(unsigned(problem)), canDisassemble());
   return {};
+}
+
+bool SolverController::stillReading(void) const {
+  return m_doc->reading() && m_problem + 1 >= int(m_doc->session().puzzle().getNumberOfProblems());
+}
+
+/* The options a problem got from its solutions while the file had not given
+ * them yet (optionsFor) are derived again, but for those chosen meanwhile:
+ * a file whose solutions have disassemblies shows them as one read at once
+ * does. */
+void SolverController::loadEnded(void) {
+  std::erase_if(m_optionsOf, [&](const auto & e) { return !m_optionsChosen.contains(e.first); });
+  const problem_c * pr = currentProblem();
+  if (pr && !m_optionsChosen.contains(pr)) {
+    const btui::SolverOptions o = optionsFor(m_problem);
+    if (o != m_options) {
+      m_options = o;
+      emit optionsChanged();
+    }
+  }
+  // the end of the list, or what an empty one says now
+  if (shown())
+    refreshSolutions(true);
+  else
+    m_stale = true;
 }
 
 const problem_c * SolverController::currentProblem(void) const {
@@ -461,8 +508,10 @@ void SolverController::setOptions(const btui::SolverOptions & o) {
     return;
   const bool filter = btui::checksDisassembly(n) != btui::checksDisassembly(m_options);
   m_options = n;
-  if (const problem_c * pr = currentProblem())
+  if (const problem_c * pr = currentProblem()) {
     m_optionsOf[pr] = m_options;
+    m_optionsChosen.insert(pr);
+  }
   emit optionsChanged();
   if (filter)
     refreshSolutions(true);     // the list shows only what comes apart, or all
@@ -534,6 +583,11 @@ void SolverController::run(bool fresh, bool prepareOnly) {
     const problem_c * pr = currentProblem();
     if (!pr || m_thread || m_analysis)
       return;
+    // the puzzle goes on arriving, or is about to be replaced
+    if (m_doc->readOnly()) {
+      m_doc->refuseWhileBusy();
+      return;
+    }
     const gridType_c * gt = m_doc->session().puzzle().getGridType();
     // legacy cb_BtnCont's checks, in its words
     if (!(gt->getCapabilities() & gridType_c::CAP_ASSEMBLE)) {
@@ -729,7 +783,7 @@ void SolverController::poll(void) {
     refreshRun();
     if (listDue())
       refreshSolutions(false);
-    if (!m_thread && !m_analysis)
+    if (!m_thread && !m_analysis && !m_doc->readOnly())
       m_poll.stop();
   });
 }
@@ -773,7 +827,7 @@ void SolverController::refreshRun(void) {
   f.problem = pr != nullptr;
   f.threadHere = m_thread && m_threadProblem == m_problem;
   f.threadElsewhere = m_thread && m_threadProblem != m_problem;
-  f.busy = m_analysis != nullptr;
+  f.busy = m_analysis != nullptr || m_doc->readOnly();
   // whichever problem it analyses: the document is busy until it ends, and Stop is the way out
   f.analysing = m_analysis && !m_analysis->stopped;
   // the state once: the thread may change it between two reads
@@ -907,7 +961,8 @@ static_assert(int(SolverController::NotEmpty) == int(btui::EmptyList::NotEmpty) 
               int(SolverController::NeverRun) == int(btui::EmptyList::NeverRun) &&
               int(SolverController::NoProblem) == int(btui::EmptyList::NoProblem) &&
               int(SolverController::NotFinished) == int(btui::EmptyList::NotFinished) &&
-              int(SolverController::NoneKept) == int(btui::EmptyList::NoneKept));
+              int(SolverController::NoneKept) == int(btui::EmptyList::NoneKept) &&
+              int(SolverController::Reading) == int(btui::EmptyList::Reading));
 
 void SolverController::refreshSolutions(bool force) {
   const problem_c * pr = currentProblem();
@@ -980,6 +1035,7 @@ void SolverController::refreshSolutions(bool force) {
   lf.rowsShown = !m_list.shown().empty();
   lf.anySaved = !m_list.all().empty();
   lf.threadHere = here;
+  lf.reading = stillReading();
   lf.solveState = sig.state;
   lf.assemblies = sig.assemblies;
   lf.solutions = sig.solutions;
@@ -1038,6 +1094,7 @@ QString SolverController::emptyTitle(void) const {
     case NoProblem:          return tr("No problem to solve");
     case NotFinished:        return tr("Search not finished");
     case NoneKept:           return tr("No solutions kept");
+    case Reading:            return tr("Reading the file…");
   }
   return QString();
 }
@@ -1071,6 +1128,7 @@ QString SolverController::emptyText(void) const {
       return n == 1 ? tr("1 assembly was found; it was removed or not kept.")
                     : tr("%1 assemblies were found; they were removed or not kept.").arg(qulonglong(n));
     }
+    case Reading:      return tr("Its solutions appear here as they are read.");
   }
   return QString();
 }
@@ -1241,7 +1299,7 @@ bool SolverController::movementsPathStored(void) const {
 bool SolverController::canMovements(void) const {
   /* any selected solution, its disassembly stored or not: the tree searches
    * the moves from its assembly; the stored one, if any, marks its path */
-  return selectedFacts() && !m_thread && canDisassemble();
+  return selectedFacts() && !m_thread && !m_doc->readOnly() && canDisassemble();
 }
 
 QString SolverController::tagText(void) const {
@@ -1268,6 +1326,10 @@ void SolverController::toggleExplorer(const QString & kind) {
   if (kind != QLatin1String("movements"))
     return;
   if (!canMovements()) {
+    if (m_doc->readOnly()) {
+      m_doc->refuseWhileBusy();
+      return;
+    }
     // a refusal is no close: an open tree stays as it is, and says why
     emit flashRequested(canDisassemble() ? tr("Movements needs a selected solution, while no search runs")
                                          : tr("Movements needs a voxel type with a disassembler"));
@@ -1764,6 +1826,7 @@ QString SolverController::sceneMessage(void) const {
     case NoAssemblies:       return tr("No assemblies found — nothing to show");
     case NotFinished:        return tr("The search is not finished — Continue it to find assemblies");
     case NoProblem:          return tr("No problem to solve");
+    case Reading:            return tr("Reading the file…");
     case NotEmpty:
     case Searching:
     case NeverRun:           break;
@@ -1790,7 +1853,8 @@ QString SolverController::statusText(void) const {
 // --- Manage ----------------------------------------------------------------------------------
 
 bool SolverController::canManage(void) const {
-  return currentProblem() && !m_thread && !m_analysis && !m_optimize->active() && !m_list.all().empty();
+  return currentProblem() && !m_thread && !m_analysis && !m_optimize->active() && !m_doc->readOnly() &&
+         !m_list.all().empty();
 }
 
 bool SolverController::canOptimize(void) const {

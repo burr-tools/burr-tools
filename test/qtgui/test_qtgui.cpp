@@ -33,6 +33,7 @@
 #include "test_builds.h"
 #include "test_saving.h"
 #include "test_solver.h"
+#include "test_loading.h"
 #include "test_viewport.h"
 
 #include "../../src/tools/httpget.h"
@@ -4406,6 +4407,7 @@ int main(int argc, char ** argv) {
   run(TestPuzzle());
   run(TestBuilds());
   run(TestSolver());
+  run(TestLoading());
   run(TestViewCubePaint());
   run(TestViewInput());
   run(TestRender());

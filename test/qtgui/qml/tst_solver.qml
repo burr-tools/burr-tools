@@ -49,6 +49,8 @@ TestCase {
     }
 
     function cleanup() {
+        App.document.holdLoadingForTesting(false)
+        App.document.setStageFromForTesting(5 * 1024 * 1024)
         App.solver.closeExplorer()            // the left card unfolds with it
         App.settings.density = "standard"
         App.solver.view = "list"
@@ -1135,6 +1137,64 @@ TestCase {
         compare(hidden(), 1)                         // beside the assembly
         App.solver.showAllPieces()
         compare(hidden(), 0)
+    }
+
+    function test_aLargeFileBeingReadSaysSo() {
+        // every file stages here, and is put in a step at a time
+        App.document.setStageFromForTesting(0)
+        App.document.holdLoadingForTesting(true)
+        App.document.openFile(Qt.resolvedUrl("../../../examples/SolidSixPieceBurrs.xmpuzzle"))
+        const row = item("solver.loading")
+        verify(!row.visible, "nothing of it shows yet")
+        verify(!item("solver.run.start").enabled)
+        verify(!item("solver.act.manage").enabled)
+        // the document before has solutions too; new ones show within half a second
+        for (let i = 0; i < 40 && !(App.document.reading && App.solver.shownCount > 0); i++) {
+            App.document.loadStepForTesting()
+            wait(App.document.reading ? 600 : 50)
+        }
+        verify(App.document.reading && App.solver.shownCount > 0)
+        verify(App.document.readOnly)
+        tryVerify(() => row.visible, 2000)
+        waitForRendering(win.contentItem)
+        // the words and the percentage at their widths, the bar all the rest
+        const bar = item("solver.loading.bar")
+        const words = item("solver.loading.text")
+        const pct = item("solver.loading.pct")
+        fuzzyCompare(words.width, words.implicitWidth, 1)       // laid out to whole pixels
+        fuzzyCompare(bar.width, row.width - words.width - pct.width - 2 * row.spacing, 1)
+        verify(bar.width >= 60, "the bar " + bar.width + " of " + row.width)
+        verify(item("solver.loading.fill").width <= bar.width)
+        // neither a run nor a change of what is there
+        for (const name of ["solver.run.prep", "solver.run.start", "solver.run.cont", "solver.run.stop",
+                            "solver.act.manage", "solver.act.movements"])
+            verify(!item(name).enabled, name)
+        // the picker: the problems so far, and that more may follow
+        item("solver.problem").clicked()
+        let more = null
+        tryVerify(() => (more = findChild(win, "solver.problem.list.more")) !== null && more.visible, 2000)
+        keyClick(Qt.Key_Escape)
+        // so does the Puzzle workspace's list
+        App.layout.workspace = LayoutController.Puzzle
+        waitForRendering(win.contentItem)
+        verify(item("puzzle.problems.more").visible)
+        verify(item("status.text").text.includes("read only until all of it is in"))
+        App.puzzle.newProblem()
+        compare(App.puzzle.problems.count, 1)
+        // the end: all of it goes, and the solver may start
+        App.document.holdLoadingForTesting(false)
+        tryVerify(() => !App.document.readOnly, 10000)
+        verify(!item("puzzle.problems.more").visible)
+        App.layout.workspace = LayoutController.Solver
+        for (let i = 0; i < 5; i++) {
+            wait(50)
+            const m = findChild(win, "shell.message")
+            if (m !== null && m.visible)
+                m.close()
+        }
+        tryVerify(() => !row.visible, 2000)
+        verify(item("solver.run.start").enabled)
+        verify(item("solver.act.manage").enabled)
     }
 
     function test_theViewIsReadOnly() {

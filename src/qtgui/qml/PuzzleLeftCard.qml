@@ -357,6 +357,19 @@ Card {
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 Accessible.role: Accessible.List
                 Accessible.name: qsTr("Problems")
+                // a large file being read does not say how many problems it holds
+                footer: Text {
+                    objectName: "puzzle.problems.more"
+                    width: ListView.view ? ListView.view.width : 0
+                    height: visible ? Theme.listRow : 0
+                    visible: App.document.reading
+                    leftPadding: 8
+                    verticalAlignment: Text.AlignVCenter
+                    text: qsTr("Reading the file… more may follow")
+                    color: Theme.muted
+                    font.pixelSize: Theme.fontSecondary
+                    elide: Text.ElideRight
+                }
 
                 readonly property real pitch: Theme.listRow + spacing
                 property int editingRow: -1
@@ -644,7 +657,7 @@ Card {
                 }
                 Text {
                     objectName: "puzzle.problems.empty"
-                    visible: list.count === 0
+                    visible: list.count === 0 && !App.document.reading
                     anchors.centerIn: parent
                     // as the button reads: "+" in Minimal
                     text: Theme.minimal ? qsTr("No problems yet — click +") : qsTr("No problems yet — click + New")

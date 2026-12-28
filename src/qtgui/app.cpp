@@ -170,8 +170,10 @@ App::App(const QString & settingsFile, const QString & legacySettingsFile, QObje
   });
 
   m_document->session().setUndoDepth(unsigned(m_settings->undoDepth()));
+  m_document->setLoadThreads(m_settings->workerThreads());
   connect(m_settings, &SettingsController::changed, this, [this] {
     m_document->session().setUndoDepth(unsigned(m_settings->undoDepth()));
+    m_document->setLoadThreads(m_settings->workerThreads());
   });
 
   connect(m_shapes, &ShapesModel::selectedChanged, this, &App::updateStatusText);
@@ -182,6 +184,7 @@ App::App(const QString & settingsFile, const QString & legacySettingsFile, QObje
     if (c != DocumentController::Change::Label && c != DocumentController::Change::Palette)
       updateStatusText();
   });
+  connect(m_document, &DocumentController::loadChanged, this, &App::updateStatusText);
   connect(m_layout, &LayoutController::changed, this, &App::updateStatusText);
   connect(m_puzzle, &PuzzleController::problemChanged, this, &App::updateStatusText);
   connect(m_puzzle, &PuzzleController::stateChanged, this, &App::updateStatusText);
@@ -255,6 +258,14 @@ QString App::version(void) const {
  * StatProblemInfo), the Solver the run's (C21).
  */
 void App::updateStatusText(void) {
+  /* a large file being read: why nothing can be changed, in every workspace */
+  if (m_document->readOnly()) {
+    const QString name = m_document->loadingName().toHtmlEscaped(), far = m_document->loadProgressText();
+    m_status->setLiveText(!m_document->reading() ? tr("Opening <b>%1</b>…").arg(name)
+                          : far.isEmpty() ? tr("Reading <b>%1</b> — read only until all of it is in").arg(name)
+                          : tr("Reading <b>%1</b>, %2 — read only until all of it is in").arg(name, far));
+    return;
+  }
   const puzzle_c & p = m_document->session().puzzle();
   const int s = m_shapes->selected();
   if (m_layout->workspace() == LayoutController::Entities && s >= 0 && unsigned(s) < p.getNumberOfShapes()) {
@@ -291,6 +302,9 @@ QString App::rescueSave(void) {
     }
     rescuing = false;
   }
+  // a file being read holds more than is here, and nothing here is the user's
+  if (m_document->readOnly())
+    return QString();
   QStringList folders;
   const std::filesystem::path & open = m_document->session().fileName();
   if (!open.empty())
@@ -318,7 +332,8 @@ void App::handleInternalError(const std::exception & e) {
   QString saved = rescueSave();
   QString msg = QStringLiteral("I'm sorry there is a bug in this program. It needs to be closed.\n\n%1\n\n")
                   .arg(QString::fromLocal8Bit(e.what()));
-  msg += saved.isEmpty() ? QStringLiteral("The puzzle could not be saved.")
+  msg += m_document->readOnly() ? QStringLiteral("A file was being opened: nothing in it is changed.")
+       : saved.isEmpty() ? QStringLiteral("The puzzle could not be saved.")
                          : QStringLiteral("The current puzzle was saved to '%1'.").arg(saved);
   emit internalError(msg);
 }

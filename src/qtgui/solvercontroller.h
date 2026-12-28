@@ -83,7 +83,8 @@ public:
   /* what the list's area shows instead of rows (C20 empty states) */
   enum EmptyState { NotEmpty, Searching, NoAssemblies, NoneDisassemblable, NeverRun, NoProblem,
                     NotFinished,   ///< prepared or stopped before the first assembly
-                    NoneKept };    ///< assemblies found, none kept (removed, or Keep every)
+                    NoneKept,      ///< assemblies found, none kept (removed, or Keep every)
+                    Reading };     ///< the file's solutions are still being read
   Q_ENUM(EmptyState)
   /* what the player shows (C20 alternate states) */
   enum PlayerState { Playable, NothingToPlay, NotChecked, LevelOnly, NoneStored, CannotDisassemble,
@@ -449,6 +450,11 @@ private:
   void setPosition(double pos);
   void tick(void);
   void awayFromChange(void);
+  /* more of this problem's solutions, or the problem itself, may come from
+   * the file being read: it gives one problem after the other */
+  bool stillReading(void) const;
+  /* all of a file read staged is in (or its reading stopped) */
+  void loadEnded(void);
   void documentChanged(void);
   void adoptPuzzleProblem(void);
   void updateBusy(void);
@@ -467,7 +473,11 @@ private:
   /* per problem, this session; keyed by the problem itself, which an edit
    * that adds, removes or moves problems keeps, and an undo or redo too */
   std::map<const problem_c *, btui::SolverOptions> m_optionsOf;
+  /* the problems whose options the user set: the others' come from the
+   * solutions the file holds, once those are in (loadEnded) */
+  std::set<const problem_c *> m_optionsChosen;
   bool m_optionsOpen = false;
+  bool m_wasLoading = false;                        ///< a file was being read at the last loadChanged
 
   std::unique_ptr<solveThread_c> m_thread;
   int m_threadProblem = -1;
