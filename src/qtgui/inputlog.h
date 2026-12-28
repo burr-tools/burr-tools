@@ -159,6 +159,8 @@ private:
   /* what it was on or ran is only for the window: with no effect either
    * (the workspace already shown) it is not worth a line */
   bool forTheWindow(void) const;
+  /* the command its key is the shortcut of; empty when there is none */
+  QString shortcutCommand(void) const;
   QString whyNothing(void) const;
 
   App * m_app;

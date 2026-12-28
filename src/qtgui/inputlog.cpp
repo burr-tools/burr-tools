@@ -145,6 +145,12 @@ namespace {
     return character && (m == Qt::NoModifier || m == (Qt::ControlModifier | Qt::AltModifier));
   }
 
+  // whether a command's shortcut (Qt's portable text) is the key pressed
+  bool isShortcut(std::string_view shortcut, int key, Qt::KeyboardModifiers modifiers) {
+    const QKeySequence seq(QString::fromUtf8(shortcut.data(), qsizetype(shortcut.size())), QKeySequence::PortableText);
+    return seq.count() == 1 && seq[0] == QKeyCombination(modifiers & ~Qt::KeypadModifier, Qt::Key(key));
+  }
+
   QString modifierText(Qt::KeyboardModifiers m) {
     QString out;
     for (const auto & [bit, key] : { std::pair{ Qt::ControlModifier, Qt::CTRL }, std::pair{ Qt::MetaModifier, Qt::META },
@@ -538,6 +544,18 @@ bool InputLog::forTheWindow(void) const {
   return false;
 }
 
+QString InputLog::shortcutCommand(void) const {
+  if (m_in.kind == Input::Key)
+    for (const btui::CommandInfo & c : btui::commandTable()) {
+      if (c.scope != btui::Scope::Window)
+        continue;
+      for (std::string_view s : CommandController::platformShortcuts(c))
+        if (isShortcut(s, m_in.key, m_in.modifiers))
+          return QString::fromUtf8(c.key.data(), qsizetype(c.key.size()));
+    }
+  return {};
+}
+
 QString InputLog::whyNothing(void) const {
   const auto unavailable = [this](const QString & key) {
     const bool undo = key == QLatin1String("edit.undo");
@@ -554,23 +572,18 @@ QString InputLog::whyNothing(void) const {
 
   if (m_in.kind == Input::Key) {
     // a shortcut that did not come through
-    const QKeyCombination pressed(m_in.modifiers & ~Qt::KeypadModifier, Qt::Key(m_in.key));
-    for (const btui::CommandInfo & c : btui::commandTable()) {
-      if (c.scope != btui::Scope::Window)
-        continue;
-      for (std::string_view s : CommandController::platformShortcuts(c)) {
-        const QKeySequence seq(QString::fromUtf8(s.data(), qsizetype(s.size())), QKeySequence::PortableText);
-        if (seq.count() != 1 || seq[0] != pressed)
-          continue;
-        const QString key = QString::fromUtf8(c.key.data(), qsizetype(c.key.size()));
-        if (m_app->commands()->blocked())
-          return tr("%1 waits until the dialog is closed").arg(quoted(commandLabel(key)));
-        if (btui::isSingleCharacter(s) && !m_app->settings()->singleKeyShortcuts())
-          return tr("single-key shortcuts are turned off");
-        if (!m_app->commands()->isEnabled(key))
-          return unavailable(key);
-        return {};
-      }
+    if (const QString key = shortcutCommand(); !key.isEmpty()) {
+      if (m_app->commands()->blocked())
+        return tr("%1 waits until the dialog is closed").arg(quoted(commandLabel(key)));
+      const btui::CommandInfo * c = btui::findCommand(key.toStdString());
+      const auto shortcuts = CommandController::platformShortcuts(*c);
+      if (!m_app->settings()->singleKeyShortcuts() && std::any_of(shortcuts.begin(), shortcuts.end(), [this](std::string_view s) {
+            return btui::isSingleCharacter(s) && isShortcut(s, m_in.key, m_in.modifiers);
+          }))
+        return tr("single-key shortcuts are turned off");
+      if (!m_app->commands()->isEnabled(key))
+        return unavailable(key);
+      return {};
     }
     return m_in.pressed ? tr("not a shortcut here") : QString();
   }
@@ -649,6 +662,10 @@ void InputLog::finish(void) {
     m_in = {};
     return;
   }
+  // macOS's menu bar has the shortcuts, and a menu item that is off does not say it was wanted
+  if (did.isEmpty() && !window && m_in.keys.isEmpty())
+    if (const QString key = shortcutCommand(); !key.isEmpty() && !m_app->commands()->blocked() && !m_app->commands()->isEnabled(key))
+      commandTriggered(key, false);
   // of the window alone, or on nothing that can be pressed, and nothing refused: no line
   const bool nowhere = m_in.kind == Input::Pointer && !m_in.target.control;
   if (did.isEmpty() && (forTheWindow() || ((window || nowhere) && m_in.refused.isEmpty())) && m_in.entry != 0) {

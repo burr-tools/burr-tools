@@ -62,6 +62,7 @@ private slots:
   void theWheelDuringADragIsPartOfIt();
   void aTouchIsAnInput();
   void theSystemsMenuIsAnInput();
+  void aShortcutNobodyTookNamesItsCommand();
   void theLogKeepsUp();
 };
 

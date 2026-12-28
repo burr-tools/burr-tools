@@ -44,7 +44,9 @@
     "KeyBadge.qml": 0,
     "KeyboardShortcutsDialog.qml": 21,
     "LibraryChip.qml": 2,
-    "Main.qml": 107,
+    "LogChip.qml": 5,
+    "LogPanel.qml": 18,
+    "Main.qml": 108,
     "MatrixToggle.qml": 0,
     "MovementsPanel.qml": 19,
     "NewFileDialog.qml": 8,
@@ -73,7 +75,7 @@
     "SolverLeftCard.qml": 23,
     "SolverPlayer.qml": 18,
     "SolverRightCard.qml": 44,
-    "StatusBar.qml": 1,
+    "StatusBar.qml": 5,
     "StatusDialog.qml": 37,
     "Stepper.qml": 2,
     "StlExportDialog.qml": 25,
@@ -86,5 +88,5 @@
     "WorkspaceRail.qml": 10
   },
   "qt": "6.11",
-  "total": 1110
+  "total": 1138
 }

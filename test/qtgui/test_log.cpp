@@ -44,6 +44,7 @@
 #include <QClipboard>
 #include <QElapsedTimer>
 #include <QGuiApplication>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPointingDevice>
 #include <QQuickWindow>
@@ -719,6 +720,24 @@ void TestLog::theSystemsMenuIsAnInput() {
   f.app->inputLog()->flush();
   QVERIFY2(f.text().startsWith(QStringLiteral("Undo: Shape S2 added")), f.all());
   QCOMPARE(QString::fromStdString(f.last().source), QStringLiteral("Menu · Undo"));
+}
+
+void TestLog::aShortcutNobodyTookNamesItsCommand() {
+  // macOS: Undo's menu item is off, and nothing tells of the key
+  InputFixture f;
+  f.app->document()->newDocument(int(gridType_c::GT_BRICKS));
+  const auto key = [&](int k, Qt::KeyboardModifiers m, const QString & text) {
+    QKeyEvent e(QEvent::KeyPress, k, m, text);
+    QCoreApplication::sendEvent(&f.window, &e);
+    f.app->inputLog()->flush();
+  };
+  key(Qt::Key_Z, Qt::ControlModifier, QString());
+  QVERIFY2(f.text().endsWith(QStringLiteral(" · Undo")), f.all());
+  QCOMPARE(QString::fromStdString(f.last().effectText), QStringLiteral("no effect: nothing to undo"));
+  // one that is no command's
+  key(Qt::Key_F9, Qt::NoModifier, QString());
+  QCOMPARE(f.text(), QStringLiteral("F9"));
+  QCOMPARE(QString::fromStdString(f.last().effectText), QStringLiteral("no effect: not a shortcut here"));
 }
 
 void TestLog::theLogKeepsUp() {
