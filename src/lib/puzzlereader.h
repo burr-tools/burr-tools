@@ -60,7 +60,6 @@
  * them while another reads them.
  */
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -170,7 +169,7 @@ public:
   /* `in`: the file, decompressed (openGzFile), or standard input: it is
    * read once, from its start to its end */
   explicit puzzleReader_c(std::unique_ptr<std::istream> in, puzzleReader::options_t options = {});
-  /* stops the reading and waits for it; events not taken are dropped */
+  /* stop(); events not taken are dropped */
   ~puzzleReader_c(void);
 
   /* Up to `max` events, in the file's order, moved into `out` (appended).
@@ -180,12 +179,15 @@ public:
   /* take() would move something */
   bool ready(void) const;
 
-  /* stop and wait, for a read of the stream in progress at most; what was
-   * taken stays taken, the rest is dropped */
+  /* stop and wait for the threads; what was taken stays taken, the rest is
+   * dropped. Not for a read of the stream that waits for its bytes: after a
+   * moment its thread is left behind with the stream, and ends when the
+   * read does. Nothing of the puzzle is looked at once this returns, and
+   * options_t::ready is not called. */
   void stop(void);
 
   /* DONE or FAILED made (it may not be taken yet), or stopped */
-  bool finished(void) const { return ended.load(std::memory_order_acquire); }
+  bool finished(void) const;
   /* how far into the file, 0 to 1: the bytes of it read (compressed ones,
    * for a gzip file) over fileBytes; 0 when fileBytes is 0 */
   double progress(void) const;
@@ -195,9 +197,8 @@ public:
 
 private:
 
-  std::atomic<bool> ended{false};
   struct state_t;
-  std::unique_ptr<state_t> state;
+  std::shared_ptr<state_t> state;
 };
 
 #endif

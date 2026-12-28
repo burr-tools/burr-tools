@@ -1248,6 +1248,49 @@ TEST_CASE("a large file that is no puzzle leaves the document as it is", "[ui][d
   CHECK(d.fileName().filename() == "PelikanBurr.xmpuzzle");
 }
 
+TEST_CASE("a file changed while it is read is not saved over", "[ui][document][staged][parallel]") {
+  TempDir dir;
+  const auto file = dir.path / "changed.xmpuzzle";
+  const std::string text = textOf(kBurrs);
+  writeText(file, text);
+  DocumentSession d;
+  d.setStageFrom(0, 0);
+  REQUIRE(d.beginLoad(file).opening);
+  REQUIRE(loadUntil(d, [](const auto & s) { return s.shown; }, std::chrono::microseconds(0)).shown);
+  writeText(file, text + "<!-- and more -->");
+  const auto s = loadToEnd(d);
+  CHECK(s.error.rfind("The file was changed while it was read", 0) == 0);
+  CHECK(s.incomplete);
+  CHECK(d.incomplete());
+  CHECK_FALSE(d.save());
+  // read again as it is now
+  REQUIRE(d.beginLoad(file).opening);
+  CHECK(loadToEnd(d).error.empty());
+  CHECK_FALSE(d.incomplete());
+}
+
+TEST_CASE("a large document gives way to the next at once", "[ui][document][staged][parallel]") {
+  // its solutions go on a thread; many documents one after the other, and the session's end
+  TempDir dir;
+  const auto file = dir.path / "many.xmpuzzle";
+  std::string text = textOf(kBurrs);
+  const size_t b = text.find("<solutions>") + 11, e = text.find("</solutions>");
+  const std::string body = text.substr(b, e - b);
+  std::string more;
+  for (int i = 0; i < 5; i++)
+    more += body;
+  writeText(file, text.replace(b, e - b, more));
+  DocumentSession d;
+  d.setStageFrom(0, 0);
+  for (int i = 0; i < 3; i++) {
+    REQUIRE(d.beginLoad(file).opening);
+    CHECK(loadToEnd(d).error.empty());
+    REQUIRE(savedOf(d.puzzle()) > 1000);
+    if (i == 1)
+      d.newDocument(gridType_c::GT_BRICKS);
+  }
+}
+
 TEST_CASE("a large file cut short keeps what was read, and is not saved over", "[ui][document][staged][parallel]") {
   TempDir dir;
   const auto file = dir.path / "cut.xmpuzzle", other = dir.path / "other.xmpuzzle";

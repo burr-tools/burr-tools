@@ -50,8 +50,10 @@ What differs from the text below, which is the contract as it was agreed:
 * **The callback is an option** (`options_t::ready`), not a setter: set
   later, it could miss the first events.
 * **No `stoppable` stream:** the reader looks for a stop after each 64 KiB
-  it reads. A read that waits for its bytes (a pipe on standard input that
-  sends none) is waited for.
+  it reads. A read that waits for bytes that do not come (a pipe on standard
+  input whose other end sends none) is not waited for: after 50 ms its thread
+  is left behind with the stream, and ends when the read does. Standard input
+  is opened without waiting for its first bytes, too.
 * **A solution is left out by the staged reading only.** `puzzle_c::load`
   refuses the file, as it did.
 * **An encoding named in the XML declaration** (Latin-1) goes in front of
@@ -60,6 +62,15 @@ What differs from the text below, which is the contract as it was agreed:
   from the sizes of D4 (`setStageFrom` for tests), `beginLoadStdin()` always.
   `LoadStep` also says `more` (the budget ran out), `containsStartedSearch`
   and `showComment`. Converting an incomplete document leaves it incomplete.
+* **A file that changed while it was read** (its size or time differ at the
+  end) leaves the document `incomplete()`, with that as the error: a save
+  over it would put a mixture there.
+* **Damaged gzip data is said to be that**, by the whole load as well, also
+  when it is found only behind the puzzle's end.
+* **A solution without its end tag** takes the next with it; `skipped` counts
+  both.
+* **The document replaced is freed on a thread** when it holds more than
+  1,000 solutions: `e-copy`'s took 0.8 s of the owner's.
 * A file without a `<gridType>` now has cubes from `<problems>` on too, not
   only from `<shapes>`; one that comes after either is refused.
 

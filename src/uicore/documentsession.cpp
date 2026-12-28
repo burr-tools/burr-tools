@@ -34,9 +34,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 
 namespace btui {
 
@@ -55,8 +58,24 @@ namespace btui {
     partOfFile = false;
     stroking = strokeDirty = false;   // the history starts afresh: the stroke goes with the old puzzle
     strokeLost.clear();
-    puz = std::move(p);
+    replacePuzzle(std::move(p));
     hist->reset(puz.get());
+  }
+
+  void DocumentSession::replacePuzzle(std::unique_ptr<puzzle_c> p) {
+    std::swap(puz, p);
+    std::erase_if(freeing, [](const std::future<void> & f) {
+      return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    });
+    unsigned int solutions = 0;
+    for (unsigned int k = 0; p && k < p->getNumberOfProblems(); k++)
+      solutions += p->getProblem(k)->getNumberOfSavedSolutions();
+    if (solutions > 1000)
+      try {
+        freeing.push_back(std::async(std::launch::async, [old = std::move(p)]() mutable { old.reset(); }));
+      } catch (const std::system_error &) {
+        // no thread to be had: it went with the function
+      }
   }
 
   void DocumentSession::newDocument(gridType_c::gridType type) {
@@ -152,7 +171,7 @@ namespace btui {
 
   DocumentSession::LoadResult DocumentSession::beginLoadStdin(std::function<void()> wake) {
     LoadResult r;
-    auto in = btcli::openStdin(r.error);
+    auto in = btcli::openStdinUnread(r.error);
     if (!in)
       return r;
     return beginReading(std::move(in), {}, 0, std::move(wake));
@@ -161,6 +180,7 @@ namespace btui {
   DocumentSession::LoadResult DocumentSession::beginReading(std::unique_ptr<std::istream> in,
                                                             const std::filesystem::path & file,
                                                             std::uintmax_t bytes, std::function<void()> wake) {
+    const std::optional<FileStamp> stamp = stampOf(file);
     cancelLoad();
     endStroke();                // read only from here on
     puzzleReader::options_t o;
@@ -168,6 +188,7 @@ namespace btui {
     o.fileBytes = size_t(bytes);
     o.ready = std::move(wake);
     readerFile = file;
+    readerStamp = stamp;
     readerSkipped = 0;
     readerSkipError.clear();
     reader = std::make_unique<puzzleReader_c>(std::move(in), std::move(o));
@@ -185,7 +206,7 @@ namespace btui {
       // as adopt(), but for the reader, which goes on with this puzzle
       partOfFile = false;
       strokeLost.clear();
-      puz = std::move(e.shell);
+      replacePuzzle(std::move(e.shell));
       hist->reset(puz.get());
       fname = readerFile;
       phase = LoadPhase::Reading;
@@ -221,10 +242,13 @@ namespace btui {
     s.done = true;
     s.skipped = readerSkipped;
     s.skipError = readerSkipError;
-    if (e.kind == kind_e::FAILED)
+    if (const auto now = stampOf(readerFile); now && readerStamp && now != readerStamp)
+      s.error = "The file was changed while it was read, so this may be part of the old one and part of the new. "
+                "Open it again.";
+    else if (e.kind == kind_e::FAILED)
       s.error = "load error: " + e.error;
     if (phase == LoadPhase::Reading) {   // else the document is the one before, as it was
-      s.incomplete = partOfFile = e.kind == kind_e::FAILED;
+      s.incomplete = partOfFile = !s.error.empty();
       hist->reset(puz.get());     // the arrival of its parts is no step
       if (fname.empty())
         hist->markModified();
@@ -233,6 +257,17 @@ namespace btui {
     }
     phase = LoadPhase::None;
     return false;
+  }
+
+  std::optional<DocumentSession::FileStamp> DocumentSession::stampOf(const std::filesystem::path & file) {
+    std::error_code ec;
+    FileStamp s;
+    if (file.empty())
+      return std::nullopt;
+    s.size = std::filesystem::file_size(file, ec);
+    if (!ec)
+      s.time = std::filesystem::last_write_time(file, ec);
+    return ec ? std::nullopt : std::optional(s);
   }
 
   DocumentSession::LoadStep DocumentSession::continueLoad(std::chrono::microseconds budget) {

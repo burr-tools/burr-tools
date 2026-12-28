@@ -33,6 +33,8 @@
 #include <pugixml.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -174,6 +176,18 @@ namespace {
     bool turned = false;           // event_t::turned
   };
 
+  // the solutions that start in a text that is no XML
+  unsigned solutionTags(std::string_view text) {
+    static constexpr std::string_view kStart = "<solution";
+    unsigned n = 0;
+    for (size_t at = 0; (at = text.find(kStart, at)) != std::string_view::npos;) {
+      at += kStart.size();
+      if (at < text.size() && (isSpace(text[at]) || text[at] == '>' || text[at] == '/'))
+        n++;
+    }
+    return n;
+  }
+
   /* strict: a solution that does not parse is an error, not left out */
   parsed_t parseBatch(batch_t & b, bool strict) {
 
@@ -181,11 +195,14 @@ namespace {
     out.solutions.reserve(b.ends.size());
     pugi::xml_document doc;
 
-    auto skip = [&](const std::string & why) {
-      if (!out.skipped++) {
+    // n of them, the first the one counted last
+    auto skip = [&](const std::string & why, unsigned n = 1) {
+      if (!out.skipped) {
         out.firstSkipped = out.elements;
         out.why = why;
       }
+      out.skipped += n;
+      out.elements += n - 1;
     };
 
     auto readAll = [&] {
@@ -228,7 +245,8 @@ namespace {
         const size_t to = i < b.ends.size() ? b.ends[i] : b.xml.size();
         if (b.xml.find('<', from) < to && !readText(from, to)) {
           out.elements++;
-          skip(wrong);
+          // one without its end tag takes the next with it
+          skip(wrong, std::max(1u, solutionTags(std::string_view(b.xml).substr(from, to - from))));
         }
         from = to;
       }
@@ -257,7 +275,11 @@ namespace {
      * bytes: the XML the event was made of */
     virtual void emit(event_t && e, size_t bytes) = 0;
     virtual void emitBatch(batch_t && b) = 0;
-    /* after each read of the stream, with its bytes; throws stopped_t */
+    /* before each read of the stream, which may wait for its bytes, and
+     * after it, with them; throw stopped_t. Between a read that comes back
+     * late and didRead() nothing but the buffer is touched: the puzzle may
+     * be gone (puzzleReader_c::stop) */
+    virtual void willRead(void) {}
     virtual void didRead(size_t) {}
 
     /* The puzzle is a version 3 one, which has a reader of its own: `start`
@@ -327,6 +349,7 @@ namespace {
     std::vector<char> buf;
     size_t mark = 0, p = 0, end = 0;
     bool eof = false;
+    bool damaged = false;          // the stream ended there for that
 
     /* inside a <solutions>: buf[p, clean) was looked through for markup that
      * can hide an end tag, and had some (dirty) or not; no end tag starts in
@@ -366,7 +389,8 @@ namespace {
   void cutter_c::refill(std::istream & in) {
     flush();
     const size_t keep = end - p;
-    std::memmove(buf.data(), buf.data() + p, keep);
+    if (keep)
+      std::memmove(buf.data(), buf.data() + p, keep);
     clean = dirty || clean < p ? 0 : clean - p;
     searched = dirty || searched < p ? 0 : searched - p;
     dirty = false;
@@ -376,12 +400,14 @@ namespace {
     if (buf.size() < kBuffer || end > buf.size() / 2)
       buf.resize(std::max(kBuffer, 2 * buf.size()));
     while (!eof && end < buf.size()) {
+      willRead();
       in.read(buf.data() + end, std::streamsize(std::min(kRead, buf.size() - end)));
       const size_t got = size_t(in.gcount());
       if (in.bad())
         throw xmlParserException_c("stream read error");
       end += got;
       eof = got == 0 || in.eof();
+      damaged = eof && gzDataDamaged(in);
       didRead(got);
     }
   }
@@ -677,10 +703,15 @@ namespace {
       batch.xml.resize(batch.ends.empty() ? 0 : batch.ends.back());
       if (!batch.ends.empty())
         submit();
-      throw xmlParserException_c("unclosed <solutions> element");
     }
+    if (damaged)                   // even with all the text there: it may be wrong
+      throw xmlParserException_c("the compressed data is damaged");
+    if (inside)
+      throw xmlParserException_c("unclosed <solutions> element");
     p = end;
     flush();
+    if (!rootSeen && puzzleText.empty())
+      throw xmlParserException_c("there is no puzzle in it");
     if (inProblem) {
       const part_t part(std::move(problemText));   // throws: it is not closed
       throw xmlParserException_c("unclosed <problem> element");
@@ -789,31 +820,42 @@ namespace puzzleReader {
   }
 }
 
+/* Shared with the reader's thread, which may still wait for its stream when
+ * the reader goes (stop()). */
 struct puzzleReader_c::state_t : private cutter_c {
 
-  state_t(std::unique_ptr<std::istream> s, puzzleReader::options_t o, std::atomic<bool> & e) :
-    cutter_c(o.batchBytes), options(std::move(o)), ended(e), in(std::move(s)),
+  state_t(std::unique_ptr<std::istream> s, puzzleReader::options_t o) :
+    cutter_c(o.batchBytes), options(std::move(o)), in(std::move(s)),
     gzip(dynamic_cast<igzstream *>(in.get())) {}
 
-  ~state_t() override { stop(); }
-
-  void start(void) {
+  void start(const std::shared_ptr<state_t> & self) {
     try {
       for (unsigned i = 0; i < options.threads; i++)
         parsers.emplace_back([this] { parse(); });
     } catch (const std::system_error &) {
       // fewer threads than asked for: the reader parses when there is none
     }
-    worker = std::thread([this] { cut(); });
+    worker = std::thread([self] { self->cut(); });
   }
 
+  /* A read of a file is over in no time. One that waits for bytes that do
+   * not come (a pipe whose other end sends none, a drive that is gone)
+   * cannot be broken off: its thread is let go. It ends once the read comes
+   * back, or with the program, and looks at nothing but this state then. */
   void stop(void) {
+    bool abandon = false;
     {
-      std::lock_guard<std::mutex> g(m);
+      std::unique_lock<std::mutex> l(m);
       stopping = true;
+      room.notify_all();
+      work.notify_all();
+      while (worker.joinable() && !cutAll && !abandon) {
+        idle.wait(l, [&] { return cutAll || reading; });
+        abandon = !idle.wait_for(l, kReadGrace, [&] { return cutAll || !reading; });
+      }
     }
-    room.notify_all();
-    work.notify_all();
+    if (abandon)
+      worker.detach();
     if (worker.joinable())
       worker.join();
     for (std::thread & t : parsers)
@@ -938,6 +980,14 @@ private:
     push(std::move(s));
   }
 
+  void willRead(void) override {
+    std::lock_guard<std::mutex> g(m);
+    if (stopping || failed)
+      throw stopped_t();
+    reading = true;
+    idle.notify_all();
+  }
+
   void didRead(size_t got) override {
     const long long at = gzip ? gzip->rdbuf()->compressedOffset() : -1;
     if (at >= 0)
@@ -945,6 +995,8 @@ private:
     else if (!gzip)
       readBytes.fetch_add(got, std::memory_order_relaxed);
     std::lock_guard<std::mutex> g(m);
+    reading = false;
+    idle.notify_all();
     if (stopping || failed)
       throw stopped_t();
   }
@@ -969,6 +1021,7 @@ private:
     {
       std::lock_guard<std::mutex> g(m);
       cutAll = true;
+      idle.notify_all();
     }
     work.notify_all();
   }
@@ -1026,8 +1079,10 @@ private:
     room.notify_all();
   }
 
+  // how long stop() waits for a read of the stream
+  static constexpr std::chrono::milliseconds kReadGrace{50};
+
   const puzzleReader::options_t options;
-  std::atomic<bool> & ended;
   std::unique_ptr<std::istream> in;
   igzstream * const gzip;
   std::atomic<size_t> readBytes{0};
@@ -1035,6 +1090,7 @@ private:
   std::mutex m;
   std::condition_variable room;    // for the reader: events taken
   std::condition_variable work;    // for the parsers: a batch, or none to come
+  std::condition_variable idle;    // for stop(): `reading` or `cutAll` changed
   std::deque<std::shared_ptr<slot_t>> slots;
   std::deque<std::shared_ptr<slot_t>> toParse;
   size_t held = 0;                 // the slots' bytes
@@ -1044,15 +1100,25 @@ private:
   bool stopping = false;
   bool failed = false;             // a parser failed: nothing comes behind it
   bool cutAll = false;             // the reader's thread makes no more batches
+  bool reading = false;            // it is in a read of the stream
 
   std::vector<std::thread> parsers;
   std::thread worker;
+
+public:
+
+  std::atomic<bool> ended{false};
 };
 
 puzzleReader_c::puzzleReader_c(std::unique_ptr<std::istream> in, puzzleReader::options_t options) :
-  state(std::make_unique<state_t>(std::move(in), std::move(options), ended))
+  state(std::make_shared<state_t>(std::move(in), std::move(options)))
 {
-  state->start();
+  try {
+    state->start(state);
+  } catch (...) {
+    state->stop();
+    throw;
+  }
 }
 
 puzzleReader_c::~puzzleReader_c(void) {
@@ -1064,5 +1130,7 @@ void puzzleReader_c::stop(void) { state->stop(); }
 size_t puzzleReader_c::take(std::vector<event_t> & out, size_t max) { return state->take(out, max); }
 
 bool puzzleReader_c::ready(void) const { return state->ready(); }
+
+bool puzzleReader_c::finished(void) const { return state->ended.load(std::memory_order_acquire); }
 
 double puzzleReader_c::progress(void) const { return state->progress(); }

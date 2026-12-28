@@ -319,6 +319,11 @@ std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshol
 
   if (chunkThreshold == 0 || in.eof())
   {
+    if (gzDataDamaged(in))
+      throw xmlParserException_c("the compressed data is damaged");
+    if (initial.empty())
+      throw xmlParserException_c("there is no puzzle in it");
+
     const std::string_view sv(initial.data(), initial.size());
     if (v3::detect(sv) != v3::FileKind::Legacy)
     {

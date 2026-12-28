@@ -29,8 +29,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <memory>
 #include <iosfwd>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -154,8 +156,9 @@ namespace btui {
        * over, a batch of solutions at most. */
       LoadStep continueLoad(std::chrono::microseconds budget = std::chrono::milliseconds(8));
 
-      /* Stops the reading and waits for that. While Reading, the part read
-       * goes, and the document is a new, empty one. */
+      /* Stops the reading, without waiting for input that does not come.
+       * While Reading, the part read goes, and the document is a new, empty
+       * one. */
       void cancelLoad(void);
 
       LoadPhase loadPhase(void) const { return phase; }
@@ -164,9 +167,9 @@ namespace btui {
       double loadProgress(void) const;
 
       /* The file could not be read to its end and the document holds what
-       * came before: save() is refused, as is saveAs() to that same file,
-       * where it would replace what may still be repaired. saveAs() to
-       * another file makes it an ordinary document. */
+       * came before, or it changed while it was read: save() is refused, as
+       * is saveAs() to that same file, where it would replace what may still
+       * be repaired. saveAs() to another file makes it an ordinary document. */
       bool incomplete(void) const { return partOfFile; }
 
       /* From which size on disk beginLoad() reads a file while it shows it,
@@ -425,12 +428,26 @@ namespace btui {
       /* the document p, in place of this one; a reading in progress stops */
       void adopt(std::unique_ptr<puzzle_c> p);
 
+      /* the document p from here on; the one before is freed, a large one
+       * on a thread: a hundred thousand solutions take most of a second */
+      void replacePuzzle(std::unique_ptr<puzzle_c> p);
+
       std::unique_ptr<puzzle_c> puz;
+      std::vector<std::future<void>> freeing;   // waited for at the end
       std::unique_ptr<puzzleHistory_c> hist;
       std::filesystem::path fname;
       LoadPhase phase = LoadPhase::None;
       std::unique_ptr<puzzleReader_c> reader;   // reads *puz: declared after it, so it goes first
       std::filesystem::path readerFile;         // its file, empty for standard input
+      /* that file's size and time when the reading began: another program,
+       * or window, may write it meanwhile */
+      struct FileStamp {
+        std::uintmax_t size = 0;
+        std::filesystem::file_time_type time;
+        bool operator==(const FileStamp &) const = default;
+      };
+      static std::optional<FileStamp> stampOf(const std::filesystem::path & file);
+      std::optional<FileStamp> readerStamp;
       unsigned int readerSkipped = 0;
       std::string readerSkipError;
       bool partOfFile = false;

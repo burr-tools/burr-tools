@@ -280,6 +280,12 @@ std::unique_ptr<std::istream> openGzFile(const std::filesystem::path & path)
   return openGzFileAs(path);
 }
 
+bool gzDataDamaged(const std::istream & in)
+{
+  const auto * gz = dynamic_cast<const igzstream *>(&in);
+  return gz && gz->readFailed();
+}
+
 std::unique_ptr<igzstream> openGzDescriptor(int fd)
 {
   // Windows numbers the stdin of a GUI program started without one -2

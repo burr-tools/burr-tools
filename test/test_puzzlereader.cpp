@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "lib/problem.h"
@@ -12,8 +13,11 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <future>
 #include <iterator>
 #include <memory>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -152,6 +156,32 @@ namespace {
   struct slowStream : std::istream {
     slowBuf buf;
     slowStream(std::string t, std::chrono::microseconds p) : std::istream(nullptr), buf(std::move(t), p) { rdbuf(&buf); }
+  };
+
+  /* a stream that waits for its bytes after the first, until it is let go */
+  struct stalledBuf : std::streambuf {
+    std::string text;
+    std::shared_future<void> go;
+    std::atomic<bool> waits{false};
+    bool given = false;
+    stalledBuf(std::string t, std::shared_future<void> g) : text(std::move(t)), go(std::move(g)) {}
+    int_type underflow() override {
+      if (!given && !text.empty()) {
+        given = true;
+        setg(text.data(), text.data(), text.data() + text.size());
+        return traits_type::to_int_type(*gptr());
+      }
+      waits = true;
+      go.wait();
+      return traits_type::eof();
+    }
+  };
+  struct stalledStream : std::istream {
+    stalledBuf buf;
+    std::promise<void> & gone;
+    stalledStream(std::string t, std::shared_future<void> go, std::promise<void> & g) :
+      std::istream(nullptr), buf(std::move(t), std::move(go)), gone(g) { rdbuf(&buf); }
+    ~stalledStream() override { gone.set_value(); }
   };
 
   /* the example with the most solutions, as text */
@@ -300,6 +330,17 @@ TEST_CASE("puzzle reader: a solution that does not read is left out, and counted
     CHECK_THAT(d.skipWhy, Catch::Matchers::StartsWith("solution 1 of problem 1: Xml Parser Exception"));
     CHECK(saved(*d.puzzle) == want);
   }
+  // one without its end tag takes the next with it: both are counted
+  for (auto [threads, batch] : kWays) {
+    INFO(threads << " threads, batches of " << batch);
+    const document lost = read(oneProblem(kParts + "<solutions>" + kSolution + "<solution><assembly>0 0 0 0</assembly>" +
+                                          kSolution + "<solution><assembly>q</assembly></solution>" + kSolution +
+                                          "</solutions>"), threads, batch);
+    CHECK(lost.error == "");
+    CHECK(lost.skipped == 3);
+    CHECK_THAT(lost.skipWhy, Catch::Matchers::StartsWith("solution 2 of problem 1: "));
+    CHECK(lost.solutions() == 2);
+  }
   // loading it on the calling thread takes all or nothing
   std::istringstream in(broken);
   CHECK_THROWS_AS(puzzle_c::load(in, 64), xmlParserException_c);
@@ -385,6 +426,7 @@ TEST_CASE("puzzle reader: a file cut off anywhere fails, and never crashes", "[p
     CHECK(d.kinds.back() == kind_e::FAILED);
     CHECK(d.afterShell == (d.puzzle != nullptr));
   }
+  CHECK_THAT(read("").error, Catch::Matchers::ContainsSubstring("there is no puzzle in it"));
 }
 
 TEST_CASE("puzzle reader: it can be stopped at every event", "[puzzlereader][stop][parallel]") {
@@ -429,6 +471,73 @@ TEST_CASE("puzzle reader: a stop waits for one read of the stream at most", "[pu
   const auto t0 = std::chrono::steady_clock::now();
   r.stop();
   CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(4));
+}
+
+TEST_CASE("puzzle reader: a stop does not wait for bytes that do not come", "[puzzlereader][stop][parallel]") {
+  const std::string text = sixPieceBurrs();
+  for (unsigned threads : { 0, 2 })
+    for (const std::string & sent : { std::string(), text.substr(0, 100), text.substr(0, text.size() / 2) }) {
+      std::promise<void> letGo, gone;
+      std::atomic<int> told{0};
+      auto in = std::make_unique<stalledStream>(sent, letGo.get_future().share(), gone);
+      const std::atomic<bool> & waits = in->buf.waits;
+      options_t o = with(threads, 4096);
+      o.ready = [&] { told++; };
+      {
+        puzzleReader_c r(std::move(in), o);
+        const auto until = std::chrono::steady_clock::now() + kPatience;
+        while (!waits && std::chrono::steady_clock::now() < until)
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        REQUIRE(waits);
+        const auto t0 = std::chrono::steady_clock::now();
+        r.stop();
+        CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(4));
+        CHECK(r.finished());
+        CHECK_FALSE(r.ready());
+      }
+      // the read comes back when the reader is gone: its thread ends, and says nothing
+      const int before = told;
+      letGo.set_value();
+      REQUIRE(gone.get_future().wait_for(kPatience) == std::future_status::ready);
+      CHECK(told == before);
+    }
+}
+
+TEST_CASE("puzzle reader: damaged compressed data is said to be that", "[puzzlereader][parallel]") {
+  const auto dir = std::filesystem::temp_directory_path() / ("bt_reader_damaged_" + std::to_string(std::random_device()()));
+  std::filesystem::create_directory(dir);
+  const auto file = dir / "damaged.xmpuzzle";
+  // white space behind the puzzle: the check sum is met long after its end
+  const std::string text = manySolutions();
+  for (size_t tail : { size_t(0), size_t(700 * 1000) }) {
+    {
+      ogzstream out(file);
+      out << text << std::string(tail, ' ');
+    }
+    std::string bytes;
+    {
+      std::ifstream in(file, std::ios::binary);
+      bytes.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    bytes[bytes.size() - 6] ^= 1;
+    {
+      std::ofstream out(file, std::ios::binary | std::ios::trunc);
+      out << bytes;
+    }
+    const auto says = Catch::Matchers::ContainsSubstring("the compressed data is damaged");
+    CHECK_THROWS_WITH(puzzle_c::load(file), says);
+    auto in = openGzFile(file);
+    CHECK_THROWS_WITH(puzzle_c::load(*in, 0), says);
+    for (unsigned threads : { 0, 3 }) {
+      puzzleReader_c r(openGzFile(file), with(threads, 4096));
+      document d;
+      readInto(r, d);
+      CHECK_THAT(d.error, says);
+      CHECK(d.afterShell);
+      CHECK(d.solutions() > 0);
+    }
+  }
+  std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("puzzle reader: events not taken are bounded, and the reader waits", "[puzzlereader][parallel]") {
