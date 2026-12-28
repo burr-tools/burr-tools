@@ -72,6 +72,7 @@ lua_src = [
 tools_src = [
   'src/tools/fileexists.cpp',
   'src/tools/gzstream.cpp',
+  'src/tools/versionnumber.cpp',
   'src/tools/xml.cpp',
 ]
 
