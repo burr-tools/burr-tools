@@ -877,16 +877,7 @@ Part Reader::part(pugi::xml_node n)
     if (p.min > p.max)
       fail(n, "<part> needs min <= max");
   }
-  Children c(*this, n);
-  for (auto g : c.many("group")) {
-    attrs(g, {"id", "count"});
-    PartGroup pg;
-    pg.id = reqId(g, "id");
-    pg.count = uint32(g, "count", req(g, "count"), 1);
-    Children(*this, g).end();
-    p.groups.push_back(pg);
-  }
-  c.end();
+  Children(*this, n).end();
   return p;
 }
 
@@ -1159,6 +1150,35 @@ Problem Reader::problem(pugi::xml_node n, bool streamedSolutions)
     if (p.parts.empty())
       fail(ps, "<parts> must not be empty (leave it out instead)");
     pc.end();
+  }
+  if (auto gs = c.opt("groups")) {
+    attrs(gs, {});
+    Children gc(*this, gs);
+    std::set<std::string> ids;
+    for (auto g : gc.many("group")) {
+      attrs(g, {"id"});
+      const std::string id = reqId(g, "id");
+      if (!ids.insert(id).second)
+        fail(g, "duplicate group id '" + id + "'");
+      Children mc(*this, g);
+      bool any = false;
+      for (auto m : mc.many("member")) {
+        attrs(m, {"part", "count"});
+        const std::string ref = reqId(m, "part");
+        auto pt = std::find_if(p.parts.begin(), p.parts.end(), [&](const Part & x) { return x.id == ref; });
+        if (pt == p.parts.end())
+          fail(m, "unknown part '" + ref + "'");
+        pt->groups.push_back({id, uint32(m, "count", req(m, "count"), 1)});
+        Children(*this, m).end();
+        any = true;
+      }
+      if (!any)
+        fail(g, "<group> needs a <member>");
+      mc.end();
+    }
+    if (ids.empty())
+      fail(gs, "<groups> must not be empty (leave it out instead)");
+    gc.end();
   }
   if (auto cr = c.opt("colorRules")) {
     attrs(cr, {});
@@ -2085,11 +2105,26 @@ void Writer::problemMetadata(pugi::xml_node e, const Problem & p)
         attr(x, "min", std::to_string(pt.min));
         attr(x, "max", std::to_string(pt.max));
       }
-      for (const auto & g : pt.groups) {
-        auto ge = x.append_child("group");
-        attr(ge, "id", g.id);
-        attr(ge, "count", std::to_string(g.count));
-      }
+    }
+  }
+  /* the groups in the order the parts first name them */
+  std::vector<std::string> groupIds;
+  for (const auto & pt : p.parts)
+    for (const auto & g : pt.groups)
+      if (std::find(groupIds.begin(), groupIds.end(), g.id) == groupIds.end())
+        groupIds.push_back(g.id);
+  if (!groupIds.empty()) {
+    auto gs = e.append_child("groups");
+    for (const auto & id : groupIds) {
+      auto ge = gs.append_child("group");
+      attr(ge, "id", id);
+      for (const auto & pt : p.parts)
+        for (const auto & g : pt.groups)
+          if (g.id == id) {
+            auto m = ge.append_child("member");
+            attr(m, "part", pt.id);
+            attr(m, "count", std::to_string(g.count));
+          }
     }
   }
   if (!p.colorRules.empty()) {

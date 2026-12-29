@@ -155,6 +155,7 @@ struct Shape {
 
 /* ---- problems (section 3.7) ---- */
 
+/** A part's membership of a group: a <member> of the file's <groups>. */
 struct PartGroup {
   std::string id;
   unsigned int count = 1;

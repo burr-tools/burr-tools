@@ -309,7 +309,7 @@ Problem =
     # Semantic invariant: required on `bricks`, not allowed on other grids.
     PhysicalModel?,
     Goal?,
-    Parts?,
+    ( Parts, Groups? )?,
     ColorRules?,
     Results?
   }
@@ -354,21 +354,27 @@ Part =
     | ( attribute min { NonNegativeInt },
         attribute max { PositiveInt }
       )
-    ),
-    # Zero or more group memberships.
-    # Semantic invariants:
-    #   - Group `id` attributes are scoped to the enclosing <problem> (shared
-    #     across <part>s in the same group), and distinct within each <part>.
-    #   - `count` limits each group on its own: the counts of a part may add
-    #     up to more than its max (a copy may go into either of two groups).
-    PartGroup*
+    )
   }
 
-PartGroup =
-  element group {
-    attribute id { Identifier },
-    # How many copies of this part may be in the group (>= 1).
-    attribute count { PositiveInt }
+# Optional groups of parts (non-empty when present; omit if none): when the
+# pieces that are left all share a group, the disassembler need not take them
+# apart.
+# Semantic invariants:
+#   - Group `id` attributes are unique within the enclosing <problem>.
+#   - Each `part` references a <part id="...">, at most once in a group.
+#   - `count` limits each group on its own: the counts of a part may add up to
+#     more than its max (a copy may go into either of two groups).
+Groups =
+  element groups {
+    element group {
+      attribute id { Identifier },
+      element member {
+        attribute part { Identifier },
+        # How many copies of this part may be in the group (>= 1).
+        attribute count { PositiveInt }
+      }+
+    }+
   }
 
 # Optional colour-matching rules (non-empty when present; omit if none).

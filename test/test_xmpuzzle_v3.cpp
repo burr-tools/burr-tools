@@ -439,8 +439,9 @@ TEST_CASE("v3: streaming reads the same wherever the reads split the file", "[v3
 
 TEST_CASE("v3: a copy may go into either of two groups", "[v3][codec]")
 {
-  const std::string xml = edit(base, "count=\"2\"/>",
-                               "count=\"2\"><group id=\"g1\" count=\"2\"/><group id=\"g2\" count=\"3\"/></part>");
+  const std::string xml = edit(base, "</parts>",
+                               "</parts><groups><group id=\"g1\"><member part=\"p1\" count=\"2\"/></group>"
+                               "<group id=\"g2\"><member part=\"p1\" count=\"3\"/></group></groups>");
   const Document d = read(xml);
   REQUIRE(d.problems[0].parts[0].groups.size() == 2);
   const Document back = read(write(d));
@@ -844,8 +845,15 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     {"count=\"2\"", "min=\"0\" max=\"0\""},
     {"count=\"2\"", "min=\"3\" max=\"2\""},
     {"count=\"2\"", "count=\"0\""},
-    {"count=\"2\"/>", "count=\"2\"><group id=\"g1\" count=\"0\"/></part>"},
-    {"count=\"2\"/>", "count=\"2\"><group id=\"g1\" count=\"1\"/><group id=\"g1\" count=\"1\"/></part>"},
+    /* groups: not empty, each id and each part of a group once, known parts */
+    {"count=\"2\"/>", "count=\"2\"><group id=\"g1\" count=\"1\"/></part>"},
+    {"</parts>", "</parts><groups/>"},
+    {"</parts>", "</parts><groups><group id=\"g1\"/></groups>"},
+    {"</parts>", "</parts><groups><group id=\"g1\"><member part=\"p1\"/></group></groups>"},
+    {"</parts>", "</parts><groups><group id=\"g1\"><member part=\"p1\" count=\"0\"/></group></groups>"},
+    {"</parts>", "</parts><groups><group id=\"g1\"><member part=\"p9\" count=\"1\"/></group></groups>"},
+    {"</parts>", "</parts><groups><group id=\"g1\"><member part=\"p1\" count=\"1\"/><member part=\"p1\" count=\"1\"/></group></groups>"},
+    {"</parts>", "</parts><groups><group id=\"g1\"><member part=\"p1\" count=\"1\"/></group><group id=\"g1\"><member part=\"p1\" count=\"1\"/></group></groups>"},
     {"shape=\"s1\" count", "shape=\"s9\" count"},
     {"<allow pieceColor=\"c1\"", "<allow pieceColor=\"c9\""},
     {"maxHoles=\"1\"", "maxHoles=\"-1\""},

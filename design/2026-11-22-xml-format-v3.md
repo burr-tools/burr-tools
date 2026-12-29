@@ -199,7 +199,7 @@ Child elements of `<puzzle>` MUST appear in the fixed **definition-before-use** 
   - Shape IDs (`s1`, `s2`, …): unique within `<shapes>`.
   - Problem IDs (`prob1`, …): unique within `<problems>`.
   - Part IDs (`p1`, `p2`, …): unique within their `<problem>`.
-  - Group IDs (`g1`, `g2`, …): scoped to their `<problem>` (shared across `<part>`s belonging to the same group, distinct within each `<part>`).
+  - Group IDs (`g1`, `g2`, …): unique within their `<problem>`.
   - Placed-piece IDs (`p1`, `p2.1`, …): unique within their `<assembly>`.
   - An ID says which element is meant inside one file, and nothing else: a reader compares IDs and never looks into them. They are not kept from one save to the next. BurrTools numbers colours, shapes, parts and problems by their place in the list when it saves, so dragging shape `s6` in front of `s3` makes it `s3` and the old `s3` to `s5` become `s4` to `s6`; everything that refers to them is changed too. Version 2 numbered by position in the same way.
 - **Integers:** Strict canonical base-10 signed (`0|-?[1-9][0-9]*`) or unsigned (`0|[1-9][0-9]*`) integers with no leading `+`, no `-0`, no redundant leading zeros, no trailing characters, and full range checking. The components of a lattice vector (`n`, `t`, `dn`, `size`) lie in $[-2^{24}, 2^{24}]$, so that a reader can add many of them without overflow.
@@ -367,14 +367,19 @@ The bounds are on lattice coordinates, so the area looks like a box only on `bri
 
     <parts>
       <part id="p1" shape="s1" count="1"/>
-      <part id="p2" shape="s3" count="2">
-        <group id="g1" count="1"/>
-      </part>
-      <part id="p3" shape="s4" min="0" max="3">
-        <group id="g1" count="2"/>
-        <group id="g2" count="1"/>
-      </part>
+      <part id="p2" shape="s3" count="2"/>
+      <part id="p3" shape="s4" min="0" max="3"/>
     </parts>
+
+    <groups>
+      <group id="g1">
+        <member part="p2" count="1"/>
+        <member part="p3" count="2"/>
+      </group>
+      <group id="g2">
+        <member part="p3" count="1"/>
+      </group>
+    </groups>
 
     <colorRules>
       <allow pieceColor="c1" goalColor="c1"/>
@@ -402,7 +407,7 @@ The bounds are on lattice coordinates, so the area looks like a box only on `bri
 ```
 
 #### `<problem>` Elements and Rules
-Child elements MUST appear in the streaming order shown above (`<physicalModel>` on `bricks`, `<goal>?`, `<parts>?`, `<colorRules>?`, `<results>?`; inside `<results>`: `<solveStatus>?`, `<resume>?`, `<solutions>?`) so `<parts>` are always defined before `<resume>` and `<solutions>` reference them.
+Child elements MUST appear in the streaming order shown above (`<physicalModel>` on `bricks`, `<goal>?`, `<parts>?`, `<groups>?` (only after `<parts>`), `<colorRules>?`, `<results>?`; inside `<results>`: `<solveStatus>?`, `<resume>?`, `<solutions>?`) so `<parts>` are always defined before `<resume>` and `<solutions>` reference them.
 - **Attributes:** `id` (required, unique in `<problems>`), `name` (optional), `maxHoles` (optional non-negative integer; omitted means unlimited), `rotations` (optional boolean, default `"false"`; `"true"` only on `bricks`): whether the pieces may turn as well as slide. It is a setting of the problem, what a search is to try; whether a search did is `<solveStatus rotations>`, and solutions with turns are valid either way.
 - **`<goal shape="…"/>`:** Optional: the shape the pieces are to make (what a search looks for; what it found is in `<results>`). Omitted when none is assigned.
 - **`<parts>` / `<part>`:** Optional (non-empty when present).
@@ -411,7 +416,9 @@ Child elements MUST appear in the streaming order shown above (`<physicalModel>`
     - `count="N"` (`N >= 1`) → fixed count `N`.
     - Both `min="M"` and `max="N"` (`0 <= M <= N`, `N >= 1`) → piece range. `min == max` is the same as `count`, which a canonical writer SHOULD use for it.
     - Omitting both, mixing `count` with `min`/`max`, or `min > max` is a parse error.
-  - **Groups (one unified syntax):** Zero or more child `<group id="g1" count="C"/>` elements. Both `id` and `count` (`C >= 1`) are required; `count` is how many copies may be in that group, each group on its own: a copy that may go into either of two groups counts in both, so the counts may add up to more than `max`; group IDs within a single `<part>` must be distinct (multiple `<part>`s share the same group ID to form a common indivisible group).
+- **`<groups>` / `<group>`:** Optional (non-empty when present). When the pieces that are left all share a group, the disassembler need not take them apart.
+  - `<group id="…">` (`id` required, unique in `<problem>`) holds one or more `<member part="…" count="C"/>`, each part at most once.
+  - `count` (required, `C >= 1`) is how many copies of the part may be in that group, each group on its own: a copy that may go into either of two groups counts in both, so the counts of a part may add up to more than its `max`.
 - **`<colorRules>`:** Optional (non-empty when present). Contains `<allow pieceColor="cA" goalColor="cB"/>` pairs referencing `<color id="…">`: a piece cell of colour `cA` may fill a goal cell of colour `cB`. A neutral cell, on the piece or on the goal, fits any cell. A coloured piece cell fits a coloured goal cell **only when the pair is listed**, even when both have the same colour; without `<colorRules>`, no coloured piece cell fits a coloured goal cell. (This is BurrTools' rule since v1, `problem_c::placementAllowed`.)
 - **`<results>`:** Optional — the problem's results, **omitted when it has none** (unsolved); non-empty when present. Carries no `version` attribute and is read strictly (the whole file shares `<puzzle version="3">`, section 2.3).
 - **`<solveStatus>`** (in `<results>`): Optional — **omit completely when the problem is unsolved**. When present:
@@ -538,7 +545,7 @@ A `<disassembly>` is the list of what happens, one after the other: moves (`<sli
 2. **Moves:** each `<slide>` or `<rotation>` moves the pieces it names: distinct pieces that are there, not all of them; the others stay. No piece is pinned: a move names the pieces that move. (An animation player chooses the camera frame, e.g. keeping the heaviest part still.)
 3. **`<exit pieces="…" dn="…">`:** its pieces leave along the lattice vector `dn`; at least one piece stays. Only the direction counts, so `dn` is **primitive**: the greatest common divisor of its three components is 1 (`0 0 1`, never `0 0 2`). Every grid of version 3 has the lattice $\mathbb{Z}^3$, so this is the same rule on all of them.
 4. **A group that comes apart further:** when the pieces of an `<exit>` are themselves taken apart, the `<exit>` contains their list of moves and exits. It follows the same rules, with the exit's `pieces` as the pieces that are there. They start where they were just before the `<exit>`: the way out does not count, as it has no length. An `<exit>` with one piece is always empty.
-5. **End:** the last element of every list is an `<exit>`; moves after it would lead nowhere. Several pieces that remain at the end of a list, or that leave in an empty `<exit>`, are not taken apart further. A solver stops there when they form one indivisible group (all their parts share a `<group>` id), but a reader does not check that: the groups may have been edited after the search.
+5. **End:** the last element of every list is an `<exit>`; moves after it would lead nowhere. Several pieces that remain at the end of a list, or that leave in an empty `<exit>`, are not taken apart further. A solver stops there when they form one indivisible group (all their parts are members of one `<group>`), but a reader does not check that: the groups may have been edited after the search.
 6. **Independent parts:** what is inside an `<exit>` and what follows it concern different pieces, so a program may show them in either order.
 7. **Depth:** `<exit>`s nest at most 1000 deep. Readers go down recursively; a real disassembly stays far below. The length of a list has no such limit, but every `<exit>` takes at least one piece away, so there are fewer `<exit>`s than pieces.
 
@@ -794,7 +801,7 @@ Every v3 reader MUST enforce:
 | 8-bit turn indices (`TND = 255`) | Explicit symbolic `rot` names + primitive integer quaternions in `rot` for spheres |
 | `0xFFFFFFFF` sentinels & 32-bit `atoi` truncation | Omitted optional elements/attributes, 64-bit counters, `from_chars` |
 | `<shapes>` inside `<problem>`, `<bitmap>` for pairs | `<parts><part>`, `<colorRules><allow>` |
-| Dual group encoding, split resume state | One `<group>` syntax inside `<part>`; isolated `<resume>` block |
+| Dual group encoding, split resume state | One `<groups>` section; isolated `<resume>` block |
 | `±20000` sentinel destroying oblique removal directions | Explicit `<exit dn="…"/>` |
 | Unlabelled `left`/`removed` summary children | What is inside an `<exit>` belongs to the pieces that left, what follows it to the rest |
 | `piece 0` inversion hack | Unpinned `<slide>`/`<rotation>` naming the pieces that move |
