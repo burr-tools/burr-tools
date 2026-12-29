@@ -356,7 +356,7 @@ block.
   the node stays 48 bytes (implicit; an explicit move tag would be clearer
   if the layout is revisited).
 * `state_c` gets piece orientations and the rotation leading into it. Only
-  the v3 format keeps them (`<turn>`, with the path as a polyline:
+  the v3 format keeps them (`<rotation>`, with the path as a polyline:
   `design/2026-11-22-xml-format-v3.md` section 3.9): a puzzle with turns, a
   measured play or rotation settings of a problem is saved as v3 in a v2 envelope, which BurrTools 0.8 opens as
   an empty puzzle telling to upgrade; every other puzzle stays v2, which

@@ -863,7 +863,7 @@ TEST_CASE("problem: which rotation mode the solve state comes from, saved with i
 
   /* the file of a finished search says that it used turns, not which mode */
   auto back = reloadEdited(*f.puzzle, [](std::string & text) {
-    CHECK(text.find(" turns=\"true\"") != std::string::npos);
+    CHECK(text.find(" rotations=\"true\"", text.find("<solveStatus ")) != std::string::npos);
   });
   CHECK(back->getProblem(0)->solvedWithRotationMode(ROTATION_FAST));
   CHECK(back->getProblem(0)->searchDependsOnRotationModel());

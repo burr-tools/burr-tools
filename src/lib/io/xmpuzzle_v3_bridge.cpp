@@ -1566,7 +1566,7 @@ Problem ToV3::problem(const problem_c & pr, unsigned int idx, bool includeSoluti
     s.elapsedSeconds = static_cast<double>(BridgeAccess::usedTime(pr));
     if (st == SS_SOLVING || st == SS_SOLVED)
       if (const auto mode = BridgeAccess::rotationMode(pr))
-        s.turns = *mode != "off";
+        s.rotations = *mode != "off";
     p.solveStatus = s;
   }
 
@@ -2386,7 +2386,7 @@ void FromV3::problem(const Problem & p, size_t idx, std::vector<std::unique_ptr<
     std::optional<std::string> mode;
     if (p.resume && p.resume->rotationMode)
       mode = p.resume->rotationMode;
-    else if (st.turns && !*st.turns)
+    else if (st.rotations && !*st.rotations)
       mode = "off";
     BridgeAccess::setSolveRecord(pr,
                                  st.state == SolveState::Solving ? SS_SOLVING

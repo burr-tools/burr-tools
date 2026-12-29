@@ -185,7 +185,7 @@ struct SolveStatus {
   double elapsedSeconds = 0;
   /** whether the search took turns into account (and so its results
    *  depend on the physical model); none when unknown */
-  std::optional<bool> turns;
+  std::optional<bool> rotations;
 };
 
 /* ---- assemblies (section 3.8) ---- */

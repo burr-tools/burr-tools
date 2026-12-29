@@ -37,7 +37,7 @@
 #   grid-specific turn group and kindCount bounds, turns only on bricks about
 #   cube centres or corners, pairwise-disjoint piece sets, non-zero slides,
 #   primitive exits, min <= max, lower <= upper, bevel < (1 - play) / 2,
-#   <resume rotationMode> agreeing with <solveStatus turns>, etc.) are
+#   <resume rotationMode> agreeing with <solveStatus rotations>, etc.) are
 #   documented inline and MUST be enforced by every v3 reader (Spec §5.1).
 # =============================================================================
 
@@ -395,7 +395,7 @@ SolveStatusCommon =
   attribute elapsedSeconds { NonNegativeFiniteDouble }?,
   # Whether the search took turns into account, so that its results depend
   # on <physicalModel>; omitted when unknown (treated as "true").
-  attribute turns { Bool }?
+  attribute rotations { Bool }?
 
 SolveStatusSolving =
   element solveStatus {
@@ -419,7 +419,7 @@ Resume =
     attribute engine { NonEmptyToken },
     # The rotation mode the paused search ran with ("mixed": several runs with
     # different modes); omitted when unknown. Semantic invariant: needs
-    # <solveStatus turns>, "false" exactly for "off".
+    # <solveStatus rotations>, "false" exactly for "off".
     attribute rotationMode { "off" | "fast" | "balanced" | "slow" | "mixed" }?,
     ( ( ResumeState, ResumePending? )
     | ResumePending
@@ -551,7 +551,7 @@ Disassembly =
 #   - Within each <step>, the sub-moves' `pieces` sets are pairwise disjoint and
 #     their union does not hold all pieces that are there.
 MoveList =
-  ( ( Slide | Turn | Step )*, Exit )+
+  ( ( Slide | Rotation | Step )*, Exit )+
 
 # Two or more simultaneous slides that count as one move, on one clock: at the
 # time u in [0, 1] every sub-move has gone the fraction u of its way.
@@ -579,8 +579,8 @@ Slide =
 #   - Every segment takes an equal part of the move's time.
 #   - When <waypoints> is omitted, denotes the pure 2-point turn
 #     (0, 0, 0) -> (angle, 0, 0).
-Turn =
-  element turn {
+Rotation =
+  element rotation {
     attribute pieces { PieceIdList },
     attribute axis { "x" | "y" | "z" },
     # Two numbers `u v` in physical grid units in the right-handed in-plane

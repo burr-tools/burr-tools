@@ -214,7 +214,7 @@ const std::string base = R"(<puzzle version="3">
       <parts><part id="p1" shape="s1" count="2"/></parts>
       <colorRules><allow pieceColor="c1" goalColor="c1"/></colorRules>
       <results>
-      <solveStatus state="solved" assemblies="1" solutions="1" elapsedSeconds="0.5" turns="false"/>
+      <solveStatus state="solved" assemblies="1" solutions="1" elapsedSeconds="0.5" rotations="false"/>
       <solutions>
         <solution assemblySeq="1" solutionSeq="1">
           <clearance><play lower="0.01" upper="0.02" atBevel="0.03"/></clearance>
@@ -224,7 +224,7 @@ const std::string base = R"(<puzzle version="3">
           </assembly>
           <disassembly>
             <slide pieces="p1.2" dn="0 0 1"/>
-            <turn pieces="p1.1" axis="z" pivot="0.5 0.5" angle="90"><waypoints>0 0 0 45 0.01 0 90 0 0</waypoints></turn>
+            <rotation pieces="p1.1" axis="z" pivot="0.5 0.5" angle="90"><waypoints>0 0 0 45 0.01 0 90 0 0</waypoints></rotation>
             <exit pieces="p1.2" dn="1 0 0"/>
           </disassembly>
         </solution>
@@ -801,7 +801,7 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     /* tabled for later versions: paths, physical exits, incomplete/turn steps, k-way splits */
     {"<slide pieces=\"p1.2\" dn=\"0 0 1\"/>", "<step><slide pieces=\"p1.2\" dn=\"0 0 1\"/></step>"},
     {"<slide pieces=\"p1.2\" dn=\"0 0 1\"/>",
-     "<step><slide pieces=\"p1.2\" dn=\"0 0 1\"/><turn pieces=\"p1.1\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"90\"/></step>"},
+     "<step><slide pieces=\"p1.2\" dn=\"0 0 1\"/><rotation pieces=\"p1.1\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"90\"/></step>"},
     {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<separate><exit pieces=\"p1.2\" dn=\"1 0 0\"/></separate>"},
     {"<slide pieces=\"p1.2\"", "<path pieces=\"p1.2\"><poses format=\"translation\">0 0 0 0 1 0 0 1</poses></path><slide pieces=\"p1.2\""},
     {"<exit moves=\"3\" rotations=\"1\"/>", "<exit moves=\"3\" rotations=\"1\" splits=\"3\"/>"},
@@ -851,12 +851,12 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     {"maxHoles=\"1\"", "maxHoles=\"-1\""},
     /* solve status and resume */
     {"state=\"solved\"", "state=\"done\""},
-    {"turns=\"false\"", "turns=\"no\""},
+    {"rotations=\"false\"", "rotations=\"no\""},
     {"elapsedSeconds=\"0.5\"", "elapsedSeconds=\"-1\""},
     {"elapsedSeconds=\"0.5\"", "elapsedSeconds=\"NaN\""},
     {"assemblies=\"1\"", "assemblies=\"18446744073709551616\""},
-    {"turns=\"false\"/>", "turns=\"false\"/><resume engine=\"x\"><state>1</state></resume>"},
-    {"turns=\"false\"/>", "turns=\"false\" rotationMode=\"off\"/>"},
+    {"rotations=\"false\"/>", "rotations=\"false\"/><resume engine=\"x\"><state>1</state></resume>"},
+    {"rotations=\"false\"/>", "rotations=\"false\" rotationMode=\"off\"/>"},
     /* clearance */
     {"lower=\"0.01\"", "lower=\"0.03\""},
     {"atBevel=\"0.03\"", "atBevel=\"-0.03\""},
@@ -929,7 +929,7 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     const std::string prism = edit(base, "<grid type=\"bricks\"/>", "<grid type=\"triangular-prism\"/>");
     CHECK(failsWith(prism, "<physicalModel> needs the bricks grid"));
     const std::string noModel = edit(prism, "<physicalModel play=\"0.05\" bevel=\"0.03\"/>", "");
-    CHECK(failsWith(noModel, "<turn> needs the bricks grid"));
+    CHECK(failsWith(noModel, "<rotation> needs the bricks grid"));
     CHECK(failsWith(edit(noModel, "maxHoles=\"1\"", "rotations=\"true\""), "rotations=\"true\" needs the bricks grid"));
   }
   /* whether the pieces may turn: false unless the file says so */
@@ -940,8 +940,8 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
   {
     const std::string solving = edit(base, "state=\"solved\"", "state=\"solving\"");
     auto paused = [&](const std::string & turns, const std::string & mode) {
-      return edit(solving, "turns=\"false\"/>",
-                  "turns=\"" + turns + "\"/><resume engine=\"x\" rotationMode=\"" + mode + "\"><state>1</state></resume>");
+      return edit(solving, "rotations=\"false\"/>",
+                  "rotations=\"" + turns + "\"/><resume engine=\"x\" rotationMode=\"" + mode + "\"><state>1</state></resume>");
     };
     CHECK_NOTHROW(read(paused("false", "off")));
     CHECK_NOTHROW(read(paused("true", "slow")));
@@ -954,13 +954,13 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     const size_t a = base.find("<assembly>"), b = base.find("</assembly>") + 11;
     const std::string assembly = base.substr(a, b - a);
     auto pending = [&](const std::string & item) {
-      return edit(solving, "turns=\"false\"/>", "turns=\"false\"/><resume engine=\"x\"><pending>" + item + assembly +
+      return edit(solving, "rotations=\"false\"/>", "rotations=\"false\"/><resume engine=\"x\"><pending>" + item + assembly +
                                                   "</item></pending></resume>");
     };
     CHECK_NOTHROW(read(pending("<item>")));
     CHECK(failsWith(pending("<item assemblySeq=\"1\">"), "assemblySeq"));
-    CHECK(failsWith(edit(solving, "turns=\"false\"/>",
-                         "turns=\"false\"/><resume engine=\"x\" nextSeq=\"2\"><state>1</state></resume>"),
+    CHECK(failsWith(edit(solving, "rotations=\"false\"/>",
+                         "rotations=\"false\"/><resume engine=\"x\" nextSeq=\"2\"><state>1</state></resume>"),
                     "nextSeq"));
   }
 
@@ -1162,9 +1162,9 @@ TEST_CASE("v3: unified rot (named + quaternion), coordinated <step>, and <worksp
     CHECK(step->moves[1].dn == IVec3{0, 0, 1});
     CHECK(firstDifference(xml, write(back, Envelope::Standalone)) == "");
 
-    /* <step> with <turn> is rejected */
+    /* <step> with <rotation> is rejected */
     CHECK_THROWS_AS(read(edit(xml, "<slide pieces=\"p1.3\" dn=\"0 0 1\" />",
-                              "<turn pieces=\"p1.3\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"90\" />")),
+                              "<rotation pieces=\"p1.3\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"90\" />")),
                     FormatError);
 
     /* <step> moving all pieces is rejected */
@@ -1499,7 +1499,7 @@ TEST_CASE("v3: an inverted turn is saved as the others following the path", "[v3
   auto back = bttest::savedAndLoaded(*p, &file);
   /* piece 1 turned in memory; piece 0 followed the path relative to it,
    * and the file names piece 0 (part p1) with the path's sense */
-  CHECK(file.find("<turn pieces=\"p1\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"-90\" />") != std::string::npos);
+  CHECK(file.find("<rotation pieces=\"p1\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"-90\" />") != std::string::npos);
 
   const stateRotation_t * t = bttest::firstTurn(*back);
   REQUIRE(t != nullptr);
@@ -1522,7 +1522,7 @@ TEST_CASE("v3: an inverted turn is saved as the others following the path", "[v3
   /* the same turn not inverted: piece 1 follows the path itself */
   r.inverse = false;
   auto plain = bttest::savedAndLoaded(*bttest::puzzleWithTurn(r), &file);
-  CHECK(file.find("<turn pieces=\"p2\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"-90\" />") != std::string::npos);
+  CHECK(file.find("<rotation pieces=\"p2\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"-90\" />") != std::string::npos);
   REQUIRE(bttest::firstTurn(*plain));
   CHECK_FALSE(bttest::firstTurn(*plain)->inverse);
 }

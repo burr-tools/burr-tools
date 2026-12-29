@@ -568,7 +568,7 @@ TEST_CASE("fixed rotation paths of every kind are saved as their polyline", "[ro
     const auto [text, p] = save(spec);
     /* the file does not name the family: it can change without the format */
     CHECK(text.find("amount") == std::string::npos);
-    CHECK(text.find("<turn ") != std::string::npos);
+    CHECK(text.find("<rotation ") != std::string::npos);
     /* the pure turn is written without a polyline and stays pure */
     CHECK(p.kind == (spec.kind == PATH_PURE ? PATH_PURE : PATH_PLANNED));
     CHECK(p.sense == spec.sense);
@@ -619,7 +619,7 @@ TEST_CASE("a turn with a truncated or impossible path is rejected on loading", "
   /* the axis is a letter, the angle a quarter turn on bricks */
   auto withTurn = [&](const std::string & from, const std::string & to) {
     std::string text = file;
-    const size_t at = text.find(from, text.find("<turn "));
+    const size_t at = text.find(from, text.find("<rotation "));
     REQUIRE(at != std::string::npos);
     text.replace(at, from.size(), to);
     std::istringstream in(text);

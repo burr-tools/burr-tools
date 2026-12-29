@@ -892,7 +892,7 @@ Part Reader::part(pugi::xml_node n)
 
 SolveStatus Reader::solveStatus(pugi::xml_node n)
 {
-  attrs(n, {"state", "assemblies", "solutions", "elapsedSeconds", "turns"});
+  attrs(n, {"state", "assemblies", "solutions", "elapsedSeconds", "rotations"});
   SolveStatus s;
   std::string_view st = req(n, "state");
   if (st == "solving") s.state = SolveState::Solving;
@@ -906,8 +906,8 @@ SolveStatus Reader::solveStatus(pugi::xml_node n)
     if (s.elapsedSeconds < 0 || (*a)[0] == '-')
       fail(n, "'elapsedSeconds' must not be negative");
   }
-  if (auto t = opt(n, "turns"))
-    s.turns = boolean(n, "turns", *t);
+  if (auto t = opt(n, "rotations"))
+    s.rotations = boolean(n, "rotations", *t);
   Children(*this, n).end();
   return s;
 }
@@ -1041,7 +1041,7 @@ void Reader::moveList(Children & c, std::vector<Separation> & to)
     while (true) {
       if (auto x = c.opt("slide")) {
         s.moves.emplace_back(slide(x));
-      } else if (auto y = c.opt("turn")) {
+      } else if (auto y = c.opt("rotation")) {
         s.moves.emplace_back(turn(y));
       } else if (auto z = c.opt("step")) {
         attrs(z, {});
@@ -1585,8 +1585,8 @@ void Validator::problem(const Problem & p)
       if (!validRotationMode(*p.resume->rotationMode))
         fail(ctx, "unknown rotation mode");
       /* the mode says whether the search takes turns */
-      if (!p.solveStatus->turns || *p.solveStatus->turns != (*p.resume->rotationMode != "off"))
-        fail(ctx, "<resume rotationMode> and <solveStatus turns> disagree");
+      if (!p.solveStatus->rotations || *p.solveStatus->rotations != (*p.resume->rotationMode != "off"))
+        fail(ctx, "<resume rotationMode> and <solveStatus rotations> disagree");
     }
   }
   if (p.solveStatus) {
@@ -1773,20 +1773,20 @@ void Validator::separation(const Separation & s, unsigned int self, size_t & cou
       fail(sctx, "<slide> dn must not be zero");
   };
   auto validateTurn = [&](const Turn & t) {
-    movers(t.pieces, "<turn>");
+    movers(t.pieces, "<rotation>");
     if (t.axis > 2)
-      fail(sctx, "<turn> axis must be x, y or z");
+      fail(sctx, "<rotation> axis must be x, y or z");
     /* version 3 turns: quarter turns on the cube grid that are grid
      * symmetries, about a cube centre or a cube corner */
     if (doc.grid != GridId::Bricks)
-      fail(sctx, std::string("<turn> needs the bricks grid, not ") + gridName(doc.grid));
+      fail(sctx, std::string("<rotation> needs the bricks grid, not ") + gridName(doc.grid));
     if (t.angle != 90 && t.angle != -90)
-      fail(sctx, "<turn> angle must be 90 or -90");
+      fail(sctx, "<rotation> angle must be 90 or -90");
     {
       const double du = 2 * t.pivotU, dv = 2 * t.pivotV;
       if (!(std::abs(du) <= 1e9 && std::abs(dv) <= 1e9) || du != std::floor(du) || dv != std::floor(dv) ||
           (static_cast<long long>(du) - static_cast<long long>(dv)) % 2 != 0)
-        fail(sctx, "<turn> pivot must be a cube centre (two integers) or a cube corner (two halves)");
+        fail(sctx, "<rotation> pivot must be a cube centre (two integers) or a cube corner (two halves)");
     }
     if (!t.waypoints.empty()) {
       if (t.waypoints.size() < 2)
@@ -2110,7 +2110,7 @@ void Writer::problemResultsPreSolutions(pugi::xml_node res, const Problem & p)
     attr(s, "assemblies", std::to_string(p.solveStatus->assemblies));
     attr(s, "solutions", std::to_string(p.solveStatus->solutions));
     attr(s, "elapsedSeconds", fmtDouble(p.solveStatus->elapsedSeconds));
-    if (p.solveStatus->turns) attr(s, "turns", *p.solveStatus->turns ? "true" : "false");
+    if (p.solveStatus->rotations) attr(s, "rotations", *p.solveStatus->rotations ? "true" : "false");
   }
   if (p.resume) {
     auto r = res.append_child("resume");
@@ -2209,7 +2209,7 @@ void Writer::moveList(pugi::xml_node parent, const std::vector<Separation> & lis
     attr(x, "dn", ivec(sl.dn));
   };
   auto writeTurn = [&](pugi::xml_node dst, const Turn & t) {
-    auto x = dst.append_child("turn");
+    auto x = dst.append_child("rotation");
     attr(x, "pieces", joinIds(t.pieces));
     attr(x, "axis", axisName(t.axis));
     attr(x, "pivot", fmtDouble(t.pivotU) + " " + fmtDouble(t.pivotV));

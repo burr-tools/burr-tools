@@ -1,6 +1,6 @@
 # BurrTools XML File Format v3 (Embedded in v2)
 
-**Date:** 2026-11-22 (updated 2026-11-30: one format version per file, tabled features, labelled summaries, workspaces; 2026-12-01: turns as grid symmetries in degrees, primitive exits, per-kind cell tables, `turns` and the paused search's rotation mode, colour rule semantics, one lattice basis for spheres and octahedral-tetrahedra, release-only version comparison; 2026-12-08: unified `rot`, coordinated `<step>` of `<slide>`s; 2026-12-12: single-version rule, 5 normative grids, strict `<workspace><param name="box">`; 2026-12-23: `<cellArea>`; 2026-12-24: flat disassemblies, lists of cell kinds, `<goal>`, what a slide is, one clock per `<step>`, rules for later grids)  
+**Date:** 2026-11-22 (updated 2026-11-30: one format version per file, tabled features, labelled summaries, workspaces; 2026-12-01: turns as grid symmetries in degrees, primitive exits, per-kind cell tables, `<solveStatus rotations>` and the paused search's rotation mode, colour rule semantics, one lattice basis for spheres and octahedral-tetrahedra, release-only version comparison; 2026-12-08: unified `rot`, coordinated `<step>` of `<slide>`s; 2026-12-12: single-version rule, 5 normative grids, strict `<workspace><param name="box">`; 2026-12-23: `<cellArea>`; 2026-12-24: flat disassemblies, lists of cell kinds, `<goal>`, what a slide is, one clock per `<step>`, rules for later grids)  
 **Status:** Specification for file format version 3.  
 **Schema:** [`design/2026-11-22-xml-format-v3.rnc`](2026-11-22-xml-format-v3.rnc) (RELAX NG Compact; verified with `trang`, `jing -c`, and `xmllint --relaxng`)  
 **Scope:** A clean-slate XML puzzle file format (`<puzzle version="3">`) embedded inside a legacy `<puzzle version="2">` compatibility shell (issue #218), covering rotation moves ([`design/2026-10-19-rotation-moves.md`](2026-10-19-rotation-moves.md)), `(n, k)` grid cell addressing, integer quaternion sphere turns, coordinated simultaneous slides (`<step>`), and clean separation between the v3 XML codec and core solver classes.
@@ -381,7 +381,7 @@ The bounds are on lattice coordinates, so the area looks like a box only on `bri
     </colorRules>
 
     <results>
-      <solveStatus state="solving" assemblies="1420" solutions="18" elapsedSeconds="4.73" turns="true"/>
+      <solveStatus state="solving" assemblies="1420" solutions="18" elapsedSeconds="4.73" rotations="true"/>
 
       <resume engine="assembler1:2.2:a1b2c3d4e5f60718" rotationMode="balanced">
         <state>1 3 16 ...</state>
@@ -402,7 +402,7 @@ The bounds are on lattice coordinates, so the area looks like a box only on `bri
 
 #### `<problem>` Elements and Rules
 Child elements MUST appear in the streaming order shown above (`<physicalModel>` on `bricks`, `<goal>?`, `<parts>?`, `<colorRules>?`, `<results>?`; inside `<results>`: `<solveStatus>?`, `<resume>?`, `<solutions>?`) so `<parts>` are always defined before `<resume>` and `<solutions>` reference them.
-- **Attributes:** `id` (required, unique in `<problems>`), `name` (optional), `maxHoles` (optional non-negative integer; omitted means unlimited), `rotations` (optional boolean, default `"false"`; `"true"` only on `bricks`): whether the pieces may turn as well as slide. It is a setting of the problem, what a search is to try; whether a search did is `<solveStatus turns>`, and solutions with turns are valid either way.
+- **Attributes:** `id` (required, unique in `<problems>`), `name` (optional), `maxHoles` (optional non-negative integer; omitted means unlimited), `rotations` (optional boolean, default `"false"`; `"true"` only on `bricks`): whether the pieces may turn as well as slide. It is a setting of the problem, what a search is to try; whether a search did is `<solveStatus rotations>`, and solutions with turns are valid either way.
 - **`<goal shape="…"/>`:** Optional: the shape the pieces are to make (what a search looks for; what it found is in `<results>`). Omitted when none is assigned.
 - **`<parts>` / `<part>`:** Optional (non-empty when present).
   - `id` (required, unique in `<problem>`), `shape` (required, references `<shape id="…">`).
@@ -420,10 +420,10 @@ Child elements MUST appear in the streaming order shown above (`<physicalModel>`
     - `"unknown"` — solutions exist, but completeness is unknown (e.g. edited problem or externally imported solutions).
   - `assemblies`, `solutions` (optional, default `"0"`): 64-bit unsigned integers (`0 .. 2^64 - 1`).
   - `elapsedSeconds` (optional, default `"0"`): non-negative finite floating-point seconds.
-  - `turns` (optional boolean): whether the search took rotation moves into account. `"false"`: it did not, so its assemblies and solutions do not depend on `<physicalModel>`, and a program keeps them when the model changes. `"true"`: they depend on it. Omitted when unknown, which readers treat as `"true"`. (The rotation mode itself is a setting of the paused search, `<resume rotationMode>`.)
+  - `rotations` (optional boolean): whether the search took rotation moves into account. `"false"`: it did not, so its assemblies and solutions do not depend on `<physicalModel>`, and a program keeps them when the model changes. `"true"`: they depend on it. Omitted when unknown, which readers treat as `"true"`. (The rotation mode itself is a setting of the paused search, `<resume rotationMode>`.)
 - **`<resume>`** (in `<results>`; sole engine-opaque section — search progress storage only): Optional, valid ONLY when `<solveStatus state="solving"/>` is present. External tools MAY ignore or discard `<resume>` safely without affecting the puzzle definition or already-discovered `<solutions>`:
   - `engine` (required): non-empty opaque solver/engine/version/fingerprint identifier.
-  - `rotationMode` (optional): `"off" | "fast" | "balanced" | "slow" | "mixed"` — the rotation mode the paused search ran with (`"mixed"`: runs with different modes, so it continues in none). A program continues the search only with the same mode. Omitted when unknown. When present, `<solveStatus turns>` must be present and agree: `"false"` exactly when the mode is `"off"`. Like the rest of `<resume>`, these names belong to the program that wrote them, not to the puzzle.
+  - `rotationMode` (optional): `"off" | "fast" | "balanced" | "slow" | "mixed"` — the rotation mode the paused search ran with (`"mixed"`: runs with different modes, so it continues in none). A program continues the search only with the same mode. Omitted when unknown. When present, `<solveStatus rotations>` must be present and agree: `"false"` exactly when the mode is `"off"`. Like the rest of `<resume>`, these names belong to the program that wrote them, not to the puzzle.
   - `<state>` (optional): opaque engine search state text (may be omitted if assembly enumeration finished and only `<pending>` disassembly items remain).
   - `<pending>` (optional, non-empty when present): one or more `<item><assembly>…</assembly></item>` elements found before pause and awaiting disassembly.
   - At least one of `<state>` or `<pending>` MUST be present.
@@ -518,7 +518,7 @@ Using symbolic names instead of integer table indices eliminates all dependence 
 
 #### `<disassembly>`: a List of Moves and Exits
 
-A `<disassembly>` is the list of what happens, one after the other: moves (`<slide>`, `<turn>`, `<step>`) and `<exit>`s, in which some pieces leave the others for good.
+A `<disassembly>` is the list of what happens, one after the other: moves (`<slide>`, `<rotation>`, `<step>`) and `<exit>`s, in which some pieces leave the others for good.
 
 ```xml
 <disassembly>
@@ -527,14 +527,14 @@ A `<disassembly>` is the list of what happens, one after the other: moves (`<sli
     <slide pieces="p2" dn="0 1 0"/>         <!-- ... and then come apart -->
     <exit pieces="p3" dn="0 1 0"/>
   </exit>
-  <turn pieces="p4" axis="z" pivot="1.5 2.5" angle="90"/>   <!-- p1 p4 p5 p6 are left -->
+  <rotation pieces="p4" axis="z" pivot="1.5 2.5" angle="90"/>   <!-- p1 p4 p5 p6 are left -->
   <exit pieces="p6" dn="0 0 1"/>
   <exit pieces="p4 p5" dn="0 0 1"/>         <!-- not taken apart further -->
 </disassembly>
 ```
 
 1. **The pieces that are there:** at the start of the `<disassembly>`, all pieces placed in the `<assembly>`. An `<exit>` takes its `pieces` away, and the list goes on with the rest. Nothing repeats who is left: a reader keeps the set while it reads.
-2. **Moves:** each `<slide>` or `<turn>` moves the pieces it names: distinct pieces that are there, not all of them; the others stay. No piece is pinned: a move names the pieces that move. (An animation player chooses the camera frame, e.g. keeping the heaviest part still.)
+2. **Moves:** each `<slide>` or `<rotation>` moves the pieces it names: distinct pieces that are there, not all of them; the others stay. No piece is pinned: a move names the pieces that move. (An animation player chooses the camera frame, e.g. keeping the heaviest part still.)
 3. **`<exit pieces="…" dn="…">`:** its pieces leave along the lattice vector `dn`; at least one piece stays. Only the direction counts, so `dn` is **primitive**: the greatest common divisor of its three components is 1 (`0 0 1`, never `0 0 2`). Every grid of version 3 has the lattice $\mathbb{Z}^3$, so this is the same rule on all of them.
 4. **A group that comes apart further:** when the pieces of an `<exit>` are themselves taken apart, the `<exit>` contains their list of moves and exits. It follows the same rules, with the exit's `pieces` as the pieces that are there. They start where they were just before the `<exit>`: the way out does not count, as it has no length. An `<exit>` with one piece is always empty.
 5. **End:** the last element of every list is an `<exit>`; moves after it would lead nowhere. Several pieces that remain at the end of a list, or that leave in an empty `<exit>`, are not taken apart further. A solver stops there when they form one indivisible group (all their parts share a `<group>` id), but a reader does not check that: the groups may have been edited after the search.
@@ -547,7 +547,7 @@ A `<disassembly>` is the list of what happens, one after the other: moves (`<sli
 ##### `<slide pieces="…" dn="dx dy dz"/>`
 Moves `pieces` by the non-zero lattice vector `dn`, in whole steps of the grid: the pieces are on cells of the grid after every step, and **the grid alone gives the path between**. The direction `dn` with its common divisor $m$ taken out is one step, and the slide makes $m$ of them. On every grid of version 3 the path is the straight line, at constant speed. (On grids with an axis it need not be, section 3.10.) Here the length counts: one `<slide>` is one move however far it goes.
 
-This is the difference to a `<turn>`: there the disassembler has chosen a centre and may have planned a path, and the pieces are off the grid until the end. Whether a move looks like a rotation does not matter.
+This is the difference to a `<rotation>`: there the disassembler has chosen a centre and may have planned a path, and the pieces are off the grid until the end. Whether a move looks like a rotation does not matter.
 
 ##### `<step>`: Simultaneous Slides
 ```xml
@@ -560,19 +560,19 @@ Two or more `<slide>`s that happen at the same time and count as one move. Their
 
 **One clock:** all sub-moves start together and end together. At the time $u \in [0, 1]$ every slide has gone the fraction $u$ of its way, so above, `p1` has moved by $(u, 0, 0)$ and `p2` and `p3` by $(0, 2u, 0)$. Sub-moves of different length therefore have different speeds, and the pieces need not be on the grid before the end of the `<step>`.
 
-##### `<turn>` — Planar Axial Rotation Move
+##### `<rotation>` — Planar Axial Rotation Move
 ```xml
 <!-- Pure 90-degree turn (<waypoints> omitted) -->
-<turn pieces="p2" axis="z" pivot="1.5 2.5" angle="90"/>
+<rotation pieces="p2" axis="z" pivot="1.5 2.5" angle="90"/>
 
 <!-- Planned turn with explicit polyline -->
-<turn pieces="p2 p3" axis="z" pivot="2 1" angle="-90">
+<rotation pieces="p2 p3" axis="z" pivot="2 1" angle="-90">
   <waypoints>
     0 0 0
     -5.625 0.014644660940672622 0
     -90 0 0
   </waypoints>
-</turn>
+</rotation>
 ```
 Version 3 turns are quarter turns on the `bricks` grid that are symmetries of the grid, so the turned pieces end on the lattice and every later move and exit stays a lattice motion. (Other angles, other pivots and turns on the other grids are tabled, section 3.10.)
 - `pieces` (required): the pieces that turn.
@@ -603,7 +603,7 @@ When the moves are dropped, the `<exit>`s and the move counts are kept, in the s
 
 Not in version 3, because nothing writes them yet; each comes with the version that first writes it, and is specified when a program produces and tests it:
 
-- `<turn>` in `<step>`, several `<exit>`s in one `<step>` (a puzzle that falls into three or more parts at once), continuous 6-DOF motion (`<path>` with keyframed poses), and exits in non-lattice directions.
+- `<rotation>` in `<step>`, several `<exit>`s in one `<step>` (a puzzle that falls into three or more parts at once), continuous 6-DOF motion (`<path>` with keyframed poses), and exits in non-lattice directions.
 - Turns other than quarter turns about cube centres and corners on `bricks`, and turns on the other grids.
 - Further grids (`hexagonal-prism`, `cairo-prism`, cylindrical and helical grids) and extensible `<workspace><param>` keys beyond `box`.
 - Puzzle metadata `<meta><title>`, `<meta><author>`, and colour labels (`<color name="…">`) — deferred until `puzzle_c` stores them.
@@ -621,9 +621,9 @@ So that the parts that are developed side by side fit together, and nothing in v
 - **`<slide>` on grids with an axis** (section 3.9 defines a slide by the path the grid gives it, not as a straight line):
   - On a cylinder, `dn="s 0 0"` goes $|s|$ sectors about the axis, $0 < |s| < N$, and `dn="0 0 l"` goes along it; one slide does one of the two. The sign says which way round: 5 sectors one way and 1 the other way end at the same place on 6 sectors, but are different moves, which other pieces can block differently.
   - On a helix, a step along the thread is a screw. It is a `<slide>` too, and the grid says what one step is.
-  - No such slide counts as a turn in `turns` and `rotations`: the disassembler chooses no centre and plans no path, and checks it cell by cell like any other slide.
+  - No such slide counts as a rotation in `<solveStatus rotations>` and `<exit rotations>`: the disassembler chooses no centre and plans no path, and checks it cell by cell like any other slide.
   - `<exit dn>` names a direction in which the pieces get away. About a cylinder's axis there is none, so that is never an `<exit>`; along a helix's thread there can be.
-- **Turns in `<step>`:** the clock of section 3.9 holds for them: all sub-moves share the same time $u \in [0, 1]$, and a `<turn>` with waypoints has each of *its own* segments take an equal part of it, however many another sub-move has. Without this rule the file would not say how far one piece has turned when another is halfway, and so not whether they collide.
+- **Turns in `<step>`:** the clock of section 3.9 holds for them: all sub-moves share the same time $u \in [0, 1]$, and a `<rotation>` with waypoints has each of *its own* segments take an equal part of it, however many another sub-move has. Without this rule the file would not say how far one piece has turned when another is halfway, and so not whether they collide.
 
 ## 4. Complete Examples
 
@@ -704,7 +704,7 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
           <part id="p2" shape="s2" count="1"/>
         </parts>
         <results>
-          <solveStatus state="solved" assemblies="1" solutions="1" elapsedSeconds="0.042" turns="true"/>
+          <solveStatus state="solved" assemblies="1" solutions="1" elapsedSeconds="0.042" rotations="true"/>
           <solutions>
             <solution assemblySeq="1" solutionSeq="1">
               <clearance>
@@ -716,13 +716,13 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
                 <place id="p2" part="p2" rot="z90" t="1 0 1"/>
               </assembly>
               <disassembly>
-                <turn pieces="p2" axis="z" pivot="1.5 1.5" angle="90">
+                <rotation pieces="p2" axis="z" pivot="1.5 1.5" angle="90">
                   <waypoints>
                     0 0 0
                     45 0.02 0.02
                     90 0 0
                   </waypoints>
-                </turn>
+                </rotation>
                 <exit pieces="p2" dn="0 0 1"/>
               </disassembly>
             </solution>
@@ -756,12 +756,12 @@ Every v3 reader MUST enforce:
 1. **Strict numeric parsing (`std::from_chars`):** No `atoi`, no leading `+` on numbers, no trailing garbage, no overflow, no `NaN` or `Inf`.
 2. **Referential integrity:** Every `color`, `shape`, `part`, and `piece` ID must resolve to a defined ID in its enclosing scope; duplicate IDs in the same scope are rejected.
 3. **Geometry invariants:** Every `n`, `t`, `dn`, and `size` is a 3-tuple; every kind in `k` is in `[0, K)`; no cell appears twice in a `<shape>` (`k` lists and `<cellArea>`s expanded), and all shapes together have at most $2^{24}$; `rot` belongs to the enclosing grid's turn group; sphere `q` is non-zero, primitive, and canonical-sign.
-4. **Problem invariants:** On `bricks` every `<problem>` has a `<physicalModel>`; on the other grids none has one, nor `rotations="true"`. `<results>` carries no `version` attribute and, when present, is non-empty. `<resume rotationMode>` requires `<solveStatus turns>`, `"false"` exactly for `"off"`. Fixed `<part count="N">` has `N >= 1`; ranged `<part min="M" max="N">` has `0 <= M <= N` and `N >= 1`; `<assembly>` placed-copy counts satisfy `count <= max`. They may be below `min`: released files hold such solutions (a problem edited after its search), and a reader keeps them.
+4. **Problem invariants:** On `bricks` every `<problem>` has a `<physicalModel>`; on the other grids none has one, nor `rotations="true"`. `<results>` carries no `version` attribute and, when present, is non-empty. `<resume rotationMode>` requires `<solveStatus rotations>`, `"false"` exactly for `"off"`. Fixed `<part count="N">` has `N >= 1`; ranged `<part min="M" max="N">` has `0 <= M <= N` and `N >= 1`; `<assembly>` placed-copy counts satisfy `count <= max`. They may be below `min`: released files hold such solutions (a problem edited after its search), and a reader keeps them.
 5. **Disassembly invariants:**
    - Empty `<disassembly/>` or `<disassemblySummary/>` is valid only when the assembly contains a single placed piece or all placed pieces belong to one indivisible `<group>`.
    - The last element of every list of moves (in `<disassembly>`, and in an `<exit>` that has one) is an `<exit>`.
    - The pieces of every move and exit are distinct pieces that are there at that point (section 3.9), not all of them; every `<step>` contains at least 2 `<slide>` sub-moves with pairwise disjoint `pieces` sets whose union does not hold all pieces that are there; a slide's `dn` is non-zero, an exit's `dn` is primitive (gcd 1).
-   - `<turn>` is on `bricks`, its `angle` is `90` or `-90` and its `pivot` two integers or two halves; when `<waypoints>` is present, it starts at exactly `0 0 0`, ends at exactly `angle 0 0`, and has finite bounded shifts/angles.
+   - `<rotation>` is on `bricks`, its `angle` is `90` or `-90` and its `pivot` two integers or two halves; when `<waypoints>` is present, it starts at exactly `0 0 0`, ends at exactly `angle 0 0`, and has finite bounded shifts/angles.
    - An `<exit>` with moves of its own has at least 2 `pieces`. Several pieces left without further moves are not taken apart further, whatever the problem's groups are now. `<exit>`s nest at most 1000 deep.
    - In `<disassemblySummary>`, every `<exit>` satisfies `rotations <= moves - 1`.
 6. **Shapes:** a `<workspace>` contains all of its shape's cells; only `<param name="box" .../>` is valid in v3, and its `value` is three positive integers.
@@ -796,7 +796,7 @@ Every v3 reader MUST enforce:
 | Dual group encoding, split resume state | One `<group>` syntax inside `<part>`; isolated `<resume>` block |
 | `±20000` sentinel destroying oblique removal directions | Explicit `<exit dn="…"/>` |
 | Unlabelled `left`/`removed` summary children | What is inside an `<exit>` belongs to the pieces that left, what follows it to the rest |
-| `piece 0` inversion hack | Unpinned `<slide>`/`<turn>` naming the pieces that move |
+| `piece 0` inversion hack | Unpinned `<slide>`/`<rotation>` naming the pieces that move |
 | Cryptic off-by-one `<separationInfo>` | `<disassemblySummary><exit moves="…" rotations="…">`, in the order of the disassembly |
 | Single-space parsers & raw crash in BurrTools ≤ 0.8 | Whitespace-insensitive XML 1.0 embedded in issue #218 v2 shell |
 
@@ -939,8 +939,8 @@ A native orientation's turn name is found by matching (a shape without symmetrie
 - **Shape boxes:** brick shapes keep their editor box as `<workspace n size>`; the other grids keep it as `<workspace><param name="box">` (BurrTools' voxels), and a loaded shape's box is that box, grown where the cells reach beyond it, else the cells' extent from the origin (shifted by whole grid periods when a coordinate is negative). Hotspots are not stored; loaded shapes keep the default hotspot.
 - **Legacy removals:** released files from before 0.8 moved removed pieces by ±10000/±30000 rather than 20000 × direction. The bridge recovers the direction from the sign (as the animation does) and scales it to the smallest lattice translation; every exit is written primitive.
 - **Legacy text:** comments and names that are not UTF-8 are taken as Latin-1 (older versions wrote the platform encoding) and converted; control characters XML forbids are dropped. The reader rejects text that is not valid XML 1.0 UTF-8.
-- **Rotation mode:** `problem_c`'s rotation mode is written as `<solveStatus turns>` (`"false"` for `off`) and, with a paused search, as `<resume rotationMode>`. Loading sets the mode from `<resume rotationMode>`, else to `off` for `turns="false"`, else leaves it unknown. A search in a v2 file counts as `off`.
-- **Turns in memory:** `master` keeps a separation's first piece in place during a turn (`stateRotation_t::inverse`). `toV3` names the pieces that follow the certified polyline (the others when inverted) and tracks the resulting frame change for later steps; `fromV3` turns a `<turn>` that moves the separation's first piece back into the inverted form. Slides and exits are stored as they are (older files move any piece).
+- **Rotation mode:** `problem_c`'s rotation mode is written as `<solveStatus rotations>` (`"false"` for `off`) and, with a paused search, as `<resume rotationMode>`. Loading sets the mode from `<resume rotationMode>`, else to `off` for `turns="false"`, else leaves it unknown. A search in a v2 file counts as `off`.
+- **Turns in memory:** `master` keeps a separation's first piece in place during a turn (`stateRotation_t::inverse`). `toV3` names the pieces that follow the certified polyline (the others when inverted) and tracks the resulting frame change for later steps; `fromV3` turns a `<rotation>` that moves the separation's first piece back into the inverted form. Slides and exits are stored as they are (older files move any piece).
 - **Path families:** v3 stores polylines. A pure turn is written without `<waypoints>` and loads as `PATH_PURE`; every other path loads as `PATH_PLANNED` with the same polyline: the shifts bit for bit, the angles converted between `master`'s radians and the file's degrees (within about $10^{-16}$, far below any play; the ends are exact).
 - **Disassemblies in memory:** `master` keeps a binary tree with one `separation_c` per `<exit>`: its removed part is what the `<exit>` contains, its left part what follows it. `v3::Disassembly` is the file's list (`Separation`: the moves up to an `<exit>`, the `<exit>` and the list inside it), and the bridge converts between the two.
 - **Physical model:** a problem that stores none is written with the one in force (`rotationModelOf`) and holds it as its own after loading.

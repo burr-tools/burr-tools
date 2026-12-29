@@ -407,7 +407,7 @@ TEST_CASE("AAA_most_rotations comes apart only with rotation moves", "[rotations
     CHECK(withTurn.needsV3());
     CHECK(file.find("<puzzle version=\"2\">") != std::string::npos);
     CHECK(file.find("<puzzle version=\"3\">") != std::string::npos);
-    CHECK(file.find("<turn ") != std::string::npos);
+    CHECK(file.find("<rotation ") != std::string::npos);
 
     auto reloaded = load(file);
     REQUIRE(reloaded->getProblem(0)->getNumberOfSavedSolutions() == 1);
@@ -436,10 +436,10 @@ TEST_CASE("AAA_most_rotations comes apart only with rotation moves", "[rotations
                     xmlParserException_c);
   }
 
-  /* the first <turn>'s attribute `name` replaced by edit(its value) */
+  /* the first <rotation>'s attribute `name` replaced by edit(its value) */
   using edit_t = std::string (*)(const std::string &);
   auto edited = [](std::string text, const std::string & name, edit_t edit) {
-    const size_t turn = text.find("<turn ");
+    const size_t turn = text.find("<rotation ");
     REQUIRE(turn != std::string::npos);
     const size_t at = text.find(" " + name + "=\"", turn);
     REQUIRE(at != std::string::npos);
