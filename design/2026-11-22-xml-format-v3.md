@@ -440,25 +440,26 @@ Child elements MUST appear in the streaming order shown above (`<physicalModel>`
 
 ---
 
-### 3.8 Assemblies, Placements & Turns (`<assembly>`, `<place>`)
+### 3.8 Assemblies, Placements & Turns (`<assembly>`, `<piece>`)
 
 ```xml
 <!-- Finite-turn grid (bricks, triangular-prism, rhombic-tetrahedra, octahedral-tetrahedra) -->
 <assembly>
-  <place id="p1"   part="p1" rot="id"   t="0 0 0"/>
-  <place id="p2.1" part="p2" rot="z90"  t="2 1 0"/>
-  <place id="p2.2" part="p2" rot="x180" t="0 3 1"/>
+  <piece id="p1"   part="p1" rot="id"   t="0 0 0"/>
+  <piece id="p2.1" part="p2" rot="z90"  t="2 1 0"/>
+  <piece id="p2.2" part="p2" rot="x180" t="0 3 1"/>
 </assembly>
 
 <!-- Spheres grid (symbolic cubic turn name or primitive integer quaternion) -->
 <assembly>
-  <place id="p1" part="p1" rot="id"      t="0 0 0"/>
-  <place id="p2" part="p2" rot="2 1 1 0" t="1 1 0"/>
+  <piece id="p1" part="p1" rot="id"      t="0 0 0"/>
+  <piece id="p2" part="p2" rot="2 1 1 0" t="1 1 0"/>
 </assembly>
 ```
 
-#### `<place>` Rules
-- `<assembly>` MUST contain at least one `<place>`.
+#### `<piece>` Rules
+- `<assembly>` MUST contain at least one `<piece>`.
+- **Part and piece:** a `<part>` of the problem says which shape is used and how often; a `<piece>` is one copy of it in this assembly. `pieces` in the moves and exits always names `<piece>`s.
 - `id` (required): Unique placed-piece ID within this `<assembly>`. Every `<disassembly>` for this solution references pieces by these exact IDs. (Convention: `p1` when `max == 1`; `p2.1`, `p2.2`, … for multi-copy parts.)
 - `part` (required): References `<part id="…">` in the enclosing `<problem>`.
 - Unplaced copies of range parts are simply omitted (no `x` placeholders).
@@ -496,7 +497,7 @@ Using symbolic names instead of integer table indices eliminates all dependence 
   - 180° flips about horizontal axes in the $XY$ plane at angle $\alpha$ from $+X$ (6): `f0` ($\alpha = 0^\circ$, i.e. $+X$), `f30`, `f60`, `f90` ($+Y$), `f120`, `f150`
 
 > **Design trade-off — Symbolic `rot` tokens vs. frozen numeric indices:**  
-> Symbolic tokens add ~2–4 bytes per `<place>` before gzip (negligible after compression) and make every file self-documenting, hand-editable, and completely decoupled from internal C++ tables.
+> Symbolic tokens add ~2–4 bytes per `<piece>` before gzip (negligible after compression) and make every file self-documenting, hand-editable, and completely decoupled from internal C++ tables.
 
 ---
 
@@ -720,8 +721,8 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
                 <bevel lower="0.024" upper="0.0245" atPlay="0.0126"/>
               </clearance>
               <assembly>
-                <place id="p1" part="p1" rot="id"  t="0 0 0"/>
-                <place id="p2" part="p2" rot="z90" t="1 0 1"/>
+                <piece id="p1" part="p1" rot="id"  t="0 0 0"/>
+                <piece id="p2" part="p2" rot="z90" t="1 0 1"/>
               </assembly>
               <disassembly>
                 <rotation pieces="p2" axis="z" pivot="1.5 1.5" angle="90">
@@ -748,9 +749,9 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
 <grid type="spheres"/>
 <!-- ... -->
 <assembly>
-  <place id="p1" part="p1" rot="id"      t="0 0 0"/>
-  <place id="p2" part="p2" rot="3 1 1 1" t="2 0 1"/> <!-- 60° turn in (111) layer -->
-  <place id="p3" part="p3" rot="3 0 0 1" t="0 2 0"/> <!-- non-120 spread-piece turn (cos θ = 4/5) -->
+  <piece id="p1" part="p1" rot="id"      t="0 0 0"/>
+  <piece id="p2" part="p2" rot="3 1 1 1" t="2 0 1"/> <!-- 60° turn in (111) layer -->
+  <piece id="p3" part="p3" rot="3 0 0 1" t="0 2 0"/> <!-- non-120 spread-piece turn (cos θ = 4/5) -->
 </assembly>
 ```
 
@@ -786,7 +787,7 @@ Every v3 reader MUST enforce:
   - A shape's payload grows with its number of cells at most (solid parts are one `<cellArea>`, the kinds at one position one list), not with its bounding box: sparse shapes on non-cubic grids no longer pay for the unused positions of dense embedded boxes.
   - A disassembly names only the pieces that move or leave, never those that stay. Compared with nested `<stage>`s that repeat them, a file with 50,000 solutions is 33% smaller as XML and 44% smaller gzipped.
   - Delta `<slide>` steps shrink disassembly payloads compared to repeating `<dx><dy><dz>` for every piece in every state, and pure turns omit `<waypoints>` completely.
-  - Gzip compression reduces repetitive XML tag overhead (`<cell>`, `<place>`, `<slide>`) to a few bytes per element.
+  - Gzip compression reduces repetitive XML tag overhead (`<cell>`, `<piece>`, `<slide>`) to a few bytes per element.
   - Streaming `<solutions>` on read and write avoids buffering an entire XML DOM for large solution sets.
 
 ### 5.3 Summary: Legacy Flaws Addressed

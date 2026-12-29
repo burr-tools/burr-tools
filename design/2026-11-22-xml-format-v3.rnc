@@ -256,7 +256,7 @@ Workspace =
 # moves such a shape when it reads the file: each shape by itself, and only
 # along the axes on which it (or, on `bricks`, its <workspace>) is negative, by
 # the fewest whole grid periods that leave nothing negative. The other shapes
-# keep their coordinates, and the placements of the moved shape (`t` in <place>)
+# keep their coordinates, and the placements of the moved shape (`t` in <piece>)
 # are changed to match, so the pieces stay where they are in the assembly.
 # BurrTools shows and saves the moved coordinates; it never writes negative ones.
 Cell =
@@ -496,8 +496,8 @@ ClearanceBevel =
     attribute atPlay { UnitOpenDouble }
   }
 
-# Exact placement of all placed pieces in a solution (or pending resume item).
-# Must contain at least one <place>. Unplaced copies of range parts are omitted.
+# All placed pieces and exactly where they are, in a solution (or pending resume item).
+# Must contain at least one <piece>. Unplaced copies of range parts are omitted.
 #
 # Semantic invariants:
 #   - Placed-piece `id` attributes are unique within this <assembly>.
@@ -517,11 +517,13 @@ ClearanceBevel =
 #     copies of a part in a problem; another program may read more.
 Assembly =
   element assembly {
-    Place+
+    Piece+
   }
 
-Place =
-  element place {
+# One copy of a part, where it is in the assembly. The `pieces` of the moves and
+# exits name it by its `id`; the <part> is what it is a copy of.
+Piece =
+  element piece {
     attribute id { Identifier },
     attribute part { Identifier },
     # Explicit required orientation:
@@ -686,7 +688,7 @@ TurnD6 =
 
 # Locally-scoped identifier (valid XML NCName, ASCII-only, never starts with
 # a digit, no whitespace). Deliberately NOT xsd:ID because IDs are scoped per
-# section (e.g. a <part> and a <place> may both carry id="p1").
+# section (e.g. a <part> and a <piece> may both carry id="p1").
 # Ids hold inside one file only: BurrTools numbers colours, shapes, parts and
 # problems by their place in the list on every save, so reordering them changes
 # their ids, and the references with them (Spec §3.1).

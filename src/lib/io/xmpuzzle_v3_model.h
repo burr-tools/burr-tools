@@ -192,6 +192,7 @@ struct SolveStatus {
 
 /* ---- assemblies (section 3.8) ---- */
 
+/** A <piece> of an <assembly>: one placed copy of a part. */
 struct Place {
   std::string id;
   std::string part;

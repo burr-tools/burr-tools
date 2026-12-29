@@ -219,8 +219,8 @@ const std::string base = R"(<puzzle version="3">
         <solution assemblySeq="1" solutionSeq="1">
           <clearance><play lower="0.01" upper="0.02" atBevel="0.03"/></clearance>
           <assembly>
-            <place id="p1.1" part="p1" rot="id" t="0 0 0"/>
-            <place id="p1.2" part="p1" rot="z180" t="2 2 0"/>
+            <piece id="p1.1" part="p1" rot="id" t="0 0 0"/>
+            <piece id="p1.2" part="p1" rot="z180" t="2 2 0"/>
           </assembly>
           <disassembly>
             <slide pieces="p1.2" dn="0 0 1"/>
@@ -230,8 +230,8 @@ const std::string base = R"(<puzzle version="3">
         </solution>
         <solution>
           <assembly>
-            <place id="p1.1" part="p1" rot="id" t="0 0 0"/>
-            <place id="p1.2" part="p1" rot="z180" t="2 2 0"/>
+            <piece id="p1.1" part="p1" rot="id" t="0 0 0"/>
+            <piece id="p1.2" part="p1" rot="z180" t="2 2 0"/>
           </assembly>
           <disassemblySummary><exit moves="3" rotations="1"/></disassemblySummary>
         </solution>
@@ -363,7 +363,7 @@ TEST_CASE("v3: the codec streams solutions on write and read", "[v3][codec][stre
         "<parts><part id=\"a\" shape=\"s1\" count=\"1\"/></parts>"
         "<results>"
         "<solveStatus state=\"solved\" assemblies=\"1\" solutions=\"1\" elapsedSeconds=\"0\"/>"
-        "<solutions><solution><assembly><place id=\"a1\" part=\"a\" rot=\"id\" t=\"0 0 0\"/></assembly></solution></solutions>"
+        "<solutions><solution><assembly><piece id=\"a1\" part=\"a\" rot=\"id\" t=\"0 0 0\"/></assembly></solution></solutions>"
         "</results>"
         "</problem>"
         "</problems>"
@@ -658,7 +658,7 @@ TEST_CASE("v3: markup longer than a read is streamed whole", "[v3][codec][stream
       "<results>"
       "<solveStatus state=\"solved\" assemblies=\"1\" solutions=\"1\" elapsedSeconds=\"0\"/>"
       "<solutions><!--" + longText + "-->"
-      "<solution><assembly><place id=\"a1\" part=\"a\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "<solution><assembly><piece id=\"a1\" part=\"a\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
       "</solutions>"
       "</results>"
       "</problem>"
@@ -689,7 +689,7 @@ TEST_CASE("v3: a streamed problem is checked before its solutions are handed on"
       "<results>"
       "<solveStatus state=\"solved\" assemblies=\"1\" solutions=\"1\" elapsedSeconds=\"0\"/>"
       "<solutions>"
-      "<solution><assembly><place id=\"a1\" part=\"a\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "<solution><assembly><piece id=\"a1\" part=\"a\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
       "</solutions>"
       "</results>"
       "</problem>"
@@ -879,8 +879,9 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     {"rot=\"z180\"", "rot=\"z180\" q=\"1 0 0 0\""},
     {"id=\"p1.2\"", "id=\"p1.1\""},
     {"part=\"p1\" rot=\"z180\"", "part=\"p2\" rot=\"z180\""},
-    {"t=\"2 2 0\"/>", "t=\"2 2 0\"/><place id=\"p1.3\" part=\"p1\" rot=\"id\" t=\"9 9 9\"/>"},
-    {"<place id=\"p1.2\" part=\"p1\" rot=\"z180\" t=\"2 2 0\"/>", ""},   // fewer than the count
+    {"t=\"2 2 0\"/>", "t=\"2 2 0\"/><piece id=\"p1.3\" part=\"p1\" rot=\"id\" t=\"9 9 9\"/>"},
+    {"<piece id=\"p1.2\"", "<place id=\"p1.2\""},
+    {"<piece id=\"p1.2\" part=\"p1\" rot=\"z180\" t=\"2 2 0\"/>", ""},   // fewer than the count
     /* disassemblies */
     {"dn=\"0 0 1\"", "dn=\"0 0 0\""},
     {"<slide pieces=\"p1.2\"", "<slide pieces=\"p2\""},
@@ -1123,7 +1124,7 @@ TEST_CASE("v3: unified rot (named + quaternion), coordinated <step>, and <worksp
         "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
         "<problems><problem id=\"pr1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><parts><part id=\"p1\" shape=\"s1\" count=\"1\"/></parts>"
         "<results><solutions><solution><assembly>"
-        "<place id=\"p1\" part=\"p1\" rot=\"x90\" t=\"0 0 0\"/>"
+        "<piece id=\"p1\" part=\"p1\" rot=\"x90\" t=\"0 0 0\"/>"
         "</assembly></solution></solutions></results></problem></problems>"
         "</puzzle>";
     CHECK(read(brick).problems[0].solutions[0].assembly.places[0].rot == std::optional<std::string>("x90"));
@@ -2096,15 +2097,15 @@ TEST_CASE("v3: chunked streaming load matches full-DOM across examples and decoy
         <solutions>
           <!-- decoy </solution> </solutions> inside comment -->
           <solution assemblySeq="1" solutionSeq="1">
-            <assembly><place id="pt1" part="pt1" rot="id" t="0 0 0"/></assembly>
+            <assembly><piece id="pt1" part="pt1" rot="id" t="0 0 0"/></assembly>
             <disassembly/>
           </solution>
           <solution assemblySeq="2" solutionSeq="2">
-            <assembly><place id="pt1" part="pt1" rot="id" t="0 0 0"/></assembly>
+            <assembly><piece id="pt1" part="pt1" rot="id" t="0 0 0"/></assembly>
             <disassembly/>
           </solution>
           <solution assemblySeq="3" solutionSeq="3">
-            <assembly><place id="pt1" part="pt1" rot="id" t="0 0 0"/></assembly>
+            <assembly><piece id="pt1" part="pt1" rot="id" t="0 0 0"/></assembly>
             <disassembly/>
           </solution>
         </solutions>
@@ -2117,7 +2118,7 @@ TEST_CASE("v3: chunked streaming load matches full-DOM across examples and decoy
       <results>
         <solutions>
           <solution assemblySeq="1">
-            <assembly><place id="pt1" part="pt1" rot="id" t="0 0 0"/></assembly>
+            <assembly><piece id="pt1" part="pt1" rot="id" t="0 0 0"/></assembly>
           </solution>
         </solutions>
       </results>
@@ -2169,7 +2170,7 @@ TEST_CASE("v3: chunked streaming fast-refuses newer versions and rejects malform
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results>";
   const std::string oneSol =
-      "<solution><assembly><place id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>";
+      "<solution><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>";
 
   // Unterminated <solutions>
   {
@@ -2211,7 +2212,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results><solutions>"
-      "<solution assemblySeq=\"1\"><assembly><place id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "<solution assemblySeq=\"1\"><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
       "</solutions></results></problem></problems></puzzle>";
   const std::string entityWrapped =
       "<puzzle version=\"&#50;\"><gridType type=\"0\"/><comment popup=\"\">upgrade</comment>"
@@ -2222,7 +2223,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results><solutions>"
-      "<solution assemblySeq=\"1\"><assembly><place id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "<solution assemblySeq=\"1\"><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
       "</solutions></results></problem></problems></puzzle></puzzle>";
 
   for (const std::string & docXml : {entityStandalone, entityWrapped}) {
@@ -2246,7 +2247,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results><solutions>"
-      "<solution><assembly><place id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "<solution><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
       "</solutions></results></problem></problems></puzzle></puzzle>";
   auto loadError = [](const std::string & xml, size_t threshold) -> std::string {
     std::istringstream in(xml);
@@ -2269,7 +2270,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results version=\"4\"><solutions>"
-      "<solution><assembly><place id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "<solution><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
       "</solutions></results></problem></problems></puzzle>";
   const std::string unknownResultsNoSols =
       "<puzzle version=\"3\"><grid type=\"bricks\"/>"

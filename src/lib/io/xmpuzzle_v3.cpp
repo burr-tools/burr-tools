@@ -908,7 +908,7 @@ Assembly Reader::assembly(pugi::xml_node n)
   attrs(n, {});
   Assembly a;
   Children c(*this, n);
-  for (auto p : c.many("place")) {
+  for (auto p : c.many("piece")) {
     attrs(p, {"id", "part", "rot", "t"});
     Place pl;
     pl.id = reqId(p, "id");
@@ -927,7 +927,7 @@ Assembly Reader::assembly(pugi::xml_node n)
     a.places.push_back(std::move(pl));
   }
   if (a.places.empty())
-    fail(n, "<assembly> needs at least one <place>");
+    fail(n, "<assembly> needs at least one <piece>");
   c.end();
   return a;
 }
@@ -1670,7 +1670,7 @@ void Validator::validateSolution(const Problem & p, const Solution & s, size_t s
 void Validator::assembly(const Problem & p, const Assembly & a, const Where & ctx)
 {
   if (a.places.empty())
-    fail(ctx, "an <assembly> needs at least one <place>");
+    fail(ctx, "an <assembly> needs at least one <piece>");
   if (current != &p) {
     current = &p;
     parts.clear();
@@ -2221,7 +2221,7 @@ void Writer::assembly(pugi::xml_node parent, const Assembly & a)
 {
   auto e = parent.append_child("assembly");
   for (const auto & p : a.places) {
-    auto x = e.append_child("place");
+    auto x = e.append_child("piece");
     attr(x, "id", p.id);
     attr(x, "part", p.part);
     if (p.rot) {
