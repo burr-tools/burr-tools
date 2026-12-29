@@ -679,6 +679,9 @@ TurnD6 =
 # Locally-scoped identifier (valid XML NCName, ASCII-only, never starts with
 # a digit, no whitespace). Deliberately NOT xsd:ID because IDs are scoped per
 # section (e.g. a <part> and a <place> may both carry id="p1").
+# Ids hold inside one file only: BurrTools numbers colours, shapes, parts and
+# problems by their place in the list on every save, so reordering them changes
+# their ids, and the references with them (Spec §3.1).
 Identifier =
   xsd:token { pattern = "[A-Za-z_][A-Za-z0-9_.\-]*" }
 

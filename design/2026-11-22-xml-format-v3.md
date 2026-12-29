@@ -201,6 +201,7 @@ Child elements of `<puzzle>` MUST appear in the fixed **definition-before-use** 
   - Part IDs (`p1`, `p2`, …): unique within their `<problem>`.
   - Group IDs (`g1`, `g2`, …): scoped to their `<problem>` (shared across `<part>`s belonging to the same group, distinct within each `<part>`).
   - Placed-piece IDs (`p1`, `p2.1`, …): unique within their `<assembly>`.
+  - An ID says which element is meant inside one file, and nothing else: a reader compares IDs and never looks into them. They are not kept from one save to the next. BurrTools numbers colours, shapes, parts and problems by their place in the list when it saves, so dragging shape `s6` in front of `s3` makes it `s3` and the old `s3` to `s5` become `s4` to `s6`; everything that refers to them is changed too. Version 2 numbered by position in the same way.
 - **Integers:** Strict canonical base-10 signed (`0|-?[1-9][0-9]*`) or unsigned (`0|[1-9][0-9]*`) integers with no leading `+`, no `-0`, no redundant leading zeros, no trailing characters, and full range checking. The components of a lattice vector (`n`, `t`, `dn`, `size`) lie in $[-2^{24}, 2^{24}]$, so that a reader can add many of them without overflow.
 - **Floating-point numbers:** Shortest exact round-trip base-10 decimal or scientific notation using `.` as the decimal point, with no leading `+` on the mantissa (`-?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?`), finite only (`NaN` and `Inf` rejected).
 - **Booleans:** Strictly `"true"` or `"false"`.
