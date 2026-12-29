@@ -249,6 +249,14 @@ Workspace =
   }
 
 # The cell (n, k) for each kind k listed.
+#
+# Coordinates in `n` may be negative. BurrTools' own shapes start at 0, so it
+# moves such a shape when it reads the file: each shape by itself, and only
+# along the axes on which it (or, on `bricks`, its <workspace>) is negative, by
+# the fewest whole grid periods that leave nothing negative. The other shapes
+# keep their coordinates, and the placements of the moved shape (`t` in <place>)
+# are changed to match, so the pieces stay where they are in the assembly.
+# BurrTools shows and saves the moved coordinates; it never writes negative ones.
 Cell =
   element cell {
     attribute n { IntVec3 },

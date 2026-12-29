@@ -322,7 +322,7 @@ A shape is a finite set of non-empty cells over `(n, k)`, with **no bounding box
 
 #### `<cell>`
 `<cell n="nx ny nz"/>` is the cell `(n, k)`, or with several kinds in `k` one cell for each of them. Attributes:
-- `n` (required): Lattice coordinate; negative values are valid.
+- `n` (required): Lattice coordinate; negative values are valid. BurrTools moves a shape with negative coordinates when it reads the file, each shape by itself, and saves the moved coordinates with the placements changed to match (§6.1).
 - `k` (optional, default `"0"`): One or more different cell kinds in `[0, K)`, as a list: `k="0 1 2 4"` (on single-kind grids where $K = 1$, `k` MUST be `0` or omitted).
 - `state` (optional, default `"filled"`): `"filled"` or `"variable"`. (Empty cells are never stored.)
 - `color` (optional, default neutral): Must reference a `<color id="…">`.
