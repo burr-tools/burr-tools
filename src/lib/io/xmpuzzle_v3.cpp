@@ -779,11 +779,11 @@ void Reader::cells(pugi::xml_node n, std::vector<ShapeCell> & to)
 {
   const bool area = std::string_view(n.name()) == "cellArea";
   if (area)
-    attrs(n, {"n", "size", "k", "state", "color"});
+    attrs(n, {"position", "size", "kind", "state", "color"});
   else
-    attrs(n, {"n", "k", "state", "color"});
+    attrs(n, {"position", "kind", "state", "color"});
   ShapeCell b;
-  b.n = ivec3(n, "n", req(n, "n"));
+  b.n = ivec3(n, "position", req(n, "position"));
   if (auto s = opt(n, "state")) {
     if (*s == "filled") b.state = CellState::Filled;
     else if (*s == "variable") b.state = CellState::Variable;
@@ -794,12 +794,12 @@ void Reader::cells(pugi::xml_node n, std::vector<ShapeCell> & to)
   if (area)
     b.size = ivec3(n, "size", req(n, "size"), 1);
   Children(*this, n).end();
-  if (auto k = opt(n, "k")) {
+  if (auto k = opt(n, "kind")) {
     const auto kinds = splitWs(*k);
     if (kinds.empty())
-      fail(n, "'k' must list at least one cell kind");
+      fail(n, "'kind' must list at least one cell kind");
     for (auto x : kinds) {
-      b.k = uint32(n, "k", x);
+      b.k = uint32(n, "kind", x);
       to.push_back(b);
     }
   } else {
@@ -818,14 +818,14 @@ Shape Reader::shape(pugi::xml_node n)
     s.weight = static_cast<int>(integer(n, "weight", *w, INT_MIN, INT_MAX));
   Children c(*this, n);
   if (auto w = c.opt("workspace")) {
-    attrs(w, {"n", "size"});
+    attrs(w, {"position", "size"});
     Workspace ws;
-    auto wn = opt(w, "n");
+    auto wn = opt(w, "position");
     auto wsize = opt(w, "size");
     if (wn.has_value() != wsize.has_value())
-      fail(w, "<workspace> needs both n and size, or neither");
+      fail(w, "<workspace> needs both position and size, or neither");
     if (wn && wsize) {
-      ws.n = ivec3(w, "n", *wn);
+      ws.n = ivec3(w, "position", *wn);
       ws.size = ivec3(w, "size", *wsize, 1);
     }
     Children wc(*this, w);
@@ -841,7 +841,7 @@ Shape Reader::shape(pugi::xml_node n)
     }
     wc.end();
     if (!ws.n && ws.params.empty())
-      fail(w, "<workspace> must have n/size or at least one <param>");
+      fail(w, "<workspace> must have position and size or at least one <param>");
     s.workspace = std::move(ws);
   }
   for (;;) {
@@ -1463,9 +1463,9 @@ void Validator::shape(const Shape & s)
   if (s.workspace) {
     const auto & ws = *s.workspace;
     if (ws.n.has_value() != ws.size.has_value())
-      fail(ctx, "the workspace needs both n and size, or neither");
+      fail(ctx, "the workspace needs both position and size, or neither");
     if (!ws.n && ws.params.empty())
-      fail(ctx, "the workspace needs n/size or at least one <param>");
+      fail(ctx, "the workspace needs position and size or at least one <param>");
     if (ws.n && ws.size) {
       if (!validIvec3(*ws.n) || !validIvec3(*ws.size, 1))
         fail(ctx, "the workspace needs positive sizes within the coordinate range");
@@ -1512,7 +1512,7 @@ void Validator::shape(const Shape & s)
     }
     cellCount += count;
     if (const auto twice = seen.add(b))
-      fail(ctx, "the cell n=\"" + fmtList(*twice) + "\" k=\"" + std::to_string(b.k) + "\" is given twice");
+      fail(ctx, "the cell position=\"" + fmtList(*twice) + "\" kind=\"" + std::to_string(b.k) + "\" is given twice");
   }
 }
 
@@ -2055,7 +2055,7 @@ void Writer::header(pugi::xml_node root)
       if (s.workspace) {
         auto w = e.append_child("workspace");
         if (s.workspace->n && s.workspace->size) {
-          attr(w, "n", ivec(*s.workspace->n));
+          attr(w, "position", ivec(*s.workspace->n));
           attr(w, "size", ivec(*s.workspace->size));
         }
         for (const auto & pm : s.workspace->params) {
@@ -2067,9 +2067,9 @@ void Writer::header(pugi::xml_node root)
       for (const auto & a : cellAreas(s.cells)) {
         const bool single = a.size == IVec3{1, 1, 1};
         auto c = e.append_child(single ? "cell" : "cellArea");
-        attr(c, "n", ivec(a.n));
+        attr(c, "position", ivec(a.n));
         if (!single) attr(c, "size", ivec(a.size));
-        if (a.kinds != 1) attr(c, "k", kindList(a.kinds));
+        if (a.kinds != 1) attr(c, "kind", kindList(a.kinds));
         if (a.look->state == CellState::Variable) attr(c, "state", "variable");
         if (a.look->color) attr(c, "color", *a.look->color);
       }

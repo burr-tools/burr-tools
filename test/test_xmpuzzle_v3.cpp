@@ -204,8 +204,8 @@ const std::string base = R"(<puzzle version="3">
   <grid type="bricks"/>
   <colors><color id="c1" rgb="#a0B0c0"/></colors>
   <shapes>
-    <shape id="s1" weight="3"><workspace n="0 0 0" size="3 3 3"/><cell n="0 0 0"/><cell n="1 0 0"/><cell n="0 1 0" color="c1"/></shape>
-    <shape id="s2"><cell n="0 0 0" state="variable"/><cell n="1 0 0" state="variable"/><cell n="2 0 0" state="variable"/><cell n="0 1 0" state="variable"/><cell n="1 1 0" state="variable"/><cell n="2 1 0" state="variable"/><cell n="0 2 0" state="variable"/><cell n="1 2 0" state="variable"/><cell n="2 2 0" state="variable"/></shape>
+    <shape id="s1" weight="3"><workspace position="0 0 0" size="3 3 3"/><cell position="0 0 0"/><cell position="1 0 0"/><cell position="0 1 0" color="c1"/></shape>
+    <shape id="s2"><cell position="0 0 0" state="variable"/><cell position="1 0 0" state="variable"/><cell position="2 0 0" state="variable"/><cell position="0 1 0" state="variable"/><cell position="1 1 0" state="variable"/><cell position="2 1 0" state="variable"/><cell position="0 2 0" state="variable"/><cell position="1 2 0" state="variable"/><cell position="2 2 0" state="variable"/></shape>
   </shapes>
   <problems>
     <problem id="prob1" maxHoles="1">
@@ -356,7 +356,7 @@ TEST_CASE("v3: the codec streams solutions on write and read", "[v3][codec][stre
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
         "<puzzle version=\"3\">"
         "<grid type=\"spheres\"/>"
-        "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+        "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
         "<problems>"
         "<problem id=\"p0\"/>"
         "<problem id=\"p1\">"
@@ -602,10 +602,10 @@ TEST_CASE("v3: a cell element lists the kinds that look the same at one position
 
   const std::string xml = write(d, Envelope::Standalone);
   const std::vector<std::string> expected = {
-      "<cell n=\"0 0 0\" k=\"0 1 9\" />",
-      "<cell n=\"0 0 0\" k=\"2\" state=\"variable\" />",
-      "<cell n=\"0 0 0\" k=\"3 4\" color=\"c1\" />",
-      "<cell n=\"1 0 0\" />",
+      "<cell position=\"0 0 0\" kind=\"0 1 9\" />",
+      "<cell position=\"0 0 0\" kind=\"2\" state=\"variable\" />",
+      "<cell position=\"0 0 0\" kind=\"3 4\" color=\"c1\" />",
+      "<cell position=\"1 0 0\" />",
   };
   CHECK(countOf(xml, "<cell ") == expected.size());
   size_t at = 0;
@@ -620,23 +620,23 @@ TEST_CASE("v3: a cell element lists the kinds that look the same at one position
   CHECK(firstDifference(write(back, Envelope::Standalone), xml) == "");
 
   /* any division and order reads the same */
-  CHECK(firstDifference(write(read(edit(xml, expected[0], "<cell n=\"0 0 0\" k=\"9\"/><cell n=\"0 0 0\" k=\" 1\t0 \"/>")),
+  CHECK(firstDifference(write(read(edit(xml, expected[0], "<cell position=\"0 0 0\" kind=\"9\"/><cell position=\"0 0 0\" kind=\" 1\t0 \"/>")),
                               Envelope::Standalone),
                         xml) == "");
 
   auto message = [&](const std::string & k) {
     try {
-      read(edit(xml, "k=\"0 1 9\"", "k=\"" + k + "\""));
+      read(edit(xml, "kind=\"0 1 9\"", "kind=\"" + k + "\""));
     } catch (const FormatError & err) {
       return std::string(err.what());
     }
     return std::string();
   };
-  CHECK(message("0 1 0").find("k=\"0\" is given twice") != std::string::npos);
-  CHECK(message("0 1 2").find("k=\"2\" is given twice") != std::string::npos);
+  CHECK(message("0 1 0").find("kind=\"0\" is given twice") != std::string::npos);
+  CHECK(message("0 1 2").find("kind=\"2\" is given twice") != std::string::npos);
   CHECK(message("0 1 10").find("must lie in [0, 10)") != std::string::npos);
-  CHECK(message("0 01").find("'k'") != std::string::npos);
-  CHECK(message("0,1").find("'k'") != std::string::npos);
+  CHECK(message("0 01").find("'kind'") != std::string::npos);
+  CHECK(message("0,1").find("'kind'") != std::string::npos);
   CHECK(message("").find("at least one cell kind") != std::string::npos);
 }
 
@@ -650,7 +650,7 @@ TEST_CASE("v3: markup longer than a read is streamed whole", "[v3][codec][stream
       "<puzzle version=\"3\">"
       "<grid type=\"bricks\"/>"
       "<!--" + longText + "-->"
-      "<shapes><shape id=\"s1\" name=\"" + longText + "\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<shapes><shape id=\"s1\" name=\"" + longText + "\"><cell position=\"0 0 0\"/></shape></shapes>"
       "<problems>"
       "<problem id=\"p1\">"
       "<physicalModel play=\"0.002\" bevel=\"0.03\"/>"
@@ -681,7 +681,7 @@ TEST_CASE("v3: a streamed problem is checked before its solutions are handed on"
       "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
       "<puzzle version=\"3\">"
       "<grid type=\"bricks\"/>"
-      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
       "<problems>"
       "<problem id=\"p1\">"
       "<physicalModel play=\"0.002\" bevel=\"0.03\"/>"
@@ -821,22 +821,24 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     {"<color id=\"c1\" rgb=\"#a0B0c0\"/>", "<color id=\"c1\" rgb=\"#a0B0c0\"/><color id=\"c1\" rgb=\"#000000\"/>"},
     /* shapes */
     {"color=\"c1\"", "color=\"c2\""},
-    {"<cell n=\"0 1 0\"", "<cell k=\"1\" n=\"0 1 0\""},
-    {"<cell n=\"0 1 0\"", "<cell n=\"1 0 0\""},
-    {"<cell n=\"1 0 0\"/>", "<box n=\"1 0 0\" size=\"1 1 1\"/>"},
+    {"<cell position=\"0 1 0\"", "<cell kind=\"1\" position=\"0 1 0\""},
+    {"<cell position=\"0 1 0\"", "<cell n=\"0 1 0\""},
+    {"<cell position=\"0 1 0\"", "<cell k=\"0\" position=\"0 1 0\""},
+    {"<cell position=\"0 1 0\"", "<cell position=\"1 0 0\""},
+    {"<cell position=\"1 0 0\"/>", "<box n=\"1 0 0\" size=\"1 1 1\"/>"},
     {"weight=\"3\"", "weight=\"2147483648\""},
     {"weight=\"3\"", "weight=\"-0\""},
-    {"<cell n=\"0 1 0\"", "<cell n=\"0 +1 0\""},
-    {"<cell n=\"0 1 0\"", "<cell n=\"0 01 0\""},
-    {"<cell n=\"0 1 0\"", "<cell n=\"-0 1 0\""},
-    {"<cell n=\"0 1 0\"", "<cell n=\"0 1.0 0\""},
-    {"<cell n=\"0 1 0\"", "<cell n=\"0 1\""},
-    {"<cell n=\"0 1 0\"", "<cell n=\"0 99999999999 0\""},
+    {"<cell position=\"0 1 0\"", "<cell position=\"0 +1 0\""},
+    {"<cell position=\"0 1 0\"", "<cell position=\"0 01 0\""},
+    {"<cell position=\"0 1 0\"", "<cell position=\"-0 1 0\""},
+    {"<cell position=\"0 1 0\"", "<cell position=\"0 1.0 0\""},
+    {"<cell position=\"0 1 0\"", "<cell position=\"0 1\""},
+    {"<cell position=\"0 1 0\"", "<cell position=\"0 99999999999 0\""},
     {"state=\"variable\"", "state=\"empty\""},
-    {"<workspace n=\"0 0 0\" size=\"3 3 3\"/>", "<workspace n=\"0 0 0\" size=\"1 3 3\"/>"},
-    {"<workspace n=\"0 0 0\" size=\"3 3 3\"/>", "<workspace n=\"0 0 0\" size=\"3 0 3\"/>"},
-    {"<workspace n=\"0 0 0\" size=\"3 3 3\"/>", "<workspace><param name=\"radius\" value=\"4\"/></workspace>"},
-    {"<workspace n=\"0 0 0\" size=\"3 3 3\"/><cell n=\"0 0 0\"/>", "<cell n=\"5 5 5\"/><workspace n=\"0 0 0\" size=\"3 3 3\"/><cell n=\"0 0 0\"/>"},
+    {"<workspace position=\"0 0 0\" size=\"3 3 3\"/>", "<workspace position=\"0 0 0\" size=\"1 3 3\"/>"},
+    {"<workspace position=\"0 0 0\" size=\"3 3 3\"/>", "<workspace position=\"0 0 0\" size=\"3 0 3\"/>"},
+    {"<workspace position=\"0 0 0\" size=\"3 3 3\"/>", "<workspace><param name=\"radius\" value=\"4\"/></workspace>"},
+    {"<workspace position=\"0 0 0\" size=\"3 3 3\"/><cell position=\"0 0 0\"/>", "<cell position=\"5 5 5\"/><workspace position=\"0 0 0\" size=\"3 3 3\"/><cell position=\"0 0 0\"/>"},
     /* problems and parts */
     {"<goal shape=\"s2\"/>", "<goal shape=\"s3\"/>"},
     {"<goal shape=\"s2\"/>", "<result shape=\"s2\"/>"},
@@ -974,7 +976,7 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
 
   /* lists take any ASCII white space */
   CHECK_NOTHROW(read(edit(base, "t=\"2 2 0\"", "t=\"\n 2\t2   0 \"")));
-  CHECK_NOTHROW(read(edit(base, "<workspace n=\"0 0 0\" size=\"3 3 3\"/>", "")));
+  CHECK_NOTHROW(read(edit(base, "<workspace position=\"0 0 0\" size=\"3 3 3\"/>", "")));
   /* the envelope */
   CHECK(detect("<puzzle version=\"2\"><gridType type=\"0\"/><comment popup=\"\">x</comment>" + base.substr(0) +
                "</puzzle>") == FileKind::V3Wrapped);
@@ -1118,7 +1120,7 @@ TEST_CASE("v3: unified rot (named + quaternion), coordinated <step>, and <worksp
         "<?xml version=\"1.0\"?>\n"
         "<puzzle version=\"3\">"
         "<grid type=\"bricks\"/>"
-        "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+        "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
         "<problems><problem id=\"pr1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><parts><part id=\"p1\" shape=\"s1\" count=\"1\"/></parts>"
         "<results><solutions><solution><assembly>"
         "<place id=\"p1\" part=\"p1\" rot=\"x90\" t=\"0 0 0\"/>"
@@ -1219,7 +1221,7 @@ TEST_CASE("v3: unified rot (named + quaternion), coordinated <step>, and <worksp
     bad.shapes[0].workspace = Workspace{};
     CHECK_THROWS_AS(write(bad), FormatError);
     CHECK_THROWS_AS(read(edit(xml, "<param name=\"box\" value=\"4 4 4\" />", "")), FormatError);
-    CHECK_THROWS_AS(read("<puzzle version=\"3\"><grid type=\"bricks\"/><shapes><shape id=\"s1\"><workspace/><cell n=\"0 0 0\"/></shape></shapes></puzzle>"), FormatError);
+    CHECK_THROWS_AS(read("<puzzle version=\"3\"><grid type=\"bricks\"/><shapes><shape id=\"s1\"><workspace/><cell position=\"0 0 0\"/></shape></shapes></puzzle>"), FormatError);
 
     /* the value is the box: three positive integers */
     for (const char * v : {"4 4", "4 4 4 4", "0 4 4", "-1 4 4", "a 4 4", "04 4 4", ""}) {
@@ -1324,54 +1326,54 @@ static std::vector<std::string> cellLines(const Document & d)
 TEST_CASE("v3: a <cellArea> is the cells it names", "[v3][codec]")
 {
   using Lines = std::vector<std::string>;
-  const Document d = read(shapeText("<cell n=\"5 0 0\"/><cellArea n=\"-1 0 2\" size=\"2 1 3\" state=\"variable\" color=\"c1\"/>"));
+  const Document d = read(shapeText("<cell position=\"5 0 0\"/><cellArea position=\"-1 0 2\" size=\"2 1 3\" state=\"variable\" color=\"c1\"/>"));
   REQUIRE(d.shapes[0].cells.size() == 2);
   CHECK(d.shapes[0].cells[1].size == IVec3{2, 1, 3});
-  CHECK(cellLines(d) == Lines{"<cellArea n=\"-1 0 2\" size=\"2 1 3\" state=\"variable\" color=\"c1\" />", "<cell n=\"5 0 0\" />"});
+  CHECK(cellLines(d) == Lines{"<cellArea position=\"-1 0 2\" size=\"2 1 3\" state=\"variable\" color=\"c1\" />", "<cell position=\"5 0 0\" />"});
 
   /* however a shape is divided, it is written the same way */
-  const Lines solid = {"<cellArea n=\"0 0 0\" size=\"2 2 2\" />"};
-  CHECK(cellLines(read(shapeText("<cellArea n=\"0 0 0\" size=\"2 2 2\"/>"))) == solid);
-  CHECK(cellLines(read(shapeText("<cellArea n=\"1 0 0\" size=\"1 2 2\"/><cell n=\"0 1 1\"/><cellArea n=\"0 0 0\" size=\"1 2 1\"/>"
-                                 "<cellArea n=\"0 0 1\" size=\"1 1 1\"/>"))) == solid);
+  const Lines solid = {"<cellArea position=\"0 0 0\" size=\"2 2 2\" />"};
+  CHECK(cellLines(read(shapeText("<cellArea position=\"0 0 0\" size=\"2 2 2\"/>"))) == solid);
+  CHECK(cellLines(read(shapeText("<cellArea position=\"1 0 0\" size=\"1 2 2\"/><cell position=\"0 1 1\"/><cellArea position=\"0 0 0\" size=\"1 2 1\"/>"
+                                 "<cellArea position=\"0 0 1\" size=\"1 1 1\"/>"))) == solid);
   /* runs along the last axis first, and only equal ones are joined */
-  CHECK(cellLines(read(shapeText("<cellArea n=\"0 0 0\" size=\"3 1 1\"/><cell n=\"0 0 1\"/>"))) ==
-        Lines{"<cellArea n=\"0 0 0\" size=\"1 1 2\" />", "<cellArea n=\"1 0 0\" size=\"2 1 1\" />"});
+  CHECK(cellLines(read(shapeText("<cellArea position=\"0 0 0\" size=\"3 1 1\"/><cell position=\"0 0 1\"/>"))) ==
+        Lines{"<cellArea position=\"0 0 0\" size=\"1 1 2\" />", "<cellArea position=\"1 0 0\" size=\"2 1 1\" />"});
   /* kinds that look the same go together first, states and colours stay apart */
-  CHECK(cellLines(read(shapeText("<cellArea n=\"0 0 0\" size=\"1 1 2\"/><cellArea n=\"0 0 0\" size=\"1 1 2\" k=\"1\"/>"
-                                 "<cell n=\"0 0 2\" color=\"c1\"/><cell n=\"0 0 3\" state=\"variable\"/>", "triangular-prism"))) ==
-        Lines{"<cellArea n=\"0 0 0\" size=\"1 1 2\" k=\"0 1\" />",
-              "<cell n=\"0 0 2\" color=\"c1\" />", "<cell n=\"0 0 3\" state=\"variable\" />"});
+  CHECK(cellLines(read(shapeText("<cellArea position=\"0 0 0\" size=\"1 1 2\"/><cellArea position=\"0 0 0\" size=\"1 1 2\" kind=\"1\"/>"
+                                 "<cell position=\"0 0 2\" color=\"c1\"/><cell position=\"0 0 3\" state=\"variable\"/>", "triangular-prism"))) ==
+        Lines{"<cellArea position=\"0 0 0\" size=\"1 1 2\" kind=\"0 1\" />",
+              "<cell position=\"0 0 2\" color=\"c1\" />", "<cell position=\"0 0 3\" state=\"variable\" />"});
 
   /* a run ends where the kinds change, and goes on for equal kind lists */
-  CHECK(cellLines(read(shapeText("<cellArea n=\"0 0 0\" size=\"1 1 5\"/><cellArea n=\"0 0 1\" size=\"1 1 3\" k=\"1\"/>"
-                                 "<cellArea n=\"0 1 1\" size=\"1 1 3\" k=\"1 0\"/>", "triangular-prism"))) ==
-        Lines{"<cell n=\"0 0 0\" />", "<cellArea n=\"0 0 1\" size=\"1 2 3\" k=\"0 1\" />", "<cell n=\"0 0 4\" />"});
+  CHECK(cellLines(read(shapeText("<cellArea position=\"0 0 0\" size=\"1 1 5\"/><cellArea position=\"0 0 1\" size=\"1 1 3\" kind=\"1\"/>"
+                                 "<cellArea position=\"0 1 1\" size=\"1 1 3\" kind=\"1 0\"/>", "triangular-prism"))) ==
+        Lines{"<cell position=\"0 0 0\" />", "<cellArea position=\"0 0 1\" size=\"1 2 3\" kind=\"0 1\" />", "<cell position=\"0 0 4\" />"});
 
   /* overlaps are found across the blocks they are looked for in */
-  CHECK_NOTHROW(read(shapeText("<cellArea n=\"-9 -9 -9\" size=\"18 18 18\"/><cell n=\"9 0 0\"/><cell n=\"0 -10 0\"/><cell n=\"0 0 9\"/>")));
+  CHECK_NOTHROW(read(shapeText("<cellArea position=\"-9 -9 -9\" size=\"18 18 18\"/><cell position=\"9 0 0\"/><cell position=\"0 -10 0\"/><cell position=\"0 0 9\"/>")));
   for (const char * cell : {"-9 -9 -9", "8 8 8", "-1 0 7", "0 -8 -8"}) {
     INFO(cell);
-    CHECK_THROWS_AS(read(shapeText("<cellArea n=\"-9 -9 -9\" size=\"18 18 18\"/><cell n=\"" + std::string(cell) + "\"/>")), FormatError);
+    CHECK_THROWS_AS(read(shapeText("<cellArea position=\"-9 -9 -9\" size=\"18 18 18\"/><cell position=\"" + std::string(cell) + "\"/>")), FormatError);
   }
 
   /* every kind counts for the 2^24 cells, and none may be listed twice */
-  CHECK_THROWS_AS(read(shapeText("<cellArea n=\"0 0 0\" size=\"4096 2049 1\" k=\"0 1\"/>", "triangular-prism")), FormatError);
-  CHECK_THROWS_AS(read(shapeText("<cellArea n=\"0 0 0\" size=\"2 2 2\" k=\"1 1\"/>", "triangular-prism")), FormatError);
+  CHECK_THROWS_AS(read(shapeText("<cellArea position=\"0 0 0\" size=\"4096 2049 1\" kind=\"0 1\"/>", "triangular-prism")), FormatError);
+  CHECK_THROWS_AS(read(shapeText("<cellArea position=\"0 0 0\" size=\"2 2 2\" kind=\"1 1\"/>", "triangular-prism")), FormatError);
 
   for (const char * bad : {
-         "<cellArea n=\"0 0 0\"/>", "<cellArea size=\"1 1 1\"/>", "<cellArea n=\"0 0 0\" size=\"1 0 1\"/>",
-         "<cellArea n=\"0 0 0\" size=\"1 1\"/>", "<cellArea n=\"0 0 0\" size=\"2 1 1\" k=\"1\"/>",
-         "<cellArea n=\"0 0 0\" size=\"2 1 1\" color=\"c2\"/>", "<cell n=\"0 0 0\" size=\"1 1 1\"/>",
-         "<cellArea n=\"16777216 0 0\" size=\"2 1 1\"/>",
+         "<cellArea position=\"0 0 0\"/>", "<cellArea size=\"1 1 1\"/>", "<cellArea position=\"0 0 0\" size=\"1 0 1\"/>",
+         "<cellArea position=\"0 0 0\" size=\"1 1\"/>", "<cellArea position=\"0 0 0\" size=\"2 1 1\" kind=\"1\"/>",
+         "<cellArea position=\"0 0 0\" size=\"2 1 1\" color=\"c2\"/>", "<cell position=\"0 0 0\" size=\"1 1 1\"/>",
+         "<cellArea position=\"16777216 0 0\" size=\"2 1 1\"/>",
          /* given twice */
-         "<cellArea n=\"0 0 0\" size=\"2 2 2\"/><cell n=\"1 1 1\"/>",
-         "<cellArea n=\"0 0 0\" size=\"2 2 2\"/><cellArea n=\"1 1 1\" size=\"2 2 2\"/>",
+         "<cellArea position=\"0 0 0\" size=\"2 2 2\"/><cell position=\"1 1 1\"/>",
+         "<cellArea position=\"0 0 0\" size=\"2 2 2\"/><cellArea position=\"1 1 1\" size=\"2 2 2\"/>",
          /* outside the workspace */
-         "<workspace n=\"0 0 0\" size=\"2 2 2\"/><cellArea n=\"0 0 0\" size=\"1 1 3\"/>",
+         "<workspace position=\"0 0 0\" size=\"2 2 2\"/><cellArea position=\"0 0 0\" size=\"1 1 3\"/>",
          /* far more cells than memory */
-         "<cellArea n=\"0 0 0\" size=\"16777216 16777216 16777216\"/>",
-         "<cell n=\"-1 0 0\"/><cellArea n=\"0 0 0\" size=\"4096 4096 1\"/>"}) {
+         "<cellArea position=\"0 0 0\" size=\"16777216 16777216 16777216\"/>",
+         "<cell position=\"-1 0 0\"/><cellArea position=\"0 0 0\" size=\"4096 4096 1\"/>"}) {
     INFO(bad);
     CHECK_THROWS_AS(read(shapeText(bad)), FormatError);
   }
@@ -1942,7 +1944,7 @@ TEST_CASE("v3: only <puzzle version=\"2\"> holds the v3 envelope, small and larg
   const std::string v1Envelope =
       "<puzzle version=\"1\"><gridType type=\"0\"/>"
       "<puzzle version=\"3\"><grid type=\"bricks\"/>"
-      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes></puzzle></puzzle>";
+      "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes></puzzle></puzzle>";
   auto loadError = [](const std::string & xml, size_t threshold) -> std::string {
     std::istringstream in(xml);
     try {
@@ -2080,8 +2082,8 @@ TEST_CASE("v3: chunked streaming load matches full-DOM across examples and decoy
   <grid type="bricks"/>
   <shapes>
     <shape id="s1" name="a&gt;b">
-      <workspace n="0 0 0" size="1 1 1"/>
-      <cell n="0 0 0"/>
+      <workspace position="0 0 0" size="1 1 1"/>
+      <cell position="0 0 0"/>
     </shape>
   </shapes>
   <problems>
@@ -2162,7 +2164,7 @@ TEST_CASE("v3: chunked streaming fast-refuses newer versions and rejects malform
   // Malformed or invalid content inside streamed <solutions> is rejected.
   const std::string baseHead =
       "<puzzle version=\"3\"><grid type=\"bricks\"/>"
-      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results>";
@@ -2205,7 +2207,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
       "<puzzle version=\"&#51;\">"
       "<meta><generator name=\"BurrTools\" version=\"0.9.0\"/></meta>"
       "<grid type=\"bricks\"/>"
-      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results><solutions>"
@@ -2216,7 +2218,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
       "<puzzle version=\"&#x33;\">"
       "<meta><generator name=\"BurrTools\" version=\"0.9.0\"/></meta>"
       "<grid type=\"bricks\"/>"
-      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results><solutions>"
@@ -2240,7 +2242,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
   const std::string v1Envelope =
       "<puzzle version=\"1\"><gridType type=\"0\"/>"
       "<puzzle version=\"3\"><grid type=\"bricks\"/>"
-      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results><solutions>"
@@ -2263,7 +2265,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
   // <results version="4"> (unknown attribute on <results>) is rejected on both chunkThreshold=0 and chunkThreshold=64.
   const std::string unknownResultsWithSols =
       "<puzzle version=\"3\"><grid type=\"bricks\"/>"
-      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results version=\"4\"><solutions>"
@@ -2271,7 +2273,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
       "</solutions></results></problem></problems></puzzle>";
   const std::string unknownResultsNoSols =
       "<puzzle version=\"3\"><grid type=\"bricks\"/>"
-      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results version=\"4\"><solveStatus state=\"solved\" assemblies=\"1\" solutions=\"0\" elapsedSeconds=\"0\"/>"

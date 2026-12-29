@@ -147,7 +147,7 @@ class TestBurrTools(unittest.TestCase):
             f.write('<?xml version="1.0"?><puzzle version="2"><gridType type="0"/>'
                     '<comment popup="">upgrade</comment><puzzle version="%s">'
                     '<meta><generator name="BurrTools" version="%s"/></meta>'
-                    '<grid type="bricks"/><shapes><shape id="s1"><cell n="0 0 0"/></shape></shapes>'
+                    '<grid type="bricks"/><shapes><shape id="s1"><cell position="0 0 0"/></shape></shapes>'
                     '</puzzle></puzzle>' % (version, writer))
         return path
 

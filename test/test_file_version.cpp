@@ -137,7 +137,7 @@ std::string v3File(const std::string & version, const std::string & generator, b
       "<puzzle version=\"" + version + "\">"
       "<meta>" + generator + "<comment>inner</comment></meta>"
       "<grid type=\"bricks\"/>"
-      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
       "</puzzle>";
   if (!envelope)
     return body;
@@ -407,8 +407,8 @@ TEST_CASE("file version: the streaming load ignores the envelope's grid", "[file
       "<puzzle version=\"3\"><meta><comment>inner</comment></meta>\n"
       " <grid type=\"triangular-prism\"/>\n"
       " <shapes>\n"
-      "  <shape id=\"s0\"><cell n=\"0 0 0\"/><cell n=\"1 0 0\"/></shape>\n"
-      "  <shape id=\"s1\"><cell n=\"0 0 0\"/></shape>\n"
+      "  <shape id=\"s0\"><cell position=\"0 0 0\"/><cell position=\"1 0 0\"/></shape>\n"
+      "  <shape id=\"s1\"><cell position=\"0 0 0\"/></shape>\n"
       " </shapes>\n"
       " <problems>\n"
       "  <problem id=\"prob1\" name=\"p1\">\n"
@@ -445,7 +445,7 @@ TEST_CASE("file version: the streaming load refuses another version before readi
       "<puzzle version=\"4\">"
       "<meta><generator name=\"BurrTools\" version=\"1.2.0\"/></meta>"
       "<grid type=\"bricks\"/>"
-      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+      "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
       "<problems><problem id=\"prob1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"p1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results version=\"4\"><solutions>"

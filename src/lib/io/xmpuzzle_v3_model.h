@@ -117,7 +117,8 @@ struct Color {
 
 enum class CellState { Filled, Variable };
 
-/** Cells of one kind: the cell (n, k), or an area, every cell (m, k) with
+/** Cells of one kind: the cell (n, k), in the file its `position` and
+ *  `kind`, or an area, every cell (m, k) with
  *  n <= m < n + size in each coordinate. A `<cell>` or `<cellArea>` element
  *  lists several kinds when that is all they differ in: the reader makes one
  *  ShapeCell of each, the writer puts them together. An area can stand for

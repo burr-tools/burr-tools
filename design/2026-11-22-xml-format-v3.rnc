@@ -197,12 +197,14 @@ Color =
 # =============================================================================
 
 # Optional shape library (non-empty when present; omit if no shapes).
+# A cell is a pair (n, k): `position` gives n, which copy of the grid's
+# repeating unit it is in, and `kind` gives k, which of the cells of that unit.
 # Each <shape> is a finite set of non-empty cells over (n, k) with no bounding
 # box and no hotspot. An empty shape simply has no child elements.
 #
 # Semantic invariants:
 #   - Shape `id` attributes are unique within <shapes>.
-#   - Every kind in a cell's `k` lies in [0, K).
+#   - Every kind in a cell's `kind` lies in [0, K).
 #   - Every `color` attribute references a defined <color id="...">.
 #   - No cell (n, k) may be given more than once within the same <shape>,
 #     by a kind listed twice, <cell>s or overlapping <cellArea>s.
@@ -227,19 +229,19 @@ Shape =
 
 # The region an editor shows for the shape.
 # For box-shaped workspaces: every cell with
-#   n_j <= m_j < n_j + size_j, all kinds (semantic invariant: every cell of
+#   n_j <= m_j < n_j + size_j, n the `position`, all kinds (semantic invariant: every cell of
 #   the shape lies in it).
 # For non-box workspaces (on grids other than `bricks`), BurrTools stores
 # its voxel-space box via `<param name="box" value="X Y Z"/>` instead of (or
-# alongside) `n` and `size`. In v3 only `name="box"` is valid; any unknown
+# alongside) `position` and `size`. In v3 only `name="box"` is valid; any unknown
 # `<param>` name is a format error.
 #
 # Semantic invariants:
-#   - At least one of (`n`, `size`) or `<param>` must be present.
+#   - At least one of (`position`, `size`) or `<param>` must be present.
 #   - `name` attributes on `<param>` children are unique within <workspace>.
 Workspace =
   element workspace {
-    ( attribute n { IntVec3 },
+    ( attribute position { IntVec3 },
       attribute size { PositiveIntVec3 }
     )?,
     element param {
@@ -250,7 +252,7 @@ Workspace =
 
 # The cell (n, k) for each kind k listed.
 #
-# Coordinates in `n` may be negative. BurrTools' own shapes start at 0, so it
+# Coordinates in `position` may be negative. BurrTools' own shapes start at 0, so it
 # moves such a shape when it reads the file: each shape by itself, and only
 # along the axes on which it (or, on `bricks`, its <workspace>) is negative, by
 # the fewest whole grid periods that leave nothing negative. The other shapes
@@ -259,7 +261,7 @@ Workspace =
 # BurrTools shows and saves the moved coordinates; it never writes negative ones.
 Cell =
   element cell {
-    attribute n { IntVec3 },
+    attribute position { IntVec3 },
     CellLook
   }
 
@@ -267,14 +269,14 @@ Cell =
 # <cell> for each m. A slanted box where the lattice axes are not at right angles.
 CellArea =
   element cellArea {
-    attribute n { IntVec3 },
+    attribute position { IntVec3 },
     attribute size { PositiveIntVec3 },
     CellLook
   }
 
 CellLook =
   # One or more different cell kinds in [0, K); defaults to "0".
-  attribute k { list { NonNegativeInt+ } }?,
+  attribute kind { list { NonNegativeInt+ } }?,
   # Cell state; defaults to "filled". Strict: unknown states fail closed.
   attribute state { "filled" | "variable" }?,
   # Colour reference into <colors>; omitted means neutral (matches any colour).

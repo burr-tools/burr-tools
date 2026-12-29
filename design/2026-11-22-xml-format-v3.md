@@ -202,7 +202,7 @@ Child elements of `<puzzle>` MUST appear in the fixed **definition-before-use** 
   - Group IDs (`g1`, `g2`, …): unique within their `<problem>`.
   - Placed-piece IDs (`p1`, `p2.1`, …): unique within their `<assembly>`.
   - An ID says which element is meant inside one file, and nothing else: a reader compares IDs and never looks into them. They are not kept from one save to the next. BurrTools numbers colours, shapes, parts and problems by their place in the list when it saves, so dragging shape `s6` in front of `s3` makes it `s3` and the old `s3` to `s5` become `s4` to `s6`; everything that refers to them is changed too. Version 2 numbered by position in the same way.
-- **Integers:** Strict canonical base-10 signed (`0|-?[1-9][0-9]*`) or unsigned (`0|[1-9][0-9]*`) integers with no leading `+`, no `-0`, no redundant leading zeros, no trailing characters, and full range checking. The components of a lattice vector (`n`, `t`, `dn`, `size`) lie in $[-2^{24}, 2^{24}]$, so that a reader can add many of them without overflow.
+- **Integers:** Strict canonical base-10 signed (`0|-?[1-9][0-9]*`) or unsigned (`0|[1-9][0-9]*`) integers with no leading `+`, no `-0`, no redundant leading zeros, no trailing characters, and full range checking. The components of a lattice vector (`position`, `t`, `dn`, `size`) lie in $[-2^{24}, 2^{24}]$, so that a reader can add many of them without overflow.
 - **Floating-point numbers:** Shortest exact round-trip base-10 decimal or scientific notation using `.` as the decimal point, with no leading `+` on the mantissa (`-?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?`), finite only (`NaN` and `Inf` rejected).
 - **Booleans:** Strictly `"true"` or `"false"`.
 - **Lists in attributes/text (vectors, piece IDs, waypoints, poses):** Separated by any non-empty run of ASCII whitespace (` `, `\t`, `\r`, `\n`), with optional leading/trailing whitespace. Standard XML pretty-printing NEVER breaks parsing.
@@ -233,7 +233,7 @@ Attributes:
 
 #### Built-in Grid Registry
 
-Every grid of version 3 is a 3D lattice with translation group $T \cong \mathbb{Z}^3$ (`n` always has 3 integer components `nx ny nz`) and a fixed cell-kind count $K \ge 1$ (`k ∈ [0, K)`):
+Every grid of version 3 is a 3D lattice with translation group $T \cong \mathbb{Z}^3$ and a fixed cell-kind count $K \ge 1$. A cell is a pair $(n, k)$: `position` gives $n$, three integers `nx ny nz` that say which copy of the grid's repeating unit it is in, and `kind` gives $k \in [0, K)$, which of the cells of that unit it is. The formulas of this document write `n` and `k`:
 
 | `type` | Lattice $T$ | `kindCount` $K$ | Orientation encoding | Turn group |
 |---|---|---|---|---|
@@ -288,21 +288,21 @@ A shape is a finite set of non-empty cells over `(n, k)`, with **no bounding box
 <shapes>
   <!-- Brick shape: k defaults to 0, state defaults to "filled" -->
   <shape id="s1" name="Corner" weight="1">
-    <cell n="0 0 0"/>
-    <cell n="1 0 0"/>
-    <cell n="2 0 0"/>
-    <cell n="0 1 0" color="c1"/>
-    <cell n="0 2 0" state="variable" color="c2"/>
+    <cell position="0 0 0"/>
+    <cell position="1 0 0"/>
+    <cell position="2 0 0"/>
+    <cell position="0 1 0" color="c1"/>
+    <cell position="0 2 0" state="variable" color="c2"/>
   </shape>
 
   <!-- Solid 6 x 6 x 6 goal -->
   <shape id="s4" name="Cube">
-    <cellArea n="0 0 0" size="6 6 6"/>
+    <cellArea position="0 0 0" size="6 6 6"/>
   </shape>
 
-  <!-- Octahedra and tetrahedra: one octahedron, four cells of different kinds at one n -->
+  <!-- Octahedra and tetrahedra: one octahedron, four cells of different kinds at one position -->
   <shape id="s2" name="Octahedron">
-    <cell n="0 0 0" k="0 1 2 4"/>
+    <cell position="0 0 0" kind="0 1 2 4"/>
   </shape>
 
   <!-- Empty shape: no children -->
@@ -317,20 +317,20 @@ A shape is a finite set of non-empty cells over `(n, k)`, with **no bounding box
 
 #### `<workspace>` (optional, first child of `<shape>`)
 `<workspace>` holds editor viewport/canvas metadata for a shape (ignored by solvers):
-- `n="nx ny nz"` and `size="sx sy sz"` (optional, must appear together): a lattice bounding box covering every cell `(n', k)` with $n_j \le n'_j < n_j + s_j$, all kinds. When present, every cell of the shape must lie in it.
+- `position="nx ny nz"` and `size="sx sy sz"` (optional, must appear together): a lattice bounding box covering every cell `(n', k)` with $n_j \le n'_j < n_j + s_j$, all kinds. When present, every cell of the shape must lie in it.
 - `<param name="box" value="X Y Z"/>` (optional): editor box in BurrTools' own voxels, three positive integers, for non-box workspaces on grids other than `bricks`. In version 3, only `name="box"` is valid; any unknown `<param>` name is a format error (and `name`s must be unique within `<workspace>`, so at most one `<param>` may appear). At least one of (`n` + `size`) or `<param name="box" .../>` is required when `<workspace>` is present.
-- Without `<workspace>`, an editor shows the cells' extent. (BurrTools writes `n`/`size` for brick shapes, where it is exactly the editor's box. On the other four grids its box is no box of cells, so it writes `<param name="box" value="X Y Z"/>`.)
+- Without `<workspace>`, an editor shows the cells' extent. (BurrTools writes `position` and `size` for brick shapes, where it is exactly the editor's box. On the other four grids its box is no box of cells, so it writes `<param name="box" value="X Y Z"/>`.)
 
 #### `<cell>`
-`<cell n="nx ny nz"/>` is the cell `(n, k)`, or with several kinds in `k` one cell for each of them. Attributes:
-- `n` (required): Lattice coordinate; negative values are valid. BurrTools moves a shape with negative coordinates when it reads the file, each shape by itself, and saves the moved coordinates with the placements changed to match (§6.1).
-- `k` (optional, default `"0"`): One or more different cell kinds in `[0, K)`, as a list: `k="0 1 2 4"` (on single-kind grids where $K = 1$, `k` MUST be `0` or omitted).
+`<cell position="nx ny nz"/>` is the cell `(n, k)`, or with several kinds in `kind` one cell for each of them. Attributes:
+- `position` (required): Lattice coordinate $n$; negative values are valid. BurrTools moves a shape with negative coordinates when it reads the file, each shape by itself, and saves the moved coordinates with the placements changed to match (§6.1).
+- `kind` (optional, default `"0"`): One or more different cell kinds in `[0, K)`, as a list: `kind="0 1 2 4"` (on single-kind grids where $K = 1$, `kind` MUST be `0` or omitted).
 - `state` (optional, default `"filled"`): `"filled"` or `"variable"`. (Empty cells are never stored.)
 - `color` (optional, default neutral): Must reference a `<color id="…">`.
 
 #### `<cellArea>`
-`<cellArea n="nx ny nz" size="sx sy sz"/>` stands for every cell `(n', k)` with $n_j \le n'_j < n_j + s_j$ and `k` one of the listed kinds: the same as one `<cell>` for each `n'`, with the same `k`, `state` and `color`. Attributes:
-- `n` (required), `k`, `state`, `color`: as for `<cell>`.
+`<cellArea position="nx ny nz" size="sx sy sz"/>` stands for every cell `(n', k)` with $n_j \le n'_j < n_j + s_j$ and `k` one of the listed kinds: the same as one `<cell>` for each `n'`, with the same `kind`, `state` and `color`. Attributes:
+- `position` (required), `kind`, `state`, `color`: as for `<cell>`.
 - `size` (required): three positive integers.
 
 The bounds are on lattice coordinates, so the area looks like a box only on `bricks`, where the lattice axes are at right angles; on the other grids it is slanted.
@@ -338,7 +338,7 @@ The bounds are on lattice coordinates, so the area looks like a box only on `bri
 **Validation & Canonicalisation:**
 - A cell `(n, k)` given twice within the same `<shape>`, by a kind listed twice, by `<cell>`s or by overlapping `<cellArea>`s, MUST be rejected as a parse error.
 - The shapes of a file have at most $2^{24}$ cells together, every kind counted. A reader MUST check this before it expands a `<cellArea>`: a short tag can name any number of cells.
-- A reader accepts any division of a shape into cells and areas. A canonical writer SHOULD always choose this one, so that the same shape gives the same text and diffs stay small: (1) at every `n`, put the kinds with equal `state` and `color` into one list, ascending; then, of the positions with equal kind list, `state` and `color`, (2) join neighbours along the third coordinate into the longest runs, (3) join runs of equal extent that are neighbours along the second coordinate, (4) join the results of equal extent that are neighbours along the first. What is left at a single position is written as `<cell>`, everything else as `<cellArea>`, sorted by `n` (lexicographically), then by the first kind.
+- A reader accepts any division of a shape into cells and areas. A canonical writer SHOULD always choose this one, so that the same shape gives the same text and diffs stay small: (1) at every position, put the kinds with equal `state` and `color` into one list, ascending; then, of the positions with equal kind list, `state` and `color`, (2) join neighbours along the third coordinate into the longest runs, (3) join runs of equal extent that are neighbours along the second coordinate, (4) join the results of equal extent that are neighbours along the first. What is left at a single position is written as `<cell>`, everything else as `<cellArea>`, sorted by `position` (lexicographically), then by the first kind.
 
 > **Design trade-off — kind lists and areas:**  
 > Each helps where the other does not. Elements for the cells of the example puzzles:
@@ -622,8 +622,8 @@ Not in version 3, because nothing writes them yet; each comes with the version t
 So that the parts that are developed side by side fit together, and nothing in version 3 has to change its meaning for them:
 
 - **Version:** as section 2.3 says, one for the whole file. Results that need a newer feature make the whole file need it.
-- **`n` on prism-like grids:** the third coordinate is the one along the axis, as on `triangular-prism`. This holds for cylinders too:
-  - Cells: `n` = `sector 0 layer`, `k` = ring, with the sector in $[0, N)$ for $N$ sectors. Whole rings are `<cellArea n="0 0 l" size="N 1 layers" k="0 1 2"/>`. An area does not run on past sector $N - 1$; what crosses sector 0 is two areas.
+- **`position` on prism-like grids:** the third coordinate is the one along the axis, as on `triangular-prism`. This holds for cylinders too:
+  - Cells: `position` = `sector 0 layer`, `kind` = ring, with the sector in $[0, N)$ for $N$ sectors. Whole rings are `<cellArea position="0 0 l" size="N 1 layers" kind="0 1 2"/>`. An area does not run on past sector $N - 1$; what crosses sector 0 is two areas.
   - Placements: `t` = `sectors 0 layers`, the sectors in $[0, N)$. A turn takes `(sector, layer)` to `(−sector, −layer)` for the flip, about the origin like on every lattice grid.
   - Exits along the axis: `dn="0 0 1"` or `"0 0 -1"`.
 - **`<slide>` on grids with an axis** (section 3.9 defines a slide by the path the grid gives it, not as a straight line):
@@ -661,45 +661,45 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
 
     <shapes>
       <shape id="s1" name="Frame" weight="2">
-        <workspace n="0 0 0" size="3 3 2"/>
-        <cell n="0 0 0"/>
-        <cell n="1 0 0"/>
-        <cell n="2 0 0"/>
-        <cell n="0 1 0"/>
-        <cell n="1 1 0"/>
-        <cell n="2 1 0"/>
-        <cell n="0 2 0"/>
-        <cell n="1 2 0"/>
-        <cell n="2 2 0"/>
-        <cell n="0 0 1"/>
-        <cell n="2 0 1"/>
-        <cell n="0 2 1"/>
-        <cell n="2 2 1"/>
+        <workspace position="0 0 0" size="3 3 2"/>
+        <cell position="0 0 0"/>
+        <cell position="1 0 0"/>
+        <cell position="2 0 0"/>
+        <cell position="0 1 0"/>
+        <cell position="1 1 0"/>
+        <cell position="2 1 0"/>
+        <cell position="0 2 0"/>
+        <cell position="1 2 0"/>
+        <cell position="2 2 0"/>
+        <cell position="0 0 1"/>
+        <cell position="2 0 1"/>
+        <cell position="0 2 1"/>
+        <cell position="2 2 1"/>
       </shape>
       <shape id="s2" name="Spinner">
-        <cell n="0 0 0" color="c1"/>
-        <cell n="1 0 0" color="c1"/>
-        <cell n="1 1 0" color="c1"/>
+        <cell position="0 0 0" color="c1"/>
+        <cell position="1 0 0" color="c1"/>
+        <cell position="1 1 0" color="c1"/>
       </shape>
       <shape id="s3" name="Goal">
-        <cell n="0 0 0" state="variable"/>
-        <cell n="1 0 0" state="variable"/>
-        <cell n="2 0 0" state="variable"/>
-        <cell n="0 1 0" state="variable"/>
-        <cell n="1 1 0" state="variable"/>
-        <cell n="2 1 0" state="variable"/>
-        <cell n="0 2 0" state="variable"/>
-        <cell n="1 2 0" state="variable"/>
-        <cell n="2 2 0" state="variable"/>
-        <cell n="0 0 1" state="variable"/>
-        <cell n="1 0 1" state="variable"/>
-        <cell n="2 0 1" state="variable"/>
-        <cell n="0 1 1" state="variable"/>
-        <cell n="1 1 1" state="variable"/>
-        <cell n="2 1 1" state="variable"/>
-        <cell n="0 2 1" state="variable"/>
-        <cell n="1 2 1" state="variable"/>
-        <cell n="2 2 1" state="variable"/>
+        <cell position="0 0 0" state="variable"/>
+        <cell position="1 0 0" state="variable"/>
+        <cell position="2 0 0" state="variable"/>
+        <cell position="0 1 0" state="variable"/>
+        <cell position="1 1 0" state="variable"/>
+        <cell position="2 1 0" state="variable"/>
+        <cell position="0 2 0" state="variable"/>
+        <cell position="1 2 0" state="variable"/>
+        <cell position="2 2 0" state="variable"/>
+        <cell position="0 0 1" state="variable"/>
+        <cell position="1 0 1" state="variable"/>
+        <cell position="2 0 1" state="variable"/>
+        <cell position="0 1 1" state="variable"/>
+        <cell position="1 1 1" state="variable"/>
+        <cell position="2 1 1" state="variable"/>
+        <cell position="0 2 1" state="variable"/>
+        <cell position="1 2 1" state="variable"/>
+        <cell position="2 2 1" state="variable"/>
       </shape>
     </shapes>
 
@@ -763,7 +763,7 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
 Every v3 reader MUST enforce:
 1. **Strict numeric parsing (`std::from_chars`):** No `atoi`, no leading `+` on numbers, no trailing garbage, no overflow, no `NaN` or `Inf`.
 2. **Referential integrity:** Every `color`, `shape`, `part`, and `piece` ID must resolve to a defined ID in its enclosing scope; duplicate IDs in the same scope are rejected.
-3. **Geometry invariants:** Every `n`, `t`, `dn`, and `size` is a 3-tuple; every kind in `k` is in `[0, K)`; no cell appears twice in a `<shape>` (`k` lists and `<cellArea>`s expanded), and all shapes together have at most $2^{24}$; `rot` belongs to the enclosing grid's turn group; sphere `q` is non-zero, primitive, and canonical-sign.
+3. **Geometry invariants:** Every `position`, `t`, `dn`, and `size` is a 3-tuple; every kind in `kind` is in `[0, K)`; no cell appears twice in a `<shape>` (`kind` lists and `<cellArea>`s expanded), and all shapes together have at most $2^{24}$; `rot` belongs to the enclosing grid's turn group; sphere `q` is non-zero, primitive, and canonical-sign.
 4. **Problem invariants:** On `bricks` every `<problem>` has a `<physicalModel>`; on the other grids none has one, nor `rotations="true"`. `<results>` carries no `version` attribute and, when present, is non-empty. `<resume rotationMode>` requires `<solveStatus rotations>`, `"false"` exactly for `"off"`. Fixed `<part count="N">` has `N >= 1`; ranged `<part min="M" max="N">` has `0 <= M <= N` and `N >= 1`; `<assembly>` placed-copy counts satisfy `count <= max`. They may be below `min`: released files hold such solutions (a problem edited after its search), and a reader keeps them.
 5. **Disassembly invariants:**
    - Empty `<disassembly/>` or `<disassemblySummary/>` is valid only when the assembly contains a single placed piece or all placed pieces belong to one indivisible `<group>`.
@@ -944,7 +944,7 @@ A native orientation's turn name is found by matching (a shape without symmetrie
 
 ## Appendix B. Implementation Notes (`master`, 2026-11-30)
 
-- **Shape boxes:** brick shapes keep their editor box as `<workspace n size>`; the other grids keep it as `<workspace><param name="box">` (BurrTools' voxels), and a loaded shape's box is that box, grown where the cells reach beyond it, else the cells' extent from the origin (shifted by whole grid periods when a coordinate is negative). Hotspots are not stored; loaded shapes keep the default hotspot.
+- **Shape boxes:** brick shapes keep their editor box as `<workspace position size>`; the other grids keep it as `<workspace><param name="box">` (BurrTools' voxels), and a loaded shape's box is that box, grown where the cells reach beyond it, else the cells' extent from the origin (shifted by whole grid periods when a coordinate is negative). Hotspots are not stored; loaded shapes keep the default hotspot.
 - **Legacy removals:** released files from before 0.8 moved removed pieces by ±10000/±30000 rather than 20000 × direction. The bridge recovers the direction from the sign (as the animation does) and scales it to the smallest lattice translation; every exit is written primitive.
 - **Legacy text:** comments and names that are not UTF-8 are taken as Latin-1 (older versions wrote the platform encoding) and converted; control characters XML forbids are dropped. The reader rejects text that is not valid XML 1.0 UTF-8.
 - **Rotation mode:** `problem_c`'s rotation mode is written as `<solveStatus rotations>` (`"false"` for `off`) and, with a paused search, as `<resume rotationMode>`. Loading sets the mode from `<resume rotationMode>`, else to `off` for `turns="false"`, else leaves it unknown. A search in a v2 file counts as `off`.
