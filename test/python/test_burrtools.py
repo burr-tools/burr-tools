@@ -145,10 +145,10 @@ class TestBurrTools(unittest.TestCase):
         path = os.path.join(directory, "v3.xmpuzzle")
         with open(path, "w") as f:
             f.write('<?xml version="1.0"?><puzzle version="2"><gridType type="0"/>'
-                    '<comment popup="">upgrade</comment><burrtools version="%s">'
+                    '<comment popup="">upgrade</comment><puzzle version="%s">'
                     '<meta><generator name="BurrTools" version="%s"/></meta>'
                     '<grid id="bricks"/><shapes><shape id="s1"><cell n="0 0 0"/></shape></shapes>'
-                    '</burrtools></puzzle>' % (version, writer))
+                    '</puzzle></puzzle>' % (version, writer))
         return path
 
     def test_other_format_version_is_refused(self):

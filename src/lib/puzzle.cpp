@@ -520,7 +520,7 @@ std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshol
 
   // Element depth outside comments/CDATA/PI: 0 = outside the root, 1 = child
   // of the root. The puzzle's own elements (<gridType>, <problems>, ...) are
-  // at bodyDepth, children of <puzzle>; a <burrtools> there (the version 3
+  // at bodyDepth, children of <puzzle>; a <puzzle> there (in the version 3
   // envelope) or as the root goes to the v3 reader.
   size_t depth = 0;
   const size_t bodyDepth = 1;
@@ -658,7 +658,8 @@ std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshol
         if (depth == 0)
           rootIsV2Puzzle = (name == "puzzle" && tagAttribute(tag, "version") == "2");
 
-        if (name == "burrtools" && (depth == 0 || (depth == 1 && rootIsV2Puzzle)))
+        if (name == "puzzle" &&
+            ((depth == 0 && v3::isV3Version(tagAttribute(tag, "version"))) || (depth == 1 && rootIsV2Puzzle)))
         {
           // v3 document (standalone or wrapped in v2 envelope): hand off to
           // the streaming v3 loader without buffering the whole stream.
@@ -896,10 +897,15 @@ puzzle_c::puzzle_c(const pugi::xml_node & node,
     if (version < 1)
       xmlError(node, "can only load files of version 1 and 2");
 
-    /* a <burrtools> section belongs to version 3, which load() reads with
-     * its own reader from a <puzzle version="2"> exactly */
+    /* development versions called the version 3 section <burrtools>; without
+     * this the file would load as an empty puzzle */
     if (node.child("burrtools"))
-      xmlError(node, std::string("a <burrtools> section in a puzzle file of version ") + versionStr +
+      xmlError(node, std::string("This puzzle file was written by a development version of BurrTools, which this BurrTools "
+                                 "cannot read. Please download the latest version from ") + v3::releasesUrl);
+    /* a <puzzle> section belongs to version 3, which load() reads with
+     * its own reader from a <puzzle version="2"> exactly */
+    if (node.child("puzzle"))
+      xmlError(node, std::string("a <puzzle> section in a puzzle file of version ") + versionStr +
                      ": only the version 3 envelope, <puzzle version=\"2\">, holds one");
   }
 

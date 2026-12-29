@@ -3,7 +3,7 @@
 **Date:** 2026-11-22 (updated 2026-11-30: one format version per file, tabled features, labelled summaries, workspaces; 2026-12-01: turns as grid symmetries in degrees, primitive exits, per-kind cell tables, `turns` and the paused search's rotation mode, colour rule semantics, one lattice basis for spheres and octahedral-tetrahedra, release-only version comparison; 2026-12-08: unified `rot`, coordinated `<step>` of `<slide>`s; 2026-12-12: single-version rule, 5 normative grids, strict `<workspace><param name="box">`; 2026-12-23: `<cellArea>`; 2026-12-24: flat disassemblies, lists of cell kinds, `<goal>`, what a slide is, one clock per `<step>`, rules for later grids)  
 **Status:** Specification for file format version 3.  
 **Schema:** [`design/2026-11-22-xml-format-v3.rnc`](2026-11-22-xml-format-v3.rnc) (RELAX NG Compact; verified with `trang`, `jing -c`, and `xmllint --relaxng`)  
-**Scope:** A clean-slate XML puzzle file format (`<burrtools version="3">`) embedded inside a legacy `<puzzle version="2">` compatibility shell (issue #218), covering rotation moves ([`design/2026-10-19-rotation-moves.md`](2026-10-19-rotation-moves.md)), `(n, k)` grid cell addressing, integer quaternion sphere turns, coordinated simultaneous slides (`<step>`), and clean separation between the v3 XML codec and core solver classes.
+**Scope:** A clean-slate XML puzzle file format (`<puzzle version="3">`) embedded inside a legacy `<puzzle version="2">` compatibility shell (issue #218), covering rotation moves ([`design/2026-10-19-rotation-moves.md`](2026-10-19-rotation-moves.md)), `(n, k)` grid cell addressing, integer quaternion sphere turns, coordinated simultaneous slides (`<step>`), and clean separation between the v3 XML codec and core solver classes.
 
 ---
 
@@ -98,7 +98,7 @@ This is where the legacy format is most severely broken for modern and future Bu
 
 ### 2.1 Recommended Wrapper: Option A (Nested, Valid XML 1.0)
 
-Every `.xmpuzzle` file saved in the new format is gzip-compressed UTF-8 XML 1.0 (as today; readers transparently accept uncompressed XML via `openGzFile`). Its outer element is a minimal `<puzzle version="2">` shell containing the v3 document as a single child element `<burrtools version="3">`:
+Every `.xmpuzzle` file saved in the new format is gzip-compressed UTF-8 XML 1.0 (as today; readers transparently accept uncompressed XML via `openGzFile`). Its outer element is a minimal `<puzzle version="2">` shell containing the v3 document as a single child element `<puzzle version="3">`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -110,9 +110,9 @@ https://github.com/burr-tools/burr-tools/releases/
 
 Do not save this file in this older version of BurrTools, or the puzzle data will be lost.
 (You can copy the link via Edit Comment.)</comment>
-  <burrtools version="3">
+  <puzzle version="3">
     <!-- Full v3 document (Section 3) -->
-  </burrtools>
+  </puzzle>
 </puzzle>
 ```
 
@@ -123,13 +123,15 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
    - `<puzzle version="2">` passes the `1 <= version <= 2` check.
    - `<gridType type="0"/>` initializes `gt` to `GT_BRICKS`, preventing the null-pointer crash in `ReplacePuzzle` when `<shapes>` is absent.
    - `<comment popup="">` sets `commentPopup = true`, triggering `fl_message(...)` immediately on load in FLTK ≤ 0.8 while keeping the URL copyable via **Edit Comment**.
-   - `<burrtools version="3">…</burrtools>` matches no known child tag in `puzzle_c::puzzle_c(xmlParser_c &)`, hits `else pars.skipSubTree()` (`puzzle.cpp:439-440`), and is cleanly skipped regardless of depth.
+   - `<puzzle version="3">…</puzzle>` matches no known child tag in `puzzle_c::puzzle_c(xmlParser_c &)`, hits `else pars.skipSubTree()` (`puzzle.cpp:439-440`), and is cleanly skipped regardless of depth.
 2. **Option A (nested) over Option B (two sibling `<puzzle>` roots):**
    - Option B violates XML 1.0's single-root rule, so standard tools (`xmllint`, Python `xml.etree.ElementTree`, `lxml`, `QXmlStreamReader` in strict mode, XSD/RelaxNG validators) reject every saved file.
    - Option A is 100% valid XML 1.0 at the cost of one wrapper tag.
-3. **Distinct embedded tag `<burrtools>` instead of nested `<puzzle>`:**
-   - Avoids recursive `<puzzle>`-inside-`<puzzle>` ambiguity in XPath, XSD/RelaxNG schemas, and human reading.
-   - Lets the exact same `<burrtools version="3">` element stand alone as a top-level document (for APIs, tests, databases, or future unwrapped files once BurrTools ≤ 0.8 is retired).
+3. **The same tag, `<puzzle>`, inside the envelope:**
+   - The element is named for what it holds, not for the program, and `version` alone tells the formats apart.
+   - It is not recursive: a v3 `<puzzle>` holds no `<puzzle>`, and the envelope exactly one. The schema has a pattern for each.
+   - The same `<puzzle version="3">` element stands alone as a top-level document (for APIs, tests, databases, or future unwrapped files once BurrTools ≤ 0.8 is retired).
+   - Development versions called it `<burrtools>`, and `master` wrote another `<puzzle version="3">` with v2's layout. Neither was released; both are refused with the release URL.
 4. **Notice text & original puzzle comment (Issue #218):**
    - Keep the canned notice free of `%` and `@` (FLTK interprets `@` prefixes as symbol codes in `fl_message`, and unescaped `%` risks format-string issues in older builds).
    - **Sanitized `<meta><comment>` preview:** When `<meta><comment>` is non-empty, the writer appends a `--- Puzzle description ---` divider followed by a sanitized copy of `<meta><comment>` with all `@` and `%` characters stripped, so users on BurrTools ≤ 0.8 can still read the puzzle description safely.
@@ -141,20 +143,19 @@ A BurrTools ≥ 0.9 reader handles all inputs through one entry point:
 
 | Root element | Child / attribute | Action |
 |---|---|---|
-| `<burrtools version="V">` | Standalone | Parse with the v3 reader when `V` is `3`; refuse every other `V` (naming the writer, below). |
-| `<puzzle version="2">` | Contains direct child `<burrtools version="V">` | Discard outer v2 stub (`gridType`, `comment`); handle `<burrtools>` as above. |
-| `<puzzle version="1\|2">` | No `<burrtools>` child | Parse with read-only legacy v1–v2 importer. |
-| `<puzzle version=">2">` | No `<burrtools>` child | Throw friendly upgrade error with release URL. |
+| `<puzzle version="V">`, `V` neither 1 nor 2 | Standalone | Parse with the v3 reader when `V` is `3`; refuse every other `V` (naming the writer, below). |
+| `<puzzle version="2">` | Contains direct child `<puzzle version="V">` | Discard outer v2 stub (`gridType`, `comment`); handle the inner `<puzzle>` as above (refusing 1 and 2 as well). |
+| `<puzzle version="1\|2">` | No `<puzzle>` child | Parse with read-only legacy v1–v2 importer. |
 
-*(Because the local rotation-moves `<puzzle version="3">` was never released, no compatibility reader is required for it once v3 lands.)*
+*(Because the local rotation-moves `<puzzle version="3">` was never released, no compatibility reader is required for it: the v3 reader recognizes its `<gridType>` and refuses it.)*
 
 **Format versioning: one version per file, no compatible minor versions.**
 
-`<burrtools version="3">` versions the **entire** file — both the puzzle definition and every problem's `<results>`. There is **one** sequence of format versions (3, 4, …): every change to the format takes the next number, and a file declares the lowest version whose features it uses. `<results>` carries no `version` attribute and is read strictly, just like every other section.
+The v3 `<puzzle version="3">` versions the **entire** file — both the puzzle definition and every problem's `<results>`. There is **one** sequence of format versions (3, 4, …): every change to the format takes the next number, and a file declares the lowest version whose features it uses. `<results>` carries no `version` attribute and is read strictly, just like every other section.
 
-- **A reader decides by `<burrtools version>` before it reads the body, and never because of an error.** Everything in a known version is read strictly, so a corrupt file or a writer's bug always fails and is never silently ignored or taken for a newer feature:
-  1. When `<burrtools version>` is `3`, a v3 reader parses the entire file strictly (including every `<results>`).
-  2. When `<burrtools version>` is any other version, the reader refuses the file **as a whole**, reporting the program name and version from `<meta><generator name version>` (read without trusting the rest of the file; a name or version that looks like a link is left out). The download link it shows is always the official release page, `https://github.com/burr-tools/burr-tools/releases/`, never one from the file: files get passed around, and one must not be able to send users to a fake download.
+- **A reader decides by the v3 `<puzzle version>` before it reads the body, and never because of an error.** Everything in a known version is read strictly, so a corrupt file or a writer's bug always fails and is never silently ignored or taken for a newer feature:
+  1. When `<puzzle version>` is `3`, a v3 reader parses the entire file strictly (including every `<results>`).
+  2. When `<puzzle version>` is any other version, the reader refuses the file **as a whole**, reporting the program name and version from `<meta><generator name version>` (read without trusting the rest of the file; a name or version that looks like a link is left out). The download link it shows is always the official release page, `https://github.com/burr-tools/burr-tools/releases/`, never one from the file: files get passed around, and one must not be able to send users to a fake download.
 - **Writers are smart:** a writer that knows several versions should write the **oldest** version that holds the puzzle (as `master` writes v2 unless only v3 keeps the puzzle).
 - **What takes a new number:** only a released version is fixed. A feature that lands before the first release that writes version 3 becomes part of version 3 (such as a grid of section 3.10); after that, every change takes the next number, and changes released together share one. No part of a file, such as one problem's `<results>`, has a version of its own.
 - **Later versions are supersets:** a version after 3 adds elements and attributes and changes the meaning of none, so one writer chooses the version from the features a puzzle uses instead of keeping a serializer per version. A change that cannot be made this way needs a new decision when it comes.
@@ -172,22 +173,22 @@ A BurrTools ≥ 0.9 reader handles all inputs through one entry point:
 
 ---
 
-## 3. Format Specification (`<burrtools version="3">`)
+## 3. Format Specification (`<puzzle version="3">`)
 
 Section 3 is self-contained and strictly mathematical: it specifies the on-disk puzzle representation without exposing internal solver algorithms or C++ storage details (except for the explicitly isolated, engine-opaque `<resume>` block for pausing/resuming a search).
 
 ### 3.1 Document Skeleton
 
-Child elements of `<burrtools>` MUST appear in the fixed **definition-before-use** order shown below so single-pass streaming parsers (`QXmlStreamReader` / SAX) know the grid, colour palette, and shapes before reading any problem or solution (with zero DOM buffering even on huge solution files):
+Child elements of `<puzzle>` MUST appear in the fixed **definition-before-use** order shown below so single-pass streaming parsers (`QXmlStreamReader` / SAX) know the grid, colour palette, and shapes before reading any problem or solution (with zero DOM buffering even on huge solution files):
 
 ```xml
-<burrtools version="3">              <!-- one format version for the whole file (section 2.3) -->
+<puzzle version="3">              <!-- one format version for the whole file (section 2.3) -->
   <meta> ... </meta>                 <!-- optional -->
   <grid id="bricks"/>                <!-- required, exactly one -->
   <colors> ... </colors>             <!-- optional; non-empty if present -->
   <shapes> ... </shapes>             <!-- optional; non-empty if present -->
   <problems> ... </problems>         <!-- optional; non-empty if present -->
-</burrtools>
+</puzzle>
 ```
 
 **Single-representation rule for optional containers:** Every optional container (`<colors>`, `<shapes>`, `<problems>`, `<parts>`, `<colorRules>`, `<results>`, `<solutions>`, `<pending>`) MUST contain at least one child element when present. When empty, omit the container completely — there is only one valid way to represent "none".
@@ -411,7 +412,7 @@ Child elements MUST appear in the streaming order shown above (`<physicalModel>`
     - Omitting both, mixing `count` with `min`/`max`, or `min > max` is a parse error.
   - **Groups (one unified syntax):** Zero or more child `<group id="g1" count="C"/>` elements. Both `id` and `count` (`C >= 1`) are required; `count` is how many copies may be in that group, each group on its own: a copy that may go into either of two groups counts in both, so the counts may add up to more than `max`; group IDs within a single `<part>` must be distinct (multiple `<part>`s share the same group ID to form a common indivisible group).
 - **`<colorRules>`:** Optional (non-empty when present). Contains `<allow piece="cA" goal="cB"/>` pairs referencing `<color id="…">`: a piece cell of colour `cA` may fill a goal cell of colour `cB`. A neutral cell, on the piece or on the goal, fits any cell. A coloured piece cell fits a coloured goal cell **only when the pair is listed**, even when both have the same colour; without `<colorRules>`, no coloured piece cell fits a coloured goal cell. (This is BurrTools' rule since v1, `problem_c::placementAllowed`.)
-- **`<results>`:** Optional — the problem's results, **omitted when it has none** (unsolved); non-empty when present. Carries no `version` attribute and is read strictly (the whole file shares `<burrtools version="3">`, section 2.3).
+- **`<results>`:** Optional — the problem's results, **omitted when it has none** (unsolved); non-empty when present. Carries no `version` attribute and is read strictly (the whole file shares `<puzzle version="3">`, section 2.3).
 - **`<solveStatus>`** (in `<results>`): Optional — **omit completely when the problem is unsolved**. When present:
   - `state` (required):
     - `"solving"` — search paused in progress (may be followed by `<resume>`).
@@ -638,7 +639,7 @@ https://github.com/burr-tools/burr-tools/releases/
 
 Do not save this file in this older version of BurrTools, or the puzzle data will be lost.
 (You can copy the link via Edit Comment.)</comment>
-  <burrtools version="3">
+  <puzzle version="3">
     <meta>
       <generator name="BurrTools" version="0.9.0"/>
       <comment popup="false">Requires one 90-degree turn to disassemble.</comment>
@@ -729,7 +730,7 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
         </results>
       </problem>
     </problems>
-  </burrtools>
+  </puzzle>
 </puzzle>
 ```
 
@@ -770,7 +771,7 @@ Every v3 reader MUST enforce:
 - **v1–v2 compatibility:** Released v1–v2 files continue to be read (and v2 files written when `puzzleSaveFormat_e::V2` or `Auto` without `needsV3`) by the existing v1/v2 reader and writer in `src/lib/puzzle.cpp`.
 - **v3 codec and bridge (`src/lib/io/`):**
   - `xmpuzzle_v3_model.h` — value-type C++20 structs representing the complete v3 document (`Document`, `Meta`, `GridId`, `PhysicalModel`, `Color`, `Shape`, `Workspace`, `ShapeCell`, `Problem`, `Part`, `PartGroup`, `ColorRule`, `SolveStatus`, `Resume`, `PendingItem`, `Solution`, `Clearance`, `PlayBound`, `BevelBound`, `Assembly`, `Place`, `Disassembly`, `Separation`, `CoordinatedStep`, `Slide`, `Turn`, `Exit`, `DisassemblySummary`, `SummaryExit`) and the symbolic turn tables ($O$ and $D_6$).
-  - `xmpuzzle_v3.{h,cpp}` — strict `pugixml`-based v3 reader/writer supporting standalone `<burrtools version="3">` and v2-wrapped `<puzzle version="2">` files, format detection (`v3::detect`), full validation against §5.1, and chunked streaming of `<solutions>` on both read (`readStreaming`) and write (`writeStreaming`).
+  - `xmpuzzle_v3.{h,cpp}` — strict `pugixml`-based v3 reader/writer supporting standalone `<puzzle version="3">` and v2-wrapped `<puzzle version="2">` files, format detection (`v3::detect`), full validation against §5.1, and chunked streaming of `<solutions>` on both read (`readStreaming`) and write (`writeStreaming`).
   - `v3_grids.{h,cpp}` — normative grid geometry (Appendix A) for `bricks`, `triangular-prism`, `rhombic-tetrahedra`, `octahedral-tetrahedra`, and `spheres`.
   - `xmpuzzle_v3_bridge.{h,cpp}` — converts between `puzzle_c` and `v3::Document` (`toV3`, `fromV3`, `writeV3`, `loadStreaming`), mapping all five grids, preserving shapes' editor coordinates (absorbing `voxel_c` hotspots into `t`), mapping `stateRotation_t` and `<disassemblySummary>`, and keeping `<resume>` search state and `<pending>` stash items across v3 saves and loads.
 - **Performance & size:**

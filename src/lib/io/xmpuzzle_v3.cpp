@@ -648,9 +648,13 @@ Document Reader::document(pugi::xml_node root)
 {
   Document doc;
 
-  // the version first: a newer format may give <burrtools> more attributes
+  // the version first: a newer format may give <puzzle> more attributes
   if (std::string_view ver = req(root, "version"); ver != formatVersion)
     throw NewerFormatError(otherVersionNotice(root, ver));
+  /* development versions wrote another <puzzle version="3">, with v2's layout */
+  if (root.child("gridType"))
+    throw FormatError(std::string("This puzzle file has format version 3 of a development version, which this "
+                                  "BurrTools cannot read. Please download the latest version from ") + releasesUrl);
   attrs(root, {"version"});
 
   Children c(*this, root);
@@ -2155,7 +2159,7 @@ void Writer::solution(pugi::xml_node parent, const Solution & s)
 
 void Writer::document(pugi::xml_node parent)
 {
-  auto root = parent.append_child("burrtools");
+  auto root = parent.append_child("puzzle");
   attr(root, "version", formatVersion);
   header(root);
 
@@ -2246,19 +2250,19 @@ void Writer::summary(pugi::xml_node parent, const std::vector<SummaryExit> & lis
   }
 }
 
-/* the root and, for the envelope, the <burrtools> inside it */
+/* the v3 <puzzle>: the root or, for the envelope, the one inside it */
 pugi::xml_node v3Root(const pugi::xml_document & d, bool * wrapped)
 {
   auto root = d.document_element();
   if (!root)
     return {};
-  if (std::string_view(root.name()) == "burrtools") {
+  if (std::string_view(root.name()) == "puzzle" && isV3Version(root.attribute("version").value())) {
     *wrapped = false;
     return root;
   }
   if (std::string_view(root.name()) == "puzzle" && std::string_view(root.attribute("version").value()) == "2") {
     for (auto c : root.children())
-      if (c.type() == pugi::node_element && std::string_view(c.name()) == "burrtools") {
+      if (c.type() == pugi::node_element && std::string_view(c.name()) == "puzzle") {
         *wrapped = true;
         return c;
       }
@@ -2296,7 +2300,7 @@ Document read(std::string_view xml)
   bool wrapped = false;
   auto root = v3Root(d, &wrapped);
   if (!root)
-    throw FormatError("not a v3 puzzle file: neither <burrtools> nor <puzzle version=\"2\"> holding one");
+    throw FormatError("not a v3 puzzle file: neither <puzzle version=\"3\"> nor <puzzle version=\"2\"> holding one");
   Document doc = Reader(xml).document(root);
   validate(doc);
   return doc;
@@ -2310,7 +2314,6 @@ void validate(const Document & doc)
 std::string newerWriterHint(std::string_view start, std::string_view installed)
 {
   /* the rest of the file is what did not load, so only <meta> is parsed */
-  start.remove_prefix(std::min(start.find("<burrtools"), start.size()));
   start.remove_prefix(std::min(start.find("<meta"), start.size()));
   constexpr std::string_view close = "</meta>";
   const size_t end = start.find(close);
@@ -2420,7 +2423,7 @@ void writeStreaming(const Document & doc,
   }
 
   indent(baseDepth);
-  out << "<burrtools version=\"" << formatVersion << "\">\n";
+  out << "<puzzle version=\"" << formatVersion << "\">\n";
 
   Writer w(doc);
   {
@@ -2499,7 +2502,7 @@ void writeStreaming(const Document & doc,
   }
 
   indent(baseDepth);
-  out << "</burrtools>\n";
+  out << "</puzzle>\n";
   if (envelope == Envelope::V2)
     out << "</puzzle>\n";
 }
@@ -2625,7 +2628,7 @@ Document readStreaming(std::string_view initial,
   int bodyDepth = 1;
   bool rootIsV2Puzzle = false;
   bool wrapped = false;
-  bool sawBurrtools = false;
+  bool sawV3Root = false;
   bool otherVersion = false;
   bool inProblems = false;
   bool inProblem = false;
@@ -2651,7 +2654,7 @@ Document readStreaming(std::string_view initial,
     if (problemsOpenPos == std::string::npos)
       throw FormatError("v3 puzzle file: <solutions> outside <problems>");
     std::string hdr = skeleton.substr(0, problemsOpenPos);
-    hdr += "</burrtools>";
+    hdr += "</puzzle>";
     if (wrapped)
       hdr += "</puzzle>";
     pugi::xml_document d;
@@ -2663,7 +2666,7 @@ Document readStreaming(std::string_view initial,
     bool w = false;
     auto root = v3Root(d, &w);
     if (!root)
-      throw FormatError("not a v3 puzzle file: neither <burrtools> nor <puzzle version=\"2\"> holding one");
+      throw FormatError("not a v3 puzzle file: neither <puzzle version=\"3\"> nor <puzzle version=\"2\"> holding one");
     headerDoc = Reader(hdr).document(root);
     headerValidator = std::make_unique<Validator>(headerDoc);
     headerValidator->run();
@@ -2842,22 +2845,23 @@ Document readStreaming(std::string_view initial,
 
           if (otherVersion && depth == bodyDepth && name != "meta") {
             skeleton.append(pending, consumed, lt - consumed);
-            skeleton.append("</burrtools>");
+            skeleton.append("</puzzle>");
             if (wrapped)
               skeleton.append("</puzzle>");
             done = true;
             break;
           }
 
-          if (!sawBurrtools && name == "burrtools" && (depth == 0 || (depth == 1 && rootIsV2Puzzle))) {
-            sawBurrtools = true;
+          if (!sawV3Root && name == "puzzle" &&
+              ((depth == 0 && isV3Version(streamTagAttribute(tag, "version"))) || (depth == 1 && rootIsV2Puzzle))) {
+            sawV3Root = true;
             wrapped = (depth == 1);
             bodyDepth = depth + 1;
             if (streamTagAttribute(tag, "version") != formatVersion)
               otherVersion = true;
           }
 
-          if (sawBurrtools && !otherVersion) {
+          if (sawV3Root && !otherVersion) {
             if (depth == bodyDepth && name == "problems" && !isSelfClose) {
               skeleton.append(pending, consumed, lt - consumed);
               problemsOpenPos = skeleton.size();
@@ -2929,7 +2933,7 @@ Document readStreaming(std::string_view initial,
   bool isWrapped = false;
   auto root = v3Root(d, &isWrapped);
   if (!root)
-    throw FormatError("not a v3 puzzle file: neither <burrtools> nor <puzzle version=\"2\"> holding one");
+    throw FormatError("not a v3 puzzle file: neither <puzzle version=\"3\"> nor <puzzle version=\"2\"> holding one");
   Document doc = Reader(skeleton, &streamedProblems).document(root);
   validate(doc);
   return doc;

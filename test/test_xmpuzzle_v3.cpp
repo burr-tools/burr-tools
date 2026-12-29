@@ -199,7 +199,7 @@ Document featureDocument(void)
 }
 
 /* a small valid standalone document, the base of the negative tests */
-const std::string base = R"(<burrtools version="3">
+const std::string base = R"(<puzzle version="3">
   <meta><generator name="BurrTools" version="0.9"/><comment popup="false">x</comment></meta>
   <grid id="bricks"/>
   <colors><color id="c1" rgb="#a0B0c0"/></colors>
@@ -239,7 +239,7 @@ const std::string base = R"(<burrtools version="3">
       </results>
     </problem>
   </problems>
-</burrtools>
+</puzzle>
 )";
 
 std::string edit(std::string text, const std::string & from, const std::string & to)
@@ -354,7 +354,7 @@ TEST_CASE("v3: the codec streams solutions on write and read", "[v3][codec][stre
   {
     const std::string xml =
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-        "<burrtools version=\"3\">"
+        "<puzzle version=\"3\">"
         "<grid id=\"spheres\"/>"
         "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
         "<problems>"
@@ -367,7 +367,7 @@ TEST_CASE("v3: the codec streams solutions on write and read", "[v3][codec][stre
         "</results>"
         "</problem>"
         "</problems>"
-        "</burrtools>";
+        "</puzzle>";
     std::istringstream in(xml);
     std::vector<std::pair<size_t, std::string>> streamed;
     Document back = readStreaming("", in, 256, [&](const Document & hdr, size_t pi, Solution &&) {
@@ -646,7 +646,7 @@ TEST_CASE("v3: markup longer than a read is streamed whole", "[v3][codec][stream
   const std::string longText(300000, 'a');
   const std::string xml =
       "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-      "<burrtools version=\"3\">"
+      "<puzzle version=\"3\">"
       "<grid id=\"bricks\"/>"
       "<!--" + longText + "-->"
       "<shapes><shape id=\"s1\" name=\"" + longText + "\"><cell n=\"0 0 0\"/></shape></shapes>"
@@ -662,7 +662,7 @@ TEST_CASE("v3: markup longer than a read is streamed whole", "[v3][codec][stream
       "</results>"
       "</problem>"
       "</problems>"
-      "</burrtools>";
+      "</puzzle>";
   for (size_t chunk : {size_t(256), size_t(1) << 20}) {
     std::istringstream in(xml);
     size_t solutions = 0;
@@ -678,7 +678,7 @@ TEST_CASE("v3: a streamed problem is checked before its solutions are handed on"
   /* the part names a shape that does not exist */
   const std::string xml =
       "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-      "<burrtools version=\"3\">"
+      "<puzzle version=\"3\">"
       "<grid id=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
       "<problems>"
@@ -693,7 +693,7 @@ TEST_CASE("v3: a streamed problem is checked before its solutions are handed on"
       "</results>"
       "</problem>"
       "</problems>"
-      "</burrtools>";
+      "</puzzle>";
   std::istringstream in(xml);
   size_t solutions = 0;
   try {
@@ -1005,8 +1005,8 @@ TEST_CASE("v3: a file of another format version is refused, naming its writer", 
     CHECK(n.find("evil") == std::string::npos);
     CHECK(n.find(releasesUrl) != std::string::npos);
   }
-  /* a newer <burrtools> may have attributes this version does not know */
-  const std::string a = message(edit(base, "<burrtools version=\"3\">", "<burrtools version=\"4\" units=\"mm\">"));
+  /* a newer <puzzle> may have attributes this version does not know */
+  const std::string a = message(edit(base, "<puzzle version=\"3\">", "<puzzle version=\"4\" units=\"mm\">"));
   CHECK(a.find("format version 4") != std::string::npos);
   /* and a writer that does not make one short line is left out */
   const std::string w = message(edit(edit(base, "version=\"3\"", "version=\"4\""), "BurrTools", "@C#ff0000;Burr\nTools"));
@@ -1107,14 +1107,14 @@ TEST_CASE("v3: unified rot (named + quaternion), coordinated <step>, and <worksp
   {
     const std::string brick =
         "<?xml version=\"1.0\"?>\n"
-        "<burrtools version=\"3\">"
+        "<puzzle version=\"3\">"
         "<grid id=\"bricks\"/>"
         "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
         "<problems><problem id=\"pr1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><parts><part id=\"p1\" shape=\"s1\" count=\"1\"/></parts>"
         "<results><solutions><solution><assembly>"
         "<place id=\"p1\" part=\"p1\" rot=\"x90\" t=\"0 0 0\"/>"
         "</assembly></solution></solutions></results></problem></problems>"
-        "</burrtools>";
+        "</puzzle>";
     CHECK(read(brick).problems[0].solutions[0].assembly.places[0].rot == std::optional<std::string>("x90"));
     CHECK_THROWS_AS(read(edit(brick, "rot=\"x90\"", "rot=\"1 1 0 0\"")), FormatError);
   }
@@ -1210,7 +1210,7 @@ TEST_CASE("v3: unified rot (named + quaternion), coordinated <step>, and <worksp
     bad.shapes[0].workspace = Workspace{};
     CHECK_THROWS_AS(write(bad), FormatError);
     CHECK_THROWS_AS(read(edit(xml, "<param name=\"box\" value=\"4 4 4\" />", "")), FormatError);
-    CHECK_THROWS_AS(read("<burrtools version=\"3\"><grid id=\"bricks\"/><shapes><shape id=\"s1\"><workspace/><cell n=\"0 0 0\"/></shape></shapes></burrtools>"), FormatError);
+    CHECK_THROWS_AS(read("<puzzle version=\"3\"><grid id=\"bricks\"/><shapes><shape id=\"s1\"><workspace/><cell n=\"0 0 0\"/></shape></shapes></puzzle>"), FormatError);
 
     /* the value is the box: three positive integers */
     for (const char * v : {"4 4", "4 4 4 4", "0 4 4", "-1 4 4", "a 4 4", "04 4 4", ""}) {
@@ -1297,8 +1297,8 @@ TEST_CASE("v3: validator rejects out-of-range and non-finite fields", "[v3][code
 /* a document with one shape of the given children */
 static std::string shapeText(const std::string & cells, const std::string & grid = "bricks")
 {
-  return "<burrtools version=\"3\"><grid id=\"" + grid + "\"/><colors><color id=\"c1\" rgb=\"#000000\"/></colors>"
-         "<shapes><shape id=\"s1\">" + cells + "</shape></shapes></burrtools>";
+  return "<puzzle version=\"3\"><grid id=\"" + grid + "\"/><colors><color id=\"c1\" rgb=\"#000000\"/></colors>"
+         "<shapes><shape id=\"s1\">" + cells + "</shape></shapes></puzzle>";
 }
 
 /* the <cell> and <cellArea> lines the writer gives a shape */
@@ -1541,7 +1541,7 @@ TEST_CASE("v3: the format a save picks", "[v3][bridge]")
     p.save(out, f);
     return out.str();
   };
-  auto isV3 = [](const std::string & t) { return t.find("<burrtools version=\"3\">") != std::string::npos; };
+  auto isV3 = [](const std::string & t) { return t.find("<puzzle version=\"3\">") != std::string::npos; };
 
   /* a puzzle with a turn needs v3, and Auto writes it */
   CHECK(turned->needsV3());
@@ -1901,6 +1901,20 @@ TEST_CASE("v3: the writer is saved", "[v3][version]")
   CHECK(*d.meta->generator->version == burrToolsVersion());
 }
 
+TEST_CASE("v3: a development version's <burrtools> is refused, not loaded as an empty puzzle", "[v3][bridge]")
+{
+  for (size_t threshold : { size_t(0), size_t(16) }) {
+    std::istringstream in("<puzzle version=\"2\"><gridType type=\"0\"/><burrtools version=\"3\">"
+                          "<grid id=\"bricks\"/></burrtools></puzzle>");
+    try {
+      puzzle_c::load(in, threshold);
+      FAIL("no exception");
+    } catch (const xmlParserException_c & e) {
+      CHECK(std::string(e.what()).find(releasesUrl) != std::string::npos);
+    }
+  }
+}
+
 TEST_CASE("v3: the unreleased <puzzle version=\"3\"> is refused with the release page", "[v3][bridge]")
 {
   std::istringstream in("<?xml version=\"1.0\"?>\n<puzzle version=\"3\"><gridType type=\"0\"/></puzzle>");
@@ -1914,12 +1928,12 @@ TEST_CASE("v3: the unreleased <puzzle version=\"3\"> is refused with the release
 
 TEST_CASE("v3: only <puzzle version=\"2\"> holds the v3 envelope, small and large files alike", "[v3][bridge]")
 {
-  /* a <burrtools> in a v1 <puzzle> is refused by the v1/v2 reader, both when
+  /* a <puzzle> in a v1 <puzzle> is refused by the v1/v2 reader, both when
    * the file is read whole and when it is scanned in chunks */
   const std::string v1Envelope =
       "<puzzle version=\"1\"><gridType type=\"0\"/>"
-      "<burrtools version=\"3\"><grid id=\"bricks\"/>"
-      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes></burrtools></puzzle>";
+      "<puzzle version=\"3\"><grid id=\"bricks\"/>"
+      "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes></puzzle></puzzle>";
   auto loadError = [](const std::string & xml, size_t threshold) -> std::string {
     std::istringstream in(xml);
     try {
@@ -1930,7 +1944,7 @@ TEST_CASE("v3: only <puzzle version=\"2\"> holds the v3 envelope, small and larg
     return {};
   };
   const std::string whole = loadError(v1Envelope, 0);
-  CHECK(whole.find("<burrtools>") != std::string::npos);
+  CHECK(whole.find("<puzzle>") != std::string::npos);
   CHECK(loadError(v1Envelope, 16) == whole);
 }
 
@@ -2052,7 +2066,7 @@ TEST_CASE("v3: chunked streaming load matches full-DOM across examples and decoy
 
   // Standalone + wrapped multi-problem with comment decoys and different models and flags.
   const std::string body = R"(
-<burrtools version="3">
+<puzzle version="3">
   <meta><generator name="BurrTools" version="0.9.0"/></meta>
   <grid id="bricks"/>
   <shapes>
@@ -2098,7 +2112,7 @@ TEST_CASE("v3: chunked streaming load matches full-DOM across examples and decoy
       </results>
     </problem>
   </problems>
-</burrtools>
+</puzzle>
 )";
   const std::string wrapped = "<puzzle version=\"2\"><gridType type=\"0\"/><comment popup=\"\">upgrade</comment>" + body + "</puzzle>";
 
@@ -2125,10 +2139,10 @@ TEST_CASE("v3: chunked streaming load matches full-DOM across examples and decoy
 
 TEST_CASE("v3: chunked streaming fast-refuses newer versions and rejects malformed solutions", "[v3][chunked]")
 {
-  // Newer <burrtools version="4"> fast-refused after <meta> even if body is malformed/truncated later.
+  // Newer <puzzle version="4"> fast-refused after <meta> even if body is malformed/truncated later.
   const std::string newerVer =
       "<puzzle version=\"2\"><gridType type=\"0\"/><comment popup=\"\">upgrade</comment>"
-      "<burrtools version=\"4\">"
+      "<puzzle version=\"4\">"
       "<meta><generator name=\"BurrTools\" version=\"2.0.0\"/></meta>"
       "<grid id=\"future-grid\"/>" + std::string(4096, ' ') + "<unclosed_future_tag";
   {
@@ -2138,7 +2152,7 @@ TEST_CASE("v3: chunked streaming fast-refuses newer versions and rejects malform
 
   // Malformed or invalid content inside streamed <solutions> is rejected.
   const std::string baseHead =
-      "<burrtools version=\"3\"><grid id=\"bricks\"/>"
+      "<puzzle version=\"3\"><grid id=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
@@ -2153,24 +2167,24 @@ TEST_CASE("v3: chunked streaming fast-refuses newer versions and rejects malform
   }
   // Stray text inside <solutions>
   {
-    std::istringstream in(baseHead + "<solutions>" + oneSol + "stray</solutions></results></problem></problems></burrtools>");
+    std::istringstream in(baseHead + "<solutions>" + oneSol + "stray</solutions></results></problem></problems></puzzle>");
     CHECK_THROWS_AS(puzzle_c::load(in, 64), xmlParserException_c);
   }
   // Unknown element inside <solutions>
   {
-    std::istringstream in(baseHead + "<solutions>" + oneSol + "<bogus/></solutions></results></problem></problems></burrtools>");
+    std::istringstream in(baseHead + "<solutions>" + oneSol + "<bogus/></solutions></results></problem></problems></puzzle>");
     CHECK_THROWS_AS(puzzle_c::load(in, 64), xmlParserException_c);
   }
   // Empty <solutions></solutions>
   {
-    std::istringstream in(baseHead + "<solutions></solutions></results></problem></problems></burrtools>");
+    std::istringstream in(baseHead + "<solutions></solutions></results></problem></problems></puzzle>");
     CHECK_THROWS_AS(puzzle_c::load(in, 64), xmlParserException_c);
   }
   // Misplaced element after </solutions> inside <results>
   {
     std::istringstream in(baseHead + "<solutions>" + oneSol + "</solutions>"
                           "<solveStatus state=\"solved\" assemblies=\"1\" solutions=\"1\" elapsedSeconds=\"0\"/>"
-                          "</results></problem></problems></burrtools>");
+                          "</results></problem></problems></puzzle>");
     CHECK_THROWS_AS(puzzle_c::load(in, 64), xmlParserException_c);
   }
 }
@@ -2179,7 +2193,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
 {
   // Entity-encoded version="&#51;" loads identically via chunkThreshold=0 and chunkThreshold=64.
   const std::string entityStandalone =
-      "<burrtools version=\"&#51;\">"
+      "<puzzle version=\"&#51;\">"
       "<meta><generator name=\"BurrTools\" version=\"0.9.0\"/></meta>"
       "<grid id=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
@@ -2187,10 +2201,10 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results><solutions>"
       "<solution assemblySeq=\"1\"><assembly><place id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
-      "</solutions></results></problem></problems></burrtools>";
+      "</solutions></results></problem></problems></puzzle>";
   const std::string entityWrapped =
       "<puzzle version=\"&#50;\"><gridType type=\"0\"/><comment popup=\"\">upgrade</comment>"
-      "<burrtools version=\"&#x33;\">"
+      "<puzzle version=\"&#x33;\">"
       "<meta><generator name=\"BurrTools\" version=\"0.9.0\"/></meta>"
       "<grid id=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
@@ -2198,7 +2212,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results><solutions>"
       "<solution assemblySeq=\"1\"><assembly><place id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
-      "</solutions></results></problem></problems></burrtools></puzzle>";
+      "</solutions></results></problem></problems></puzzle></puzzle>";
 
   for (const std::string & docXml : {entityStandalone, entityWrapped}) {
     std::istringstream inFull(docXml), inChunked(docXml);
@@ -2212,17 +2226,17 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
     CHECK(outChunked.str() == outFull.str());
   }
 
-  // <puzzle version="1"><burrtools version="3">... is NOT handed off to v3 streaming and fails
+  // <puzzle version="1"><puzzle version="3">... is NOT handed off to v3 streaming and fails
   // with the exact same legacy error message on both chunkThreshold=0 and chunkThreshold=64.
   const std::string v1Envelope =
       "<puzzle version=\"1\"><gridType type=\"0\"/>"
-      "<burrtools version=\"3\"><grid id=\"bricks\"/>"
+      "<puzzle version=\"3\"><grid id=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results><solutions>"
       "<solution><assembly><place id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
-      "</solutions></results></problem></problems></burrtools></puzzle>";
+      "</solutions></results></problem></problems></puzzle></puzzle>";
   auto loadError = [](const std::string & xml, size_t threshold) -> std::string {
     std::istringstream in(xml);
     try {
@@ -2239,20 +2253,20 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
 
   // <results version="4"> (unknown attribute on <results>) is rejected on both chunkThreshold=0 and chunkThreshold=64.
   const std::string unknownResultsWithSols =
-      "<burrtools version=\"3\"><grid id=\"bricks\"/>"
+      "<puzzle version=\"3\"><grid id=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results version=\"4\"><solutions>"
       "<solution><assembly><place id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
-      "</solutions></results></problem></problems></burrtools>";
+      "</solutions></results></problem></problems></puzzle>";
   const std::string unknownResultsNoSols =
-      "<burrtools version=\"3\"><grid id=\"bricks\"/>"
+      "<puzzle version=\"3\"><grid id=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results version=\"4\"><solveStatus state=\"solved\" assemblies=\"1\" solutions=\"0\" elapsedSeconds=\"0\"/>"
-      "</results></problem></problems></burrtools>";
+      "</results></problem></problems></puzzle>";
   for (const std::string & badXml : {unknownResultsWithSols, unknownResultsNoSols}) {
     std::istringstream inFull(badXml), inChunked(badXml);
     CHECK_THROWS_AS(puzzle_c::load(inFull, 0), xmlParserException_c);

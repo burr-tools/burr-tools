@@ -85,11 +85,11 @@ namespace {
 std::string v3File(const std::string & version, const std::string & writer)
 {
   return "<?xml version=\"1.0\"?><puzzle version=\"2\"><gridType type=\"0\"/>"
-         "<comment popup=\"\">upgrade</comment><burrtools version=\"" + version + "\">"
+         "<comment popup=\"\">upgrade</comment><puzzle version=\"" + version + "\">"
          "<meta><generator name=\"BurrTools\" version=\"" + writer +
          "\"/></meta>"
          "<grid id=\"bricks\"/><shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
-         "</burrtools></puzzle>";
+         "</puzzle></puzzle>";
 }
 }
 

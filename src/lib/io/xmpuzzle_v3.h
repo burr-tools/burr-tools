@@ -47,7 +47,7 @@ class FormatError : public std::runtime_error {
     explicit FormatError(const std::string & what) : std::runtime_error(what) {}
 };
 
-/** Thrown when `<burrtools version="...">` is not `formatVersion`: what() is
+/** Thrown when the v3 `<puzzle version="...">` is not `formatVersion`: what() is
  *  a plain user-facing message naming the writer and `releasesUrl`. */
 class NewerFormatError : public FormatError {
   public:
@@ -61,14 +61,19 @@ inline constexpr const char * releasesUrl = "https://github.com/burr-tools/burr-
 
 /** The format version this reader reads and this writer writes. There are
  *  no compatible minor versions or per-section versions: a file whose
- *  `<burrtools version>` has another version is refused as a whole, naming
+ *  `<puzzle version>` has another version is refused as a whole, naming
  *  the BurrTools that wrote it and where to get it. */
 inline constexpr const char * formatVersion = "3";
 
+/** Whether a root `<puzzle>` of this version is for this reader: 1 and 2 are
+ *  the older formats', any other is this one's or a later one's (which read()
+ *  refuses). */
+inline bool isV3Version(std::string_view v) { return !v.empty() && v != "1" && v != "2"; }
+
 /** What kind of puzzle file a buffer holds. */
 enum class FileKind {
-  V3Standalone,   ///< `<burrtools>` as the root (of any version: read() refuses others)
-  V3Wrapped,      ///< `<puzzle version="2">` with a `<burrtools>` child
+  V3Standalone,   ///< `<puzzle>` as the root, of a version isV3Version() takes
+  V3Wrapped,      ///< `<puzzle version="2">` with a `<puzzle>` child
   Legacy,         ///< anything else: for the v1 to v2 reader
 };
 
@@ -108,7 +113,7 @@ void validate(const Document & doc);
 
 enum class Envelope {
   V2,           ///< in the `<puzzle version="2">` shell, the default for files
-  Standalone,   ///< `<burrtools>` as the root
+  Standalone,   ///< `<puzzle version="3">` as the root
 };
 
 /** Write a document (validating it first, throws FormatError). */

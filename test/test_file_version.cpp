@@ -15,7 +15,7 @@
  * GNU General Public License for more details.
  */
 
-/* Version 3 files: <burrtools version="3"> in the v2 envelope, its
+/* Version 3 files: <puzzle version="3"> in the v2 envelope, its
  * <generator>, physical model and clearances, and refusing other versions
  * (design/2026-11-22-xml-format-v3.rnc). */
 
@@ -134,11 +134,11 @@ void replaceAll(std::string & text, const std::string & from, const std::string 
 std::string v3File(const std::string & version, const std::string & generator, bool envelope = true)
 {
   std::string body =
-      "<burrtools version=\"" + version + "\">"
+      "<puzzle version=\"" + version + "\">"
       "<meta>" + generator + "<comment>inner</comment></meta>"
       "<grid id=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
-      "</burrtools>";
+      "</puzzle>";
   if (!envelope)
     return body;
   return "<?xml version=\"1.0\"?><puzzle version=\"2\"><gridType type=\"0\"/>"
@@ -156,7 +156,7 @@ TEST_CASE("file version: a puzzle that v2 holds is saved as plain v2", "[filever
 
   CHECK(text.find("<puzzle version=\"2\">") != std::string::npos);
   CHECK(text.find("rotation") == std::string::npos);
-  CHECK(text.find("<burrtools") == std::string::npos);
+  CHECK(text.find("<puzzle version=\"3\"") == std::string::npos);
   CHECK(text.find(" play=") == std::string::npos);
   CHECK(text.find("<meta>") == std::string::npos);
 
@@ -193,13 +193,13 @@ TEST_CASE("file version: what only version 3 keeps goes into the v2 envelope", "
     /* the puzzle's comment after the notice, without what FLTK interprets */
     CHECK(n.find("Do not save") < n.find("--- Puzzle description ---\nA 50 puzzle home"));
 
-    CHECK(std::string(notice.next_sibling().name()) == "burrtools");
+    CHECK(std::string(notice.next_sibling().name()) == "puzzle");
     CHECK_FALSE(outer.child("shapes"));
     CHECK_FALSE(outer.child("problems"));
   }
 
-  SECTION("<burrtools> holds the puzzle and names its writer") {
-    const pugi::xml_node bt = outer.child("burrtools");
+  SECTION("<puzzle> holds the puzzle and names its writer") {
+    const pugi::xml_node bt = outer.child("puzzle");
     CHECK(std::string(bt.attribute("version").value()) == "3");
     CHECK_FALSE(bt.attribute("rotationPlay"));
 
@@ -234,7 +234,7 @@ TEST_CASE("file version: what only version 3 keeps goes into the v2 envelope", "
     CHECK(problems == 2);
   }
 
-  SECTION("loading reads <burrtools> and drops the envelope") {
+  SECTION("loading reads <puzzle> and drops the envelope") {
     for (size_t threshold : { size_t(0), size_t(64) }) {
       INFO("chunk threshold " << threshold);
       auto back = loadText(text, threshold);
@@ -285,7 +285,7 @@ TEST_CASE("file version: groups edited after solving do not stop a save as v3", 
   SECTION("in one of two groups") { pr->setPartGroup(0, 1, 3); pr->setPartGroup(0, 2, 3); }
 
   const std::string text = saveText(*p);
-  REQUIRE(text.find("<burrtools version=\"3\">") != std::string::npos);
+  REQUIRE(text.find("<puzzle version=\"3\">") != std::string::npos);
   for (size_t threshold : { size_t(0), size_t(64) }) {
     INFO("chunk threshold " << threshold);
     const auto q = loadText(text, threshold);
@@ -300,11 +300,11 @@ TEST_CASE("file version: groups edited after solving do not stop a save as v3", 
   }
 }
 
-TEST_CASE("file version: a standalone <burrtools> loads like one in the envelope", "[fileversion]") {
+TEST_CASE("file version: a standalone <puzzle> loads like one in the envelope", "[fileversion]") {
   auto p = barPuzzle(true, "standalone");
   const std::string text = saveText(*p);
-  const size_t from = text.find("<burrtools");
-  const size_t to = text.find("</burrtools>") + std::string("</burrtools>").size();
+  const size_t from = text.find("<puzzle version=\"3\"");
+  const size_t to = text.find("</puzzle>") + std::string("</puzzle>").size();
   REQUIRE(from != std::string::npos);
   const std::string standalone = text.substr(from, to - from);
 
@@ -335,15 +335,15 @@ TEST_CASE("file version: the physical model in v3", "[fileversion]") {
     CHECK_FALSE(loadError(zeroPlay).empty());
   }
 
-  SECTION("<burrtools rotationPlay> is rejected") {
+  SECTION("<puzzle rotationPlay> is rejected") {
     std::string edited = text;
-    replaceOnce(edited, "<burrtools version=\"3\">",
-                "<burrtools version=\"3\" rotationPlay=\"0.5\" rotationBevel=\"0.1\">");
+    replaceOnce(edited, "<puzzle version=\"3\">",
+                "<puzzle version=\"3\" rotationPlay=\"0.5\" rotationBevel=\"0.1\">");
     CHECK_FALSE(loadError(edited).empty());
   }
 }
 
-TEST_CASE("file version: another version of <burrtools> is refused naming its writer", "[fileversion]") {
+TEST_CASE("file version: another version of <puzzle> is refused naming its writer", "[fileversion]") {
   SECTION("version 3 loads, in the envelope and standalone") {
     CHECK(loadText(v3File("3", burrToolsGenerator))->getComment() == "inner");
     CHECK(loadText(v3File("3", burrToolsGenerator, false))->getComment() == "inner");
@@ -404,7 +404,7 @@ TEST_CASE("file version: the streaming load ignores the envelope's grid", "[file
   const std::string text =
       "<?xml version=\"1.0\"?>\n"
       "<puzzle version=\"2\"><gridType type=\"0\"/><comment popup=\"\">upgrade</comment>\n"
-      "<burrtools version=\"3\"><meta><comment>inner</comment></meta>\n"
+      "<puzzle version=\"3\"><meta><comment>inner</comment></meta>\n"
       " <grid id=\"triangular-prism\"/>\n"
       " <shapes>\n"
       "  <shape id=\"s0\"><cell n=\"0 0 0\"/><cell n=\"1 0 0\"/></shape>\n"
@@ -427,7 +427,7 @@ TEST_CASE("file version: the streaming load ignores the envelope's grid", "[file
       "   </results>\n"
       "  </problem>\n"
       " </problems>\n"
-      "</burrtools></puzzle>\n";
+      "</puzzle></puzzle>\n";
 
   auto full = loadText(text, 0);
   auto chunked = loadText(text, 64);
@@ -442,7 +442,7 @@ TEST_CASE("file version: the streaming load refuses another version before readi
   /* solutions this version cannot read: were they parsed, loading would
    * fail with a parse error instead of the refusal naming the writer */
   const std::string body =
-      "<burrtools version=\"4\">"
+      "<puzzle version=\"4\">"
       "<meta><generator name=\"BurrTools\" version=\"1.2.0\"/></meta>"
       "<grid id=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
@@ -451,7 +451,7 @@ TEST_CASE("file version: the streaming load refuses another version before readi
       "<results version=\"4\"><solutions>"
       "<solution><assembly><future/></assembly></solution>"
       "<solution><assembly><future/></assembly></solution>"
-      "</solutions></results></problem></problems></burrtools>";
+      "</solutions></results></problem></problems></puzzle>";
   const std::string envelope =
       "<?xml version=\"1.0\"?><puzzle version=\"2\"><gridType type=\"0\"/>"
       "<comment popup=\"\">upgrade</comment>" + body + "</puzzle>";
@@ -565,6 +565,6 @@ TEST_CASE("file version: which writers are newer", "[fileversion]") {
   /* development builds: only the release they come after counts */
   CHECK_FALSE(hint("0.9.0-300-gabcdef0", "0.9.0-12-gabcdef0"));
   CHECK_FALSE(hint("1.0.0", "0.8.0-unknown"));
-  CHECK(v3::newerWriterHint("<burrtools version=\"3\"><meta><generator name=\"BurrTools\"", "0.9.0").empty());
+  CHECK(v3::newerWriterHint("<puzzle version=\"3\"><meta><generator name=\"BurrTools\"", "0.9.0").empty());
   CHECK(v3::newerWriterHint("", "0.9.0").empty());
 }

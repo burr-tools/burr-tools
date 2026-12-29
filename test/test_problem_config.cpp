@@ -692,7 +692,7 @@ TEST_CASE("problem: whether the pieces turn, and their play and bevel, are saved
   auto p = reloadEdited(*f.puzzle, [](std::string & text) {
     /* on the problem: problems that share shapes may be made differently.
      * Version 3: 0.8 would drop them without a word */
-    CHECK(text.find("<burrtools version=\"3\">") != std::string::npos);
+    CHECK(text.find("<puzzle version=\"3\">") != std::string::npos);
     CHECK(text.find("rotations=\"true\"") != std::string::npos);
     CHECK(text.find("<physicalModel play=\"0.0126\" bevel=\"0.0317\" />") != std::string::npos);
   });
@@ -743,7 +743,7 @@ TEST_CASE("problem: any rotation setting makes the file version 3", "[problem][r
   auto isV3 = [](const puzzle_c & p) {
     std::ostringstream out;
     p.save(out);
-    CHECK(p.needsV3() == (out.str().find("<burrtools version=\"3\">") != std::string::npos));
+    CHECK(p.needsV3() == (out.str().find("<puzzle version=\"3\">") != std::string::npos));
     if (p.needsV3())
       CHECK_THROWS(p.save(out, puzzleSaveFormat_e::V2));
     return p.needsV3();
@@ -774,7 +774,7 @@ TEST_CASE("problem: a v2 file has no rotation settings", "[problem][rotations]")
   SolvingFixture f = makeSolvingFixture(1, 1);
   f.problem->finishedSolving();
   auto p = reloadEdited(*f.puzzle, [](std::string & text) {
-    REQUIRE(text.find("<burrtools") == std::string::npos);
+    REQUIRE(text.find("<puzzle version=\"3\"") == std::string::npos);
     CHECK(text.find("rotation") == std::string::npos);
     replaceOnce(text, "<problem ", "<problem rotations=\"1\" rotationPlay=\"0.05\" rotationBevel=\"9\" rotationMode=\"slow\" ");
   });
@@ -1032,7 +1032,7 @@ TEST_CASE("solution: the measured play is saved with the solution", "[problem][r
   auto p = reloadEdited(*f.puzzle, [](std::string & text) {
     /* only v3 keeps it: the file is v3 in the v2 envelope */
     CHECK(text.find("<puzzle version=\"2\">") != std::string::npos);
-    CHECK(text.find("<burrtools version=\"3\">") != std::string::npos);
+    CHECK(text.find("<puzzle version=\"3\">") != std::string::npos);
     CHECK(text.find("<play lower=\"0.0348\" upper=\"0.0616\" atBevel=\"0.032\" />") != std::string::npos);
   });
   const problem_c * pr = p->getProblem(0);

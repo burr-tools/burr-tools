@@ -12,7 +12,7 @@
 #   - Strict: one canonical representation per concept, explicit required
 #     counts/orientations, non-empty optional containers, definition-before-use
 #     streaming order. Unknown elements or attributes fail closed everywhere.
-#   - One format version per file, declared on <burrtools version="3">.
+#   - One format version per file, declared on <puzzle version="3">.
 #     No compatible minor versions: a reader refuses a file of any other
 #     version as a whole, naming the writer from <meta><generator> and
 #     always linking to the official release page. A writer writes the oldest version that holds the
@@ -51,13 +51,13 @@ datatypes xsd = "http://www.w3.org/2001/XMLSchema-datatypes"
 # =============================================================================
 
 # A valid v3 document is either wrapped in the legacy v2 compatibility shell
-# (the default write format) or a standalone <burrtools> element.
-start = LegacyV2Envelope | BurrTools
+# (the default write format) or a standalone <puzzle version="3"> element.
+start = LegacyV2Envelope | PuzzleV3
 
 # Minimal <puzzle version="2"> shell so released BurrTools <= 0.8 opens the
 # file cleanly without crashing and pops up an actionable upgrade notice.
 # v3+ readers discard the outer v2 stub (<gridType> and <comment>) on load
-# and parse the embedded <burrtools> element directly.
+# and parse the embedded <puzzle version="3"> element directly.
 LegacyV2Envelope =
   element puzzle {
     attribute version { "2" },
@@ -73,19 +73,19 @@ LegacyV2Envelope =
       attribute popup { "" },
       text
     },
-    BurrTools
+    PuzzleV3
   }
 
 
 # =============================================================================
-# 2. Root <burrtools> Element (Spec §2.3, §3.1)
+# 2. The v3 <puzzle> Element (Spec §2.3, §3.1)
 # =============================================================================
 
 # Top-level container for a v3 puzzle document.
 # Children MUST appear in definition-before-use streaming order so single-pass
 # parsers know the grid, colours, and shapes before reading problems/solutions.
-BurrTools =
-  element burrtools {
+PuzzleV3 =
+  element puzzle {
     # The format version of the definition; a reader refuses every other.
     attribute version { "3" },
     Meta?,

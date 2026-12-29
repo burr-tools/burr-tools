@@ -406,7 +406,7 @@ TEST_CASE("AAA_most_rotations comes apart only with rotation moves", "[rotations
   SECTION("orientations and rotations survive saving and loading") {
     CHECK(withTurn.needsV3());
     CHECK(file.find("<puzzle version=\"2\">") != std::string::npos);
-    CHECK(file.find("<burrtools version=\"3\">") != std::string::npos);
+    CHECK(file.find("<puzzle version=\"3\">") != std::string::npos);
     CHECK(file.find("<turn ") != std::string::npos);
 
     auto reloaded = load(file);
@@ -430,7 +430,7 @@ TEST_CASE("AAA_most_rotations comes apart only with rotation moves", "[rotations
 
     /* a newer major version is refused, as is the unreleased <puzzle version="3"> */
     std::string v4 = file;
-    v4.replace(v4.find("<burrtools version=\"3\">"), 23, "<burrtools version=\"4\">");
+    v4.replace(v4.find("<puzzle version=\"3\">"), 23, "<puzzle version=\"4\">");
     CHECK_THROWS_AS(load(v4), xmlParserException_c);
     CHECK_THROWS_AS(load("<?xml version=\"1.0\"?>\n<puzzle version=\"3\"><gridType type=\"0\"/></puzzle>"),
                     xmlParserException_c);

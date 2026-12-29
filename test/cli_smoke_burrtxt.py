@@ -124,7 +124,7 @@ def main():
             with gzip.open(written, "rt") as f:
                 xml = f.read()
             # turns and measured play need the v3 format, in the v2 envelope
-            check(label, '<puzzle version="2">' in xml and '<burrtools version="3">' in xml,
+            check(label, '<puzzle version="2">' in xml and '<puzzle version="3">' in xml,
                   "the file is not v3 in the v2 envelope")
             check(label, '<physicalModel play="0.07" bevel="0.04" />' in xml, "the model is not in the file")
             check(label, ' rotations="true"' in xml, "the file does not say that the pieces may turn")
@@ -183,7 +183,7 @@ def main():
             if os.path.exists(out_path):
                 with gzip.open(out_path, "rt") as f:
                     xml = f.read()
-                check(label, not re.search(r"\srotation\w*=", xml) and '<puzzle version="2"' in xml and "<burrtools" not in xml,
+                check(label, not re.search(r"\srotation\w*=", xml) and '<puzzle version="2"' in xml and '<puzzle version="3"' not in xml,
                       "unexpectedly stored a rotation model")
 
         # --v3 writes v3 whatever the puzzle holds, and needs -w
@@ -195,7 +195,7 @@ def main():
         if os.path.exists(out_path):
             with gzip.open(out_path, "rt") as f:
                 xml = f.read()
-            check(label, '<burrtools version="3">' in xml and '<physicalModel play="0.002" bevel="0.03" />' in xml,
+            check(label, '<puzzle version="3">' in xml and '<physicalModel play="0.002" bevel="0.03" />' in xml,
                   "the file is not v3, or lacks the default model")
         label = "burrTxt --v3 without -w"
         rc, out = run(binary, ["-q", "--v3"], aaa, label)
