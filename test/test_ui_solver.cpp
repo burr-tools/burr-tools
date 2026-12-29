@@ -437,6 +437,20 @@ TEST_CASE("a problem's first options check the disassembly when its file did", "
   CHECK(defaultOptions(prob, true) == SolverOptions{});
   solve(prob, SolverOptions{});                               // assemblies only: nothing checked
   CHECK_FALSE(defaultOptions(prob, true).disassemble);
+
+  // what its search was run with, whatever that found
+  searchSettings_t set;
+  set.disassemble = true;
+  set.keepDisassemblies = false;
+  set.thoroughRotationCheck = true;
+  set.sort = SEARCH_SORT_PIECES;
+  set.limit = 1000;
+  set.keepEvery = 3;
+  prob.noteSearchSettings(set);
+  const SolverOptions o = defaultOptions(prob, true);
+  CHECK((o.disassemble && o.dropDisassemblies && o.thoroughRotation));
+  CHECK((o.sort == SearchSort::Pieces && o.limit == 1000 && o.keepEvery == 3));
+  CHECK_FALSE(checksDisassembly(defaultOptions(prob, false)));    // the grid cannot take pieces apart
 }
 
 TEST_CASE("an analysis's results go to their solutions by assembly number", "[ui][solver]") {

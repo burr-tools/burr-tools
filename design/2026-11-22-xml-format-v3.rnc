@@ -37,7 +37,7 @@
 #   grid-specific turn group and kindCount bounds, turns only on bricks about
 #   cube centres or corners, pairwise-disjoint piece sets, non-zero slides,
 #   primitive exits, min <= max, lower <= upper, bevel < (1 - play) / 2,
-#   <resume rotationMode> agreeing with <solveStatus rotations>, etc.) are
+#   <solverSettings rotationMode> agreeing with <solveStatus rotations>, etc.) are
 #   documented inline and MUST be enforced by every v3 reader (Spec §5.1).
 # =============================================================================
 
@@ -308,7 +308,8 @@ Problem =
     TakeApart
   }
 
-# The pieces make a shape and are then taken apart. A problem that is only
+# The pieces make a shape and are then taken apart. Whether a search tried to
+# take them apart is <solverSettings disassemble>, so a problem that is only
 # about finding assemblies (packing) has this type too.
 TakeApart =
   (
@@ -325,10 +326,13 @@ TakeApart =
 # when present. Carries no `version` attribute and is read strictly.
 # Structural invariants enforced below:
 #   - <solveStatus> is omitted when unsolved (state is solving|solved|unknown).
-#   - <resume> is valid ONLY when <solveStatus state="solving"> is present.
+#   - <solverSettings> and <resume> need <solveStatus>, <resume> with
+#     state="solving".
 Results =
   element results {
-    ( ( ( ( SolveStatusSolving, Resume? ) | SolveStatusNonSolving ), Solutions? )
+    ( ( ( ( SolveStatusSolving, SolverSettings?, Resume? )
+        | ( SolveStatusNonSolving, SolverSettings? )
+        ), Solutions? )
     | Solutions
     )
   }
@@ -438,6 +442,37 @@ SolveStatusNonSolving =
     SolveStatusCommon
   }
 
+# What the search was run with, so that a paused one continues the same way;
+# omitted when unknown. The rotation mode, all the others, or both.
+SolverSettings =
+  element solverSettings {
+    ( SearchSettings, RotationMode? )
+    | RotationMode
+  }
+
+RotationMode =
+  # "mixed": several runs with different modes. Semantic invariant: needs
+  # <solveStatus rotations>, "false" exactly for "off".
+  attribute rotationMode { "off" | "fast" | "balanced" | "slow" | "mixed" }
+
+SearchSettings =
+  # Whether each assembly was disassembled, and only those that come apart kept.
+  attribute disassemble { Bool },
+  # "false": of each disassembly only a <disassemblySummary> is kept.
+  attribute keepDisassemblies { Bool },
+  # "true": solutions are counted, not kept.
+  attribute countOnly { Bool },
+  # Whether mirror images and rotated copies of a solution count as solutions.
+  attribute keepMirrored { Bool },
+  attribute keepRotated { Bool },
+  # Whether the slower, complete check for rotated copies was made.
+  attribute thoroughRotationCheck { Bool },
+  # The order the solutions are kept in, and so which stay at the limit.
+  attribute sort { "found" | "moves" | "level" | "pieces" },
+  # At most `limit` solutions are kept, of every `keepEvery`-th found.
+  attribute limit { PositiveInt },
+  attribute keepEvery { PositiveInt }
+
 # SOLE engine-opaque section: paused search progress storage.
 # Valid only when <solveStatus state="solving"> is present. External tools may
 # ignore or discard <resume> without affecting the puzzle or <solutions>.
@@ -446,10 +481,6 @@ Resume =
   element resume {
     # Non-empty opaque solver/engine/version/fingerprint identifier.
     attribute engine { NonEmptyToken },
-    # The rotation mode the paused search ran with ("mixed": several runs with
-    # different modes); omitted when unknown. Semantic invariant: needs
-    # <solveStatus rotations>, "false" exactly for "off".
-    attribute rotationMode { "off" | "fast" | "balanced" | "slow" | "mixed" }?,
     ( ( ResumeState, ResumePending? )
     | ResumePending
     )

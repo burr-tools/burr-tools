@@ -22,6 +22,7 @@
 #include "lib/puzzle.h"
 #include "lib/problem.h"
 #include "lib/solvethread.h"
+#include "lib/searchsettings.h"
 #include "lib/bt_assert.h"
 #include "lib/gridtype.h"
 #include "lib/voxel.h"
@@ -33,6 +34,7 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <thread>
 
 #include <stdlib.h>
@@ -66,7 +68,8 @@ void usage(std::ostream & out, bool full = false) {
   out << "        run fails; everything else goes to standard error, and only killing\n";
   out << "        the program stops it.\n\n";
   out << "  -h, --help  this help, with the environment variables\n";
-  out << "  -R    restart and throw away all found solutions, otherwise continue\n";
+  out << "  -R    restart and throw away all found solutions, otherwise continue,\n";
+  out << "        with the settings the file says the search had (not -d, -c, ...)\n";
   out << "  -d    try to disassemble and only keep solutions that do disassemble\n";
   out << "  -c    just count solutions\n";
   out << "  -m    keep mirror solutions\n";
@@ -293,7 +296,27 @@ static int solve(int argv, char* args[]) {
       continue;
     }
 
-    solveThread_c assmThread(*problem, par, settings);
+    /* a search that says what it was run with goes on that way: the options
+     * are for a new one */
+    int runPar = par;
+    solverSettings_t runSettings = settings;
+    const std::optional<searchSettings_t> was = problem->getSearchSettings();
+    if (was) {
+      runPar = solveThread_c::searchParameters(*was);
+      if (!(caps & gridType_c::CAP_DISASSEMBLE))
+        runPar &= ~(solveThread_c::PAR_DISASSM | solveThread_c::PAR_DROP_DISASSEMBLIES);
+      const std::optional<rotationMode_e> mode = problem->getSolveRotationMode();
+      if ((runPar & solveThread_c::PAR_DISASSM) && mode && *mode != ROTATION_OFF &&
+          p.getGridType()->getType() == gridType_c::GT_BRICKS) {
+        runPar |= solveThread_c::PAR_ROTATION_MOVES;
+        runSettings.rotation.mode = *mode;
+      }
+      log << "continuing with the settings the search was started with, use -R to solve it again with others\n";
+    }
+
+    solveThread_c assmThread(*problem, runPar, runSettings);
+    if (was)
+      assmThread.setSearch(*was);
 
     if (!assmThread.start(false)) {
       log << "Could not start Solver\n";
