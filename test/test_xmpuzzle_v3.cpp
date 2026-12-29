@@ -219,19 +219,19 @@ const std::string base = R"(<puzzle version="3">
         <solution assemblySeq="1" solutionSeq="1">
           <clearance><play lower="0.01" upper="0.02" atBevel="0.03"/></clearance>
           <assembly>
-            <piece id="p1.1" part="p1" rot="id" t="0 0 0"/>
-            <piece id="p1.2" part="p1" rot="z180" t="2 2 0"/>
+            <piece id="p1.1" part="p1" rot="id" shift="0 0 0"/>
+            <piece id="p1.2" part="p1" rot="z180" shift="2 2 0"/>
           </assembly>
           <disassembly>
-            <slide pieces="p1.2" dn="0 0 1"/>
+            <slide pieces="p1.2" by="0 0 1"/>
             <rotation pieces="p1.1" axis="z" pivot="0.5 0.5" angle="90"><waypoints>0 0 0 45 0.01 0 90 0 0</waypoints></rotation>
-            <exit pieces="p1.2" dn="1 0 0"/>
+            <exit pieces="p1.2" direction="1 0 0"/>
           </disassembly>
         </solution>
         <solution>
           <assembly>
-            <piece id="p1.1" part="p1" rot="id" t="0 0 0"/>
-            <piece id="p1.2" part="p1" rot="z180" t="2 2 0"/>
+            <piece id="p1.1" part="p1" rot="id" shift="0 0 0"/>
+            <piece id="p1.2" part="p1" rot="z180" shift="2 2 0"/>
           </assembly>
           <disassemblySummary><exit moves="3" rotations="1"/></disassemblySummary>
         </solution>
@@ -363,7 +363,7 @@ TEST_CASE("v3: the codec streams solutions on write and read", "[v3][codec][stre
         "<parts><part id=\"a\" shape=\"s1\" count=\"1\"/></parts>"
         "<results>"
         "<solveStatus state=\"solved\" assemblies=\"1\" solutions=\"1\" elapsedSeconds=\"0\"/>"
-        "<solutions><solution><assembly><piece id=\"a1\" part=\"a\" rot=\"id\" t=\"0 0 0\"/></assembly></solution></solutions>"
+        "<solutions><solution><assembly><piece id=\"a1\" part=\"a\" rot=\"id\" shift=\"0 0 0\"/></assembly></solution></solutions>"
         "</results>"
         "</problem>"
         "</problems>"
@@ -513,11 +513,11 @@ TEST_CASE("v3: a disassembly is a list, with one inside each exit whose pieces c
     INFO(m);
     CHECK(m.find(what) != std::string::npos);
   };
-  const std::string p1 = "<exit pieces=\"p.1\" dn=\"0 0 1\" />";
-  const std::string p4 = "<exit pieces=\"p.4\" dn=\"1 0 0\" />";
-  const std::string p5 = "<exit pieces=\"p.5\" dn=\"-1 0 0\" />";
-  const std::string moveP1 = "<slide pieces=\"p.1\" dn=\"1 0 0\"/>", moveP2 = "<slide pieces=\"p.2\" dn=\"1 0 0\"/>",
-                    moveP6 = "<slide pieces=\"p.6\" dn=\"1 0 0\"/>";
+  const std::string p1 = "<exit pieces=\"p.1\" direction=\"0 0 1\" />";
+  const std::string p4 = "<exit pieces=\"p.4\" direction=\"1 0 0\" />";
+  const std::string p5 = "<exit pieces=\"p.5\" direction=\"-1 0 0\" />";
+  const std::string moveP1 = "<slide pieces=\"p.1\" by=\"1 0 0\"/>", moveP2 = "<slide pieces=\"p.2\" by=\"1 0 0\"/>",
+                    moveP6 = "<slide pieces=\"p.6\" by=\"1 0 0\"/>";
   /* a piece that has left does not move again */
   says(edit(xml, p1, p1 + moveP1), "exit 2: <slide> moves 'p.1', which is not there");
   /* inside an exit there are only the pieces that left with it, and those
@@ -526,12 +526,12 @@ TEST_CASE("v3: a disassembly is a list, with one inside each exit whose pieces c
   says(edit(xml, p5, moveP1 + p5), "exit 2.2: <slide> moves 'p.1', which is not there");
   CHECK(message(edit(xml, p5, moveP6 + p5)) == "");
   /* a single piece does not come apart */
-  says(edit(xml, p1, "<exit pieces=\"p.1\" dn=\"0 0 1\"><exit pieces=\"p.1\" dn=\"0 0 1\"/></exit>"),
+  says(edit(xml, p1, "<exit pieces=\"p.1\" direction=\"0 0 1\"><exit pieces=\"p.1\" direction=\"0 0 1\"/></exit>"),
        "exit 1.1: <exit> moves every piece that is there");
   /* every list ends with an exit */
   says(edit(xml, p5, p5 + moveP6), "<exit> needs <exit> here");
   says(edit(xml, "</disassembly>", moveP2 + "</disassembly>"), "<disassembly> needs <exit> here");
-  says(edit(base, "<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", ""), "<disassembly> needs <exit> here");
+  says(edit(base, "<exit pieces=\"p1.2\" direction=\"1 0 0\"/>", ""), "<disassembly> needs <exit> here");
 }
 
 TEST_CASE("v3: exits nest at most 1000 deep, in a list as many as there are pieces", "[v3][codec]")
@@ -542,7 +542,7 @@ TEST_CASE("v3: exits nest at most 1000 deep, in a list as many as there are piec
   /* one after the other */
   std::string list = "<disassembly>";
   for (unsigned int i = 1; i < 1500; i++)
-    list += "<exit pieces=\"p." + std::to_string(i) + "\" dn=\"1 0 0\"/>";
+    list += "<exit pieces=\"p." + std::to_string(i) + "\" direction=\"1 0 0\"/>";
   const Document d = read(withDisassembly(1500, list + "</disassembly>"));
   CHECK(countOf(write(d, Envelope::Standalone), "<exit ") == 1499);
 
@@ -550,7 +550,7 @@ TEST_CASE("v3: exits nest at most 1000 deep, in a list as many as there are piec
   auto nested = [&](unsigned int depth) {
     std::string open, close;
     for (unsigned int i = 1; i <= depth; i++) {
-      open += "<exit dn=\"1 0 0\" pieces=\"";
+      open += "<exit direction=\"1 0 0\" pieces=\"";
       for (unsigned int j = i + 1; j <= depth + 1; j++)
         open += "p." + std::to_string(j) + " ";
       open += "\">";
@@ -658,7 +658,7 @@ TEST_CASE("v3: markup longer than a read is streamed whole", "[v3][codec][stream
       "<results>"
       "<solveStatus state=\"solved\" assemblies=\"1\" solutions=\"1\" elapsedSeconds=\"0\"/>"
       "<solutions><!--" + longText + "-->"
-      "<solution><assembly><piece id=\"a1\" part=\"a\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "<solution><assembly><piece id=\"a1\" part=\"a\" rot=\"id\" shift=\"0 0 0\"/></assembly></solution>"
       "</solutions>"
       "</results>"
       "</problem>"
@@ -689,7 +689,7 @@ TEST_CASE("v3: a streamed problem is checked before its solutions are handed on"
       "<results>"
       "<solveStatus state=\"solved\" assemblies=\"1\" solutions=\"1\" elapsedSeconds=\"0\"/>"
       "<solutions>"
-      "<solution><assembly><piece id=\"a1\" part=\"a\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "<solution><assembly><piece id=\"a1\" part=\"a\" rot=\"id\" shift=\"0 0 0\"/></assembly></solution>"
       "</solutions>"
       "</results>"
       "</problem>"
@@ -800,10 +800,10 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     {"<comment popup=\"false\">", "<comment popup=\"yes\">"},
     {"<slide pieces=\"p1.2\"", "<wiggle pieces=\"p1.1\"/><slide pieces=\"p1.2\""},
     /* tabled for later versions: paths, physical exits, incomplete/turn steps, k-way splits */
-    {"<slide pieces=\"p1.2\" dn=\"0 0 1\"/>", "<step><slide pieces=\"p1.2\" dn=\"0 0 1\"/></step>"},
-    {"<slide pieces=\"p1.2\" dn=\"0 0 1\"/>",
-     "<step><slide pieces=\"p1.2\" dn=\"0 0 1\"/><rotation pieces=\"p1.1\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"90\"/></step>"},
-    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<separate><exit pieces=\"p1.2\" dn=\"1 0 0\"/></separate>"},
+    {"<slide pieces=\"p1.2\" by=\"0 0 1\"/>", "<step><slide pieces=\"p1.2\" by=\"0 0 1\"/></step>"},
+    {"<slide pieces=\"p1.2\" by=\"0 0 1\"/>",
+     "<step><slide pieces=\"p1.2\" by=\"0 0 1\"/><rotation pieces=\"p1.1\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"90\"/></step>"},
+    {"<exit pieces=\"p1.2\" direction=\"1 0 0\"/>", "<separate><exit pieces=\"p1.2\" direction=\"1 0 0\"/></separate>"},
     {"<slide pieces=\"p1.2\"", "<path pieces=\"p1.2\"><poses format=\"translation\">0 0 0 0 1 0 0 1</poses></path><slide pieces=\"p1.2\""},
     {"<exit moves=\"3\" rotations=\"1\"/>", "<exit moves=\"3\" rotations=\"1\" splits=\"3\"/>"},
     /* physical model: every problem has one, there is no default */
@@ -879,22 +879,25 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     {"rot=\"z180\"", "rot=\"z180\" q=\"1 0 0 0\""},
     {"id=\"p1.2\"", "id=\"p1.1\""},
     {"part=\"p1\" rot=\"z180\"", "part=\"p2\" rot=\"z180\""},
-    {"t=\"2 2 0\"/>", "t=\"2 2 0\"/><piece id=\"p1.3\" part=\"p1\" rot=\"id\" t=\"9 9 9\"/>"},
+    {"rot=\"z180\" shift=\"2 2 0\"/>", "rot=\"z180\" shift=\"2 2 0\"/><piece id=\"p1.3\" part=\"p1\" rot=\"id\" shift=\"9 9 9\"/>"},
     {"<piece id=\"p1.2\"", "<place id=\"p1.2\""},
-    {"<piece id=\"p1.2\" part=\"p1\" rot=\"z180\" t=\"2 2 0\"/>", ""},   // fewer than the count
+    {"<piece id=\"p1.2\" part=\"p1\" rot=\"z180\" shift=\"2 2 0\"/>", ""},   // fewer than the count
     /* disassemblies */
-    {"dn=\"0 0 1\"", "dn=\"0 0 0\""},
+    {"by=\"0 0 1\"", "by=\"0 0 0\""},
+    {"by=\"0 0 1\"", "dn=\"0 0 1\""},
+    {"direction=\"1 0 0\"", "dn=\"1 0 0\""},
+    {"rot=\"z180\" shift=", "rot=\"z180\" t="},
     {"<slide pieces=\"p1.2\"", "<slide pieces=\"p2\""},
     {"<slide pieces=\"p1.2\"", "<slide pieces=\"p1.2 p1.1\""},
     {"<slide pieces=\"p1.2\"", "<slide pieces=\"p1.2 p1.2\""},
-    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<exit pieces=\"p1.1 p1.2\" dn=\"1 0 0\"/>"},
-    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<exit pieces=\"p1.2\" dn=\"0 0 0\"/>"},
-    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", ""},
-    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<exit pieces=\"p1.2\" dn=\"1 0 0\"/><slide pieces=\"p1.2\" dn=\"0 0 1\"/>"},
-    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<exit pieces=\"p1.2 p1.2\" dn=\"1 0 0\"/>"},
-    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<stage pieces=\"p1.1 p1.2\"><exit pieces=\"p1.2\" dn=\"1 0 0\"/></stage>"},
+    {"<exit pieces=\"p1.2\" direction=\"1 0 0\"/>", "<exit pieces=\"p1.1 p1.2\" direction=\"1 0 0\"/>"},
+    {"<exit pieces=\"p1.2\" direction=\"1 0 0\"/>", "<exit pieces=\"p1.2\" direction=\"0 0 0\"/>"},
+    {"<exit pieces=\"p1.2\" direction=\"1 0 0\"/>", ""},
+    {"<exit pieces=\"p1.2\" direction=\"1 0 0\"/>", "<exit pieces=\"p1.2\" direction=\"1 0 0\"/><slide pieces=\"p1.2\" by=\"0 0 1\"/>"},
+    {"<exit pieces=\"p1.2\" direction=\"1 0 0\"/>", "<exit pieces=\"p1.2 p1.2\" direction=\"1 0 0\"/>"},
+    {"<exit pieces=\"p1.2\" direction=\"1 0 0\"/>", "<stage pieces=\"p1.1 p1.2\"><exit pieces=\"p1.2\" direction=\"1 0 0\"/></stage>"},
     /* only single pieces are left: nothing goes on after the exit */
-    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<exit pieces=\"p1.2\" dn=\"1 0 0\"/><exit pieces=\"p1.1\" dn=\"1 0 0\"/>"},
+    {"<exit pieces=\"p1.2\" direction=\"1 0 0\"/>", "<exit pieces=\"p1.2\" direction=\"1 0 0\"/><exit pieces=\"p1.1\" direction=\"1 0 0\"/>"},
     {"90 0 0</waypoints>", "1.5707963267948966 0 0</waypoints>"},
     {"90 0 0</waypoints>", "89.99999999 0 0</waypoints>"},
     {"<waypoints>0 0 0", "<waypoints>0.001 0 0"},
@@ -908,7 +911,7 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     {"pivot=\"0.5 0.5\"", "pivot=\"0.5 1\""},
     {"pivot=\"0.5 0.5\"", "pivot=\"0.25 0.25\""},
     {"angle=\"90\"><waypoints>0 0 0 45 0.01 0 90 0 0</waypoints>", "angle=\"180\"><waypoints>0 0 0 90 0.01 0 180 0 0</waypoints>"},
-    {"<exit pieces=\"p1.2\" dn=\"1 0 0\"/>", "<exit pieces=\"p1.2\" dn=\"2 0 0\"/>"},
+    {"<exit pieces=\"p1.2\" direction=\"1 0 0\"/>", "<exit pieces=\"p1.2\" direction=\"2 0 0\"/>"},
     /* summaries */
     {"<exit moves=\"3\" rotations=\"1\"/>", "<exit moves=\"3\" rotations=\"3\"/>"},
     {"<exit moves=\"3\" rotations=\"1\"/>", "<exit moves=\"0\"/>"},
@@ -976,7 +979,7 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
   }
 
   /* lists take any ASCII white space */
-  CHECK_NOTHROW(read(edit(base, "t=\"2 2 0\"", "t=\"\n 2\t2   0 \"")));
+  CHECK_NOTHROW(read(edit(base, "rot=\"z180\" shift=\"2 2 0\"", "rot=\"z180\" shift=\"\n 2\t2   0 \"")));
   CHECK_NOTHROW(read(edit(base, "<workspace position=\"0 0 0\" size=\"3 3 3\"/>", "")));
   /* the envelope */
   CHECK(detect("<puzzle version=\"2\"><gridType type=\"0\"/><comment popup=\"\">x</comment>" + base.substr(0) +
@@ -1124,7 +1127,7 @@ TEST_CASE("v3: unified rot (named + quaternion), coordinated <step>, and <worksp
         "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
         "<problems><problem id=\"pr1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><parts><part id=\"p1\" shape=\"s1\" count=\"1\"/></parts>"
         "<results><solutions><solution><assembly>"
-        "<piece id=\"p1\" part=\"p1\" rot=\"x90\" t=\"0 0 0\"/>"
+        "<piece id=\"p1\" part=\"p1\" rot=\"x90\" shift=\"0 0 0\"/>"
         "</assembly></solution></solutions></results></problem></problems>"
         "</puzzle>";
     CHECK(read(brick).problems[0].solutions[0].assembly.places[0].rot == std::optional<std::string>("x90"));
@@ -1174,7 +1177,7 @@ TEST_CASE("v3: unified rot (named + quaternion), coordinated <step>, and <worksp
     CHECK(firstDifference(xml, write(back, Envelope::Standalone)) == "");
 
     /* <step> with <rotation> is rejected */
-    CHECK_THROWS_AS(read(edit(xml, "<slide pieces=\"p1.3\" dn=\"0 0 1\" />",
+    CHECK_THROWS_AS(read(edit(xml, "<slide pieces=\"p1.3\" by=\"0 0 1\" />",
                               "<rotation pieces=\"p1.3\" axis=\"z\" pivot=\"0.5 0.5\" angle=\"90\" />")),
                     FormatError);
 
@@ -1183,8 +1186,8 @@ TEST_CASE("v3: unified rot (named + quaternion), coordinated <step>, and <worksp
     std::get<CoordinatedStep>(allMoving.problems[0].solutions[0].disassembly->separations[0].moves[0])
         .moves.push_back(Slide{{"p1.1"}, {1, 0, 0}});
     CHECK_THROWS_AS(write(allMoving, Envelope::Standalone), FormatError);
-    CHECK_THROWS_AS(read(edit(xml, "<slide pieces=\"p1.3\" dn=\"0 0 1\" />",
-                              "<slide pieces=\"p1.3\" dn=\"0 0 1\" /><slide pieces=\"p1.1\" dn=\"1 0 0\" />")),
+    CHECK_THROWS_AS(read(edit(xml, "<slide pieces=\"p1.3\" by=\"0 0 1\" />",
+                              "<slide pieces=\"p1.3\" by=\"0 0 1\" /><slide pieces=\"p1.1\" by=\"1 0 0\" />")),
                     FormatError);
   }
 
@@ -1643,16 +1646,16 @@ TEST_CASE("v3: a shape keeps its box on every grid", "[v3][bridge]")
 TEST_CASE("v3: a hostile file is refused, not believed", "[v3][codec][bridge]")
 {
   /* vectors are limited, so that adding them cannot overflow */
-  CHECK_THROWS_AS(read(edit(base, "dn=\"1 0 0\"", "dn=\"1 0 2147483647\"")), FormatError);
-  CHECK_THROWS_AS(read(edit(base, "t=\"2 2 0\"/>\n          </assembly>\n          <disassembly>",
-                            "t=\"2 2 16777217\"/>\n          </assembly>\n          <disassembly>")), FormatError);
-  REQUIRE_NOTHROW(read(edit(base, "dn=\"0 0 1\"/>", "dn=\"0 0 16777216\"/>")));
+  CHECK_THROWS_AS(read(edit(base, "direction=\"1 0 0\"", "direction=\"1 0 2147483647\"")), FormatError);
+  CHECK_THROWS_AS(read(edit(base, "shift=\"2 2 0\"/>\n          </assembly>\n          <disassembly>",
+                            "shift=\"2 2 16777217\"/>\n          </assembly>\n          <disassembly>")), FormatError);
+  REQUIRE_NOTHROW(read(edit(base, "by=\"0 0 1\"/>", "by=\"0 0 16777216\"/>")));
   /* many long slides: the bridge stops them before the sums overflow */
   {
     std::string slides;
     for (int i = 0; i < 200; i++)
-      slides += "<slide pieces=\"p1.2\" dn=\"0 0 16777216\"/>";
-    CHECK_THROWS(fromV3(read(edit(base, "<slide pieces=\"p1.2\" dn=\"0 0 1\"/>", slides))));
+      slides += "<slide pieces=\"p1.2\" by=\"0 0 16777216\"/>";
+    CHECK_THROWS(fromV3(read(edit(base, "<slide pieces=\"p1.2\" by=\"0 0 1\"/>", slides))));
   }
 
   /* more pieces than any real puzzle: a short file would make gigabytes */
@@ -1694,14 +1697,14 @@ TEST_CASE("v3: a list of exits is a tree of separations in BurrTools", "[v3][bri
    * p.5 p.6, of which only the first pair comes apart; then p.7 leaves p.2 */
   const std::string xml = edit(write(cubesDocument(7), Envelope::Standalone), "</assembly>",
                                "</assembly><disassembly>"
-                               "<slide pieces=\"p.1\" dn=\"0 1 0\"/>"
-                               "<exit pieces=\"p.1\" dn=\"0 0 1\"/>"
-                               "<exit pieces=\"p.3 p.4 p.5 p.6\" dn=\"0 1 0\">"
-                               "<slide pieces=\"p.3 p.4\" dn=\"0 0 2\"/>"
-                               "<slide pieces=\"p.4\" dn=\"0 0 1\"/>"
-                               "<exit pieces=\"p.3 p.4\" dn=\"0 0 1\"><exit pieces=\"p.4\" dn=\"1 0 0\"/></exit>"
+                               "<slide pieces=\"p.1\" by=\"0 1 0\"/>"
+                               "<exit pieces=\"p.1\" direction=\"0 0 1\"/>"
+                               "<exit pieces=\"p.3 p.4 p.5 p.6\" direction=\"0 1 0\">"
+                               "<slide pieces=\"p.3 p.4\" by=\"0 0 2\"/>"
+                               "<slide pieces=\"p.4\" by=\"0 0 1\"/>"
+                               "<exit pieces=\"p.3 p.4\" direction=\"0 0 1\"><exit pieces=\"p.4\" direction=\"1 0 0\"/></exit>"
                                "</exit>"
-                               "<exit pieces=\"p.7\" dn=\"-1 0 0\"/>"
+                               "<exit pieces=\"p.7\" direction=\"-1 0 0\"/>"
                                "</disassembly>");
   auto p = fromV3(read(xml));
   auto names = [](const separation_c * s) {
@@ -1762,7 +1765,7 @@ TEST_CASE("v3: BurrTools holds at most 1000 separations one below the other", "[
   auto chain = [](unsigned int n, const std::string & element, const std::string & exit) {
     std::string s = "</assembly><" + element + ">";
     for (unsigned int i = 1; i < n; i++)
-      s += "<exit " + (exit.empty() ? "pieces=\"p." + std::to_string(i) + "\" dn=\"0 0 1\"" : exit) + "/>";
+      s += "<exit " + (exit.empty() ? "pieces=\"p." + std::to_string(i) + "\" direction=\"0 0 1\"" : exit) + "/>";
     return read(edit(write(cubesDocument(n), Envelope::Standalone), "</assembly>", s + "</" + element + ">"));
   };
   CHECK_NOTHROW(fromV3(chain(1001, "disassembly", "")));
@@ -2097,15 +2100,15 @@ TEST_CASE("v3: chunked streaming load matches full-DOM across examples and decoy
         <solutions>
           <!-- decoy </solution> </solutions> inside comment -->
           <solution assemblySeq="1" solutionSeq="1">
-            <assembly><piece id="pt1" part="pt1" rot="id" t="0 0 0"/></assembly>
+            <assembly><piece id="pt1" part="pt1" rot="id" shift="0 0 0"/></assembly>
             <disassembly/>
           </solution>
           <solution assemblySeq="2" solutionSeq="2">
-            <assembly><piece id="pt1" part="pt1" rot="id" t="0 0 0"/></assembly>
+            <assembly><piece id="pt1" part="pt1" rot="id" shift="0 0 0"/></assembly>
             <disassembly/>
           </solution>
           <solution assemblySeq="3" solutionSeq="3">
-            <assembly><piece id="pt1" part="pt1" rot="id" t="0 0 0"/></assembly>
+            <assembly><piece id="pt1" part="pt1" rot="id" shift="0 0 0"/></assembly>
             <disassembly/>
           </solution>
         </solutions>
@@ -2118,7 +2121,7 @@ TEST_CASE("v3: chunked streaming load matches full-DOM across examples and decoy
       <results>
         <solutions>
           <solution assemblySeq="1">
-            <assembly><piece id="pt1" part="pt1" rot="id" t="0 0 0"/></assembly>
+            <assembly><piece id="pt1" part="pt1" rot="id" shift="0 0 0"/></assembly>
           </solution>
         </solutions>
       </results>
@@ -2170,7 +2173,7 @@ TEST_CASE("v3: chunked streaming fast-refuses newer versions and rejects malform
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results>";
   const std::string oneSol =
-      "<solution><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>";
+      "<solution><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" shift=\"0 0 0\"/></assembly></solution>";
 
   // Unterminated <solutions>
   {
@@ -2212,7 +2215,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results><solutions>"
-      "<solution assemblySeq=\"1\"><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "<solution assemblySeq=\"1\"><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" shift=\"0 0 0\"/></assembly></solution>"
       "</solutions></results></problem></problems></puzzle>";
   const std::string entityWrapped =
       "<puzzle version=\"&#50;\"><gridType type=\"0\"/><comment popup=\"\">upgrade</comment>"
@@ -2223,7 +2226,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results><solutions>"
-      "<solution assemblySeq=\"1\"><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "<solution assemblySeq=\"1\"><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" shift=\"0 0 0\"/></assembly></solution>"
       "</solutions></results></problem></problems></puzzle></puzzle>";
 
   for (const std::string & docXml : {entityStandalone, entityWrapped}) {
@@ -2247,7 +2250,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results><solutions>"
-      "<solution><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "<solution><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" shift=\"0 0 0\"/></assembly></solution>"
       "</solutions></results></problem></problems></puzzle></puzzle>";
   auto loadError = [](const std::string & xml, size_t threshold) -> std::string {
     std::istringstream in(xml);
@@ -2270,7 +2273,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
       "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results version=\"4\"><solutions>"
-      "<solution><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" t=\"0 0 0\"/></assembly></solution>"
+      "<solution><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" shift=\"0 0 0\"/></assembly></solution>"
       "</solutions></results></problem></problems></puzzle>";
   const std::string unknownResultsNoSols =
       "<puzzle version=\"3\"><grid type=\"bricks\"/>"

@@ -202,7 +202,7 @@ Child elements of `<puzzle>` MUST appear in the fixed **definition-before-use** 
   - Group IDs (`g1`, `g2`, …): unique within their `<problem>`.
   - Placed-piece IDs (`p1`, `p2.1`, …): unique within their `<assembly>`.
   - An ID says which element is meant inside one file, and nothing else: a reader compares IDs and never looks into them. They are not kept from one save to the next. BurrTools numbers colours, shapes, parts and problems by their place in the list when it saves, so dragging shape `s6` in front of `s3` makes it `s3` and the old `s3` to `s5` become `s4` to `s6`; everything that refers to them is changed too. Version 2 numbered by position in the same way.
-- **Integers:** Strict canonical base-10 signed (`0|-?[1-9][0-9]*`) or unsigned (`0|[1-9][0-9]*`) integers with no leading `+`, no `-0`, no redundant leading zeros, no trailing characters, and full range checking. The components of a lattice vector (`position`, `t`, `dn`, `size`) lie in $[-2^{24}, 2^{24}]$, so that a reader can add many of them without overflow.
+- **Integers:** Strict canonical base-10 signed (`0|-?[1-9][0-9]*`) or unsigned (`0|[1-9][0-9]*`) integers with no leading `+`, no `-0`, no redundant leading zeros, no trailing characters, and full range checking. The components of a lattice vector (`position`, `shift`, `by`, `direction`, `size`) lie in $[-2^{24}, 2^{24}]$, so that a reader can add many of them without overflow.
 - **Floating-point numbers:** Shortest exact round-trip base-10 decimal or scientific notation using `.` as the decimal point, with no leading `+` on the mantissa (`-?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?`), finite only (`NaN` and `Inf` rejected).
 - **Booleans:** Strictly `"true"` or `"false"`.
 - **Lists in attributes/text (vectors, piece IDs, waypoints, poses):** Separated by any non-empty run of ASCII whitespace (` `, `\t`, `\r`, `\n`), with optional leading/trailing whitespace. Standard XML pretty-printing NEVER breaks parsing.
@@ -445,15 +445,15 @@ Child elements MUST appear in the streaming order shown above (`<physicalModel>`
 ```xml
 <!-- Finite-turn grid (bricks, triangular-prism, rhombic-tetrahedra, octahedral-tetrahedra) -->
 <assembly>
-  <piece id="p1"   part="p1" rot="id"   t="0 0 0"/>
-  <piece id="p2.1" part="p2" rot="z90"  t="2 1 0"/>
-  <piece id="p2.2" part="p2" rot="x180" t="0 3 1"/>
+  <piece id="p1"   part="p1" rot="id"   shift="0 0 0"/>
+  <piece id="p2.1" part="p2" rot="z90"  shift="2 1 0"/>
+  <piece id="p2.2" part="p2" rot="x180" shift="0 3 1"/>
 </assembly>
 
 <!-- Spheres grid (symbolic cubic turn name or primitive integer quaternion) -->
 <assembly>
-  <piece id="p1" part="p1" rot="id"      t="0 0 0"/>
-  <piece id="p2" part="p2" rot="2 1 1 0" t="1 1 0"/>
+  <piece id="p1" part="p1" rot="id"      shift="0 0 0"/>
+  <piece id="p2" part="p2" rot="2 1 1 0" shift="1 1 0"/>
 </assembly>
 ```
 
@@ -463,7 +463,7 @@ Child elements MUST appear in the streaming order shown above (`<physicalModel>`
 - `id` (required): Unique placed-piece ID within this `<assembly>`. Every `<disassembly>` for this solution references pieces by these exact IDs. (Convention: `p1` when `max == 1`; `p2.1`, `p2.2`, … for multi-copy parts.)
 - `part` (required): References `<part id="…">` in the enclosing `<problem>`.
 - Unplaced copies of range parts are simply omitted (no `x` placeholders).
-- `t` (required): 3-integer lattice translation vector `tx ty tz` in $\mathbb{Z}^3$.
+- `shift` (required): how far the piece goes: the lattice translation $t$ = `tx ty tz` in $\mathbb{Z}^3$ that is added after the turn. On `bricks` the shape's cell `0 0 0` lands there, on `spheres` its first ball. The formulas below write `t`.
 - **`rot` (required — unified orientation attribute):**
   - On finite-turn grids: a symbolic turn name from the grid's normative turn table below.
   - On `spheres`: accepts either an octahedral $O$ symbolic turn name (for the 24 cubic rotations, written symbolically on save) or a **primitive integer quaternion** `w x y z` ($\gcd(|w|, |x|, |y|, |z|) = 1$, canonical sign: first non-zero component positive) representing the exact proper rational 3D rotation $R_q(v) = q v \bar{q} / |q|^2$.
@@ -481,7 +481,7 @@ Child elements MUST appear in the streaming order shown above (`<physicalModel>`
   (which is exact on the FCC packing for every valid turn $q$ of $S$, independent of global shifts of $S$). **A valid turn keeps the piece on the packing:** $R_q(v - v_0)$ is an FCC point (integer, even coordinate sum) for every cell of $S$. A one-ball piece takes any turn; a file with any other turn is invalid. Adding or removing a cell can change $c_0$ and so the meaning of saved placements. That is intended: any edit of a shape invalidates the solutions of every problem using it, and BurrTools never keeps them across such an edit (v2's sphere hotspot, the filled sphere nearest the box corner, likewise moved with every edit). No separate anchor is stored.
 
 > **Design trade-off — why only spheres turn about their first cell:**  
-> The other grids turn about the lattice origin, which needs no look at the shape. Using the first cell everywhere would be one rule instead of two, but: on a cylinder (section 3.10) the sectors are cyclic, so which cell comes first depends on where the piece is drawn; on grids with several cell kinds a turn changes the kind of the first cell, so `t` would only say which `n` it lands on; a piece drawn where it sits in the assembly would no longer have `t="0 0 0"`; every reader would have to find the first cell, inside `<cellArea>`s too; and an empty shape has none. Spheres need it: a turn that keeps the balls of one piece on the packing need not map the rest of the lattice onto itself, so about the origin it could take the piece off the packing.
+> The other grids turn about the lattice origin, which needs no look at the shape. Using the first cell everywhere would be one rule instead of two, but: on a cylinder (section 3.10) the sectors are cyclic, so which cell comes first depends on where the piece is drawn; on grids with several cell kinds a turn changes the kind of the first cell, so `shift` would only say which `n` it lands on; a piece drawn where it sits in the assembly would no longer have `shift="0 0 0"`; every reader would have to find the first cell, inside `<cellArea>`s too; and an empty shape has none. Spheres need it: a turn that keeps the balls of one piece on the packing need not map the rest of the lattice onto itself, so about the origin it could take the piece off the packing.
 
 #### Normative Symbolic Turn Tables (`rot`)
 
@@ -531,20 +531,20 @@ A `<disassembly>` is the list of what happens, one after the other: moves (`<sli
 
 ```xml
 <disassembly>
-  <slide pieces="p5" dn="0 0 1"/>
-  <exit pieces="p2 p3" dn="1 0 0">          <!-- p2 and p3 leave together ... -->
-    <slide pieces="p2" dn="0 1 0"/>         <!-- ... and then come apart -->
-    <exit pieces="p3" dn="0 1 0"/>
+  <slide pieces="p5" by="0 0 1"/>
+  <exit pieces="p2 p3" direction="1 0 0">          <!-- p2 and p3 leave together ... -->
+    <slide pieces="p2" by="0 1 0"/>         <!-- ... and then come apart -->
+    <exit pieces="p3" direction="0 1 0"/>
   </exit>
   <rotation pieces="p4" axis="z" pivot="1.5 2.5" angle="90"/>   <!-- p1 p4 p5 p6 are left -->
-  <exit pieces="p6" dn="0 0 1"/>
-  <exit pieces="p4 p5" dn="0 0 1"/>         <!-- not taken apart further -->
+  <exit pieces="p6" direction="0 0 1"/>
+  <exit pieces="p4 p5" direction="0 0 1"/>         <!-- not taken apart further -->
 </disassembly>
 ```
 
 1. **The pieces that are there:** at the start of the `<disassembly>`, all pieces placed in the `<assembly>`. An `<exit>` takes its `pieces` away, and the list goes on with the rest. Nothing repeats who is left: a reader keeps the set while it reads.
 2. **Moves:** each `<slide>` or `<rotation>` moves the pieces it names: distinct pieces that are there, not all of them; the others stay. No piece is pinned: a move names the pieces that move. (An animation player chooses the camera frame, e.g. keeping the heaviest part still.)
-3. **`<exit pieces="…" dn="…">`:** its pieces leave along the lattice vector `dn`; at least one piece stays. Only the direction counts, so `dn` is **primitive**: the greatest common divisor of its three components is 1 (`0 0 1`, never `0 0 2`). Every grid of version 3 has the lattice $\mathbb{Z}^3$, so this is the same rule on all of them.
+3. **`<exit pieces="…" direction="…">`:** its pieces leave along the lattice vector `direction`; at least one piece stays. How far does not count, so it is **primitive**: the greatest common divisor of its three components is 1 (`0 0 1`, never `0 0 2`). Every grid of version 3 has the lattice $\mathbb{Z}^3$, so this is the same rule on all of them.
 4. **A group that comes apart further:** when the pieces of an `<exit>` are themselves taken apart, the `<exit>` contains their list of moves and exits. It follows the same rules, with the exit's `pieces` as the pieces that are there. They start where they were just before the `<exit>`: the way out does not count, as it has no length. An `<exit>` with one piece is always empty.
 5. **End:** the last element of every list is an `<exit>`; moves after it would lead nowhere. Several pieces that remain at the end of a list, or that leave in an empty `<exit>`, are not taken apart further. A solver stops there when they form one indivisible group (all their parts are members of one `<group>`), but a reader does not check that: the groups may have been edited after the search.
 6. **Independent parts:** what is inside an `<exit>` and what follows it concern different pieces, so a program may show them in either order.
@@ -553,16 +553,16 @@ A `<disassembly>` is the list of what happens, one after the other: moves (`<sli
 > **Design trade-off — list vs. tree of stages:**  
 > A tree of `<stage pieces>`, each with one `<exit>` and up to two child stages, for the pieces that left and for the rest, would say the same: a stage is the part of a list up to an `<exit>`, its two children are what the `<exit>` contains and what follows it. The list does not go one level deeper for every piece that leaves, does not repeat the ids of all that remain, and has room for several `<exit>`s at once (section 3.10).
 
-##### `<slide pieces="…" dn="dx dy dz"/>`
-Moves `pieces` by the non-zero lattice vector `dn`, in whole steps of the grid: the pieces are on cells of the grid after every step, and **the grid alone gives the path between**. The direction `dn` with its common divisor $m$ taken out is one step, and the slide makes $m$ of them. On every grid of version 3 the path is the straight line, at constant speed. (On grids with an axis it need not be, section 3.10.) Here the length counts: one `<slide>` is one move however far it goes.
+##### `<slide pieces="…" by="dx dy dz"/>`
+Moves `pieces` by the non-zero lattice vector `by`, in whole steps of the grid: the pieces are on cells of the grid after every step, and **the grid alone gives the path between**. The vector `by` with its common divisor $m$ taken out is one step, and the slide makes $m$ of them. On every grid of version 3 the path is the straight line, at constant speed. (On grids with an axis it need not be, section 3.10.) Here the length counts: one `<slide>` is one move however far it goes.
 
 This is the difference to a `<rotation>`: there the disassembler has chosen a centre and may have planned a path, and the pieces are off the grid until the end. Whether a move looks like a rotation does not matter.
 
 ##### `<step>`: Simultaneous Slides
 ```xml
 <step>
-  <slide pieces="p1" dn="1 0 0"/>
-  <slide pieces="p2 p3" dn="0 2 0"/>
+  <slide pieces="p1" by="1 0 0"/>
+  <slide pieces="p2 p3" by="0 2 0"/>
 </step>
 ```
 Two or more `<slide>`s that happen at the same time and count as one move. Their `pieces` are pairwise disjoint, and at least one piece that is there stays.
@@ -625,13 +625,13 @@ So that the parts that are developed side by side fit together, and nothing in v
 - **Version:** as section 2.3 says, one for the whole file. Results that need a newer feature make the whole file need it.
 - **`position` on prism-like grids:** the third coordinate is the one along the axis, as on `triangular-prism`. This holds for cylinders too:
   - Cells: `position` = `sector 0 layer`, `kind` = ring, with the sector in $[0, N)$ for $N$ sectors. Whole rings are `<cellArea position="0 0 l" size="N 1 layers" kind="0 1 2"/>`. An area does not run on past sector $N - 1$; what crosses sector 0 is two areas.
-  - Placements: `t` = `sectors 0 layers`, the sectors in $[0, N)$. A turn takes `(sector, layer)` to `(−sector, −layer)` for the flip, about the origin like on every lattice grid.
-  - Exits along the axis: `dn="0 0 1"` or `"0 0 -1"`.
+  - Placements: `shift` = `sectors 0 layers`, the sectors in $[0, N)$. A turn takes `(sector, layer)` to `(−sector, −layer)` for the flip, about the origin like on every lattice grid.
+  - Exits along the axis: `direction="0 0 1"` or `"0 0 -1"`.
 - **`<slide>` on grids with an axis** (section 3.9 defines a slide by the path the grid gives it, not as a straight line):
-  - On a cylinder, `dn="s 0 0"` goes $|s|$ sectors about the axis, $0 < |s| < N$, and `dn="0 0 l"` goes along it; one slide does one of the two. The sign says which way round: 5 sectors one way and 1 the other way end at the same place on 6 sectors, but are different moves, which other pieces can block differently.
+  - On a cylinder, `by="s 0 0"` goes $|s|$ sectors about the axis, $0 < |s| < N$, and `by="0 0 l"` goes along it; one slide does one of the two. The sign says which way round: 5 sectors one way and 1 the other way end at the same place on 6 sectors, but are different moves, which other pieces can block differently.
   - On a helix, a step along the thread is a screw. It is a `<slide>` too, and the grid says what one step is.
   - No such slide counts as a rotation in `<solveStatus rotations>` and `<exit rotations>`: the disassembler chooses no centre and plans no path, and checks it cell by cell like any other slide.
-  - `<exit dn>` names a direction in which the pieces get away. About a cylinder's axis there is none, so that is never an `<exit>`; along a helix's thread there can be.
+  - `<exit direction>` names a direction in which the pieces get away. About a cylinder's axis there is none, so that is never an `<exit>`; along a helix's thread there can be.
 - **Turns in `<step>`:** the clock of section 3.9 holds for them: all sub-moves share the same time $u \in [0, 1]$, and a `<rotation>` with waypoints has each of *its own* segments take an equal part of it, however many another sub-move has. Without this rule the file would not say how far one piece has turned when another is halfway, and so not whether they collide.
 
 ## 4. Complete Examples
@@ -721,8 +721,8 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
                 <bevel lower="0.024" upper="0.0245" atPlay="0.0126"/>
               </clearance>
               <assembly>
-                <piece id="p1" part="p1" rot="id"  t="0 0 0"/>
-                <piece id="p2" part="p2" rot="z90" t="1 0 1"/>
+                <piece id="p1" part="p1" rot="id"  shift="0 0 0"/>
+                <piece id="p2" part="p2" rot="z90" shift="1 0 1"/>
               </assembly>
               <disassembly>
                 <rotation pieces="p2" axis="z" pivot="1.5 1.5" angle="90">
@@ -732,7 +732,7 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
                     90 0 0
                   </waypoints>
                 </rotation>
-                <exit pieces="p2" dn="0 0 1"/>
+                <exit pieces="p2" direction="0 0 1"/>
               </disassembly>
             </solution>
           </solutions>
@@ -749,9 +749,9 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
 <grid type="spheres"/>
 <!-- ... -->
 <assembly>
-  <piece id="p1" part="p1" rot="id"      t="0 0 0"/>
-  <piece id="p2" part="p2" rot="3 1 1 1" t="2 0 1"/> <!-- 60° turn in (111) layer -->
-  <piece id="p3" part="p3" rot="3 0 0 1" t="0 2 0"/> <!-- non-120 spread-piece turn (cos θ = 4/5) -->
+  <piece id="p1" part="p1" rot="id"      shift="0 0 0"/>
+  <piece id="p2" part="p2" rot="3 1 1 1" shift="2 0 1"/> <!-- 60° turn in (111) layer -->
+  <piece id="p3" part="p3" rot="3 0 0 1" shift="0 2 0"/> <!-- non-120 spread-piece turn (cos θ = 4/5) -->
 </assembly>
 ```
 
@@ -764,12 +764,12 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
 Every v3 reader MUST enforce:
 1. **Strict numeric parsing (`std::from_chars`):** No `atoi`, no leading `+` on numbers, no trailing garbage, no overflow, no `NaN` or `Inf`.
 2. **Referential integrity:** Every `color`, `shape`, `part`, and `piece` ID must resolve to a defined ID in its enclosing scope; duplicate IDs in the same scope are rejected.
-3. **Geometry invariants:** Every `position`, `t`, `dn`, and `size` is a 3-tuple; every kind in `kind` is in `[0, K)`; no cell appears twice in a `<shape>` (`kind` lists and `<cellArea>`s expanded), and all shapes together have at most $2^{24}$; `rot` belongs to the enclosing grid's turn group; sphere `q` is non-zero, primitive, and canonical-sign.
+3. **Geometry invariants:** Every `position`, `shift`, `by`, `direction`, and `size` is a 3-tuple; every kind in `kind` is in `[0, K)`; no cell appears twice in a `<shape>` (`kind` lists and `<cellArea>`s expanded), and all shapes together have at most $2^{24}$; `rot` belongs to the enclosing grid's turn group; sphere `q` is non-zero, primitive, and canonical-sign.
 4. **Problem invariants:** On `bricks` every `<problem>` has a `<physicalModel>`; on the other grids none has one, nor `rotations="true"`. `<results>` carries no `version` attribute and, when present, is non-empty. `<resume rotationMode>` requires `<solveStatus rotations>`, `"false"` exactly for `"off"`. Fixed `<part count="N">` has `N >= 1`; ranged `<part min="M" max="N">` has `0 <= M <= N` and `N >= 1`; `<assembly>` placed-copy counts satisfy `count <= max`. They may be below `min`: released files hold such solutions (a problem edited after its search), and a reader keeps them.
 5. **Disassembly invariants:**
    - Empty `<disassembly/>` or `<disassemblySummary/>` is valid only when the assembly contains a single placed piece or all placed pieces belong to one indivisible `<group>`.
    - The last element of every list of moves (in `<disassembly>`, and in an `<exit>` that has one) is an `<exit>`.
-   - The pieces of every move and exit are distinct pieces that are there at that point (section 3.9), not all of them; every `<step>` contains at least 2 `<slide>` sub-moves with pairwise disjoint `pieces` sets whose union does not hold all pieces that are there; a slide's `dn` is non-zero, an exit's `dn` is primitive (gcd 1).
+   - The pieces of every move and exit are distinct pieces that are there at that point (section 3.9), not all of them; every `<step>` contains at least 2 `<slide>` sub-moves with pairwise disjoint `pieces` sets whose union does not hold all pieces that are there; a slide's `by` is non-zero, an exit's `direction` is primitive (gcd 1).
    - `<rotation>` is on `bricks`, its `angle` is `90` or `-90` and its `pivot` two integers or two halves; when `<waypoints>` is present, it starts at exactly `0 0 0`, ends at exactly `angle 0 0`, and has finite bounded shifts/angles.
    - An `<exit>` with moves of its own has at least 2 `pieces`. Several pieces left without further moves are not taken apart further, whatever the problem's groups are now. `<exit>`s nest at most 1000 deep.
    - In `<disassemblySummary>`, every `<exit>` satisfies `rotations <= moves - 1`.
@@ -782,7 +782,7 @@ Every v3 reader MUST enforce:
   - `xmpuzzle_v3_model.h` — value-type C++20 structs representing the complete v3 document (`Document`, `Meta`, `GridId`, `PhysicalModel`, `Color`, `Shape`, `Workspace`, `ShapeCell`, `Problem`, `Part`, `PartGroup`, `ColorRule`, `SolveStatus`, `Resume`, `PendingItem`, `Solution`, `Clearance`, `PlayBound`, `BevelBound`, `Assembly`, `Place`, `Disassembly`, `Separation`, `CoordinatedStep`, `Slide`, `Turn`, `Exit`, `DisassemblySummary`, `SummaryExit`) and the symbolic turn tables ($O$ and $D_6$).
   - `xmpuzzle_v3.{h,cpp}` — strict `pugixml`-based v3 reader/writer supporting standalone `<puzzle version="3">` and v2-wrapped `<puzzle version="2">` files, format detection (`v3::detect`), full validation against §5.1, and chunked streaming of `<solutions>` on both read (`readStreaming`) and write (`writeStreaming`).
   - `v3_grids.{h,cpp}` — normative grid geometry (Appendix A) for `bricks`, `triangular-prism`, `rhombic-tetrahedra`, `octahedral-tetrahedra`, and `spheres`.
-  - `xmpuzzle_v3_bridge.{h,cpp}` — converts between `puzzle_c` and `v3::Document` (`toV3`, `fromV3`, `writeV3`, `loadStreaming`), mapping all five grids, preserving shapes' editor coordinates (absorbing `voxel_c` hotspots into `t`), mapping `stateRotation_t` and `<disassemblySummary>`, and keeping `<resume>` search state and `<pending>` stash items across v3 saves and loads.
+  - `xmpuzzle_v3_bridge.{h,cpp}` — converts between `puzzle_c` and `v3::Document` (`toV3`, `fromV3`, `writeV3`, `loadStreaming`), mapping all five grids, preserving shapes' editor coordinates (absorbing `voxel_c` hotspots into `shift`), mapping `stateRotation_t` and `<disassemblySummary>`, and keeping `<resume>` search state and `<pending>` stash items across v3 saves and loads.
 - **Performance & size:**
   - A shape's payload grows with its number of cells at most (solid parts are one `<cellArea>`, the kinds at one position one list), not with its bounding box: sparse shapes on non-cubic grids no longer pay for the unused positions of dense embedded boxes.
   - A disassembly names only the pieces that move or leave, never those that stay. Compared with nested `<stage>`s that repeat them, a file with 50,000 solutions is 33% smaller as XML and 44% smaller gzipped.
@@ -803,7 +803,7 @@ Every v3 reader MUST enforce:
 | `0xFFFFFFFF` sentinels & 32-bit `atoi` truncation | Omitted optional elements/attributes, 64-bit counters, `from_chars` |
 | `<shapes>` inside `<problem>`, `<bitmap>` for pairs | `<parts><part>`, `<colorRules><allow>` |
 | Dual group encoding, split resume state | One `<groups>` section; isolated `<resume>` block |
-| `±20000` sentinel destroying oblique removal directions | Explicit `<exit dn="…"/>` |
+| `±20000` sentinel destroying oblique removal directions | Explicit `<exit direction="…"/>` |
 | Unlabelled `left`/`removed` summary children | What is inside an `<exit>` belongs to the pieces that left, what follows it to the rest |
 | `piece 0` inversion hack | Unpinned `<slide>`/`<rotation>` naming the pieces that move |
 | Cryptic off-by-one `<separationInfo>` | `<disassemblySummary><exit moves="…" rotations="…">`, in the order of the disassembly |
@@ -822,7 +822,7 @@ Every v3 reader MUST enforce:
 | **Default write trigger (`Auto`)** | `puzzleSaveFormat_e::Auto` (default `puzzle_c::save(path)`) writes v3-in-v2 **only** when a puzzle has any rotation data or a measured clearance (`needsV3`, section 2.4). |
 | **Explicit Save as v3** | `puzzle_c::save(path, puzzleSaveFormat_e)` (`Auto`, `V2`, `V3`), `puzzle_c::saveV3(path)`, and `--v3` alongside `-w` in `burrTxt`, supporting every grid of section 3.3. |
 | **Non-brick grids** | `v3_grids.{h,cpp}` and `xmpuzzle_v3_bridge.{h,cpp}` implement the normative `(n, k)` lattice basis and cell-kind numbering tables in Appendix A and the exact grid mapping in A.4. |
-| **Shape coordinates on save** | Preserve shapes' editor `(x, y, z)` coordinates on save (absorbing `voxel_c` hotspot `(hx, hy, hz)` into assembly `t`). On load into `voxel_c`, shift only if a shape contains negative coordinates (absorbing the shift into `t`). |
+| **Shape coordinates on save** | Preserve shapes' editor `(x, y, z)` coordinates on save (absorbing `voxel_c` hotspot `(hx, hy, hz)` into the piece's `shift`). On load into `voxel_c`, shift only if a shape contains negative coordinates (absorbing it into the piece's `shift`). |
 | **Turn encoding** | Symbolic `rot` tokens (`id`, `z90`, `xy180`, `f0`, …) for finite-turn grids, and primitive integer quaternions `rot="w x y z"` (or cubic `O` tokens) for `spheres`. |
 | **v2 envelope `<comment popup="">`** | Canned upgrade notice (free of `@` and `%`), plus — when `<meta><comment>` is non-empty — a `--- Puzzle description ---` divider and sanitized copy of `<meta><comment>` with `@` and `%` stripped. |
 | **`<meta>` fields on `puzzle_c`** | `puzzle_c` stores `comment`, `commentPopup`, and the generator's name and version (`writerName`, `writerVersion`); on save the bridge writes `<generator name="BurrTools" version="…"/>` and `<comment>`. |

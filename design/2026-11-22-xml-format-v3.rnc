@@ -256,7 +256,7 @@ Workspace =
 # moves such a shape when it reads the file: each shape by itself, and only
 # along the axes on which it (or, on `bricks`, its <workspace>) is negative, by
 # the fewest whole grid periods that leave nothing negative. The other shapes
-# keep their coordinates, and the placements of the moved shape (`t` in <piece>)
+# keep their coordinates, and the placements of the moved shape (`shift` in <piece>)
 # are changed to match, so the pieces stay where they are in the assembly.
 # BurrTools shows and saves the moved coordinates; it never writes negative ones.
 Cell =
@@ -533,8 +533,10 @@ Piece =
     #     quaternion `w x y z` (IntQuat) of the proper rational 3D rotation
     #     v -> q v q* / |q|^2, for turns without a name.
     attribute rot { TurnToken | IntQuat },
-    # 3-integer lattice translation vector `tx ty tz` in Z^3.
-    attribute t { IntVec3 }
+    # How far the piece goes: the lattice translation t = `tx ty tz` in Z^3 that
+    # is added after the turn. On `bricks` the shape's cell 0 0 0 lands there,
+    # on `spheres` its first ball.
+    attribute shift { IntVec3 }
   }
 
 
@@ -572,12 +574,12 @@ Step =
     Slide+
   }
 
-# Moves `pieces` by the non-zero lattice vector `dn` in whole steps of the grid,
+# Moves `pieces` by the non-zero lattice vector `by` in whole steps of the grid,
 # on the path the grid gives: the straight line on every grid of version 3.
 Slide =
   element slide {
     attribute pieces { PieceIdList },
-    attribute dn { IntVec3 }
+    attribute by { IntVec3 }
   }
 
 # Quarter turn of `pieces` about a coordinate axis, a symmetry of the grid.
@@ -613,18 +615,18 @@ Waypoints =
     }
   }
 
-# `pieces` leave the others along the lattice vector `dn`. When they come apart
+# `pieces` leave the others along the lattice vector `direction`. When they come apart
 # further, their own moves and exits are inside; they start where the pieces
 # were just before this <exit>.
 # Semantic invariants:
-#   - `dn` is primitive (the gcd of its components is 1): only the direction
-#     counts.
+#   - `direction` is primitive (the gcd of its components is 1): how far does
+#     not count.
 #   - An <exit> with a list inside has at least 2 `pieces`.
 #   - <exit>s nest at most 1000 deep.
 Exit =
   element exit {
     attribute pieces { PieceIdList },
-    attribute dn { IntVec3 },
+    attribute direction { IntVec3 },
     MoveList?
   }
 

@@ -198,7 +198,7 @@ struct Place {
   std::string part;
   std::optional<std::string> rot;   ///< finite-turn grids
   std::optional<IntQuat> q;         ///< spheres
-  IVec3 t = {0, 0, 0};
+  IVec3 t = {0, 0, 0};              ///< `shift`: added after the turn
 };
 
 struct Assembly {
@@ -259,7 +259,7 @@ struct CoordinatedStep {
 /** One move of a disassembly: a single slide, a single turn, or a coordinated step. */
 using Move = std::variant<Slide, Turn, CoordinatedStep>;
 
-/** These pieces leave along dn, the others stay. */
+/** These pieces leave along dn (`direction`), the others stay. */
 struct Exit {
   PieceList pieces;
   IVec3 dn = {0, 0, 0};

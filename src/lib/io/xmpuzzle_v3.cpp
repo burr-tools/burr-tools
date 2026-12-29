@@ -394,7 +394,7 @@ std::string otherVersionNotice(pugi::xml_node root, std::string_view ver)
          releasesUrl;
 }
 
-/* a lattice vector (n, t, dn, size): components up to 2^24 in size,
+/* a lattice vector (position, shift, by, direction, size): components up to 2^24 in size,
  * so that a program can add many of them without overflow */
 constexpr long long kMaxComponent = 1 << 24;
 constexpr long long kMaxCells = 1 << 24;   ///< of all shapes together
@@ -909,7 +909,7 @@ Assembly Reader::assembly(pugi::xml_node n)
   Assembly a;
   Children c(*this, n);
   for (auto p : c.many("piece")) {
-    attrs(p, {"id", "part", "rot", "t"});
+    attrs(p, {"id", "part", "rot", "shift"});
     Place pl;
     pl.id = reqId(p, "id");
     pl.part = reqId(p, "part");
@@ -922,7 +922,7 @@ Assembly Reader::assembly(pugi::xml_node n)
       pl.q = quat(p, "rot", rot);
     else
       fail(p, "'" + std::string(rot) + "' is neither a named rotation nor a primitive integer quaternion");
-    pl.t = ivec3(p, "t", req(p, "t"));
+    pl.t = ivec3(p, "shift", req(p, "shift"));
     Children(*this, p).end();
     a.places.push_back(std::move(pl));
   }
@@ -1016,10 +1016,10 @@ Turn Reader::turn(pugi::xml_node n)
 
 Slide Reader::slide(pugi::xml_node x)
 {
-  attrs(x, {"pieces", "dn"});
+  attrs(x, {"pieces", "by"});
   Slide sl;
   sl.pieces = pieces(x, "pieces", 1);
-  sl.dn = ivec3(x, "dn", req(x, "dn"));
+  sl.dn = ivec3(x, "by", req(x, "by"));
   Children(*this, x).end();
   return sl;
 }
@@ -1050,9 +1050,9 @@ void Reader::moveList(Children & c, std::vector<Separation> & to)
     }
     auto e = c.req("exit");
     Deeper deeper(*this, e);
-    attrs(e, {"pieces", "dn"});
+    attrs(e, {"pieces", "direction"});
     s.exit.pieces = pieces(e, "pieces", 1);
-    s.exit.dn = ivec3(e, "dn", req(e, "dn"));
+    s.exit.dn = ivec3(e, "direction", req(e, "direction"));
     Children ec(*this, e);
     moveList(ec, s.inside);
   }
@@ -1788,9 +1788,9 @@ void Validator::separation(const Separation & s, unsigned int self, size_t & cou
   auto validateSlide = [&](const Slide & sl) {
     movers(sl.pieces, "<slide>");
     if (!validIvec3(sl.dn))
-      fail(sctx, "<slide> dn out of range");
+      fail(sctx, "<slide> by out of range");
     if (sl.dn == IVec3{0, 0, 0})
-      fail(sctx, "<slide> dn must not be zero");
+      fail(sctx, "<slide> by must not be zero");
   };
   auto validateTurn = [&](const Turn & t) {
     movers(t.pieces, "<rotation>");
@@ -1853,12 +1853,12 @@ void Validator::separation(const Separation & s, unsigned int self, size_t & cou
 
   movers(s.exit.pieces, "<exit>");
   if (!validIvec3(s.exit.dn))
-    fail(sctx, "<exit> dn out of range");
+    fail(sctx, "<exit> direction out of range");
   if (s.exit.dn == IVec3{0, 0, 0})
-    fail(sctx, "<exit> dn must not be zero");
+    fail(sctx, "<exit> direction must not be zero");
   if (std::gcd(std::gcd(std::abs((long long)s.exit.dn[0]), std::abs((long long)s.exit.dn[1])),
                std::abs((long long)s.exit.dn[2])) != 1)
-    fail(sctx, "<exit> dn must be primitive (its components' greatest common divisor 1)");
+    fail(sctx, "<exit> direction must be primitive (its components' greatest common divisor 1)");
   const unsigned int inside = ++lastList;
   for (unsigned int i : m)
     listOf[i] = inside;
@@ -2232,7 +2232,7 @@ void Writer::assembly(pugi::xml_node parent, const Assembly & a)
       else
         attr(x, "rot", fmtList(*p.q));
     }
-    attr(x, "t", ivec(p.t));
+    attr(x, "shift", ivec(p.t));
   }
 }
 
@@ -2241,7 +2241,7 @@ void Writer::moveList(pugi::xml_node parent, const std::vector<Separation> & lis
   auto writeSlide = [&](pugi::xml_node dst, const Slide & sl) {
     auto x = dst.append_child("slide");
     attr(x, "pieces", joinIds(sl.pieces));
-    attr(x, "dn", ivec(sl.dn));
+    attr(x, "by", ivec(sl.dn));
   };
   auto writeTurn = [&](pugi::xml_node dst, const Turn & t) {
     auto x = dst.append_child("rotation");
@@ -2270,7 +2270,7 @@ void Writer::moveList(pugi::xml_node parent, const std::vector<Separation> & lis
     }
     auto e = parent.append_child("exit");
     attr(e, "pieces", joinIds(s.exit.pieces));
-    attr(e, "dn", ivec(s.exit.dn));
+    attr(e, "direction", ivec(s.exit.dn));
     moveList(e, s.inside);
   }
 }
