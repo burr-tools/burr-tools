@@ -906,6 +906,7 @@ void problem_c::removeAllSolutions(void) {
    * everything from here on with its own mode */
   solveRotationMode = runRotationMode;
   solveRotationModeMixed = false;
+  searchSettings.reset();
 }
 
 void problem_c::noteSolveRotationMode(rotationMode_e mode) {
@@ -921,6 +922,23 @@ void problem_c::noteSolveRotationMode(rotationMode_e mode) {
 bool problem_c::solvedWithRotationMode(rotationMode_e mode) const {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   return !solveRotationModeMixed && (!solveRotationMode || *solveRotationMode == mode);
+}
+
+std::optional<rotationMode_e> problem_c::getSolveRotationMode(void) const {
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  return solveRotationModeMixed ? std::nullopt : solveRotationMode;
+}
+
+void problem_c::noteSearchSettings(const searchSettings_t & s) {
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  searchSettings = s;
+}
+
+std::optional<searchSettings_t> problem_c::getSearchSettings(void) const {
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  if (solveState != SS_SOLVING && solveState != SS_SOLVED)
+    return std::nullopt;
+  return searchSettings;
 }
 
 problem_c::solveRecord_t::solveRecord_t(void) = default;
@@ -970,6 +988,7 @@ void problem_c::swapSolveRecord(solveRecord_t & r) {
   r.numAssemblies = numAssemblies.exchange(r.numAssemblies);
   r.numSolutions = numSolutions.exchange(r.numSolutions);
   r.usedTime = usedTime.exchange(r.usedTime);
+  searchSettings.swap(r.searchSettings);
 }
 
 void problem_c::removeSolution(unsigned int sol) {
@@ -1283,6 +1302,7 @@ void problem_c::makeUnknown(void)
     // the stash belongs to the resume state dropped above (see stashedAssemblies)
     std::lock_guard<std::recursive_mutex> guard(solutionMutex);
     stashedAssemblies.clear();
+    searchSettings.reset();
   }
 
   numAssemblies = 0;

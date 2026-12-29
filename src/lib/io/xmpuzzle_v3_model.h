@@ -190,6 +190,25 @@ struct SolveStatus {
   std::optional<bool> rotations;
 };
 
+/** `<solverSettings>`: what the search was run with. */
+struct SolverSettings {
+  /** all of them in the file, or none */
+  struct Search {
+    bool disassemble = false;
+    bool keepDisassemblies = true;
+    bool countOnly = false;
+    bool keepMirrored = false;
+    bool keepRotated = false;
+    bool thoroughRotationCheck = false;
+    std::string sort = "found";     ///< found, moves, level or pieces
+    std::uint32_t limit = 1;
+    std::uint32_t keepEvery = 1;
+  };
+  /** off, fast, balanced, slow or mixed; none when unknown */
+  std::optional<std::string> rotationMode;
+  std::optional<Search> search;
+};
+
 /* ---- assemblies (section 3.8) ---- */
 
 /** A <piece> of an <assembly>: one placed copy of a part. */
@@ -211,9 +230,6 @@ struct PendingItem {
 
 struct Resume {
   std::string engine;
-  /** off, fast, balanced, slow or mixed: the rotation mode the paused
-   *  search ran with; none when unknown */
-  std::optional<std::string> rotationMode;
   std::optional<std::string> state;
   std::vector<PendingItem> pending;
 };
@@ -314,6 +330,7 @@ struct Problem {
   std::vector<ColorRule> colorRules;
   /* the results (in the file in <results>) */
   std::optional<SolveStatus> solveStatus;
+  std::optional<SolverSettings> solverSettings;
   std::optional<Resume> resume;     ///< only with SolveState::Solving
   std::vector<Solution> solutions;
 };

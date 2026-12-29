@@ -368,6 +368,11 @@ bool validRotationMode(std::string_view m)
   return m == "off" || m == "fast" || m == "balanced" || m == "slow" || m == "mixed";
 }
 
+bool validSearchSort(std::string_view s)
+{
+  return s == "found" || s == "moves" || s == "level" || s == "pieces";
+}
+
 /* the message for a file of another format version: who wrote it, as far
  * as the file says (without trusting anything else in it), and our release
  * page. No link from the file is shown, not even one posing as the
@@ -619,6 +624,7 @@ class Reader {
     void cells(pugi::xml_node n, std::vector<ShapeCell> & to);
     Part part(pugi::xml_node n);
     SolveStatus solveStatus(pugi::xml_node n);
+    SolverSettings solverSettings(pugi::xml_node n);
     Resume resume(pugi::xml_node n);
     Assembly assembly(pugi::xml_node n);
     Turn turn(pugi::xml_node n);
@@ -932,19 +938,50 @@ Assembly Reader::assembly(pugi::xml_node n)
   return a;
 }
 
+SolverSettings Reader::solverSettings(pugi::xml_node n)
+{
+  attrs(n, {"rotationMode", "disassemble", "keepDisassemblies", "countOnly", "keepMirrored", "keepRotated",
+            "thoroughRotationCheck", "sort", "limit", "keepEvery"});
+  SolverSettings s;
+  if (auto m = opt(n, "rotationMode")) {
+    if (!validRotationMode(*m))
+      fail(n, "unknown rotation mode '" + std::string(*m) + "'");
+    s.rotationMode = std::string(*m);
+  }
+  /* more than the mode: then all the rest */
+  bool more = false;
+  for (auto a : n.attributes())
+    more = more || std::string_view(a.name()) != "rotationMode";
+  if (more) {
+    SolverSettings::Search r;
+    auto flag = [&](const char * name) { return boolean(n, name, req(n, name)); };
+    r.disassemble = flag("disassemble");
+    r.keepDisassemblies = flag("keepDisassemblies");
+    r.countOnly = flag("countOnly");
+    r.keepMirrored = flag("keepMirrored");
+    r.keepRotated = flag("keepRotated");
+    r.thoroughRotationCheck = flag("thoroughRotationCheck");
+    r.sort = std::string(req(n, "sort"));
+    if (!validSearchSort(r.sort))
+      fail(n, "unknown sort '" + r.sort + "'");
+    r.limit = uint32(n, "limit", req(n, "limit"), 1);
+    r.keepEvery = uint32(n, "keepEvery", req(n, "keepEvery"), 1);
+    s.search = std::move(r);
+  }
+  if (!s.rotationMode && !s.search)
+    fail(n, "<solverSettings> must not be empty (leave it out instead)");
+  Children(*this, n).end();
+  return s;
+}
+
 Resume Reader::resume(pugi::xml_node n)
 {
-  attrs(n, {"engine", "rotationMode"});
+  attrs(n, {"engine"});
   Resume r;
   std::string_view e = req(n, "engine");
   if (splitWs(e).empty())
     fail(n, "<resume> needs a non-empty engine");
   r.engine = std::string(e);
-  if (auto m = opt(n, "rotationMode")) {
-    if (!validRotationMode(*m))
-      fail(n, "unknown rotation mode '" + std::string(*m) + "'");
-    r.rotationMode = std::string(*m);
-  }
   Children c(*this, n);
   if (auto st = c.opt("state")) {
     attrs(st, {});
@@ -1197,6 +1234,11 @@ Problem Reader::problem(pugi::xml_node n, bool streamedSolutions)
     Children rc(*this, rs);
     if (auto ss = rc.opt("solveStatus"))
       p.solveStatus = solveStatus(ss);
+    if (auto se = rc.opt("solverSettings")) {
+      if (!p.solveStatus)
+        fail(se, "<solverSettings> needs <solveStatus> before it");
+      p.solverSettings = solverSettings(se);
+    }
     if (auto r = rc.opt("resume")) {
       if (!p.solveStatus || p.solveStatus->state != SolveState::Solving)
         fail(r, "<resume> needs <solveStatus state=\"solving\"> before it");
@@ -1601,12 +1643,25 @@ void Validator::problem(const Problem & p)
       fail(ctx, "<resume> needs an engine");
     if (!p.resume->state && p.resume->pending.empty())
       fail(ctx, "<resume> needs <state> or <pending>");
-    if (p.resume->rotationMode) {
-      if (!validRotationMode(*p.resume->rotationMode))
+  }
+  if (p.solverSettings) {
+    const SolverSettings & s = *p.solverSettings;
+    if (!p.solveStatus)
+      fail(ctx, "<solverSettings> needs <solveStatus>");
+    if (!s.rotationMode && !s.search)
+      fail(ctx, "<solverSettings> must not be empty");
+    if (s.rotationMode) {
+      if (!validRotationMode(*s.rotationMode))
         fail(ctx, "unknown rotation mode");
       /* the mode says whether the search takes turns */
-      if (!p.solveStatus->rotations || *p.solveStatus->rotations != (*p.resume->rotationMode != "off"))
-        fail(ctx, "<resume rotationMode> and <solveStatus rotations> disagree");
+      if (!p.solveStatus->rotations || *p.solveStatus->rotations != (*s.rotationMode != "off"))
+        fail(ctx, "<solverSettings rotationMode> and <solveStatus rotations> disagree");
+    }
+    if (s.search) {
+      if (!validSearchSort(s.search->sort))
+        fail(ctx, "unknown sort");
+      if (s.search->limit < 1 || s.search->keepEvery < 1)
+        fail(ctx, "limit and keepEvery must be at least 1");
     }
   }
   if (p.solveStatus) {
@@ -2147,10 +2202,25 @@ void Writer::problemResultsPreSolutions(pugi::xml_node res, const Problem & p)
     attr(s, "elapsedSeconds", fmtDouble(p.solveStatus->elapsedSeconds));
     if (p.solveStatus->rotations) attr(s, "rotations", *p.solveStatus->rotations ? "true" : "false");
   }
+  if (p.solverSettings) {
+    auto s = res.append_child("solverSettings");
+    if (p.solverSettings->rotationMode) attr(s, "rotationMode", *p.solverSettings->rotationMode);
+    if (const auto & r = p.solverSettings->search) {
+      auto flag = [&](const char * name, bool v) { attr(s, name, v ? "true" : "false"); };
+      flag("disassemble", r->disassemble);
+      flag("keepDisassemblies", r->keepDisassemblies);
+      flag("countOnly", r->countOnly);
+      flag("keepMirrored", r->keepMirrored);
+      flag("keepRotated", r->keepRotated);
+      flag("thoroughRotationCheck", r->thoroughRotationCheck);
+      attr(s, "sort", r->sort);
+      attr(s, "limit", std::to_string(r->limit));
+      attr(s, "keepEvery", std::to_string(r->keepEvery));
+    }
+  }
   if (p.resume) {
     auto r = res.append_child("resume");
     attr(r, "engine", p.resume->engine);
-    if (p.resume->rotationMode) attr(r, "rotationMode", *p.resume->rotationMode);
     if (p.resume->state) textNode(r.append_child("state"), *p.resume->state);
     if (!p.resume->pending.empty()) {
       auto pe = r.append_child("pending");

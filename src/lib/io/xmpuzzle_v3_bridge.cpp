@@ -62,6 +62,9 @@ namespace v3 {
 /* access to internals                                                    */
 /* ===================================================================== */
 
+/* the file's names of searchSort_e, in its order */
+constexpr const char * searchSortNames[] = {"found", "moves", "level", "pieces"};
+
 struct BridgeAccess {
   /* problem_c's solve record */
   static solveState_e solveState(const problem_c & p) { return p.solveState.load(); }
@@ -1568,6 +1571,28 @@ Problem ToV3::problem(const problem_c & pr, unsigned int idx, bool includeSoluti
       if (const auto mode = BridgeAccess::rotationMode(pr))
         s.rotations = *mode != "off";
     p.solveStatus = s;
+
+    if (st == SS_SOLVING || st == SS_SOLVED) {
+      SolverSettings set;
+      if (const auto was = pr.getSearchSettings()) {
+        SolverSettings::Search r;
+        r.disassemble = was->disassemble;
+        r.keepDisassemblies = was->keepDisassemblies;
+        r.countOnly = was->countOnly;
+        r.keepMirrored = was->keepMirrored;
+        r.keepRotated = was->keepRotated;
+        r.thoroughRotationCheck = was->thoroughRotationCheck;
+        r.sort = searchSortNames[was->sort];
+        r.limit = std::max(was->limit, 1u);
+        r.keepEvery = std::max(was->keepEvery, 1u);
+        set.search = std::move(r);
+      }
+      /* "off" alone would only repeat rotations="false" */
+      if (const auto mode = BridgeAccess::rotationMode(pr); mode && (set.search || *mode != "off"))
+        set.rotationMode = mode;
+      if (set.search || set.rotationMode)
+        p.solverSettings = std::move(set);
+    }
   }
 
   const std::vector<PieceInfo> infos = pieceInfos(pr);
@@ -1584,7 +1609,6 @@ Problem ToV3::problem(const problem_c & pr, unsigned int idx, bool includeSoluti
     if (r.state || !r.pending.empty()) {
       if (r.engine.empty())
         r.engine = "assembler";
-      r.rotationMode = BridgeAccess::rotationMode(pr);
       p.resume = std::move(r);
     }
   }
@@ -2382,10 +2406,10 @@ void FromV3::problem(const Problem & p, size_t idx, std::vector<std::unique_ptr<
     };
     // a quarter: half of 64-bit ULONG_MAX, as a double, is 2^63, beyond llround
     const double t = std::min(st.elapsedSeconds, (double)std::numeric_limits<unsigned long>::max() / 4);
-    /* the paused search's mode; else a search without turns is "off" */
+    /* the search's mode; else a search without turns is "off" */
     std::optional<std::string> mode;
-    if (p.resume && p.resume->rotationMode)
-      mode = p.resume->rotationMode;
+    if (p.solverSettings && p.solverSettings->rotationMode)
+      mode = p.solverSettings->rotationMode;
     else if (st.rotations && !*st.rotations)
       mode = "off";
     BridgeAccess::setSolveRecord(pr,
@@ -2394,6 +2418,22 @@ void FromV3::problem(const Problem & p, size_t idx, std::vector<std::unique_ptr<
                                                                   : SS_UNKNOWN,
                                  clampUl(st.assemblies), clampUl(st.solutions),
                                  static_cast<unsigned long>(std::llround(t)), mode);
+    if (p.solverSettings && p.solverSettings->search) {
+      const SolverSettings::Search & r = *p.solverSettings->search;
+      searchSettings_t s;
+      s.disassemble = r.disassemble;
+      s.keepDisassemblies = r.keepDisassemblies;
+      s.countOnly = r.countOnly;
+      s.keepMirrored = r.keepMirrored;
+      s.keepRotated = r.keepRotated;
+      s.thoroughRotationCheck = r.thoroughRotationCheck;
+      for (size_t i = 0; i < std::size(searchSortNames); i++)
+        if (r.sort == searchSortNames[i])
+          s.sort = static_cast<searchSort_e>(i);
+      s.limit = std::min<std::uint32_t>(r.limit, searchSettings_t::maxCount);
+      s.keepEvery = std::min<std::uint32_t>(r.keepEvery, searchSettings_t::maxCount);
+      pr.noteSearchSettings(s);
+    }
   }
 }
 

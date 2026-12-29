@@ -126,11 +126,11 @@ Document featureDocument(void)
   p.solveStatus = SolveStatus{SolveState::Solving, 1420, 18, 4.73, true};
   Resume r;
   r.engine = "1.6";
-  r.rotationMode = "fast";
   r.state = "1 3 16 7";
   r.pending.push_back({Assembly{{{"p1", "p1", "id", std::nullopt, {0, 0, 0}},
                                        {"p3", "p3", "z90", std::nullopt, {1, 0, 0}}}}});
   p.resume = r;
+  p.solverSettings = SolverSettings{"fast", SolverSettings::Search{true, false, false, true, false, true, "pieces", 1000, 3}};
 
   /* slides and turns, a group that leaves and comes apart itself, and what
    * the others do after that */
@@ -955,7 +955,7 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     const std::string solving = edit(base, "state=\"solved\"", "state=\"solving\"");
     auto paused = [&](const std::string & turns, const std::string & mode) {
       return edit(solving, "rotations=\"false\"/>",
-                  "rotations=\"" + turns + "\"/><resume engine=\"x\" rotationMode=\"" + mode + "\"><state>1</state></resume>");
+                  "rotations=\"" + turns + "\"/><solverSettings rotationMode=\"" + mode + "\"/><resume engine=\"x\"><state>1</state></resume>");
     };
     CHECK_NOTHROW(read(paused("false", "off")));
     CHECK_NOTHROW(read(paused("true", "slow")));
@@ -963,6 +963,33 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     CHECK(failsWith(paused("false", "fast"), "disagree"));
     CHECK(failsWith(paused("true", "off"), "disagree"));
     CHECK(failsWith(paused("true", "turbo"), "unknown rotation mode"));
+
+    /* where it was before, and an empty element */
+    CHECK(failsWith(edit(solving, "rotations=\"false\"/>",
+                         "rotations=\"false\"/><resume engine=\"x\" rotationMode=\"off\"><state>1</state></resume>"),
+                    "rotationMode"));
+    CHECK(failsWith(edit(solving, "rotations=\"false\"/>", "rotations=\"false\"/><solverSettings/>"), "must not be empty"));
+
+    /* the other settings: all or none, of a finished search too */
+    const std::string all = "disassemble=\"true\" keepDisassemblies=\"false\" countOnly=\"false\" keepMirrored=\"true\" "
+                            "keepRotated=\"false\" thoroughRotationCheck=\"true\" sort=\"level\" limit=\"1000\" keepEvery=\"3\"";
+    auto with = [&](const std::string & settings) {
+      return edit(base, "rotations=\"false\"/>", "rotations=\"false\"/><solverSettings " + settings + "/>");
+    };
+    const v3::Document doc = read(with(all));
+    REQUIRE(doc.problems[0].solverSettings);
+    REQUIRE(doc.problems[0].solverSettings->search);
+    const auto & set = *doc.problems[0].solverSettings->search;
+    CHECK_FALSE(doc.problems[0].solverSettings->rotationMode);
+    CHECK((set.disassemble && !set.keepDisassemblies && !set.countOnly && set.keepMirrored && !set.keepRotated));
+    CHECK((set.thoroughRotationCheck && set.sort == "level" && set.limit == 1000 && set.keepEvery == 3));
+    CHECK(write(read(write(doc, Envelope::Standalone)), Envelope::Standalone) == write(doc, Envelope::Standalone));
+    CHECK_NOTHROW(read(with("rotationMode=\"off\" " + all)));
+    CHECK(failsWith(with(edit(all, " limit=\"1000\"", "")), "limit"));
+    CHECK(failsWith(with(edit(all, "limit=\"1000\"", "limit=\"0\"")), "limit"));
+    CHECK(failsWith(with(edit(all, "keepEvery=\"3\"", "keepEvery=\"0\"")), "keepEvery"));
+    CHECK(failsWith(with(edit(all, "\"level\"", "\"best\"")), "unknown sort"));
+    CHECK(failsWith(with(all + " threads=\"4\""), "threads"));
 
     /* the paused search's discovery numbers are tabled (section 3.10) */
     const size_t a = base.find("<assembly>"), b = base.find("</assembly>") + 11;
@@ -1252,7 +1279,7 @@ TEST_CASE("v3: validator rejects out-of-range and non-finite fields", "[v3][code
   {
     Document d = valid;
     d.problems[0].solveStatus = SolveStatus{SolveState::Solving, 1, 0, 0.5, false};
-    d.problems[0].resume = Resume{" \t\n", std::nullopt, std::string("1"), {}};
+    d.problems[0].resume = Resume{" \t\n", std::string("1"), {}};
     CHECK_THROWS_AS(validate(d), FormatError);
   }
   {

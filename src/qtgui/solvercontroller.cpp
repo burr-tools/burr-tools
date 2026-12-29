@@ -553,7 +553,12 @@ void SolverController::run(bool fresh, bool prepareOnly) {
      * its worker waited for, before that (a run closes it anyway) */
     closeExplorer();
     stopPlaying();
-    const btui::SolverParameters par = btui::solverParameters(m_options, rotates());
+    btui::SolverParameters par = btui::solverParameters(m_options, rotates());
+    /* a search that only counts, started where that can be chosen (FLTK,
+     * burrTxt2), goes on doing so */
+    if (!fresh)
+      if (const auto was = pr->getSearchSettings(); was && was->countOnly)
+        par.flags |= solveThread_c::PAR_JUST_COUNT;
     const bool disassembles = (par.flags & solveThread_c::PAR_DISASSM) != 0;
     /* The problem the thread changes. The solve thread is the one writer
      * outside the document's edits: the document is busy while it runs,

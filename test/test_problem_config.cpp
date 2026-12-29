@@ -861,11 +861,12 @@ TEST_CASE("problem: which rotation mode the solve state comes from, saved with i
   p.finishedSolving();
   CHECK_FALSE(p.solvedWithRotationMode(ROTATION_FAST));
 
-  /* the file of a finished search says that it used turns, not which mode */
+  /* the file says that the search used turns, and which mode */
   auto back = reloadEdited(*f.puzzle, [](std::string & text) {
     CHECK(text.find(" rotations=\"true\"", text.find("<solveStatus ")) != std::string::npos);
   });
-  CHECK(back->getProblem(0)->solvedWithRotationMode(ROTATION_FAST));
+  CHECK(back->getProblem(0)->solvedWithRotationMode(ROTATION_SLOW));
+  CHECK_FALSE(back->getProblem(0)->solvedWithRotationMode(ROTATION_FAST));
   CHECK(back->getProblem(0)->searchDependsOnRotationModel());
 
   /* a paused one keeps the mode, mixed runs stay mixed */
@@ -873,8 +874,8 @@ TEST_CASE("problem: which rotation mode the solve state comes from, saved with i
     INFO(mode);
     auto paused = reloadEdited(*f.puzzle, [mode](std::string & text) {
       replaceOnce(text, "state=\"solved\"", "state=\"solving\"");
-      replaceOnce(text, "</results>", std::string("<resume engine=\"x\" rotationMode=\"") + mode +
-                  "\"><state>1</state></resume></results>");
+      replaceOnce(text, "rotationMode=\"slow\"", std::string("rotationMode=\"") + mode + "\"");
+      replaceOnce(text, "</results>", "<resume engine=\"x\"><state>1</state></resume></results>");
     });
     const problem_c & pr = *paused->getProblem(0);
     CHECK(pr.solvedWithRotationMode(ROTATION_SLOW) == (std::string(mode) == "slow"));

@@ -490,6 +490,31 @@ rotationGeometry::model_t mainWindow_c::rotationModelInUse(const problem_c & pro
     defaultRotationModel(problem.getRotations() || rotationMode() != ROTATION_OFF));
 }
 
+void mainWindow_c::showSearchSettings(unsigned int prob) {
+  if (prob >= puzzle->getNumberOfProblems())
+    return;
+  const problem_c * pr = puzzle->getProblem(prob);
+  if (pr->getSolveState() != SS_SOLVING)
+    return;
+  if (const auto was = pr->getSearchSettings()) {
+    SolveDisasm->value(was->disassemble);
+    DropDisassemblies->value(!was->keepDisassemblies);
+    JustCount->value(was->countOnly);
+    KeepMirrors->value(was->keepMirrored);
+    KeepRotations->value(was->keepRotated);
+    CompleteRotations->value(was->thoroughRotationCheck);
+    /* by the pieces used is the Qt GUI's; it keeps what Unsorted keeps */
+    sortMethod->value(was->sort == SEARCH_SORT_MOVES ? solveThread_c::SRT_COMPLETE_MOVES :
+                      was->sort == SEARCH_SORT_LEVEL ? solveThread_c::SRT_LEVEL : solveThread_c::SRT_UNSORT);
+    solLimit->value(was->limit);
+    solDrop->value(was->keepEvery);
+  }
+  if (const auto mode = pr->getSolveRotationMode())
+    for (size_t i = 0; i < std::size(rotationModes); i++)
+      if (rotationModes[i] == *mode)
+        RotationMoves->value(static_cast<int>(i));
+}
+
 static void cb_RotationMode_stub(Fl_Widget* /*o*/, void* v) { static_cast<mainWindow_c*>(v)->cb_RotationMode(); }
 void mainWindow_c::cb_RotationMode(void) {
   /* the solver tab says whether the results were found with this mode */
@@ -510,6 +535,7 @@ void mainWindow_c::cb_SolProbSel(LBlockListGroup_c* grp) {
       if (SolutionSel->value() > puzzle->getProblem(prob)->getNumberOfSavedSolutions())
         SolutionSel->value(puzzle->getProblem(prob)->getNumberOfSavedSolutions());
 
+      showSearchSettings(prob);
       updateInterface();
       activateSolution(prob, (int)SolutionSel->value()-1);
     }
@@ -2590,6 +2616,8 @@ void mainWindow_c::ReplacePuzzle(std::unique_ptr<puzzle_c> NewPuzzle) {
   }
 
   ggt = std::move(nggt);
+
+  showSearchSettings(solutionProblem->getSelection());
 }
 
 // cppcheck-suppress duplInheritedMember
