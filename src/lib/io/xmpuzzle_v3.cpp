@@ -664,8 +664,8 @@ Document Reader::document(pugi::xml_node root)
 
   {
     auto g = c.req("grid");
-    attrs(g, {"id"});
-    std::string_view gid = req(g, "id");
+    attrs(g, {"type"});
+    std::string_view gid = req(g, "type");
     auto gg = gridFromName(gid);
     if (!gg)
       fail(g, "unknown grid '" + std::string(gid) + "'");
@@ -2012,7 +2012,7 @@ void Writer::header(pugi::xml_node root)
     }
   }
 
-  attr(root.append_child("grid"), "id", gridName(doc.grid));
+  attr(root.append_child("grid"), "type", gridName(doc.grid));
 
   if (!doc.colors.empty()) {
     auto cs = root.append_child("colors");

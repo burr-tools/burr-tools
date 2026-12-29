@@ -88,7 +88,7 @@ std::string v3File(const std::string & version, const std::string & writer)
          "<comment popup=\"\">upgrade</comment><puzzle version=\"" + version + "\">"
          "<meta><generator name=\"BurrTools\" version=\"" + writer +
          "\"/></meta>"
-         "<grid id=\"bricks\"/><shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
+         "<grid type=\"bricks\"/><shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
          "</puzzle></puzzle>";
 }
 }

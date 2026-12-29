@@ -184,7 +184,7 @@ Child elements of `<puzzle>` MUST appear in the fixed **definition-before-use** 
 ```xml
 <puzzle version="3">              <!-- one format version for the whole file (section 2.3) -->
   <meta> ... </meta>                 <!-- optional -->
-  <grid id="bricks"/>                <!-- required, exactly one -->
+  <grid type="bricks"/>                <!-- required, exactly one -->
   <colors> ... </colors>             <!-- optional; non-empty if present -->
   <shapes> ... </shapes>             <!-- optional; non-empty if present -->
   <problems> ... </problems>         <!-- optional; non-empty if present -->
@@ -224,17 +224,17 @@ All children (`<generator>`, `<comment>`) are optional and may appear in any ord
 ### 3.3 Grid (`<grid>`)
 
 ```xml
-<grid id="bricks"/>
+<grid type="bricks"/>
 ```
 
 Attributes:
-- `id` (required): Stable string identifier of the grid.
+- `type` (required): Stable string name of the grid.
 
 #### Built-in Grid Registry
 
 Every grid of version 3 is a 3D lattice with translation group $T \cong \mathbb{Z}^3$ (`n` always has 3 integer components `nx ny nz`) and a fixed cell-kind count $K \ge 1$ (`k ∈ [0, K)`):
 
-| `id` | Lattice $T$ | `kindCount` $K$ | Orientation encoding | Turn group |
+| `type` | Lattice $T$ | `kindCount` $K$ | Orientation encoding | Turn group |
 |---|---|---|---|---|
 | `bricks` | Cubic $\mathbb{Z}^3$ | 1 | `rot` | Octahedral $O$ (24 turns) |
 | `triangular-prism` | Hexagonal prism $\mathbb{Z}^3$ | 2 | `rot` | Dihedral $D_6$ (12 turns) |
@@ -645,7 +645,7 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
       <comment popup="false">Requires one 90-degree turn to disassemble.</comment>
     </meta>
 
-    <grid id="bricks"/>
+    <grid type="bricks"/>
 
     <colors>
       <color id="c1" rgb="#d9534f"/>
@@ -737,7 +737,7 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
 ### 4.2 Spheres (Symbolic Cubic Turns & Primitive Integer Quaternions)
 
 ```xml
-<grid id="spheres"/>
+<grid type="spheres"/>
 <!-- ... -->
 <assembly>
   <place id="p1" part="p1" rot="id"      t="0 0 0"/>
@@ -785,7 +785,7 @@ Every v3 reader MUST enforce:
 
 | Legacy Mistake | v3 Solution |
 |---|---|
-| Opaque integer grid types (`0..10`) | Stable string `<grid id="…">` |
+| Opaque integer grid types (`0..10`) | Stable string `<grid type="…">` |
 | Dense embedded boxes wasting 80–89% space | Sparse `(n, k)` `<cell>`s directly inside `<shape>` |
 | Hotspot `hx,hy,hz` coupling shapes to assemblies | Eliminated; exact `(g, t)` placement semantics |
 | 63-colour cap & colour ID off-by-one bug | Explicit IDs (`c1..`), `#RRGGBB`, no colour limit |

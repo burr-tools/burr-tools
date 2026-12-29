@@ -130,7 +130,7 @@ Meta =
 # format versions.
 #
 # Built-in Grid Registry:
-#   id                     | K (kindCount) | Orientation
+#   type                   | K (kindCount) | Orientation
 #   -----------------------+---------------+-----------------------------------
 #   bricks                 | 1             | rot in TurnO  (24 cube turns)
 #   triangular-prism       | 2             | rot in TurnD6 (12 D_6 turns)
@@ -139,7 +139,7 @@ Meta =
 #   spheres                | 1             | rot in TurnO | IntQuat (cubic or primitive int quat)
 Grid =
   element grid {
-    attribute id {
+    attribute type {
       "bricks"
       | "triangular-prism"
       | "spheres"

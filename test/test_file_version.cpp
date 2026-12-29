@@ -136,7 +136,7 @@ std::string v3File(const std::string & version, const std::string & generator, b
   std::string body =
       "<puzzle version=\"" + version + "\">"
       "<meta>" + generator + "<comment>inner</comment></meta>"
-      "<grid id=\"bricks\"/>"
+      "<grid type=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
       "</puzzle>";
   if (!envelope)
@@ -214,7 +214,7 @@ TEST_CASE("file version: what only version 3 keeps goes into the v2 envelope", "
     CHECK(std::string(c.attribute("popup").value()) == "true");
     CHECK(std::string(c.child_value()) == "A 50% puzzle @home");
 
-    CHECK(std::string(bt.child("grid").attribute("id").value()) == "bricks");
+    CHECK(std::string(bt.child("grid").attribute("type").value()) == "bricks");
     CHECK_FALSE(bt.child("physicalModel"));
 
     /* the model and the measured clearance on every problem */
@@ -405,7 +405,7 @@ TEST_CASE("file version: the streaming load ignores the envelope's grid", "[file
       "<?xml version=\"1.0\"?>\n"
       "<puzzle version=\"2\"><gridType type=\"0\"/><comment popup=\"\">upgrade</comment>\n"
       "<puzzle version=\"3\"><meta><comment>inner</comment></meta>\n"
-      " <grid id=\"triangular-prism\"/>\n"
+      " <grid type=\"triangular-prism\"/>\n"
       " <shapes>\n"
       "  <shape id=\"s0\"><cell n=\"0 0 0\"/><cell n=\"1 0 0\"/></shape>\n"
       "  <shape id=\"s1\"><cell n=\"0 0 0\"/></shape>\n"
@@ -444,7 +444,7 @@ TEST_CASE("file version: the streaming load refuses another version before readi
   const std::string body =
       "<puzzle version=\"4\">"
       "<meta><generator name=\"BurrTools\" version=\"1.2.0\"/></meta>"
-      "<grid id=\"bricks\"/>"
+      "<grid type=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell n=\"0 0 0\"/></shape></shapes>"
       "<problems><problem id=\"prob1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
       "<parts><part id=\"p1\" shape=\"s1\" count=\"1\"/></parts>"
