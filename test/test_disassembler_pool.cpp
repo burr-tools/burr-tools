@@ -600,6 +600,83 @@ TEST_CASE("solveThread_c: a stop after the search completes stays resumable unti
 }
 
 namespace {
+void runToEnd(solveThread_c & t, bool prepareOnly = false) {
+  REQUIRE(t.start(prepareOnly));
+  while (t.isRunning())
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+}
+
+TEST_CASE("solveThread_c: a paused search saved as v3 goes on with its settings", "[solvethread][v3]") {
+  auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c & problem = *p->getProblem(0);
+  problem.removeAllSolutions();
+  CHECK_FALSE(problem.getSearchSettings());
+
+  searchSettings_t set;
+  set.keepMirrored = set.keepRotated = true;
+  set.sort = SEARCH_SORT_LEVEL;
+  set.limit = 5;
+  set.keepEvery = 2;
+  {
+    // prepared, not searched: the state a pause at once leaves
+    solveThread_c st(problem, solveThread_c::searchParameters(set), bttest::settings());
+    st.setSearch(set);
+    runToEnd(st, true);
+  }
+  REQUIRE(problem.getSolveState() == SS_SOLVING);
+  REQUIRE(problem.getSearchSettings());
+  CHECK(*problem.getSearchSettings() == set);
+
+  std::stringstream file;
+  p->save(file, puzzleSaveFormat_e::V3);
+  auto back = puzzle_c::load(file);
+  REQUIRE(back != nullptr);
+  problem_c & again = *back->getProblem(0);
+  REQUIRE(again.getSearchSettings());
+  CHECK(*again.getSearchSettings() == set);
+
+  /* a front end that does not know mirrored and rotated solutions are kept:
+   * the search still is the one that was started */
+  solveThread_c st(again, solveThread_c::PAR_REDUCE, bttest::settings());
+  st.setSolutionLimits(3);
+  runToEnd(st);
+  CHECK(st.currentAction() == solveThread_c::ACT_FINISHED);
+  CHECK(again.getNumAssemblies() == 12);
+  CHECK(again.getNumberOfSavedSolutions() == 3);
+  REQUIRE(again.getSearchSettings());
+  CHECK(again.getSearchSettings()->keepMirrored);
+  CHECK(again.getSearchSettings()->keepRotated);
+  CHECK(again.getSearchSettings()->limit == 3);         // this one the user may change
+
+  // the settings go with the results: out with them, and back
+  problem_c::solveRecord_t record;
+  again.swapSolveRecord(record);
+  CHECK_FALSE(again.getSearchSettings());
+  again.swapSolveRecord(record);
+  CHECK(again.getSearchSettings());
+  again.removeAllSolutions();
+  CHECK_FALSE(again.getSearchSettings());
+
+  // a v2 file has no place for them
+  std::stringstream v2;
+  p->save(v2, puzzleSaveFormat_e::V2);
+  CHECK_FALSE(puzzle_c::load(v2)->getProblem(0)->getSearchSettings());
+}
+
+TEST_CASE("solveThread_c: a limit times keep-every beyond 32 bits does not hang", "[solvethread]") {
+  auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c & problem = *p->getProblem(0);
+  problem.removeAllSolutions();
+  solveThread_c st(problem, solveThread_c::PAR_REDUCE, bttest::settings());
+  st.setSolutionLimits(65536, 32768);     // twice the product is 2^32
+  runToEnd(st);
+  CHECK(st.currentAction() == solveThread_c::ACT_FINISHED);
+}
+
+namespace {
 /* Throws on the worker thread when the search ends, as an allocation
  * failing there would */
 class throwingSolveThread_c : public solveThread_c {

@@ -24,6 +24,7 @@
 /** @ file
  * Contains the definitions for the puzzle problem class
  */
+#include "searchsettings.h"
 #include "assembler.h"
 #include "bt_assert.h"
 #include "rotationgeometry.h"
@@ -205,6 +206,10 @@ private:
   std::optional<rotationMode_e> solveRotationMode;
   std::optional<rotationMode_e> runRotationMode;
   bool solveRotationModeMixed = false;
+
+  /** what the latest run of the search was run with (noteSearchSettings);
+   *  unset when unknown. Guarded by solutionMutex */
+  std::optional<searchSettings_t> searchSettings;
 
   /**
    * Whether the pieces of this problem may turn (getRotations), and the
@@ -529,6 +534,7 @@ public:
     unsigned long numAssemblies = 0;
     unsigned long numSolutions = 0;
     unsigned long usedTime = 0;
+    std::optional<searchSettings_t> searchSettings;
 
     solveRecord_t(void);
     ~solveRecord_t(void);
@@ -659,6 +665,16 @@ public:
    *  solve loaded from a file, or one that did not disassemble). Every mode
    *  accepts only certified turns, so the results stay valid either way. */
   bool solvedWithRotationMode(rotationMode_e mode) const;
+  /** the rotation mode the solve state was found with; none when unknown or
+   *  when runs with different modes found it */
+  std::optional<rotationMode_e> getSolveRotationMode(void) const;
+
+  /** The solver thread runs the search with these settings: the record of
+   *  them goes with the solve state, and into a v3 file. */
+  void noteSearchSettings(const searchSettings_t & s);
+  /** What the search was run with, its latest run where they differ; none
+   *  when unknown (a v2 file, burrTxt) or without a search's results. */
+  std::optional<searchSettings_t> getSearchSettings(void) const;
 
   /**
    * Acquire the lock guarding the solution list. A caller that reads a saved

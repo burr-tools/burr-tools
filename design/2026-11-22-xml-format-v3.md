@@ -390,7 +390,11 @@ The bounds are on lattice coordinates, so the area looks like a box only on `bri
     <results>
       <solveStatus state="solving" assemblies="1420" solutions="18" elapsedSeconds="4.73" rotations="true"/>
 
-      <resume engine="assembler1:2.2:a1b2c3d4e5f60718" rotationMode="balanced">
+      <solverSettings rotationMode="balanced" disassemble="true" keepDisassemblies="true" countOnly="false"
+                      keepMirrored="false" keepRotated="false" thoroughRotationCheck="false"
+                      sort="moves" limit="1000" keepEvery="3"/>
+
+      <resume engine="assembler1:2.2:a1b2c3d4e5f60718">
         <state>1 3 16 ...</state>
         <pending>
           <item>
@@ -408,11 +412,11 @@ The bounds are on lattice coordinates, so the area looks like a box only on `bri
 ```
 
 #### `<problem>` Elements and Rules
-Child elements MUST appear in the streaming order shown above (`<physicalModel>` on `bricks`, `<movement>?`, `<assembled>?`, `<parts>?`, `<colorRules>?`, `<goal>?` (only with `<parts>`), `<results>?`; inside `<results>`: `<solveStatus>?`, `<resume>?`, `<solutions>?`) so `<parts>` are always defined before `<goal>`, `<resume>` and `<solutions>` reference them.
+Child elements MUST appear in the streaming order shown above (`<physicalModel>` on `bricks`, `<movement>?`, `<assembled>?`, `<parts>?`, `<colorRules>?`, `<goal>?` (only with `<parts>`), `<results>?`; inside `<results>`: `<solveStatus>?`, `<solverSettings>?`, `<resume>?`, `<solutions>?`) so `<parts>` are always defined before `<goal>`, `<resume>` and `<solutions>` reference them.
 - **Attributes:** `id` (required, unique in `<problems>`), `type` (required), `name` (optional). They say which problem it is; its settings are in its children.
 - **`type`:** What kind of problem it is, and so which children it has and what they may hold. There is no default. Version 3 has one type, and a reader refuses any other by name; a new type comes with the version that first writes it.
   - `"take-apart"`: the pieces make a shape and are then taken apart. The `<goal>` is that they are apart; what they start from is the `<assembled>` shape, in every assembly that a search finds.
-  - The type is not a setting of the search. BurrTools is also used only to find assemblies, for example of packing puzzles. Those problems are `"take-apart"` too.
+  - The type is not a setting of the search. BurrTools is also used only to find assemblies, for example of packing puzzles. Those problems are `"take-apart"` too, and `<solverSettings disassemble="false">` says that the search did not try to take its assemblies apart.
 - **`<movement rotations="…"/>`:** Optional: how the pieces may move. `rotations` (required boolean; `"true"` only on `bricks`): whether they may turn as well as slide; without the element they only slide. It is a setting of the problem, what a search is to try; whether a search did is `<solveStatus rotations>`, and solutions with turns are valid either way.
 - **`<assembled shape="…" maxHoles="…"/>`:** Optional: what the pieces are to make (what a search looks for; what it found is in `<results>`). It has at least one of
   - `shape`: references `<shape id="…">`; omitted when none is assigned.
@@ -435,10 +439,18 @@ Child elements MUST appear in the streaming order shown above (`<physicalModel>`
     - `"unknown"` — solutions exist, but completeness is unknown (e.g. edited problem or externally imported solutions).
   - `assemblies`, `solutions` (optional, default `"0"`): 64-bit unsigned integers (`0 .. 2^64 - 1`).
   - `elapsedSeconds` (optional, default `"0"`): non-negative finite floating-point seconds.
-  - `rotations` (optional boolean): whether the search took rotation moves into account. `"false"`: it did not, so its assemblies and solutions do not depend on `<physicalModel>`, and a program keeps them when the model changes. `"true"`: they depend on it. Omitted when unknown, which readers treat as `"true"`. (The rotation mode itself is a setting of the paused search, `<resume rotationMode>`.)
+  - `rotations` (optional boolean): whether the search took rotation moves into account. `"false"`: it did not, so its assemblies and solutions do not depend on `<physicalModel>`, and a program keeps them when the model changes. `"true"`: they depend on it. Omitted when unknown, which readers treat as `"true"`. (The rotation mode itself is in `<solverSettings>`.)
+- **`<solverSettings>`** (in `<results>`): Optional, valid only after `<solveStatus>`: what the search was run with (its latest run, where they differ), as far as it decides what is found and kept. A program SHOULD continue a paused search with these settings, or the counts and the kept solutions of the whole do not fit together. Threads and engine choices are the computer's and not in it. It holds `rotationMode`, or all the other attributes, or both; what is missing is unknown. It is an error for it to be empty.
+  - `rotationMode`: `"off" | "fast" | "balanced" | "slow" | "mixed"`, how hard the disassembly looked for turns (`"mixed"`: runs with different modes). `<solveStatus rotations>` must be present and agree: `"false"` exactly when the mode is `"off"`. Without it, `rotations="false"` means `"off"`, and a writer that knows no other setting leaves the element out then.
+  - `disassemble` (boolean): whether assemblies were disassembled and only those that come apart kept.
+  - `keepDisassemblies` (boolean): `"false"` keeps a `<disassemblySummary>` of each instead.
+  - `countOnly` (boolean): `"true"` counts solutions without keeping them.
+  - `keepMirrored`, `keepRotated` (booleans): whether mirror images and rotated copies of a solution are solutions of their own.
+  - `thoroughRotationCheck` (boolean): whether the slower, complete check for rotated copies was made.
+  - `sort`: `"found" | "moves" | "level" | "pieces"`, the order solutions are kept in, and so which are dropped at the limit: as found, by the moves of the whole disassembly, by the level, by the pieces used.
+  - `limit`, `keepEvery` (integers `>= 1`): at most `limit` solutions are kept, of every `keepEvery`-th found.
 - **`<resume>`** (in `<results>`; sole engine-opaque section — search progress storage only): Optional, valid ONLY when `<solveStatus state="solving"/>` is present. External tools MAY ignore or discard `<resume>` safely without affecting the puzzle definition or already-discovered `<solutions>`:
   - `engine` (required): non-empty opaque solver/engine/version/fingerprint identifier.
-  - `rotationMode` (optional): `"off" | "fast" | "balanced" | "slow" | "mixed"` — the rotation mode the paused search ran with (`"mixed"`: runs with different modes, so it continues in none). A program continues the search only with the same mode. Omitted when unknown. When present, `<solveStatus rotations>` must be present and agree: `"false"` exactly when the mode is `"off"`. Like the rest of `<resume>`, these names belong to the program that wrote them, not to the puzzle.
   - `<state>` (optional): opaque engine search state text (may be omitted if assembly enumeration finished and only `<pending>` disassembly items remain).
   - `<pending>` (optional, non-empty when present): one or more `<item><assembly>…</assembly></item>` elements found before pause and awaiting disassembly.
   - At least one of `<state>` or `<pending>` MUST be present.
@@ -773,7 +785,7 @@ Every v3 reader MUST enforce:
 1. **Strict numeric parsing (`std::from_chars`):** No `atoi`, no leading `+` on numbers, no trailing garbage, no overflow, no `NaN` or `Inf`.
 2. **Referential integrity:** Every `color`, `shape`, `part`, and `piece` ID must resolve to a defined ID in its enclosing scope; duplicate IDs in the same scope are rejected.
 3. **Geometry invariants:** Every `position`, `shift`, `by`, `direction`, and `size` is a 3-tuple; every kind in `kind` is in `[0, K)`; no cell appears twice in a `<shape>` (`kind` lists and `<cellArea>`s expanded), and all shapes together have at most $2^{24}$; `rot` belongs to the enclosing grid's turn group; sphere `q` is non-zero, primitive, and canonical-sign.
-4. **Problem invariants:** On `bricks` every `<problem>` has a `<physicalModel>`; on the other grids none has one, nor `<movement rotations="true"/>`. Every `<problem>` has a `type` this version knows. `<results>` carries no `version` attribute and, when present, is non-empty. `<resume rotationMode>` requires `<solveStatus rotations>`, `"false"` exactly for `"off"`. Fixed `<part count="N">` has `N >= 1`; ranged `<part min="M" max="N">` has `0 <= M <= N` and `N >= 1`; `<assembly>` placed-copy counts satisfy `count <= max`. They may be below `min`: released files hold such solutions (a problem edited after its search), and a reader keeps them.
+4. **Problem invariants:** On `bricks` every `<problem>` has a `<physicalModel>`; on the other grids none has one, nor `<movement rotations="true"/>`. Every `<problem>` has a `type` this version knows. `<results>` carries no `version` attribute and, when present, is non-empty. `<solverSettings>` and `<resume>` require `<solveStatus>`; `<solverSettings rotationMode>` requires `<solveStatus rotations>`, `"false"` exactly for `"off"`. Fixed `<part count="N">` has `N >= 1`; ranged `<part min="M" max="N">` has `0 <= M <= N` and `N >= 1`; `<assembly>` placed-copy counts satisfy `count <= max`. They may be below `min`: released files hold such solutions (a problem edited after its search), and a reader keeps them.
 5. **Disassembly invariants:**
    - Empty `<disassembly/>` or `<disassemblySummary/>` is valid only when the assembly contains a single placed piece or all placed pieces belong to one indivisible `<group>`.
    - The last element of every list of moves (in `<disassembly>`, and in an `<exit>` that has one) is an `<exit>`.
@@ -787,7 +799,7 @@ Every v3 reader MUST enforce:
 
 - **v1–v2 compatibility:** Released v1–v2 files continue to be read (and v2 files written when `puzzleSaveFormat_e::V2` or `Auto` without `needsV3`) by the existing v1/v2 reader and writer in `src/lib/puzzle.cpp`.
 - **v3 codec and bridge (`src/lib/io/`):**
-  - `xmpuzzle_v3_model.h` — value-type C++20 structs representing the complete v3 document (`Document`, `Meta`, `GridId`, `PhysicalModel`, `Color`, `Shape`, `Workspace`, `ShapeCell`, `Problem`, `Part`, `PartGroup`, `ColorRule`, `SolveStatus`, `Resume`, `PendingItem`, `Solution`, `Clearance`, `PlayBound`, `BevelBound`, `Assembly`, `Place`, `Disassembly`, `Separation`, `CoordinatedStep`, `Slide`, `Turn`, `Exit`, `DisassemblySummary`, `SummaryExit`) and the symbolic turn tables ($O$ and $D_6$).
+  - `xmpuzzle_v3_model.h` — value-type C++20 structs representing the complete v3 document (`Document`, `Meta`, `GridId`, `PhysicalModel`, `Color`, `Shape`, `Workspace`, `ShapeCell`, `Problem`, `Part`, `PartGroup`, `ColorRule`, `SolveStatus`, `SolverSettings`, `Resume`, `PendingItem`, `Solution`, `Clearance`, `PlayBound`, `BevelBound`, `Assembly`, `Place`, `Disassembly`, `Separation`, `CoordinatedStep`, `Slide`, `Turn`, `Exit`, `DisassemblySummary`, `SummaryExit`) and the symbolic turn tables ($O$ and $D_6$).
   - `xmpuzzle_v3.{h,cpp}` — strict `pugixml`-based v3 reader/writer supporting standalone `<puzzle version="3">` and v2-wrapped `<puzzle version="2">` files, format detection (`v3::detect`), full validation against §5.1, and chunked streaming of `<solutions>` on both read (`readStreaming`) and write (`writeStreaming`).
   - `v3_grids.{h,cpp}` — normative grid geometry (Appendix A) for `bricks`, `triangular-prism`, `rhombic-tetrahedra`, `octahedral-tetrahedra`, and `spheres`.
   - `xmpuzzle_v3_bridge.{h,cpp}` — converts between `puzzle_c` and `v3::Document` (`toV3`, `fromV3`, `writeV3`, `loadStreaming`), mapping all five grids, preserving shapes' editor coordinates (absorbing `voxel_c` hotspots into `shift`), mapping `stateRotation_t` and `<disassemblySummary>`, and keeping `<resume>` search state and `<pending>` stash items across v3 saves and loads.
@@ -834,6 +846,7 @@ Every v3 reader MUST enforce:
 | **Turn encoding** | Symbolic `rot` tokens (`id`, `z90`, `xy180`, `f0`, …) for finite-turn grids, and primitive integer quaternions `rot="w x y z"` (or cubic `O` tokens) for `spheres`. |
 | **v2 envelope `<comment popup="">`** | Canned upgrade notice (free of `@` and `%`), plus — when `<meta><comment>` is non-empty — a `--- Puzzle description ---` divider and sanitized copy of `<meta><comment>` with `@` and `%` stripped. |
 | **`<meta>` fields on `puzzle_c`** | `puzzle_c` stores `comment`, `commentPopup`, and the generator's name and version (`writerName`, `writerVersion`); on save the bridge writes `<generator name="BurrTools" version="…"/>` and `<comment>`. |
+| **Solver settings** | `solveThread_c` records them in the problem when it runs (`problem_c::noteSearchSettings`); both GUIs show those of a paused search and `burrTxt2` continues with them. `keepMirrored`, `keepRotated` and `thoroughRotationCheck` stay as the search was started, whatever is chosen later. `limit` and `keepEvery` above 100000000 read as that. `burrTxt` and v2 files record none, and settings alone do not make a file v3. |
 | **Paused search** | `<resume>` state and `<pending>` stash items are preserved across v3 saves and loads; `elapsedSeconds` is kept in whole seconds. |
 
 ### 6.2 Implemented Files & Wiring
@@ -956,7 +969,7 @@ A native orientation's turn name is found by matching (a shape without symmetrie
 - **Shape boxes:** brick shapes keep their editor box as `<workspace position size>`; the other grids keep it as `<workspace><param name="box">` (BurrTools' voxels), and a loaded shape's box is that box, grown where the cells reach beyond it, else the cells' extent from the origin (shifted by whole grid periods when a coordinate is negative). Hotspots are not stored; loaded shapes keep the default hotspot.
 - **Legacy removals:** released files from before 0.8 moved removed pieces by ±10000/±30000 rather than 20000 × direction. The bridge recovers the direction from the sign (as the animation does) and scales it to the smallest lattice translation; every exit is written primitive.
 - **Legacy text:** comments and names that are not UTF-8 are taken as Latin-1 (older versions wrote the platform encoding) and converted; control characters XML forbids are dropped. The reader rejects text that is not valid XML 1.0 UTF-8.
-- **Rotation mode:** `problem_c`'s rotation mode is written as `<solveStatus rotations>` (`"false"` for `off`) and, with a paused search, as `<resume rotationMode>`. Loading sets the mode from `<resume rotationMode>`, else to `off` for `turns="false"`, else leaves it unknown. A search in a v2 file counts as `off`.
+- **Rotation mode:** `problem_c`'s rotation mode is written as `<solveStatus rotations>` (`"false"` for `off`) and as `<solverSettings rotationMode>`. Loading sets the mode from that, else to `off` for `rotations="false"`, else leaves it unknown. A search in a v2 file counts as `off`.
 - **Turns in memory:** `master` keeps a separation's first piece in place during a turn (`stateRotation_t::inverse`). `toV3` names the pieces that follow the certified polyline (the others when inverted) and tracks the resulting frame change for later steps; `fromV3` turns a `<rotation>` that moves the separation's first piece back into the inverted form. Slides and exits are stored as they are (older files move any piece).
 - **Path families:** v3 stores polylines. A pure turn is written without `<waypoints>` and loads as `PATH_PURE`; every other path loads as `PATH_PLANNED` with the same polyline: the shifts bit for bit, the angles converted between `master`'s radians and the file's degrees (within about $10^{-16}$, far below any play; the ends are exact).
 - **Disassemblies in memory:** `master` keeps a binary tree with one `separation_c` per `<exit>`: its removed part is what the `<exit>` contains, its left part what follows it. `v3::Disassembly` is the file's list (`Separation`: the moves up to an `<exit>`, the `<exit>` and the list inside it), and the bridge converts between the two.
