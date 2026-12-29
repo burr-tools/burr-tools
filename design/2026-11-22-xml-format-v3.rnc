@@ -375,12 +375,12 @@ PartGroup =
 # A coloured piece cell fits a coloured goal cell only when the pair is
 # listed, even for the same colour; without <colorRules> no coloured piece
 # cell fits a coloured goal cell. Neutral cells always fit.
-# Semantic invariant: `piece` and `goal` reference defined <color id="...">.
+# Semantic invariant: `pieceColor` and `goalColor` reference defined <color id="...">.
 ColorRules =
   element colorRules {
     element allow {
-      attribute piece { Identifier },
-      attribute goal { Identifier }
+      attribute pieceColor { Identifier },
+      attribute goalColor { Identifier }
     }+
   }
 

@@ -376,8 +376,8 @@ The bounds are on lattice coordinates, so the area looks like a box only on `bri
     </parts>
 
     <colorRules>
-      <allow piece="c1" goal="c1"/>
-      <allow piece="c1" goal="c2"/>
+      <allow pieceColor="c1" goalColor="c1"/>
+      <allow pieceColor="c1" goalColor="c2"/>
     </colorRules>
 
     <results>
@@ -411,7 +411,7 @@ Child elements MUST appear in the streaming order shown above (`<physicalModel>`
     - Both `min="M"` and `max="N"` (`0 <= M <= N`, `N >= 1`) → piece range. `min == max` is the same as `count`, which a canonical writer SHOULD use for it.
     - Omitting both, mixing `count` with `min`/`max`, or `min > max` is a parse error.
   - **Groups (one unified syntax):** Zero or more child `<group id="g1" count="C"/>` elements. Both `id` and `count` (`C >= 1`) are required; `count` is how many copies may be in that group, each group on its own: a copy that may go into either of two groups counts in both, so the counts may add up to more than `max`; group IDs within a single `<part>` must be distinct (multiple `<part>`s share the same group ID to form a common indivisible group).
-- **`<colorRules>`:** Optional (non-empty when present). Contains `<allow piece="cA" goal="cB"/>` pairs referencing `<color id="…">`: a piece cell of colour `cA` may fill a goal cell of colour `cB`. A neutral cell, on the piece or on the goal, fits any cell. A coloured piece cell fits a coloured goal cell **only when the pair is listed**, even when both have the same colour; without `<colorRules>`, no coloured piece cell fits a coloured goal cell. (This is BurrTools' rule since v1, `problem_c::placementAllowed`.)
+- **`<colorRules>`:** Optional (non-empty when present). Contains `<allow pieceColor="cA" goalColor="cB"/>` pairs referencing `<color id="…">`: a piece cell of colour `cA` may fill a goal cell of colour `cB`. A neutral cell, on the piece or on the goal, fits any cell. A coloured piece cell fits a coloured goal cell **only when the pair is listed**, even when both have the same colour; without `<colorRules>`, no coloured piece cell fits a coloured goal cell. (This is BurrTools' rule since v1, `problem_c::placementAllowed`.)
 - **`<results>`:** Optional — the problem's results, **omitted when it has none** (unsolved); non-empty when present. Carries no `version` attribute and is read strictly (the whole file shares `<puzzle version="3">`, section 2.3).
 - **`<solveStatus>`** (in `<results>`): Optional — **omit completely when the problem is unsolved**. When present:
   - `state` (required):

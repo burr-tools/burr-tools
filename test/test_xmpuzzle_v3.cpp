@@ -212,7 +212,7 @@ const std::string base = R"(<puzzle version="3">
       <physicalModel play="0.05" bevel="0.03"/>
       <goal shape="s2"/>
       <parts><part id="p1" shape="s1" count="2"/></parts>
-      <colorRules><allow piece="c1" goal="c1"/></colorRules>
+      <colorRules><allow pieceColor="c1" goalColor="c1"/></colorRules>
       <results>
       <solveStatus state="solved" assemblies="1" solutions="1" elapsedSeconds="0.5" turns="false"/>
       <solutions>
@@ -839,7 +839,7 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     /* problems and parts */
     {"<goal shape=\"s2\"/>", "<goal shape=\"s3\"/>"},
     {"<goal shape=\"s2\"/>", "<result shape=\"s2\"/>"},
-    {"goal=\"c1\"/>", "result=\"c1\"/>"},
+    {"goalColor=\"c1\"/>", "goal=\"c1\"/>"},
     {"count=\"2\"", "count=\"2\" min=\"1\""},
     {"count=\"2\"", "min=\"0\" max=\"0\""},
     {"count=\"2\"", "min=\"3\" max=\"2\""},
@@ -847,7 +847,7 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     {"count=\"2\"/>", "count=\"2\"><group id=\"g1\" count=\"0\"/></part>"},
     {"count=\"2\"/>", "count=\"2\"><group id=\"g1\" count=\"1\"/><group id=\"g1\" count=\"1\"/></part>"},
     {"shape=\"s1\" count", "shape=\"s9\" count"},
-    {"<allow piece=\"c1\"", "<allow piece=\"c9\""},
+    {"<allow pieceColor=\"c1\"", "<allow pieceColor=\"c9\""},
     {"maxHoles=\"1\"", "maxHoles=\"-1\""},
     /* solve status and resume */
     {"state=\"solved\"", "state=\"done\""},

@@ -2356,7 +2356,7 @@ void FromV3::problem(const Problem & p, size_t idx, std::vector<std::unique_ptr<
   {
     std::set<uint32_t> cc;
     for (const auto & r : p.colorRules)
-      cc.insert((colorIdx.at(r.piece) - 1) << 16 | (colorIdx.at(r.goal) - 1));
+      cc.insert((colorIdx.at(r.pieceColor) - 1) << 16 | (colorIdx.at(r.goalColor) - 1));
     pr.setColorConstraints(std::move(cc));
   }
 

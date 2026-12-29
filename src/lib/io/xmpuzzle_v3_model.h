@@ -172,8 +172,8 @@ struct Part {
 };
 
 struct ColorRule {
-  std::string piece;
-  std::string goal;
+  std::string pieceColor;
+  std::string goalColor;
 };
 
 enum class SolveState { Solving, Solved, Unknown };

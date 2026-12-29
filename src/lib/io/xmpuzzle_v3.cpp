@@ -1164,8 +1164,8 @@ Problem Reader::problem(pugi::xml_node n, bool streamedSolutions)
     attrs(cr, {});
     Children cc(*this, cr);
     for (auto a : cc.many("allow")) {
-      attrs(a, {"piece", "goal"});
-      p.colorRules.push_back({reqId(a, "piece"), reqId(a, "goal")});
+      attrs(a, {"pieceColor", "goalColor"});
+      p.colorRules.push_back({reqId(a, "pieceColor"), reqId(a, "goalColor")});
       Children(*this, a).end();
     }
     if (p.colorRules.empty())
@@ -1571,7 +1571,7 @@ void Validator::problem(const Problem & p)
   }
 
   for (const auto & r : p.colorRules)
-    if (!colorIds.count(r.piece) || !colorIds.count(r.goal))
+    if (!colorIds.count(r.pieceColor) || !colorIds.count(r.goalColor))
       fail(ctx, "colour rule names an unknown colour");
 
   if (p.resume) {
@@ -2096,8 +2096,8 @@ void Writer::problemMetadata(pugi::xml_node e, const Problem & p)
     auto ce = e.append_child("colorRules");
     for (const auto & r : p.colorRules) {
       auto a = ce.append_child("allow");
-      attr(a, "piece", r.piece);
-      attr(a, "goal", r.goal);
+      attr(a, "pieceColor", r.pieceColor);
+      attr(a, "goalColor", r.goalColor);
     }
   }
 }
