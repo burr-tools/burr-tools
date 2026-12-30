@@ -263,7 +263,7 @@ TEST_CASE("file version: groups edited after solving do not stop a save as v3", 
   pr->setResultId(r);
   pr->setShapeMaximum(a, 3);
   pr->setShapeMinimum(a, 3);
-  pr->setPartGroup(0, 1, 2);
+  pr->setPartGroup(0, 1, 3);   // a place for every copy, so the disassembler may stop
   pr->setAssembler(std::make_unique<assembler_1_c>(*pr, bttest::settings()));
 
   /* a real disassembly, which stops at the two cubes of group 1 */

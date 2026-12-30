@@ -132,7 +132,8 @@ separation_c * disassembler_a_c::checkSubproblems(const disassemblerNode_c * st,
   /* all right, the following thing come twice, maybe I should
    * put it into a function, anyway:
    * if the subproblem to check has only one piece, it's solved
-   * if all the pieces belong to the same group, we can stop
+   * if all the pieces belong to the same group, and that has a place
+   * for every copy the assembly uses, we can stop
    * else try to disassemble, if that fails, try to
    * group the involved pieces into an identical group
    */
@@ -215,15 +216,23 @@ unsigned short disassembler_a_c::subProbGroup(const disassemblerNode_c * st, con
   {
     if (st->is_piece_removed(i) == cond)
     {
-      if (puzzle.getNumberOfPartGroups(piece2part[pn[i]]) != 1)
+      const unsigned int part = piece2part[pn[i]];
+
+      if (puzzle.getNumberOfPartGroups(part) != 1)
       {
+        return 0;
+      }
+      else if (puzzle.getPartGroupCount(part, 0) < placedCopies[part])
+      {
+        /* not every copy in use has a place in the group. Which ones need theirs
+         * is only known once the rest is apart, see subProbGrouping */
         return 0;
       }
       else if (group == 0)
       {
-        group = puzzle.getPartGroupId(piece2part[pn[i]], 0);
+        group = puzzle.getPartGroupId(part, 0);
       }
-      else if (group != puzzle.getPartGroupId(piece2part[pn[i]], 0))
+      else if (group != puzzle.getPartGroupId(part, 0))
       {
         return 0;
       }
@@ -264,6 +273,10 @@ std::unique_ptr<separation_c> disassembler_a_c::disassemble(const assembly_c * a
   for (unsigned int j = 0; j < assembly->placementCount(); j++)
     if (assembly->isPlaced(j))
       pieces.push_back(j);
+
+  placedCopies.assign(puzzle.getNumberOfParts(), 0);
+  for (unsigned int p : pieces)
+    placedCopies[piece2part[p]]++;
 
   /* with rotation moves, search states hold every piece in its canonical
    * orientation, so that symmetric pieces do not double the states */

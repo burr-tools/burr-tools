@@ -1893,3 +1893,96 @@ TEST_CASE("A part in two groups is found by its part index, wherever the goal is
   CHECK(cb.assemblies == 4);
   CHECK(cb.solutions == 4);
 }
+
+namespace {
+
+/* the disassemblies of all assemblies of the first problem, null for one
+   that does not come apart */
+std::vector<std::unique_ptr<separation_c>> disassembleAll(const puzzle_c & p) {
+  const problem_c * problem = p.getProblem(0);
+
+  std::unique_ptr<assembler_c> assm(p.getGridType()->findAssembler(*problem, bttest::settings()));
+  REQUIRE(assm->createMatrix(false) == assembler_c::ERR_NONE);
+
+  struct Disassemble : public assembler_cb {
+    disassembler_0_c dis;
+    std::vector<std::unique_ptr<separation_c>> found;
+    explicit Disassemble(const problem_c & pr) : dis(pr, bttest::settings()) {}
+    bool assembly(std::unique_ptr<assembly_c> a) override {
+      found.push_back(dis.disassemble(a.get()));
+      return true;
+    }
+  } cb(*problem);
+  assm->assemble(&cb);
+
+  REQUIRE_FALSE(cb.found.empty());
+  return std::move(cb.found);
+}
+
+} // namespace
+
+TEST_CASE("Copies that can not come apart need a place in the group each", "[disasm][group]") {
+  /* two linked rings, copies of one piece, and a cube beside them that
+     comes off, which leaves the rings as a subproblem */
+  puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  const unsigned int ring = p.addShape(bttest::fromLayers(*p.getGridType(), {{"###", "#.#", "###"}}));
+  const unsigned int cube = p.addShape(bttest::fromLayers(*p.getGridType(), {{"#"}}));
+  const unsigned int goal = p.addShape(bttest::fromLayers(*p.getGridType(),
+      {{".....", ".###.", "....."},
+       {"###..", "#####", "###.."},
+       {".....", ".###.", "....."}}));
+
+  problem_c * problem = p.getProblem(p.addProblem());
+  problem->setResultId(goal);
+  problem->setShapeMinimum(ring, 2);
+  problem->setShapeMinimum(cube, 1);
+
+  const unsigned short places = GENERATE(as<unsigned short>{}, 1, 2);
+  CAPTURE(places);
+  problem->setPartGroup(problem->getPartIdForShape(ring), 1, places);
+
+  for (const auto & d : disassembleAll(p))
+    CHECK((d != nullptr) == (places == 2));
+}
+
+TEST_CASE("A piece with fewer places in its group than copies is taken apart as far as it goes", "[disasm][group]") {
+  // four loose cubes in a row
+  puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  const unsigned int cube = p.addShape(bttest::fromLayers(*p.getGridType(), {{"#"}}));
+  const unsigned int goal = p.addShape(bttest::fromLayers(*p.getGridType(), {{"####"}}));
+
+  problem_c * problem = p.getProblem(p.addProblem());
+  problem->setResultId(goal);
+  problem->setShapeMinimum(cube, 4);
+
+  const unsigned short places = GENERATE(as<unsigned short>{}, 2, 4);
+  CAPTURE(places);
+  problem->setPartGroup(0, 1, places);
+
+  for (const auto & d : disassembleAll(p)) {
+    REQUIRE(d != nullptr);
+    // all may stay together: done after the first exit
+    CHECK(d->getNumSequences() == (places == 4 ? 1u : 3u));
+  }
+}
+
+TEST_CASE("Only the copies an assembly uses need a place in the group", "[disasm][group]") {
+  // three loose cubes in a row, of a piece that may be used up to ten times
+  puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  const unsigned int cube = p.addShape(bttest::fromLayers(*p.getGridType(), {{"#"}}));
+  const unsigned int goal = p.addShape(bttest::fromLayers(*p.getGridType(), {{"###"}}));
+
+  problem_c * problem = p.getProblem(p.addProblem());
+  problem->setResultId(goal);
+  problem->setShapeMaximum(cube, 10);
+
+  const unsigned short places = GENERATE(as<unsigned short>{}, 2, 3, 4);
+  CAPTURE(places);
+  problem->setPartGroup(0, 1, places);
+
+  for (const auto & d : disassembleAll(p)) {
+    REQUIRE(d != nullptr);
+    // with a place for each of the three it is done after the first exit
+    CHECK(d->getNumSequences() == (places >= 3 ? 1u : 2u));
+  }
+}
