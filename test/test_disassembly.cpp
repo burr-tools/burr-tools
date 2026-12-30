@@ -1876,14 +1876,13 @@ TEST_CASE("A part in two groups is found by its part index, wherever the goal is
   REQUIRE(assm->createMatrix(false) == assembler_c::ERR_NONE);
 
   struct Count : public assembler_cb {
-    const problem_c & problem;
+    // one for all assemblies, as in a solve: each starts with every group empty
+    disassembler_0_c dis;
     unsigned int assemblies = 0;
     unsigned int solutions = 0;
-    explicit Count(const problem_c & pr) : problem(pr) {}
+    explicit Count(const problem_c & pr) : dis(pr, bttest::settings()) {}
     bool assembly(std::unique_ptr<assembly_c> a) override {
       assemblies++;
-      // a new one each time: grouping_c::reSet keeps the group counts used up
-      disassembler_0_c dis(problem, bttest::settings());
       if (dis.disassemble(a.get()))
         solutions++;
       return true;

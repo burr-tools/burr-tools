@@ -68,21 +68,21 @@ TEST_CASE("grouping: capacity is global, so a new set does not replenish it", "[
   REQUIRE_FALSE(g.addPieceToSet(0));
 }
 
-TEST_CASE("grouping: reSet does not restore consumed capacity", "[grouping]") {
+TEST_CASE("grouping: reSet frees the capacity the sets took", "[grouping]") {
   grouping_c g;
 
   g.addPieces(0, 1, 1);
+  g.addPieces(0, 1, 1);   // adds up to two
 
-  g.newSet();
-  REQUIRE(g.addPieceToSet(0));
-
-  /* reSet clears the sets and the failed flag but leaves pieces[].count
-     depleted, so the object cannot in fact be reused. This pins OBSERVED
-     behaviour and may well be a defect in grouping.cpp — it is recorded
-     here rather than fixed, because this PR changes no production code. */
-  g.reSet();
-  g.newSet();
-  REQUIRE_FALSE(g.addPieceToSet(0));
+  /* every round has the same two places, also after one that failed */
+  for (int round = 0; round < 3; round++) {
+    CAPTURE(round);
+    g.newSet();
+    REQUIRE(g.addPieceToSet(0));
+    REQUIRE(g.addPieceToSet(0));
+    REQUIRE_FALSE(g.addPieceToSet(0));
+    g.reSet();
+  }
 }
 
 TEST_CASE("grouping: backtracking into a newly-tried group can succeed for the whole set", "[grouping]") {
