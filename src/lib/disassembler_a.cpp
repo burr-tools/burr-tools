@@ -34,19 +34,19 @@ disassembler_a_c::disassembler_a_c(const problem_c & puz, const solverSettings_t
                                    std::shared_ptr<rotationContext_c> rotationContext) :
   disassembler_c(), puzzle(puz), groups(std::make_unique<grouping_c>()) {
 
-  /* Initialise the grouping class */
+  /* Initialise the grouping class, its pieces are our part indices */
   for (unsigned int i = 0; i < puz.getNumberOfParts(); i++)
     for (unsigned int j = 0; j < puz.getNumberOfPartGroups(i); j++)
-      groups->addPieces(puz.getShapeIdOfPart(i),
+      groups->addPieces(i,
                         puz.getPartGroupId(i, j),
                         puz.getPartGroupCount(i, j));
 
-  /* initialize piece 2 shape transformation */
-  piece2shape.resize(puz.getNumberOfPieces());
+  /* initialize piece to part transformation */
+  piece2part.resize(puz.getNumberOfPieces());
   int p = 0;
   for (unsigned int i = 0; i < puz.getNumberOfParts(); i++)
     for (unsigned int j = 0; j < puz.getPartMaximum(i); j++)
-      piece2shape[p++] = i;
+      piece2part[p++] = i;
 
   analyse = std::make_unique<movementAnalysator_c>(puzzle, settings, std::move(rotationContext));
 }
@@ -215,15 +215,15 @@ unsigned short disassembler_a_c::subProbGroup(const disassemblerNode_c * st, con
   {
     if (st->is_piece_removed(i) == cond)
     {
-      if (puzzle.getNumberOfPartGroups(piece2shape[pn[i]]) != 1)
+      if (puzzle.getNumberOfPartGroups(piece2part[pn[i]]) != 1)
       {
         return 0;
       }
       else if (group == 0)
       {
-        group = puzzle.getPartGroupId(piece2shape[pn[i]], 0);
+        group = puzzle.getPartGroupId(piece2part[pn[i]], 0);
       }
-      else if (group != puzzle.getPartGroupId(piece2shape[pn[i]], 0))
+      else if (group != puzzle.getPartGroupId(piece2part[pn[i]], 0))
       {
         return 0;
       }
@@ -238,7 +238,7 @@ bool disassembler_a_c::subProbGrouping(const std::vector<unsigned int> & pn) {
   groups->newSet();
 
   for (unsigned int i = 0; i < pn.size(); i++)
-    if (!groups->addPieceToSet(piece2shape[pn[i]]))
+    if (!groups->addPieceToSet(piece2part[pn[i]]))
       return false;
 
   return true;
