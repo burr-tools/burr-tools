@@ -66,7 +66,8 @@ class grouping_c {
   struct piece {
     unsigned int piece = 0;
     unsigned int group = 0;
-    int count = 0;
+    int count = 0;       // places still free
+    int available = 0;   // places in all, see addPieces
   };
 
   std::vector<piece> pieces;
@@ -97,7 +98,7 @@ public:
    */
   void addPieces(unsigned int pc, unsigned int group, unsigned int count);
 
-  /** remove all sets and start fresh */
+  /** remove all sets, which frees the places they took, and start fresh */
   void reSet(void);
 
   /**

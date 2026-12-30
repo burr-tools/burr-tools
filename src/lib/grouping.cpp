@@ -30,7 +30,7 @@ void grouping_c::addPieces(unsigned int pc, unsigned int group, unsigned int cou
   unsigned int i = findPiece(pc, group);
 
   if (i < pieces.size())
-    pieces[i].count += count;
+    pieces[i].count = pieces[i].available += count;
 
   else {
 
@@ -38,7 +38,7 @@ void grouping_c::addPieces(unsigned int pc, unsigned int group, unsigned int cou
 
     s.piece = pc;
     s.group = group;
-    s.count = count;
+    s.count = s.available = count;
 
     pieces.push_back(s);
 
@@ -48,6 +48,8 @@ void grouping_c::addPieces(unsigned int pc, unsigned int group, unsigned int cou
 
 void grouping_c::reSet(void) {
   sets.clear();
+  for (auto & p : pieces)
+    p.count = p.available;
   failed = false;
 }
 
