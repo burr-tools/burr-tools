@@ -297,24 +297,30 @@ Problems =
   }
 
 # A single puzzle problem: its definition, then its results. Children MUST
-# appear in streaming order so <parts> are defined before <resume> and
+# appear in streaming order so <parts> are defined before <goal>, <resume> and
 # <solutions> reference them.
+# `type` says what kind of problem it is, and so which children it may have.
+# Version 3 has one type; another comes as another alternative here.
 Problem =
   element problem {
     attribute id { Identifier },
     attribute name { xsd:string }?,
-    # Optional maximum empty variable cells allowed; omitted means unlimited.
-    attribute maxHoles { NonNegativeInt }?,
-    # Whether the pieces may turn as well as slide; omitted means "false".
-    # Semantic invariant: "true" only on `bricks`.
-    attribute rotations { Bool }?,
+    TakeApart
+  }
+
+# The pieces make a shape and are then taken apart. Whether a search tried to
+# take them apart is <solverSettings disassemble>, so a problem that is only
+# about finding assemblies (packing) has this type too.
+TakeApart =
+  (
+    attribute type { "take-apart" },
     # Semantic invariant: required on `bricks`, not allowed on other grids.
     PhysicalModel?,
-    Goal?,
-    ( Parts, Groups? )?,
-    ColorRules?,
+    Movement?,
+    Assembled?,
+    ( ( Parts, ColorRules?, Goal? ) | ColorRules? ),
     Results?
-  }
+  )
 
 # The problem's results (Spec §2.3, §3.7); omitted when unsolved, non-empty
 # when present. Carries no `version` attribute and is read strictly.
@@ -331,12 +337,26 @@ Results =
     )
   }
 
-# The shape the pieces are to make (omitted when none is assigned).
-# Semantic invariant: `shape` must reference a <shape id="...">.
-Goal =
-  element goal {
-    attribute shape { Identifier }
+# How the pieces may move.
+Movement =
+  element movement {
+    # Whether they may turn as well as slide; without <movement> they only slide.
+    # Semantic invariant: "true" only on `bricks`.
+    attribute rotations { Bool }
   }
+
+# What the pieces are to make; at least one of the two.
+# Semantic invariant: `shape` must reference a <shape id="...">.
+Assembled =
+  element assembled {
+    # Omitted when no shape is assigned.
+    ( ( attribute shape { Identifier }, AssembledMaxHoles? )
+    | AssembledMaxHoles
+    )
+  }
+
+# Maximum empty variable cells allowed; omitted means unlimited.
+AssembledMaxHoles = attribute maxHoles { NonNegativeInt }
 
 # Optional parts list (non-empty when present; omit if no parts).
 # Semantic invariants:
@@ -362,16 +382,31 @@ Part =
     )
   }
 
-# Optional groups of parts (non-empty when present; omit if none): when the
-# pieces that are left all share a group, the disassembler need not take them
-# apart.
+# Optional colour-matching rules (non-empty when present; omit if none).
+# A coloured piece cell fits a coloured cell of the assembled shape only when
+# the pair is listed, even for the same colour; without <colorRules> no coloured
+# piece cell fits a coloured cell of it. Neutral cells always fit.
+# Semantic invariant: `pieceColor` and `assembledColor` reference defined
+# <color id="...">.
+ColorRules =
+  element colorRules {
+    element allow {
+      attribute pieceColor { Identifier },
+      attribute assembledColor { Identifier }
+    }+
+  }
+
+# When a take-apart problem is solved: every piece is apart from the others,
+# except that the pieces of one group may stay together (non-empty when present;
+# without it every piece comes out on its own). When the pieces that are left all
+# share a group, the disassembler need not take them apart.
 # Semantic invariants:
 #   - Group `id` attributes are unique within the enclosing <problem>.
 #   - Each `part` references a <part id="...">, at most once in a group.
 #   - `count` limits each group on its own: the counts of a part may add up to
 #     more than its max (a copy may go into either of two groups).
-Groups =
-  element groups {
+Goal =
+  element goal {
     element group {
       attribute id { Identifier },
       element member {
@@ -379,19 +414,6 @@ Groups =
         # How many copies of this part may be in the group (>= 1).
         attribute count { PositiveInt }
       }+
-    }+
-  }
-
-# Optional colour-matching rules (non-empty when present; omit if none).
-# A coloured piece cell fits a coloured goal cell only when the pair is
-# listed, even for the same colour; without <colorRules> no coloured piece
-# cell fits a coloured goal cell. Neutral cells always fit.
-# Semantic invariant: `pieceColor` and `goalColor` reference defined <color id="...">.
-ColorRules =
-  element colorRules {
-    element allow {
-      attribute pieceColor { Identifier },
-      attribute goalColor { Identifier }
     }+
   }
 

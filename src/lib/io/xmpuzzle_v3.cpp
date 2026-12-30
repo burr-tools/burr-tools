@@ -1159,12 +1159,12 @@ Solution Reader::solution(pugi::xml_node n)
 
 Problem Reader::problem(pugi::xml_node n, bool streamedSolutions)
 {
-  attrs(n, {"id", "name", "maxHoles", "rotations"});
+  attrs(n, {"id", "type", "name"});
   Problem p;
   p.id = reqId(n, "id");
   if (auto nm = opt(n, "name")) p.name = std::string(*nm);
-  if (auto mh = opt(n, "maxHoles")) p.maxHoles = uint64(n, "maxHoles", *mh);
-  if (auto ro = opt(n, "rotations")) p.rotations = boolean(n, "rotations", *ro);
+  if (const auto type = req(n, "type"); type != problemType)
+    fail(n, "problem type '" + std::string(type) + "' is not known, only '" + problemType + "'");
   Children c(*this, n);
   if (auto pm = c.opt("physicalModel")) {
     attrs(pm, {"play", "bevel"});
@@ -1174,10 +1174,18 @@ Problem Reader::problem(pugi::xml_node n, bool streamedSolutions)
     Children(*this, pm).end();
     p.physicalModel = m;
   }
-  if (auto r = c.opt("goal")) {
-    attrs(r, {"shape"});
-    p.goal = reqId(r, "shape");
-    Children(*this, r).end();
+  if (auto mv = c.opt("movement")) {
+    attrs(mv, {"rotations"});
+    p.rotations = boolean(mv, "rotations", req(mv, "rotations"));
+    Children(*this, mv).end();
+  }
+  if (auto as = c.opt("assembled")) {
+    attrs(as, {"shape", "maxHoles"});
+    if (opt(as, "shape")) p.assembled = reqId(as, "shape");
+    if (auto mh = opt(as, "maxHoles")) p.maxHoles = uint64(as, "maxHoles", *mh);
+    if (!p.assembled && !p.maxHoles)
+      fail(as, "<assembled> needs a shape or maxHoles (leave it out instead)");
+    Children(*this, as).end();
   }
   if (auto ps = c.opt("parts")) {
     attrs(ps, {});
@@ -1188,7 +1196,19 @@ Problem Reader::problem(pugi::xml_node n, bool streamedSolutions)
       fail(ps, "<parts> must not be empty (leave it out instead)");
     pc.end();
   }
-  if (auto gs = c.opt("groups")) {
+  if (auto cr = c.opt("colorRules")) {
+    attrs(cr, {});
+    Children cc(*this, cr);
+    for (auto a : cc.many("allow")) {
+      attrs(a, {"pieceColor", "assembledColor"});
+      p.colorRules.push_back({reqId(a, "pieceColor"), reqId(a, "assembledColor")});
+      Children(*this, a).end();
+    }
+    if (p.colorRules.empty())
+      fail(cr, "<colorRules> must not be empty (leave it out instead)");
+    cc.end();
+  }
+  if (auto gs = c.opt("goal")) {
     attrs(gs, {});
     Children gc(*this, gs);
     std::set<std::string> ids;
@@ -1214,20 +1234,8 @@ Problem Reader::problem(pugi::xml_node n, bool streamedSolutions)
       mc.end();
     }
     if (ids.empty())
-      fail(gs, "<groups> must not be empty (leave it out instead)");
+      fail(gs, "<goal> must not be empty (leave it out instead)");
     gc.end();
-  }
-  if (auto cr = c.opt("colorRules")) {
-    attrs(cr, {});
-    Children cc(*this, cr);
-    for (auto a : cc.many("allow")) {
-      attrs(a, {"pieceColor", "goalColor"});
-      p.colorRules.push_back({reqId(a, "pieceColor"), reqId(a, "goalColor")});
-      Children(*this, a).end();
-    }
-    if (p.colorRules.empty())
-      fail(cr, "<colorRules> must not be empty (leave it out instead)");
-    cc.end();
   }
   if (auto rs = c.opt("results")) {
     attrs(rs, {});
@@ -1605,8 +1613,8 @@ void Validator::problem(const Problem & p)
     if (!(m.bevel >= 0 && m.bevel < (1 - m.play) / 2))
       fail(ctx + ", <physicalModel>", "bevel must be in [0, (1 - play) / 2)");
   }
-  if (p.goal && !shapeIds.count(*p.goal))
-    fail(ctx, "unknown goal shape '" + *p.goal + "'");
+  if (p.assembled && !shapeIds.count(*p.assembled))
+    fail(ctx, "unknown assembled shape '" + *p.assembled + "'");
 
   std::set<std::string> partIds;
   for (const auto & part : p.parts) {
@@ -1633,7 +1641,7 @@ void Validator::problem(const Problem & p)
   }
 
   for (const auto & r : p.colorRules)
-    if (!colorIds.count(r.pieceColor) || !colorIds.count(r.goalColor))
+    if (!colorIds.count(r.pieceColor) || !colorIds.count(r.assembledColor))
       fail(ctx, "colour rule names an unknown colour");
 
   if (p.resume) {
@@ -2135,9 +2143,8 @@ void Writer::header(pugi::xml_node root)
 void Writer::problemAttrs(pugi::xml_node e, const Problem & p)
 {
   attr(e, "id", p.id);
+  attr(e, "type", problemType);
   if (p.name) attr(e, "name", *p.name);
-  if (p.maxHoles) attr(e, "maxHoles", std::to_string(*p.maxHoles));
-  if (p.rotations) attr(e, "rotations", "true");
 }
 
 void Writer::problemMetadata(pugi::xml_node e, const Problem & p)
@@ -2147,7 +2154,12 @@ void Writer::problemMetadata(pugi::xml_node e, const Problem & p)
     attr(pm, "play", fmtDouble(p.physicalModel->play));
     attr(pm, "bevel", fmtDouble(p.physicalModel->bevel));
   }
-  if (p.goal) attr(e.append_child("goal"), "shape", *p.goal);
+  if (p.rotations) attr(e.append_child("movement"), "rotations", "true");
+  if (p.assembled || p.maxHoles) {
+    auto as = e.append_child("assembled");
+    if (p.assembled) attr(as, "shape", *p.assembled);
+    if (p.maxHoles) attr(as, "maxHoles", std::to_string(*p.maxHoles));
+  }
   if (!p.parts.empty()) {
     auto pe = e.append_child("parts");
     for (const auto & pt : p.parts) {
@@ -2162,14 +2174,23 @@ void Writer::problemMetadata(pugi::xml_node e, const Problem & p)
       }
     }
   }
-  /* the groups in the order the parts first name them */
+  if (!p.colorRules.empty()) {
+    auto ce = e.append_child("colorRules");
+    for (const auto & r : p.colorRules) {
+      auto a = ce.append_child("allow");
+      attr(a, "pieceColor", r.pieceColor);
+      attr(a, "assembledColor", r.assembledColor);
+    }
+  }
+  /* the goal: everything apart but these groups, in the order the parts
+   * first name them */
   std::vector<std::string> groupIds;
   for (const auto & pt : p.parts)
     for (const auto & g : pt.groups)
       if (std::find(groupIds.begin(), groupIds.end(), g.id) == groupIds.end())
         groupIds.push_back(g.id);
   if (!groupIds.empty()) {
-    auto gs = e.append_child("groups");
+    auto gs = e.append_child("goal");
     for (const auto & id : groupIds) {
       auto ge = gs.append_child("group");
       attr(ge, "id", id);
@@ -2180,14 +2201,6 @@ void Writer::problemMetadata(pugi::xml_node e, const Problem & p)
             attr(m, "part", pt.id);
             attr(m, "count", std::to_string(g.count));
           }
-    }
-  }
-  if (!p.colorRules.empty()) {
-    auto ce = e.append_child("colorRules");
-    for (const auto & r : p.colorRules) {
-      auto a = ce.append_child("allow");
-      attr(a, "pieceColor", r.pieceColor);
-      attr(a, "goalColor", r.goalColor);
     }
   }
 }
@@ -2548,7 +2561,7 @@ void writeStreaming(const Document & doc,
       const size_t streamedCount = solutionCount ? solutionCount(pi) : 0;
       const bool hasSolutions = !p.solutions.empty() || streamedCount > 0;
       const bool hasResults = p.solveStatus || p.resume || hasSolutions;
-      const bool hasChildren = p.physicalModel || p.goal || !p.parts.empty() || !p.colorRules.empty() || hasResults;
+      const bool hasChildren = p.physicalModel || p.rotations || p.assembled || p.maxHoles || !p.parts.empty() || !p.colorRules.empty() || hasResults;
 
       pugi::xml_document pdoc;
       auto pe = pdoc.append_child("problem");

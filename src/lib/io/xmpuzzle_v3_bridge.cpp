@@ -1527,7 +1527,7 @@ Problem ToV3::problem(const problem_c & pr, unsigned int idx, bool includeSoluti
   if (pr.maxHolesDefined())
     p.maxHoles = pr.getMaxHoles();
   if (pr.resultValid())
-    p.goal = shapeId(pr.getResultId());
+    p.assembled = shapeId(pr.getResultId());
   if (grid.bricks()) {
     p.rotations = pr.getRotations();
     /* the one in force also when none was chosen: the file has no default */
@@ -2370,8 +2370,8 @@ void FromV3::problem(const Problem & p, size_t idx, std::vector<std::unique_ptr<
                       static_cast<unsigned short>(std::min(g.count, 65535u)));
   }
 
-  if (p.goal)
-    pr.setResultId(shapeIdx.at(*p.goal));
+  if (p.assembled)
+    pr.setResultId(shapeIdx.at(*p.assembled));
   if (p.maxHoles) {
     if (*p.maxHoles >= 0xFFFFFFFFull)
       unsupported("a hole limit of 2^32 or more");
@@ -2380,7 +2380,7 @@ void FromV3::problem(const Problem & p, size_t idx, std::vector<std::unique_ptr<
   {
     std::set<uint32_t> cc;
     for (const auto & r : p.colorRules)
-      cc.insert((colorIdx.at(r.pieceColor) - 1) << 16 | (colorIdx.at(r.goalColor) - 1));
+      cc.insert((colorIdx.at(r.pieceColor) - 1) << 16 | (colorIdx.at(r.assembledColor) - 1));
     pr.setColorConstraints(std::move(cc));
   }
 

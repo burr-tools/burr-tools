@@ -191,7 +191,7 @@ Child elements of `<puzzle>` MUST appear in the fixed **definition-before-use** 
 </puzzle>
 ```
 
-**Single-representation rule for optional containers:** Every optional container (`<colors>`, `<shapes>`, `<problems>`, `<parts>`, `<colorRules>`, `<results>`, `<solutions>`, `<pending>`) MUST contain at least one child element when present. When empty, omit the container completely — there is only one valid way to represent "none".
+**Single-representation rule for optional containers:** Every optional container (`<colors>`, `<shapes>`, `<problems>`, `<parts>`, `<colorRules>`, `<goal>`, `<results>`, `<solutions>`, `<pending>`) MUST contain at least one child element when present. When empty, omit the container completely — there is only one valid way to represent "none".
 
 **Global lexical conventions:**
 - **IDs (`id` attributes):** Non-empty ASCII tokens matching `[A-Za-z_][A-Za-z0-9_.-]*` (valid XML `NCName`, never starting with a digit, no whitespace; locally scoped rather than document-wide `xs:ID`):
@@ -250,7 +250,7 @@ Every grid of version 3 is a 3D lattice with translation group $T \cong \mathbb{
 ### 3.4 Physical Pieces Model (`<physicalModel>`)
 
 ```xml
-<problem id="prob1" rotations="true">
+<problem id="prob1" type="take-apart">
   <physicalModel play="0.0126" bevel="0.032"/>
   …
 </problem>
@@ -295,7 +295,7 @@ A shape is a finite set of non-empty cells over `(n, k)`, with **no bounding box
     <cell position="0 2 0" state="variable" color="c2"/>
   </shape>
 
-  <!-- Solid 6 x 6 x 6 goal -->
+  <!-- Solid 6 x 6 x 6 cube -->
   <shape id="s4" name="Cube">
     <cellArea position="0 0 0" size="6 6 6"/>
   </shape>
@@ -361,9 +361,10 @@ The bounds are on lattice coordinates, so the area looks like a box only on `bri
 
 ```xml
 <problems>
-  <problem id="prob1" name="6-Piece Burr" maxHoles="2" rotations="true">
+  <problem id="prob1" type="take-apart" name="6-Piece Burr">
     <physicalModel play="0.0126" bevel="0.032"/>   <!-- section 3.4 -->
-    <goal shape="s2"/>
+    <movement rotations="true"/>
+    <assembled shape="s2" maxHoles="2"/>
 
     <parts>
       <part id="p1" shape="s1" count="1"/>
@@ -371,7 +372,12 @@ The bounds are on lattice coordinates, so the area looks like a box only on `bri
       <part id="p3" shape="s4" min="0" max="3"/>
     </parts>
 
-    <groups>
+    <colorRules>
+      <allow pieceColor="c1" assembledColor="c1"/>
+      <allow pieceColor="c1" assembledColor="c2"/>
+    </colorRules>
+
+    <goal>
       <group id="g1">
         <member part="p2" count="1"/>
         <member part="p3" count="2"/>
@@ -379,12 +385,7 @@ The bounds are on lattice coordinates, so the area looks like a box only on `bri
       <group id="g2">
         <member part="p3" count="1"/>
       </group>
-    </groups>
-
-    <colorRules>
-      <allow pieceColor="c1" goalColor="c1"/>
-      <allow pieceColor="c1" goalColor="c2"/>
-    </colorRules>
+    </goal>
 
     <results>
       <solveStatus state="solving" assemblies="1420" solutions="18" elapsedSeconds="4.73" rotations="true"/>
@@ -411,19 +412,25 @@ The bounds are on lattice coordinates, so the area looks like a box only on `bri
 ```
 
 #### `<problem>` Elements and Rules
-Child elements MUST appear in the streaming order shown above (`<physicalModel>` on `bricks`, `<goal>?`, `<parts>?`, `<groups>?` (only after `<parts>`), `<colorRules>?`, `<results>?`; inside `<results>`: `<solveStatus>?`, `<solverSettings>?`, `<resume>?`, `<solutions>?`) so `<parts>` are always defined before `<resume>` and `<solutions>` reference them.
-- **Attributes:** `id` (required, unique in `<problems>`), `name` (optional), `maxHoles` (optional non-negative integer; omitted means unlimited), `rotations` (optional boolean, default `"false"`; `"true"` only on `bricks`): whether the pieces may turn as well as slide. It is a setting of the problem, what a search is to try; whether a search did is `<solveStatus rotations>`, and solutions with turns are valid either way.
-- **`<goal shape="…"/>`:** Optional: the shape the pieces are to make (what a search looks for; what it found is in `<results>`). Omitted when none is assigned.
+Child elements MUST appear in the streaming order shown above (`<physicalModel>` on `bricks`, `<movement>?`, `<assembled>?`, `<parts>?`, `<colorRules>?`, `<goal>?` (only with `<parts>`), `<results>?`; inside `<results>`: `<solveStatus>?`, `<solverSettings>?`, `<resume>?`, `<solutions>?`) so `<parts>` are always defined before `<goal>`, `<resume>` and `<solutions>` reference them.
+- **Attributes:** `id` (required, unique in `<problems>`), `type` (required), `name` (optional). They say which problem it is; its settings are in its children.
+- **`type`:** What kind of problem it is, and so which children it has and what they may hold. There is no default. Version 3 has one type, and a reader refuses any other by name; a new type comes with the version that first writes it.
+  - `"take-apart"`: the pieces make a shape and are then taken apart. The `<goal>` is that they are apart; what they start from is the `<assembled>` shape, in every assembly that a search finds.
+  - The type is not a setting of the search. BurrTools is also used only to find assemblies, for example of packing puzzles. Those problems are `"take-apart"` too, and `<solverSettings disassemble="false">` says that the search did not try to take its assemblies apart.
+- **`<movement rotations="…"/>`:** Optional: how the pieces may move. `rotations` (required boolean; `"true"` only on `bricks`): whether they may turn as well as slide; without the element they only slide. It is a setting of the problem, what a search is to try; whether a search did is `<solveStatus rotations>`, and solutions with turns are valid either way.
+- **`<assembled shape="…" maxHoles="…"/>`:** Optional: what the pieces are to make (what a search looks for; what it found is in `<results>`). It has at least one of
+  - `shape`: references `<shape id="…">`; omitted when none is assigned.
+  - `maxHoles`: non-negative integer, how many variable cells of the shape may stay empty; omitted means unlimited.
 - **`<parts>` / `<part>`:** Optional (non-empty when present).
   - `id` (required, unique in `<problem>`), `shape` (required, references `<shape id="…">`).
   - **Counts (strict, explicit — no hidden defaults):** Exactly one of:
     - `count="N"` (`N >= 1`) → fixed count `N`.
     - Both `min="M"` and `max="N"` (`0 <= M <= N`, `N >= 1`) → piece range. `min == max` is the same as `count`, which a canonical writer SHOULD use for it.
     - Omitting both, mixing `count` with `min`/`max`, or `min > max` is a parse error.
-- **`<groups>` / `<group>`:** Optional (non-empty when present). When the pieces that are left all share a group, the disassembler need not take them apart.
+- **`<colorRules>`:** Optional (non-empty when present). Contains `<allow pieceColor="cA" assembledColor="cB"/>` pairs referencing `<color id="…">`: a piece cell of colour `cA` may fill a cell of colour `cB` of the assembled shape. A neutral cell, on the piece or on the assembled shape, fits any cell. A coloured piece cell fits a coloured cell of the assembled shape **only when the pair is listed**, even when both have the same colour; without `<colorRules>`, no coloured piece cell fits a coloured cell of it. (This is BurrTools' rule since v1, `problem_c::placementAllowed`.)
+- **`<goal>` / `<group>`:** Optional (non-empty when present): when the problem is solved. In a `take-apart` problem every piece ends up apart from all others, except that the pieces of one `<group>` **may** stay together; without `<goal>` every piece comes out on its own. When the pieces that are left all share a group, the disassembler need not take them apart. So pieces of a group that stay together may still come apart: nobody need have tried.
   - `<group id="…">` (`id` required, unique in `<problem>`) holds one or more `<member part="…" count="C"/>`, each part at most once.
   - `count` (required, `C >= 1`) is how many copies of the part may be in that group, each group on its own: a copy that may go into either of two groups counts in both, so the counts of a part may add up to more than its `max`.
-- **`<colorRules>`:** Optional (non-empty when present). Contains `<allow pieceColor="cA" goalColor="cB"/>` pairs referencing `<color id="…">`: a piece cell of colour `cA` may fill a goal cell of colour `cB`. A neutral cell, on the piece or on the goal, fits any cell. A coloured piece cell fits a coloured goal cell **only when the pair is listed**, even when both have the same colour; without `<colorRules>`, no coloured piece cell fits a coloured goal cell. (This is BurrTools' rule since v1, `problem_c::placementAllowed`.)
 - **`<results>`:** Optional — the problem's results, **omitted when it has none** (unsolved); non-empty when present. Carries no `version` attribute and is read strictly (the whole file shares `<puzzle version="3">`, section 2.3).
 - **`<solveStatus>`** (in `<results>`): Optional — **omit completely when the problem is unsolved**. When present:
   - `state` (required):
@@ -535,7 +542,7 @@ Using symbolic names instead of integer table indices eliminates all dependence 
   - `<bevel lower="…" upper="…" atPlay="…"/>`: disassemblable at bevel `upper`, infeasible below `lower`, evaluated at play `atPlay`. Validates `0 <= lower <= upper < 0.5` and `0 < atPlay < 1`.
 - At most one of `<disassembly>` or `<disassemblySummary>` may appear:
   - Omitting both means disassembly was not computed or not stored.
-  - An empty `<disassembly/>` or `<disassemblySummary/>` denotes a verified **0-move** disassembly (valid only when the assembly contains a single placed piece or all placed pieces belong to one indivisible `<group>`).
+  - An empty `<disassembly/>` or `<disassemblySummary/>` denotes a verified **0-move** disassembly (valid only when the assembly contains a single placed piece or all placed pieces belong to one indivisible `<group>` of the `<goal>`).
 
 #### `<disassembly>`: a List of Moves and Exits
 
@@ -717,9 +724,10 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
     </shapes>
 
     <problems>
-      <problem id="prob1" name="Main" rotations="true">
+      <problem id="prob1" type="take-apart" name="Main">
         <physicalModel play="0.0126" bevel="0.032"/>
-        <goal shape="s3"/>
+        <movement rotations="true"/>
+        <assembled shape="s3"/>
         <parts>
           <part id="p1" shape="s1" count="1"/>
           <part id="p2" shape="s2" count="1"/>
@@ -777,7 +785,7 @@ Every v3 reader MUST enforce:
 1. **Strict numeric parsing (`std::from_chars`):** No `atoi`, no leading `+` on numbers, no trailing garbage, no overflow, no `NaN` or `Inf`.
 2. **Referential integrity:** Every `color`, `shape`, `part`, and `piece` ID must resolve to a defined ID in its enclosing scope; duplicate IDs in the same scope are rejected.
 3. **Geometry invariants:** Every `position`, `shift`, `by`, `direction`, and `size` is a 3-tuple; every kind in `kind` is in `[0, K)`; no cell appears twice in a `<shape>` (`kind` lists and `<cellArea>`s expanded), and all shapes together have at most $2^{24}$; `rot` belongs to the enclosing grid's turn group; sphere `q` is non-zero, primitive, and canonical-sign.
-4. **Problem invariants:** On `bricks` every `<problem>` has a `<physicalModel>`; on the other grids none has one, nor `rotations="true"`. `<results>` carries no `version` attribute and, when present, is non-empty. `<solverSettings>` and `<resume>` require `<solveStatus>`; `<solverSettings rotationMode>` requires `<solveStatus rotations>`, `"false"` exactly for `"off"`. Fixed `<part count="N">` has `N >= 1`; ranged `<part min="M" max="N">` has `0 <= M <= N` and `N >= 1`; `<assembly>` placed-copy counts satisfy `count <= max`. They may be below `min`: released files hold such solutions (a problem edited after its search), and a reader keeps them.
+4. **Problem invariants:** On `bricks` every `<problem>` has a `<physicalModel>`; on the other grids none has one, nor `<movement rotations="true"/>`. Every `<problem>` has a `type` this version knows. `<results>` carries no `version` attribute and, when present, is non-empty. `<solverSettings>` and `<resume>` require `<solveStatus>`; `<solverSettings rotationMode>` requires `<solveStatus rotations>`, `"false"` exactly for `"off"`. Fixed `<part count="N">` has `N >= 1`; ranged `<part min="M" max="N">` has `0 <= M <= N` and `N >= 1`; `<assembly>` placed-copy counts satisfy `count <= max`. They may be below `min`: released files hold such solutions (a problem edited after its search), and a reader keeps them.
 5. **Disassembly invariants:**
    - Empty `<disassembly/>` or `<disassemblySummary/>` is valid only when the assembly contains a single placed piece or all placed pieces belong to one indivisible `<group>`.
    - The last element of every list of moves (in `<disassembly>`, and in an `<exit>` that has one) is an `<exit>`.
@@ -814,7 +822,7 @@ Every v3 reader MUST enforce:
 | 8-bit turn indices (`TND = 255`) | Explicit symbolic `rot` names + primitive integer quaternions in `rot` for spheres |
 | `0xFFFFFFFF` sentinels & 32-bit `atoi` truncation | Omitted optional elements/attributes, 64-bit counters, `from_chars` |
 | `<shapes>` inside `<problem>`, `<bitmap>` for pairs | `<parts><part>`, `<colorRules><allow>` |
-| Dual group encoding, split resume state | One `<groups>` section; isolated `<resume>` block |
+| Dual group encoding, split resume state | One `<goal>` section with the `<group>`s; isolated `<resume>` block |
 | `±20000` sentinel destroying oblique removal directions | Explicit `<exit direction="…"/>` |
 | Unlabelled `left`/`removed` summary children | What is inside an `<exit>` belongs to the pieces that left, what follows it to the rest |
 | `piece 0` inversion hack | Unpinned `<slide>`/`<rotation>` naming the pieces that move |

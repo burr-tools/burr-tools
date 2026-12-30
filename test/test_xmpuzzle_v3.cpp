@@ -116,7 +116,7 @@ Document featureDocument(void)
   p.name = "Main";
   p.maxHoles = 2;
   p.physicalModel = PhysicalModel{0.0126, 0.032};
-  p.goal = "s2";
+  p.assembled = "s2";
   p.rotations = true;
   Part p1{"p1", "s1", 1, 1, {}};
   Part p2{"p2", "s1", 0, 3, {{"g1", 2}}};
@@ -208,11 +208,11 @@ const std::string base = R"(<puzzle version="3">
     <shape id="s2"><cell position="0 0 0" state="variable"/><cell position="1 0 0" state="variable"/><cell position="2 0 0" state="variable"/><cell position="0 1 0" state="variable"/><cell position="1 1 0" state="variable"/><cell position="2 1 0" state="variable"/><cell position="0 2 0" state="variable"/><cell position="1 2 0" state="variable"/><cell position="2 2 0" state="variable"/></shape>
   </shapes>
   <problems>
-    <problem id="prob1" maxHoles="1">
+    <problem id="prob1" type="take-apart">
       <physicalModel play="0.05" bevel="0.03"/>
-      <goal shape="s2"/>
+      <assembled shape="s2" maxHoles="1"/>
       <parts><part id="p1" shape="s1" count="2"/></parts>
-      <colorRules><allow pieceColor="c1" goalColor="c1"/></colorRules>
+      <colorRules><allow pieceColor="c1" assembledColor="c1"/></colorRules>
       <results>
       <solveStatus state="solved" assemblies="1" solutions="1" elapsedSeconds="0.5" rotations="false"/>
       <solutions>
@@ -358,8 +358,8 @@ TEST_CASE("v3: the codec streams solutions on write and read", "[v3][codec][stre
         "<grid type=\"spheres\"/>"
         "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
         "<problems>"
-        "<problem id=\"p0\"/>"
-        "<problem id=\"p1\">"
+        "<problem id=\"p0\" type=\"take-apart\"/>"
+        "<problem id=\"p1\" type=\"take-apart\">"
         "<parts><part id=\"a\" shape=\"s1\" count=\"1\"/></parts>"
         "<results>"
         "<solveStatus state=\"solved\" assemblies=\"1\" solutions=\"1\" elapsedSeconds=\"0\"/>"
@@ -439,9 +439,9 @@ TEST_CASE("v3: streaming reads the same wherever the reads split the file", "[v3
 
 TEST_CASE("v3: a copy may go into either of two groups", "[v3][codec]")
 {
-  const std::string xml = edit(base, "</parts>",
-                               "</parts><groups><group id=\"g1\"><member part=\"p1\" count=\"2\"/></group>"
-                               "<group id=\"g2\"><member part=\"p1\" count=\"3\"/></group></groups>");
+  const std::string xml = edit(base, "</colorRules>",
+                               "</colorRules><goal><group id=\"g1\"><member part=\"p1\" count=\"2\"/></group>"
+                               "<group id=\"g2\"><member part=\"p1\" count=\"3\"/></group></goal>");
   const Document d = read(xml);
   REQUIRE(d.problems[0].parts[0].groups.size() == 2);
   const Document back = read(write(d));
@@ -652,7 +652,7 @@ TEST_CASE("v3: markup longer than a read is streamed whole", "[v3][codec][stream
       "<!--" + longText + "-->"
       "<shapes><shape id=\"s1\" name=\"" + longText + "\"><cell position=\"0 0 0\"/></shape></shapes>"
       "<problems>"
-      "<problem id=\"p1\">"
+      "<problem id=\"p1\" type=\"take-apart\">"
       "<physicalModel play=\"0.002\" bevel=\"0.03\"/>"
       "<parts><part id=\"a\" shape=\"s1\" count=\"1\"/></parts>"
       "<results>"
@@ -683,7 +683,7 @@ TEST_CASE("v3: a streamed problem is checked before its solutions are handed on"
       "<grid type=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
       "<problems>"
-      "<problem id=\"p1\">"
+      "<problem id=\"p1\" type=\"take-apart\">"
       "<physicalModel play=\"0.002\" bevel=\"0.03\"/>"
       "<parts><part id=\"a\" shape=\"s9\" count=\"1\"/></parts>"
       "<results>"
@@ -780,8 +780,8 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     {"<grid type=\"bricks\"/>", "<grid id=\"bricks\"/>"},
     {"<grid type=\"bricks\"/>", "<grid type=\"hexagonal-prism\"/>"},
     {"<grid type=\"bricks\"/>", "<grid type=\"cairo-prism\"/>"},
-    {"<physicalModel play=\"0.05\" bevel=\"0.03\"/>\n      <goal shape=\"s2\"/>",
-     "<goal shape=\"s2\"/>\n      <physicalModel play=\"0.05\" bevel=\"0.03\"/>"},
+    {"<physicalModel play=\"0.05\" bevel=\"0.03\"/>\n      <assembled shape=\"s2\" maxHoles=\"1\"/>",
+     "<assembled shape=\"s2\" maxHoles=\"1\"/>\n      <physicalModel play=\"0.05\" bevel=\"0.03\"/>"},
     /* the model belongs to a problem, not to the puzzle */
     {"<grid type=\"bricks\"/>", "<grid type=\"bricks\"/><physicalModel play=\"0.05\" bevel=\"0.03\"/>"},
     {"<physicalModel play=\"0.05\" bevel=\"0.03\"/>", "<physicalModel play=\"1\" bevel=\"0.03\"/>"},
@@ -810,7 +810,14 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     {"<physicalModel play=\"0.05\" bevel=\"0.03\"/>", ""},
     {"play=\"0.05\" ", ""},
     {"play=\"0.05\" bevel=\"0.03\"/>", "play=\"0.05\"/>"},
-    {"maxHoles=\"1\"", "maxHoles=\"1\" rotations=\"1\""},
+    {"<assembled ", "<movement rotations=\"1\"/><assembled "},
+    {"<assembled ", "<movement/><assembled "},
+    {"<assembled ", "<movement rotations=\"true\" metric=\"line\"/><assembled "},
+    {"<parts>", "<movement rotations=\"true\"/><parts>"},
+    {" type=\"take-apart\"", ""},
+    {" type=\"take-apart\"", " type=\"sliding\""},
+    {" type=\"take-apart\"", " type=\"take-apart\" maxHoles=\"1\""},
+    {" type=\"take-apart\"", " type=\"take-apart\" rotations=\"true\""},
     {"play=\"0.05\"", "play=\"1\""},
     {"bevel=\"0.03\"", "bevel=\"0.48\""},
     /* colours */
@@ -840,22 +847,25 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     {"<workspace position=\"0 0 0\" size=\"3 3 3\"/>", "<workspace><param name=\"radius\" value=\"4\"/></workspace>"},
     {"<workspace position=\"0 0 0\" size=\"3 3 3\"/><cell position=\"0 0 0\"/>", "<cell position=\"5 5 5\"/><workspace position=\"0 0 0\" size=\"3 3 3\"/><cell position=\"0 0 0\"/>"},
     /* problems and parts */
-    {"<goal shape=\"s2\"/>", "<goal shape=\"s3\"/>"},
-    {"<goal shape=\"s2\"/>", "<result shape=\"s2\"/>"},
-    {"goalColor=\"c1\"/>", "goal=\"c1\"/>"},
+    {"<assembled shape=\"s2\"", "<assembled shape=\"s3\""},
+    {"<assembled shape=\"s2\"", "<goal shape=\"s2\""},
+    {"<assembled shape=\"s2\" maxHoles=\"1\"/>", "<assembled/>"},
+    {"</colorRules>", "</colorRules><groups><group id=\"g1\"><member part=\"p1\" count=\"1\"/></group></groups>"},
+    {"</parts>", "</parts><goal><group id=\"g1\"><member part=\"p1\" count=\"1\"/></group></goal>"},
+    {"assembledColor=\"c1\"/>", "goal=\"c1\"/>"},
     {"count=\"2\"", "count=\"2\" min=\"1\""},
     {"count=\"2\"", "min=\"0\" max=\"0\""},
     {"count=\"2\"", "min=\"3\" max=\"2\""},
     {"count=\"2\"", "count=\"0\""},
     /* groups: not empty, each id and each part of a group once, known parts */
     {"count=\"2\"/>", "count=\"2\"><group id=\"g1\" count=\"1\"/></part>"},
-    {"</parts>", "</parts><groups/>"},
-    {"</parts>", "</parts><groups><group id=\"g1\"/></groups>"},
-    {"</parts>", "</parts><groups><group id=\"g1\"><member part=\"p1\"/></group></groups>"},
-    {"</parts>", "</parts><groups><group id=\"g1\"><member part=\"p1\" count=\"0\"/></group></groups>"},
-    {"</parts>", "</parts><groups><group id=\"g1\"><member part=\"p9\" count=\"1\"/></group></groups>"},
-    {"</parts>", "</parts><groups><group id=\"g1\"><member part=\"p1\" count=\"1\"/><member part=\"p1\" count=\"1\"/></group></groups>"},
-    {"</parts>", "</parts><groups><group id=\"g1\"><member part=\"p1\" count=\"1\"/></group><group id=\"g1\"><member part=\"p1\" count=\"1\"/></group></groups>"},
+    {"</colorRules>", "</colorRules><goal/>"},
+    {"</colorRules>", "</colorRules><goal><group id=\"g1\"/></goal>"},
+    {"</colorRules>", "</colorRules><goal><group id=\"g1\"><member part=\"p1\"/></group></goal>"},
+    {"</colorRules>", "</colorRules><goal><group id=\"g1\"><member part=\"p1\" count=\"0\"/></group></goal>"},
+    {"</colorRules>", "</colorRules><goal><group id=\"g1\"><member part=\"p9\" count=\"1\"/></group></goal>"},
+    {"</colorRules>", "</colorRules><goal><group id=\"g1\"><member part=\"p1\" count=\"1\"/><member part=\"p1\" count=\"1\"/></group></goal>"},
+    {"</colorRules>", "</colorRules><goal><group id=\"g1\"><member part=\"p1\" count=\"1\"/></group><group id=\"g1\"><member part=\"p1\" count=\"1\"/></group></goal>"},
     {"shape=\"s1\" count", "shape=\"s9\" count"},
     {"<allow pieceColor=\"c1\"", "<allow pieceColor=\"c9\""},
     {"maxHoles=\"1\"", "maxHoles=\"-1\""},
@@ -944,12 +954,24 @@ TEST_CASE("v3: the reader is strict", "[v3][codec]")
     CHECK(failsWith(prism, "<physicalModel> needs the bricks grid"));
     const std::string noModel = edit(prism, "<physicalModel play=\"0.05\" bevel=\"0.03\"/>", "");
     CHECK(failsWith(noModel, "<rotation> needs the bricks grid"));
-    CHECK(failsWith(edit(noModel, "maxHoles=\"1\"", "rotations=\"true\""), "rotations=\"true\" needs the bricks grid"));
+    CHECK(failsWith(edit(noModel, "<assembled ", "<movement rotations=\"true\"/><assembled "), "rotations=\"true\" needs the bricks grid"));
   }
   /* whether the pieces may turn: false unless the file says so */
   CHECK_FALSE(read(base).problems[0].rotations);
-  CHECK_FALSE(read(edit(base, "maxHoles=\"1\"", "rotations=\"false\"")).problems[0].rotations);
-  CHECK(read(edit(base, "maxHoles=\"1\"", "rotations=\"true\"")).problems[0].rotations);
+  CHECK_FALSE(read(edit(base, "<assembled ", "<movement rotations=\"false\"/><assembled ")).problems[0].rotations);
+  CHECK(read(edit(base, "<assembled ", "<movement rotations=\"true\"/><assembled ")).problems[0].rotations);
+  /* every problem says its type; one of a later version is refused by name */
+  CHECK(failsWith(edit(base, " type=\"take-apart\"", " type=\"sliding\""), "problem type 'sliding' is not known"));
+  CHECK(failsWith(edit(base, " type=\"take-apart\"", ""), "type"));
+  /* a hole limit may be there before a shape is chosen */
+  {
+    const Document d = read(edit(base, "<assembled shape=\"s2\"", "<assembled"));
+    CHECK_FALSE(d.problems[0].assembled);
+    CHECK(d.problems[0].maxHoles == 1);
+    const Document back = read(write(d));
+    CHECK_FALSE(back.problems[0].assembled);
+    CHECK(back.problems[0].maxHoles == 1);
+  }
   /* the paused search's rotation mode agrees with whether it takes turns */
   {
     const std::string solving = edit(base, "state=\"solved\"", "state=\"solving\"");
@@ -1152,7 +1174,7 @@ TEST_CASE("v3: unified rot (named + quaternion), coordinated <step>, and <worksp
         "<puzzle version=\"3\">"
         "<grid type=\"bricks\"/>"
         "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
-        "<problems><problem id=\"pr1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><parts><part id=\"p1\" shape=\"s1\" count=\"1\"/></parts>"
+        "<problems><problem id=\"pr1\" type=\"take-apart\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><parts><part id=\"p1\" shape=\"s1\" count=\"1\"/></parts>"
         "<results><solutions><solution><assembly>"
         "<piece id=\"p1\" part=\"p1\" rot=\"x90\" shift=\"0 0 0\"/>"
         "</assembly></solution></solutions></results></problem></problems>"
@@ -2118,9 +2140,10 @@ TEST_CASE("v3: chunked streaming load matches full-DOM across examples and decoy
     </shape>
   </shapes>
   <problems>
-    <problem id="p1" name="first" rotations="true">
+    <problem id="p1" type="take-apart" name="first">
       <physicalModel play="0.07" bevel="0.04"/>
-      <goal shape="s1"/>
+      <movement rotations="true"/>
+      <assembled shape="s1"/>
       <parts><part id="pt1" shape="s1" count="1"/></parts>
       <results>
         <solveStatus state="solved" assemblies="3" solutions="3" elapsedSeconds="0.5"/>
@@ -2141,9 +2164,9 @@ TEST_CASE("v3: chunked streaming load matches full-DOM across examples and decoy
         </solutions>
       </results>
     </problem>
-    <problem id="p2" name="second">
+    <problem id="p2" type="take-apart" name="second">
       <physicalModel play="0.02" bevel="0.01"/>
-      <goal shape="s1"/>
+      <assembled shape="s1"/>
       <parts><part id="pt1" shape="s1" count="1"/></parts>
       <results>
         <solutions>
@@ -2196,7 +2219,7 @@ TEST_CASE("v3: chunked streaming fast-refuses newer versions and rejects malform
   const std::string baseHead =
       "<puzzle version=\"3\"><grid type=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
-      "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
+      "<problems><problem id=\"p1\" type=\"take-apart\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><assembled shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results>";
   const std::string oneSol =
@@ -2239,7 +2262,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
       "<meta><generator name=\"BurrTools\" version=\"0.9.0\"/></meta>"
       "<grid type=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
-      "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
+      "<problems><problem id=\"p1\" type=\"take-apart\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><assembled shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results><solutions>"
       "<solution assemblySeq=\"1\"><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" shift=\"0 0 0\"/></assembly></solution>"
@@ -2250,7 +2273,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
       "<meta><generator name=\"BurrTools\" version=\"0.9.0\"/></meta>"
       "<grid type=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
-      "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
+      "<problems><problem id=\"p1\" type=\"take-apart\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><assembled shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results><solutions>"
       "<solution assemblySeq=\"1\"><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" shift=\"0 0 0\"/></assembly></solution>"
@@ -2274,7 +2297,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
       "<puzzle version=\"1\"><gridType type=\"0\"/>"
       "<puzzle version=\"3\"><grid type=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
-      "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
+      "<problems><problem id=\"p1\" type=\"take-apart\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><assembled shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results><solutions>"
       "<solution><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" shift=\"0 0 0\"/></assembly></solution>"
@@ -2297,7 +2320,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
   const std::string unknownResultsWithSols =
       "<puzzle version=\"3\"><grid type=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
-      "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
+      "<problems><problem id=\"p1\" type=\"take-apart\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><assembled shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results version=\"4\"><solutions>"
       "<solution><assembly><piece id=\"pt1\" part=\"pt1\" rot=\"id\" shift=\"0 0 0\"/></assembly></solution>"
@@ -2305,7 +2328,7 @@ TEST_CASE("v3: chunked and whole-file agree on entity-encoded versions, v1 envel
   const std::string unknownResultsNoSols =
       "<puzzle version=\"3\"><grid type=\"bricks\"/>"
       "<shapes><shape id=\"s1\"><cell position=\"0 0 0\"/></shape></shapes>"
-      "<problems><problem id=\"p1\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><goal shape=\"s1\"/>"
+      "<problems><problem id=\"p1\" type=\"take-apart\"><physicalModel play=\"0.002\" bevel=\"0.03\"/><assembled shape=\"s1\"/>"
       "<parts><part id=\"pt1\" shape=\"s1\" count=\"1\"/></parts>"
       "<results version=\"4\"><solveStatus state=\"solved\" assemblies=\"1\" solutions=\"0\" elapsedSeconds=\"0\"/>"
       "</results></problem></problems></puzzle>";

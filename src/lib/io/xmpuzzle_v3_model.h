@@ -156,7 +156,8 @@ struct Shape {
 
 /* ---- problems (section 3.7) ---- */
 
-/** A part's membership of a group: a <member> of the file's <groups>. */
+/** A part's membership of a group: a <member> of a
+ *  <group> in the problem's <goal>. */
 struct PartGroup {
   std::string id;
   unsigned int count = 1;
@@ -175,7 +176,7 @@ struct Part {
 
 struct ColorRule {
   std::string pieceColor;
-  std::string goalColor;
+  std::string assembledColor;
 };
 
 enum class SolveState { Solving, Solved, Unknown };
@@ -315,6 +316,10 @@ struct Solution {
   std::optional<DisassemblySummary> summary;
 };
 
+/** The one problem type of version 3: the pieces make a shape and are then
+ *  taken apart. Later types come with a later version. */
+inline constexpr char problemType[] = "take-apart";
+
 struct Problem {
   std::string id;
   std::optional<std::string> name;
@@ -325,7 +330,7 @@ struct Problem {
    *  always there on bricks, never on the other grids */
   std::optional<PhysicalModel> physicalModel;
   /** the shape the pieces are to make */
-  std::optional<std::string> goal;
+  std::optional<std::string> assembled;
   std::vector<Part> parts;
   std::vector<ColorRule> colorRules;
   /* the results (in the file in <results>) */
