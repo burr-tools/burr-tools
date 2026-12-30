@@ -45,6 +45,15 @@ Compatibility Notes:
   them is lost, their disassembly starts again from the beginning, so one that
   takes longer than the solver is ever left running never finishes.
 
+Solver:
+- Piece groups: the number of copies of a piece that may be in a group is now
+  always a limit. It was ignored for pieces that are in one group only, so
+  more copies than allowed could stay together. Puzzles that set a number
+  below the number of copies can lose solutions, or get longer disassemblies.
+- Piece groups: solutions with a piece in several groups were missed, which
+  ones could depend on the number of threads and on the order of the shapes.
+  Solve such puzzles again.
+
 Files:
 - Puzzle files are compressed and decompressed with zlib-ng, which is
   several times faster than zlib; this shows on files with many solutions.

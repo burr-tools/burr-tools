@@ -68,6 +68,10 @@ class disassembler_a_c : public disassembler_c {
      */
     std::vector<unsigned short> piece2part;
 
+    /** How many copies of each part the current assembly uses. Of a part with
+     *  a count range these can be fewer than its maximum. */
+    std::vector<unsigned int> placedCopies;
+
     /**
      * the movement analysator we use.
      *
@@ -75,6 +79,8 @@ class disassembler_a_c : public disassembler_c {
      */
     std::unique_ptr<movementAnalysator_c> analyse;
 
+    /** the one group all pieces of the subproblem belong to whatever happens
+     *  to the others, 0 if there is none: they may stay together */
     unsigned short subProbGroup(const disassemblerNode_c * st, const std::vector<unsigned int> & pn, bool cond);
     bool subProbGrouping(const std::vector<unsigned int> & pn);
 
