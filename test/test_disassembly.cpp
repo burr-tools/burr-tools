@@ -1,5 +1,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "test_helpers.h"
 #include "lib/disassemblernode.h"
@@ -1808,4 +1809,88 @@ TEST_CASE("A disassembler told to stop gives up, says so, and then disassembles 
       CHECK(again->compare(expected.get()) == 0);
   }
   CHECK(someComeApart);
+}
+
+namespace {
+
+/* A 3x3x6 bar of a slab, a thicker slab and a hollow cube with a loose cube
+   inside. The shell and the cube never come apart, so an assembly is only
+   solved because group 1 lets those two stay together. The shell is in a
+   second group with the slab, so the disassembler can not tell the group from
+   the shell alone and has to ask grouping_c for an assignment.
+
+   The goal takes a place in the shape list but is no part: before it, shape
+   ids and part indices agree, behind it they are off by one. */
+std::unique_ptr<puzzle_c> trappedCubePuzzle(bool goalFirst) {
+  auto p = std::make_unique<puzzle_c>(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+
+  const auto addBox = [&p](unsigned int z) {
+    const unsigned int s = p->addShape(3, 3, z);
+    p->getShape(s)->setAll(voxel_c::VX_FILLED);
+    return s;
+  };
+
+  unsigned int goal = 0;
+  if (goalFirst)
+    goal = addBox(6);
+
+  const unsigned int slab = addBox(1);
+  const unsigned int thickSlab = addBox(2);
+  const unsigned int shell = addBox(3);
+  p->getShape(shell)->setState(1, 1, 1, voxel_c::VX_EMPTY);
+  const unsigned int cube = p->addShape(1, 1, 1);
+  p->getShape(cube)->setAll(voxel_c::VX_FILLED);
+
+  if (!goalFirst)
+    goal = addBox(6);
+
+  problem_c * problem = p->getProblem(p->addProblem());
+  problem->setResultId(goal);
+
+  // the parts are numbered in the order they are added
+  for (unsigned int shape : { slab, thickSlab, shell, cube })
+    problem->setShapeMaximum(shape, 1);
+  for (unsigned int shape : { slab, thickSlab, shell, cube })
+    problem->setShapeMinimum(shape, 1);
+
+  problem->setPartGroup(2, 1, 1);   // shell
+  problem->setPartGroup(3, 1, 1);   // cube
+  problem->setPartGroup(2, 2, 1);   // shell
+  problem->setPartGroup(0, 2, 1);   // slab
+
+  return p;
+}
+
+} // namespace
+
+TEST_CASE("A part in two groups is found by its part index, wherever the goal is in the shape list", "[disasm][group]") {
+  const bool goalFirst = GENERATE(true, false);
+  CAPTURE(goalFirst);
+
+  auto p = trappedCubePuzzle(goalFirst);
+  problem_c * problem = p->getProblem(0);
+  REQUIRE(problem->getNumberOfParts() == 4);
+  REQUIRE((problem->getShapeIdOfPart(0) == 0) == !goalFirst);
+
+  std::unique_ptr<assembler_c> assm(p->getGridType()->findAssembler(*problem, bttest::settings()));
+  REQUIRE(assm->createMatrix(false) == assembler_c::ERR_NONE);
+
+  struct Count : public assembler_cb {
+    const problem_c & problem;
+    unsigned int assemblies = 0;
+    unsigned int solutions = 0;
+    explicit Count(const problem_c & pr) : problem(pr) {}
+    bool assembly(std::unique_ptr<assembly_c> a) override {
+      assemblies++;
+      // a new one each time: grouping_c::reSet keeps the group counts used up
+      disassembler_0_c dis(problem, bttest::settings());
+      if (dis.disassemble(a.get()))
+        solutions++;
+      return true;
+    }
+  } cb(*problem);
+  assm->assemble(&cb);
+
+  CHECK(cb.assemblies == 4);
+  CHECK(cb.solutions == 4);
 }

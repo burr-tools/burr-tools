@@ -61,11 +61,12 @@ class disassembler_a_c : public disassembler_c {
     std::unique_ptr<grouping_c> groups;
 
     /**
-     * Converts piece number to the corresponding shape number.
+     * Converts piece number to the index of the part it is a copy of.
      *
-     * These are needed for the grouping functions
+     * The grouping functions work with part indices. These are not the
+     * shape ids: the goal, for example, is a shape but not a part.
      */
-    std::vector<unsigned short> piece2shape;
+    std::vector<unsigned short> piece2part;
 
     /**
      * the movement analysator we use.
