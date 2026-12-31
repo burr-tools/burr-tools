@@ -630,12 +630,12 @@ void replaceOnce(std::string & text, const std::string & from, const std::string
 TEST_CASE("problem: a saved solve state outside the enum loads as UNKNOWN",
           "[problem][lifecycle]") {
   SolvingFixture f = makeSolvingFixture(1, 1);
-  REQUIRE(f.problem->getSolveState() == SS_SOLVING);
+  f.problem->finishedSolving();   // a v2 file, which holds the state as a number
 
   for (const char * bad : {"7", "-3", "4"}) {
     INFO("state=" << bad);
     auto p = reloadEdited(*f.puzzle, [&](std::string & text) {
-      replaceOnce(text, "state=\"1\"", std::string("state=\"") + bad + "\"");
+      replaceOnce(text, "state=\"2\"", std::string("state=\"") + bad + "\"");
     });
     problem_c * pr = p->getProblem(0);
     CHECK(pr->getSolveState() == SS_UNKNOWN);
@@ -651,11 +651,10 @@ TEST_CASE("problem: a refused restore keeps SOLVING but can no longer start",
           "[problem][lifecycle]") {
   SolvingFixture f = makeSolvingFixture(1, 1);
   auto p = reloadEdited(*f.puzzle, [&](std::string & text) {
-    const size_t tag = text.find("<assembler version=\"");
-    REQUIRE(tag != std::string::npos);
-    const size_t start = tag + std::string("<assembler version=\"").size();
-    const size_t end = text.find('"', start);
-    text.replace(start, end - start, "0.0");
+    const std::string tag = "<resume engine=\"";
+    const size_t start = text.find(tag);
+    REQUIRE(start != std::string::npos);
+    text.insert(start + tag.size(), "0.0 ");
   });
   problem_c * pr = p->getProblem(0);
   REQUIRE(pr->getSolveState() == SS_SOLVING);
@@ -665,6 +664,32 @@ TEST_CASE("problem: a refused restore keeps SOLVING but can no longer start",
         == assembler_c::ERR_CAN_NOT_RESTORE_VERSION);
   CHECK(pr->getSolveState() == SS_SOLVING);
   CHECK_FALSE(pr->canStartSolving());
+}
+
+/* 0.8 wrote paused searches as v2: they still load, and are saved as v3 */
+TEST_CASE("problem: a paused search in a v2 file loads and is saved as v3", "[problem][lifecycle]") {
+  SolvingFixture f = makeSolvingFixture(1, 1);
+  CHECK(f.puzzle->needsV3());
+  f.problem->finishedSolving();
+  CHECK_FALSE(f.puzzle->needsV3());
+  auto p = reloadEdited(*f.puzzle, [](std::string & text) {
+    REQUIRE(text.find("<puzzle version=\"3\"") == std::string::npos);
+    replaceOnce(text, "state=\"2\"", "state=\"1\"");
+    const size_t end = text.find("</problem>");
+    REQUIRE(end != std::string::npos);
+    text.insert(end, "<assembler version=\"0.0\">1 2 3</assembler>");
+  });
+  REQUIRE(p->getProblem(0)->getSolveState() == SS_SOLVING);
+  CHECK(p->getProblem(0)->canStartSolving());
+  CHECK(p->needsV3());
+
+  auto again = reloadEdited(*p, [](std::string & text) {
+    CHECK(text.find("<puzzle version=\"3\">") != std::string::npos);
+    CHECK(text.find("<resume engine=\"0.0\">") != std::string::npos);
+    CHECK(text.find("<state>1 2 3</state>") != std::string::npos);
+  });
+  CHECK(again->getProblem(0)->getSolveState() == SS_SOLVING);
+  CHECK(again->getProblem(0)->canStartSolving());
 }
 
 /* ------------------------------------------------------------------ */

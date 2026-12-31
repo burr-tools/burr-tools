@@ -167,7 +167,7 @@ The v3 `<puzzle version="3">` versions the **entire** file — both the puzzle d
 ### 2.4 Write Policy
 
 - **Phased rollout on `master` (current):**
-  - **Default Save (`puzzleSaveFormat_e::Auto`, `puzzle_c::save(path)`):** Writes v3 inside the v2 compatibility envelope **when the puzzle holds what v2 cannot keep** (`needsV3`): on `bricks`, a problem whose pieces may turn (`rotations`), that has its own play and bevel, or whose search used turns; rotation moves (in a disassembly, or counted in a summary); or a measured clearance. As every loaded v3 problem on `bricks` has its own play and bevel, such a puzzle stays v3. All other puzzles (across all five grids of section 3.3) continue saving as plain v2 for now.
+  - **Default Save (`puzzleSaveFormat_e::Auto`, `puzzle_c::save(path)`):** Writes v3 inside the v2 compatibility envelope **when the puzzle holds what v2 cannot keep** (`needsV3`): a paused search, on any grid (v2 has no place for its `<solverSettings>`, and it could not go on as it was started); on `bricks`, a problem whose pieces may turn (`rotations`), that has its own play and bevel, or whose search used turns; rotation moves (in a disassembly, or counted in a summary); or a measured clearance. As every loaded v3 problem on `bricks` has its own play and bevel, such a puzzle stays v3. All other puzzles (across all five grids of section 3.3) continue saving as plain v2 for now.
   - **Explicit Save as v3 (`puzzleSaveFormat_e::V3` and `burrTxt -w <file> --v3`):** Forces writing v3 inside the v2 compatibility envelope for **any** puzzle, on every grid of section 3.3, allowing full end-to-end testing before v3 becomes the default.
 - **Future default:** Once v3 has been exercised across all puzzle types, flip default Save to always write v3-in-v2 with an optional explicit *Legacy v2* export where compatible.
 
@@ -839,7 +839,7 @@ Every v3 reader MUST enforce:
 |---|---|
 | **Architecture** | Dedicated standalone v3 C++20 data model structs + strict `pugixml` v3 XML codec in `src/lib/io/`, bridged to `puzzle_c::load` / `puzzle_c::save` via `xmpuzzle_v3_bridge`. |
 | **Legacy v1–v2 files** | Continue to be read by the existing v1/v2 reader in `src/lib/puzzle.cpp`; provisional unreleased `<puzzle version="3">` is dropped per [`llm_docs/compatibility.md`](../llm_docs/compatibility.md). |
-| **Default write trigger (`Auto`)** | `puzzleSaveFormat_e::Auto` (default `puzzle_c::save(path)`) writes v3-in-v2 **only** when a puzzle has any rotation data or a measured clearance (`needsV3`, section 2.4). |
+| **Default write trigger (`Auto`)** | `puzzleSaveFormat_e::Auto` (default `puzzle_c::save(path)`) writes v3-in-v2 **only** when a puzzle has a paused search, any rotation data or a measured clearance (`needsV3`, section 2.4). |
 | **Explicit Save as v3** | `puzzle_c::save(path, puzzleSaveFormat_e)` (`Auto`, `V2`, `V3`), `puzzle_c::saveV3(path)`, and `--v3` alongside `-w` in `burrTxt`, supporting every grid of section 3.3. |
 | **Non-brick grids** | `v3_grids.{h,cpp}` and `xmpuzzle_v3_bridge.{h,cpp}` implement the normative `(n, k)` lattice basis and cell-kind numbering tables in Appendix A and the exact grid mapping in A.4. |
 | **Shape coordinates on save** | Preserve shapes' editor `(x, y, z)` coordinates on save (absorbing `voxel_c` hotspot `(hx, hy, hz)` into the piece's `shift`). On load into `voxel_c`, shift only if a shape contains negative coordinates (absorbing it into the piece's `shift`). |

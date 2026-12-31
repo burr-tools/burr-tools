@@ -1477,7 +1477,7 @@ void TestSolver::aContinueThatResetsTheSearchMarksTheFileUnsaved() {
     std::ostringstream out;
     f.app->document()->session().puzzle().save(out);
     std::string text = out.str();
-    const std::string tag = "<assembler version=\"";
+    const std::string tag = "<resume engine=\"";
     const size_t at = text.find(tag);
     QVERIFY(at != std::string::npos);
     text.insert(at + tag.size(), "stale ");       // a version no assembler writes

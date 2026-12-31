@@ -58,8 +58,8 @@ std::unique_ptr<puzzle_c> fromV3(const Document & doc);
 std::unique_ptr<puzzle_c> loadStreaming(std::string_view initial, std::istream & in, size_t targetChunk);
 
 /** Whether the puzzle has something only a v3 file keeps (the trigger of
- *  puzzleSaveFormat_e::Auto): on the cube grid a problem whose pieces may
- *  rotate, that has its own play and bevel, or that was searched with turns;
+ *  puzzleSaveFormat_e::Auto): a paused search, whose settings v2 has no
+ *  place for; on the cube grid a problem whose pieces may rotate, that has its own play and bevel, or that was searched with turns;
  *  turns in a disassembly or its summary; a measured clearance. */
 bool needsV3(const puzzle_c & puzzle);
 

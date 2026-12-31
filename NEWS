@@ -116,6 +116,9 @@ Solving:
   take -t N (Arne Köhn)
 - Paused or stopped parallel searches can be saved to the file and
   continued later, without repeating solutions already found (Arne Köhn)
+- A puzzle with a paused search is saved in the new file format, which also
+  keeps the solver settings the search goes on with. BurrTools 0.8 cannot
+  open such a file (Arne Köhn)
 - The progress bar advances smoothly and in proportion to time, covers
   both assembly and disassembly, and holds steady when a solve is paused
   (Tom Burns)

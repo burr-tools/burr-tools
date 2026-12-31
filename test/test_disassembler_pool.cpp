@@ -253,8 +253,14 @@ TEST_CASE("problem: stashed assemblies survive save and reload", "[stash][roundt
   const gridType_c * gt = problem->getPuzzle().getGridType();
   REQUIRE(gt != nullptr);
 
-  // Build valid (all non-placed) assemblies: the loader requires exactly
-  // one placement entry per part.
+  // Only a paused search has stashed assemblies. They are part of its state,
+  // which makes the file v3.
+  problem->removeAllSolutions();
+  problem->setAssembler(std::make_unique<assembler_0_c>(*problem, bttest::settings()));
+  REQUIRE(problem->getSolveState() == SS_SOLVING);
+
+  // One placement entry per piece; an assembly in a file has at least one
+  // piece that is placed.
   unsigned int pieces = 0;
   for (unsigned int i = 0; i < problem->getNumberOfParts(); i++)
     pieces += problem->getPartMaximum(i);
@@ -263,7 +269,8 @@ TEST_CASE("problem: stashed assemblies survive save and reload", "[stash][roundt
   std::vector<std::unique_ptr<assembly_c>> v;
   for (int k = 0; k < 3; k++) {
     auto a = std::make_unique<assembly_c>(gt);
-    for (unsigned int i = 0; i < pieces; i++)
+    a->addPlacement(0, k, 0, 0);
+    for (unsigned int i = 1; i < pieces; i++)
       a->addNonPlacement();
     v.push_back(std::move(a));
   }
@@ -281,8 +288,12 @@ TEST_CASE("problem: stashed assemblies survive save and reload", "[stash][roundt
   REQUIRE(restoredProblem != nullptr);
   std::vector<std::unique_ptr<assembly_c>> back = restoredProblem->takeStashedAssemblies();
   REQUIRE(back.size() == 3);
-  for (const auto &a : back) {
-    CHECK(a != nullptr);
+  for (int k = 0; k < 3; k++) {
+    REQUIRE(back[k] != nullptr);
+    REQUIRE(back[k]->placementCount() == pieces);
+    CHECK(back[k]->isPlaced(0));
+    CHECK(back[k]->getX(0) == k);
+    CHECK_FALSE(back[k]->isPlaced(1));
   }
 }
 
@@ -659,10 +670,13 @@ TEST_CASE("solveThread_c: a paused search saved as v3 goes on with its settings"
   again.removeAllSolutions();
   CHECK_FALSE(again.getSearchSettings());
 
-  // a v2 file has no place for them
-  std::stringstream v2;
-  p->save(v2, puzzleSaveFormat_e::V2);
-  CHECK_FALSE(puzzle_c::load(v2)->getProblem(0)->getSearchSettings());
+  // a v2 file has no place for them, so a paused search is never saved as one
+  std::stringstream v2, any;
+  CHECK_THROWS(p->save(v2, puzzleSaveFormat_e::V2));
+  p->save(any);
+  const auto saved = puzzle_c::load(any);
+  REQUIRE(saved->getProblem(0)->getSearchSettings());
+  CHECK(*saved->getProblem(0)->getSearchSettings() == set);
 }
 
 TEST_CASE("solveThread_c: a limit times keep-every beyond 32 bits does not hang", "[solvethread]") {
