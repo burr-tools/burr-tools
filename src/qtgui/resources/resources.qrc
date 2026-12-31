@@ -145,5 +145,6 @@
   <file>cursors/button-paint.template.svg</file>
   <file>cursors/icon-cursor-erase.template.svg</file>
   <file>cursors/icon-cursor-paint.template.svg</file>
+  <file alias="app/burrtools.png">../../../linux/icons/hicolor/128x128/apps/burrtools.png</file>
 </qresource>
 </RCC>

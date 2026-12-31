@@ -1,0 +1,25 @@
+<!DOCTYPE RCC>
+<!-- What burrtools gives a desktop on Linux or a BSD: its windows' icon
+     (main.cpp), and what Settings registers puzzle files with (filetype.cpp) -->
+<RCC>
+<qresource prefix="/burrtools/linux">
+  <file alias="burrtools.desktop">../../../linux/burrtools.desktop</file>
+  <file alias="burrtools-mime.xml">../../../linux/burrtools-mime.xml</file>
+  <file alias="icons/hicolor/16x16/apps/burrtools.png">../../../linux/icons/hicolor/16x16/apps/burrtools.png</file>
+  <file alias="icons/hicolor/22x22/apps/burrtools.png">../../../linux/icons/hicolor/22x22/apps/burrtools.png</file>
+  <file alias="icons/hicolor/24x24/apps/burrtools.png">../../../linux/icons/hicolor/24x24/apps/burrtools.png</file>
+  <file alias="icons/hicolor/32x32/apps/burrtools.png">../../../linux/icons/hicolor/32x32/apps/burrtools.png</file>
+  <file alias="icons/hicolor/48x48/apps/burrtools.png">../../../linux/icons/hicolor/48x48/apps/burrtools.png</file>
+  <file alias="icons/hicolor/64x64/apps/burrtools.png">../../../linux/icons/hicolor/64x64/apps/burrtools.png</file>
+  <file alias="icons/hicolor/128x128/apps/burrtools.png">../../../linux/icons/hicolor/128x128/apps/burrtools.png</file>
+  <file alias="icons/hicolor/256x256/apps/burrtools.png">../../../linux/icons/hicolor/256x256/apps/burrtools.png</file>
+  <file alias="icons/hicolor/16x16/mimetypes/application-x-burrtools-puzzle.png">../../../linux/icons/hicolor/16x16/mimetypes/application-x-burrtools-puzzle.png</file>
+  <file alias="icons/hicolor/22x22/mimetypes/application-x-burrtools-puzzle.png">../../../linux/icons/hicolor/22x22/mimetypes/application-x-burrtools-puzzle.png</file>
+  <file alias="icons/hicolor/24x24/mimetypes/application-x-burrtools-puzzle.png">../../../linux/icons/hicolor/24x24/mimetypes/application-x-burrtools-puzzle.png</file>
+  <file alias="icons/hicolor/32x32/mimetypes/application-x-burrtools-puzzle.png">../../../linux/icons/hicolor/32x32/mimetypes/application-x-burrtools-puzzle.png</file>
+  <file alias="icons/hicolor/48x48/mimetypes/application-x-burrtools-puzzle.png">../../../linux/icons/hicolor/48x48/mimetypes/application-x-burrtools-puzzle.png</file>
+  <file alias="icons/hicolor/64x64/mimetypes/application-x-burrtools-puzzle.png">../../../linux/icons/hicolor/64x64/mimetypes/application-x-burrtools-puzzle.png</file>
+  <file alias="icons/hicolor/128x128/mimetypes/application-x-burrtools-puzzle.png">../../../linux/icons/hicolor/128x128/mimetypes/application-x-burrtools-puzzle.png</file>
+  <file alias="icons/hicolor/256x256/mimetypes/application-x-burrtools-puzzle.png">../../../linux/icons/hicolor/256x256/mimetypes/application-x-burrtools-puzzle.png</file>
+</qresource>
+</RCC>

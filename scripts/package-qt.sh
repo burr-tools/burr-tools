@@ -19,7 +19,7 @@ set -euo pipefail
 
 BUILD="${1:-build-rel}"
 OUT="${2:-artifacts/qt}"
-VERSION="${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
+VERSION="${VERSION:-$(scripts/version.sh)}"
 ARCH="$(uname -m)"
 # Qt Quick Controls styles other than Basic, which main() sets and the
 # program never leaves
@@ -43,7 +43,7 @@ smoke() {
 case "$(uname -s)" in
 
   Darwin)
-    scripts/make-macos-app.sh "$BUILD/burrtools" BurrTools org.burrtools.burrtools Owner "$WORK" "$VERSION"
+    scripts/make-macos-app.sh "$BUILD/burrtools" BurrTools org.burrtools.burrtools Owner BurrTools "$WORK" "$VERSION"
     APP="$WORK/BurrTools.app/Contents"
     macdeployqt "$WORK/BurrTools.app" -qmldir=src/qtgui/qml
     # what the QML imports pull in but the program never loads: the other
@@ -87,19 +87,6 @@ case "$(uname -s)" in
       curl -fsSL --retry 5 -o "$WORK/tools/$(basename "$t")" "https://github.com/$t"
     done
     chmod +x "$WORK/tools/"*
-    # linuxdeploy takes square icons of the usual sizes only; the source is
-    # neither (1066 x 1093), so fit it into 256 and pad it out square
-    convert mac/icon-source.png -resize 256x256 -background none -gravity center -extent 256x256 \
-      "$WORK/burrtools.png"
-    cat > "$WORK/burrtools.desktop" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=BurrTools
-Comment=Design and solve interlocking burr puzzles
-Exec=burrtools
-Icon=burrtools
-Categories=Game;LogicGame;Education;
-DESKTOP
     export PATH="$WORK/tools:$PATH"       # the Qt plugin is found by name
     export APPIMAGE_EXTRACT_AND_RUN=1     # CI runners and containers have no FUSE
     export QML_SOURCES_PATHS="$PWD/src/qtgui/qml"
@@ -115,9 +102,14 @@ DESKTOP
     linuxdeploy-x86_64.AppImage --appdir "$APPDIR" \
       --deploy-deps-only "$APPDIR/usr/plugins/$EGL" \
       --executable "$BUILD/burrtools" \
-      --desktop-file "$WORK/burrtools.desktop" \
-      --icon-file "$WORK/burrtools.png" \
+      --desktop-file linux/burrtools.desktop \
+      --icon-file linux/icons/hicolor/256x256/apps/burrtools.png \
       --plugin qt
+    # the other sizes, the puzzle files' icon and type, for the tools that put
+    # an AppImage into the desktop's menus
+    mkdir -p "$APPDIR/usr/share/icons" "$APPDIR/usr/share/mime/packages"
+    cp -r linux/icons/hicolor "$APPDIR/usr/share/icons/"
+    cp linux/burrtools-mime.xml "$APPDIR/usr/share/mime/packages/burrtools.xml"
     # what the program never loads: the other styles, networking and TLS
     # plugins, and Qt's translations
     for style in $STYLES; do

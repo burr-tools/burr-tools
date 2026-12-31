@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The type of puzzle files, for the desktop's list of file types. Their icon
+     is linux/icons/hicolor/*/mimetypes/application-x-burrtools-puzzle. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-burrtools-puzzle">
+    <comment>BurrTools puzzle</comment>
+    <icon name="application-x-burrtools-puzzle"/>
+    <glob pattern="*.xmpuzzle"/>
+  </mime-type>
+</mime-info>

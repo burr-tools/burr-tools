@@ -54,6 +54,11 @@ class SettingsController : public QObject {
   Q_PROPERTY(bool areaMode READ areaMode WRITE setAreaMode NOTIFY changed FINAL)
   // Help > Check for updates, at launch too (at most daily; legacy checkForUpdates)
   Q_PROPERTY(bool checkForUpdates READ checkForUpdates WRITE setCheckForUpdates NOTIFY changed FINAL)
+  /* puzzle files open with this program and have its document icon
+   * (filetype.h). Kept by the system, not in the settings file, and no reset
+   * touches it; `...Offered` is false where the app bundle sees to it */
+  Q_PROPERTY(bool openPuzzleFiles READ openPuzzleFiles WRITE setOpenPuzzleFiles NOTIFY changed FINAL)
+  Q_PROPERTY(bool openPuzzleFilesOffered READ openPuzzleFilesOffered CONSTANT FINAL)
   Q_PROPERTY(bool showViewCube READ showViewCube WRITE setShowViewCube NOTIFY changed FINAL)
   Q_PROPERTY(bool reverseScroll READ reverseScroll WRITE setReverseScroll NOTIFY changed FINAL)
   Q_PROPERTY(QString rotationMethod READ rotationMethod WRITE setRotationMethod NOTIFY changed FINAL)
@@ -120,6 +125,9 @@ public:
   void setTooltips(bool v);
   bool checkForUpdates(void) const;
   void setCheckForUpdates(bool v);
+  bool openPuzzleFiles(void) const;
+  void setOpenPuzzleFiles(bool v);
+  bool openPuzzleFilesOffered(void) const;
   long long updateLastCheck(void) const;
   void setUpdateLastCheck(long long epochSeconds);
   int updateSkippedVersion(void) const;
@@ -178,6 +186,8 @@ signals:
 
   void changed(void);
   void colourViewChanged(void);
+  /* what a setting could not do by itself, for the message dialog */
+  void messageRequested(const QString & title, const QString & text);
 
 private:
 

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>BurrTools</title>
+  <defs><linearGradient id="p" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#efe8da"/></linearGradient></defs>
+  <path d="M232 60H640L840 260V924a40 40 0 0 1-40 40H232a40 40 0 0 1-40-40V100a40 40 0 0 1 40-40Z" fill="url(#p)" stroke="#8d8471" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M640 60V220a40 40 0 0 0 40 40H840Z" fill="#d6cbb4" stroke="#8d8471" stroke-width="10" stroke-linejoin="round"/>
+  <path fill="#1b140a" stroke="#1b140a" stroke-width="14" stroke-linejoin="round" d="M749.8 671L656.3 725L656.3 779L562.8 833L469.2 779L422.5 806L329 752L329 644L282.2 617L282.2 509L375.7 455L375.7 401L469.2 347L562.8 401L609.5 374L703 428L703 536L749.8 563Z"/>
+  <g stroke="#1b140a" stroke-width="7" stroke-linejoin="round">
+    <path fill="#ff6fb0" d="M516 536L422.5 590L329 536L422.5 482ZM656.3 455L562.8 401L609.5 374L703 428Z"/>
+    <path fill="#1fb488" d="M516 536L469.2 509L469.2 455L562.8 509L562.8 617L516 590ZM516 752L562.8 779L562.8 833L469.2 779Z"/>
+    <path fill="#1fb488" d="M469.2 455L469.2 509L422.5 482L375.7 509L375.7 401Z"/>
+    <path fill="#4fdcae" d="M469.2 455L562.8 401L656.3 455L562.8 509Z"/>
+    <path fill="#4fdcae" d="M469.2 455L375.7 401L469.2 347L562.8 401Z"/>
+    <path fill="#a81f62" d="M516 536L516 590L469.2 617L469.2 671L422.5 698L422.5 590ZM703 536L656.3 509L656.3 455L703 428Z"/>
+    <path fill="#0f7a5e" d="M562.8 617L562.8 509L656.3 455L656.3 563ZM656.3 779L562.8 833L562.8 779L656.3 725Z"/>
+    <path fill="#ffc24d" d="M516 590L562.8 617L609.5 590L656.3 617L562.8 671L469.2 617ZM375.7 509L329 536L282.2 509L375.7 455Z"/>
+    <path fill="#ffc24d" d="M656.3 617L609.5 590L656.3 563L656.3 509L749.8 563Z"/>
+    <path fill="#c47d14" d="M656.3 617L749.8 563L749.8 671L656.3 725Z"/>
+    <path fill="#c47d14" d="M656.3 617L656.3 725L562.8 779L562.8 671Z"/>
+    <path fill="#f0a832" d="M562.8 671L562.8 779L469.2 725L469.2 617ZM329 644L282.2 617L282.2 509L329 536Z"/>
+    <path fill="#a81f62" d="M422.5 698L469.2 671L469.2 725L516 752L422.5 806Z"/>
+    <path fill="#e8388a" d="M422.5 698L422.5 806L329 752L329 644Z"/>
+    <path fill="#e8388a" d="M422.5 698L329 644L329 536L422.5 590Z"/>
+  </g>
+</svg>

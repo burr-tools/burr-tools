@@ -4,20 +4,24 @@
 # create-macos-bundle.sh (BurrTools Legacy) and package-qt.sh (BurrTools,
 # which then gets its Qt).
 #
-# usage: scripts/make-macos-app.sh <program> <name> <bundle id> <rank> <output dir> <version>
+# usage: scripts/make-macos-app.sh <program> <name> <bundle id> <rank> <icon in mac/> <output dir> <version>
 #        (run from the project root; the output dir must hold no such app yet)
 #
 # The rank decides which app Finder opens an .xmpuzzle file with when both
 # are installed: Owner before Alternate.
 set -euo pipefail
 
-USAGE="usage: make-macos-app.sh <program> <name> <bundle id> <rank> <output dir> <version>"
+USAGE="usage: make-macos-app.sh <program> <name> <bundle id> <rank> <icon in mac/> <output dir> <version>"
 PROGRAM="${1:?$USAGE}"
 NAME="${2:?$USAGE}"
 ID="${3:?$USAGE}"
 RANK="${4:?$USAGE}"
-OUT="${5:?$USAGE}"
-VERSION="${6:?$USAGE}"
+ICON="${5:?$USAGE}"
+OUT="${6:?$USAGE}"
+VERSION="${7:?$USAGE}"
+# macOS wants numbers: no "v", and for the build version no suffix either
+SHORT_VERSION="${VERSION#v}"
+BUNDLE_VERSION="${SHORT_VERSION%%-*}"
 
 BUNDLE="${OUT}/${NAME}.app"
 EXE="$(basename "${PROGRAM}")"
@@ -28,8 +32,8 @@ fi
 mkdir -p "${BUNDLE}/Contents/MacOS" "${BUNDLE}/Contents/Resources"
 cp "${PROGRAM}" "${BUNDLE}/Contents/MacOS/${EXE}"
 chmod +x "${BUNDLE}/Contents/MacOS/${EXE}"
-# made by scripts/make-macos-icons.sh
-cp mac/BurrTools.icns mac/BurrToolsDoc.icns "${BUNDLE}/Contents/Resources/"
+# made by design/app-icon/make-icons.js, legacy's by scripts/make-macos-icons.sh
+cp "mac/${ICON}.icns" mac/BurrToolsDoc.icns "${BUNDLE}/Contents/Resources/"
 # the macOS the binary was linked for (-Dmacos_deployment_target,
 # -Dqt_macos_deployment_target), not a copy of the default that a build
 # with another target would contradict
@@ -52,11 +56,11 @@ cat > "${BUNDLE}/Contents/Info.plist" << EOF
 	<key>CFBundleDisplayName</key>
 	<string>${NAME}</string>
 	<key>CFBundleIconFile</key>
-	<string>BurrTools</string>
+	<string>${ICON}</string>
 	<key>CFBundleVersion</key>
-	<string>${VERSION}</string>
+	<string>${BUNDLE_VERSION}</string>
 	<key>CFBundleShortVersionString</key>
-	<string>${VERSION}</string>
+	<string>${SHORT_VERSION}</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleSignature</key>

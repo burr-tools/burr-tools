@@ -1,7 +1,5 @@
 project('burrtools', 'cpp', 'c',
-	version: run_command('sh', '-c', 
-	                     'git describe --tags --always --dirty 2>/dev/null || echo 0.8.0-unknown',
-	                     check: false).stdout().strip(),
+	version: run_command('sh', 'scripts/version.sh', check: true).stdout().strip(),
 	
 	default_options : [
 	  'c_std=c11',
@@ -409,8 +407,9 @@ manifold_dep = manifold_proj.dependency('manifold')
 
 inc = include_directories('src')
 
-# The version git describe produced at configure time, for the About box and
-# the update check, and for the files it saves. Like the project version itself, it refreshes on
+# The version scripts/version.sh gave at configure time, for the About box and
+# the update check, and for the files it saves. Like the project version itself,
+# it refreshes on
 # reconfigure, not on every commit.
 version_conf = configuration_data()
 version_conf.set_quoted('BURRTOOLS_VERSION', meson.project_version())
@@ -665,6 +664,13 @@ if not meson.is_cross_build()
     timeout: 300,
     workdir: meson.project_source_root(),
   )
+
+  # the version of tagged, untagged and git-less sources (scripts/version.sh)
+  test('version_script',
+    find_program('python3'),
+    args: [meson.project_source_root() / 'test/version_script.py'],
+    suite: 'fast',
+    timeout: 60)
 
   # the solvers reading the puzzle from stdin, piped compressed or plain
   test('cli_stdin',

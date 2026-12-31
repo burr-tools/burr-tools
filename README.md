@@ -1,3 +1,5 @@
+<img src="linux/icons/hicolor/128x128/apps/burrtools.png" width="96" height="96" align="right" alt="">
+
 This repository contains the BurrTools code with some modernisations
 to make it run on modern systems.
 

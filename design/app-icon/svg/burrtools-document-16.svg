@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>BurrTools</title>
+  <defs><linearGradient id="p" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#efe8da"/></linearGradient></defs>
+  <path d="M160 32H608L864 288V992H160Z" fill="url(#p)" stroke="#8d8471" stroke-width="64" stroke-linejoin="round"/>
+  <path d="M608 32V288H864Z" fill="#d6cbb4" stroke="#8d8471" stroke-width="64" stroke-linejoin="round"/>
+  <path fill="#1b140a" stroke="#1b140a" stroke-width="7" stroke-linejoin="round" d="M816.5 713.5L694.7 783.8L694.7 854.2L572.9 924.5L451.1 854.2L390.2 889.3L268.4 819L268.4 678.3L207.5 643.2L207.5 502.5L329.3 432.2L329.3 361.8L451.1 291.5L572.9 361.8L633.8 326.7L755.6 397L755.6 537.7L816.5 572.8Z"/>
+  <g stroke="#1b140a" stroke-width="3.5" stroke-linejoin="round">
+    <path fill="#ff6fb0" d="M512 537.7L390.2 608L268.4 537.7L390.2 467.3ZM694.7 432.2L572.9 361.8L633.8 326.7L755.6 397Z"/>
+    <path fill="#1fb488" d="M512 537.7L390.2 467.3L329.3 502.5L329.3 361.8L572.9 502.5L572.9 643.2L512 608ZM512 819L572.9 854.2L572.9 924.5L451.1 854.2Z"/>
+    <path fill="#4fdcae" d="M329.3 361.8L451.1 291.5L694.7 432.2L572.9 502.5Z"/>
+    <path fill="#a81f62" d="M512 537.7L512 608L451.1 643.2L451.1 783.8L512 819L390.2 889.3L390.2 608ZM755.6 537.7L694.7 502.5L694.7 432.2L755.6 397Z"/>
+    <path fill="#0f7a5e" d="M572.9 643.2L572.9 502.5L694.7 432.2L694.7 572.8ZM694.7 854.2L572.9 924.5L572.9 854.2L694.7 783.8Z"/>
+    <path fill="#ffc24d" d="M512 608L572.9 643.2L694.7 572.8L694.7 502.5L816.5 572.8L572.9 713.5L451.1 643.2ZM329.3 502.5L268.4 537.7L207.5 502.5L329.3 432.2Z"/>
+    <path fill="#c47d14" d="M816.5 572.8L816.5 713.5L572.9 854.2L572.9 713.5Z"/>
+    <path fill="#f0a832" d="M572.9 713.5L572.9 854.2L451.1 783.8L451.1 643.2ZM268.4 678.3L207.5 643.2L207.5 502.5L268.4 537.7Z"/>
+    <path fill="#e8388a" d="M390.2 889.3L268.4 819L268.4 537.7L390.2 608Z"/>
+  </g>
+</svg>

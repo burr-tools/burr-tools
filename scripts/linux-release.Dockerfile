@@ -13,7 +13,7 @@ FROM ubuntu:22.04
 ENV DEBIAN_FRONTEND=noninteractive
 # the libxcb-* and libxkbcommon-x11 libraries go into the AppImage
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl git xz-utils pkg-config python3 python3-pip file binutils imagemagick ccache \
+      ca-certificates curl git xz-utils pkg-config python3 python3-pip file binutils ccache \
       gcc-12 g++-12 cmake ninja-build \
       libgl-dev libopengl-dev libegl-dev libglu1-mesa-dev libvulkan-dev libfontconfig-dev libfreetype-dev libdbus-1-3 \
       libx11-dev libxext-dev libxfixes-dev libxi-dev libxrender-dev libxft-dev libxinerama-dev libxcursor-dev \

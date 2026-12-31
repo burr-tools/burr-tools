@@ -14,7 +14,7 @@ set -euo pipefail
 QT_ZIP="${1:?usage: create-macos-bundle.sh <app zip> <burrtools-legacy> <output dir> [version]}"
 LEGACY_EXE="${2:?usage: create-macos-bundle.sh <app zip> <burrtools-legacy> <output dir> [version]}"
 OUT="${3:?usage: create-macos-bundle.sh <app zip> <burrtools-legacy> <output dir> [version]}"
-VERSION="${4:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
+VERSION="${4:-$(scripts/version.sh)}"
 
 # Name artifacts after the architecture they were actually built for, so an
 # Apple Silicon build is never mistaken for an Intel one on the release page.
@@ -31,7 +31,7 @@ trap 'rm -rf "${DMG_DIR}"' EXIT
 
 # BurrTools.app as it was packed, with its Qt inside
 ditto -x -k "${QT_ZIP}" "${DMG_DIR}"
-scripts/make-macos-app.sh "${LEGACY_EXE}" "BurrTools Legacy" org.burrtools.burrtools-legacy Alternate "${DMG_DIR}" "${VERSION}"
+scripts/make-macos-app.sh "${LEGACY_EXE}" "BurrTools Legacy" org.burrtools.burrtools-legacy Alternate BurrToolsLegacy "${DMG_DIR}" "${VERSION}"
 
 # BurrTools.app starts on its own: its window drawn once
 SMOKE="$(mktemp -d)"

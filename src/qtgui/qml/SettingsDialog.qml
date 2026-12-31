@@ -67,7 +67,10 @@ BtDialog {
               desc: qsTr("Letter and number keys without Ctrl or Alt: O and P for orbit and pan, F to fit, E for 3D edit mode, 1–4 for the tools. Turn them off if you type by voice or one key at a time and they get in the way; the buttons and menus do the same.") },
             { key: "checkForUpdates", prop: "checkForUpdates", type: "switch", title: qsTr("Check for updates at launch"),
               desc: qsTr("At most once a day, ask GitHub whether a newer BurrTools release exists and offer its release notes. Help › Check for updates asks at any time.") }
-        ] },
+        ].concat(App.settings.openPuzzleFilesOffered ? [
+            { key: "openPuzzleFiles", prop: "openPuzzleFiles", type: "switch", title: qsTr("Open puzzle files with BurrTools"),
+              desc: qsTr("Puzzle files (.xmpuzzle) open in this copy of BurrTools with a double click, and have its icon. Turn it off before you move or delete the program.") }
+        ] : []) },
         { id: "view3d", name: qsTr("3D view"), rows: [
             { key: "viewCube", prop: "showViewCube", type: "switch", title: qsTr("Show view cube"),
               desc: qsTr("Display the 3D orientation cube in the corner of the 3D preview. Click it to snap to a face, edge, or corner view.") },

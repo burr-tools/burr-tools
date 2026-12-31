@@ -17,7 +17,7 @@ set -euo pipefail
 QT="${1:?usage: package-release.sh <dir with burrtools> <dir with the others> [output dir]}"
 OTHERS="${2:?usage: package-release.sh <dir with burrtools> <dir with the others> [output dir]}"
 OUT="${3:-artifacts/release}"
-VERSION="${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
+VERSION="${VERSION:-$(scripts/version.sh)}"
 ARCH="$(uname -m)"
 OS="$(uname -s)"
 X=""

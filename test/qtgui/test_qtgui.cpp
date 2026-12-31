@@ -11,6 +11,7 @@
 #include "commandcontroller.h"
 #include "documentcontroller.h"
 #include "earlydevice.h"
+#include "filetype.h"
 #include "guarded.h"
 #include "iconprovider.h"
 #include "keyboardcues.h"
@@ -57,6 +58,7 @@
 #include <QKeyEvent>
 #include <QMetaMethod>
 #include <QMouseEvent>
+#include <QProcess>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickWindow>
@@ -516,6 +518,185 @@ private slots:
 };
 
 // ---------------------------------------------------------------------------
+
+/* .xmpuzzle files in the file manager (filetype.h), registered below a key or
+ * folder of the test's own: never the user's */
+class TestFileType : public QObject {
+  Q_OBJECT
+
+  QTemporaryDir m_dir;
+
+#ifdef Q_OS_WIN
+  // one level below Software, so that cleaning up needs to know one key only
+  const QString m_key = QStringLiteral("Software\\BurrToolsTest-%1").arg(QCoreApplication::applicationPid());
+
+  /* the text value of a key below m_key, as reg.exe sees it: not through the
+   * code under test */
+  QString value(const QString & key, const QString & name = QString()) {
+    QProcess reg;
+    QStringList args{ QStringLiteral("query"), QStringLiteral("HKCU\\") + m_key + QLatin1Char('\\') + key };
+    args += name.isEmpty() ? QStringList{ QStringLiteral("/ve") } : QStringList{ QStringLiteral("/v"), name };
+    reg.start(QStringLiteral("reg"), args);
+    reg.waitForFinished();
+    if (reg.exitCode() != 0)
+      return QStringLiteral("(none)");
+    const QString out = QString::fromLocal8Bit(reg.readAllStandardOutput());
+    const auto m = QRegularExpression(QStringLiteral("REG_SZ[ ]*([^\\r\\n]*)")).match(out);
+    return m.hasMatch() ? m.captured(1) : QStringLiteral("(none)");
+  }
+  void regRun(const QStringList & args) { QProcess::execute(QStringLiteral("reg"), args); }
+  void choose(const filetype::Place & p, const QString & where, const QString & type) {
+    regRun({ QStringLiteral("add"), QStringLiteral("HKCU\\") + p.choice + QLatin1Char('\\') + where, QStringLiteral("/v"),
+             QStringLiteral("ProgId"), QStringLiteral("/d"), type, QStringLiteral("/f") });
+  }
+#endif
+
+  filetype::Place place(const QString & program) {
+#ifdef Q_OS_WIN
+    return { m_key, program, false, {} };
+#else
+    return { m_dir.path(), program, false, {} };
+#endif
+  }
+
+private slots:
+
+  void init() {
+    if (!filetype::supported())
+      QSKIP("the app bundle declares the type");
+  }
+
+  void cleanupTestCase() {
+#ifdef Q_OS_WIN
+    regRun({ QStringLiteral("delete"), QStringLiteral("HKCU\\") + m_key, QStringLiteral("/f") });
+#endif
+  }
+
+  /* on, off, and a second copy of the program in between */
+  void registersThisCopyAndTakesItBack() {
+    const auto one = place(QStringLiteral("C:/Program Files/Burr, Tools/burrtools.exe"));
+    const auto two = place(QStringLiteral("C:/other/burrtools.exe"));
+    QVERIFY(!filetype::registered(one));
+    QVERIFY(filetype::remove(one));          // nothing to take back
+    QVERIFY(filetype::add(one));
+    QVERIFY(filetype::registered(one));
+    QVERIFY(!filetype::registered(two));
+    QVERIFY(filetype::add(one));             // again: no harm
+
+    // the other copy takes over, and the first leaves its registration alone
+    QVERIFY(filetype::add(two));
+    QVERIFY(filetype::registered(two));
+    QVERIFY(!filetype::registered(one));
+    QVERIFY(filetype::remove(one));
+    QVERIFY(filetype::registered(two));
+    QVERIFY(filetype::remove(two));
+    QVERIFY(!filetype::registered(two));
+  }
+
+  /* a desktop entry's Exec line: the four characters that need a backslash,
+   * itself doubled by the file format, and the field codes' % */
+  void theDesktopEntryQuotesTheProgram() {
+    QCOMPARE(filetype::execLine(QStringLiteral("/opt/Burr Tools/b")), QStringLiteral("Exec=\"/opt/Burr Tools/b\" %f"));
+    QCOMPARE(filetype::execLine(QStringLiteral("/a\"b`c$d%e\\f")),
+             QStringLiteral("Exec=\"/a\\\\\"b\\\\`c\\\\$d%%e\\\\\\\\f\" %f"));
+  }
+
+#ifdef Q_OS_WIN
+  /* what Explorer reads, and what was there before comes back */
+  void windowsGetsTheIconTheCommandAndItsOldTypeBack() {
+    regRun({ QStringLiteral("add"), QStringLiteral("HKCU\\") + m_key + QStringLiteral("\\.xmpuzzle"),
+             QStringLiteral("/ve"), QStringLiteral("/d"), QStringLiteral("Other.Type"), QStringLiteral("/f") });
+    const auto p = place(QStringLiteral("C:/Program Files/BurrTools/burrtools.exe"));
+    QVERIFY(filetype::add(p));
+    QCOMPARE(value(QStringLiteral(".xmpuzzle")), QStringLiteral("BurrTools.Puzzle"));
+    QCOMPARE(value(QStringLiteral("BurrTools.Puzzle\\DefaultIcon")),
+             QStringLiteral("\"C:\\Program Files\\BurrTools\\burrtools.exe\",-2"));
+    QCOMPARE(value(QStringLiteral("BurrTools.Puzzle\\shell\\open\\command")),
+             QStringLiteral("\"C:\\Program Files\\BurrTools\\burrtools.exe\" \"%1\""));
+    QVERIFY(filetype::remove(p));
+    QCOMPARE(value(QStringLiteral(".xmpuzzle")), QStringLiteral("Other.Type"));
+    QCOMPARE(value(QStringLiteral("BurrTools.Puzzle")), QStringLiteral("(none)"));
+    QCOMPARE(value(QStringLiteral(".xmpuzzle\\OpenWithProgids"), QStringLiteral("BurrTools.Puzzle")), QStringLiteral("(none)"));
+  }
+
+  /* the user's own choice of another program comes first: told, not hidden */
+  void windowsKeepsTheUsersChoice() {
+    auto p = place(QStringLiteral("C:/burrtools.exe"));
+    QVERIFY(!filetype::overruled(p));
+    p.choice = m_key + QStringLiteral("\\Choice1");
+    QVERIFY(!filetype::overruled(p));        // none made
+    choose(p, QStringLiteral("UserChoice"), QStringLiteral("Applications\\burrGui.exe"));
+    QVERIFY(filetype::overruled(p));
+    choose(p, QStringLiteral("UserChoice"), QStringLiteral("BurrTools.Puzzle"));
+    QVERIFY(!filetype::overruled(p));
+    // newer Windows 11: the second place counts, the first keeps an old choice
+    choose(p, QStringLiteral("UserChoiceLatest\\ProgId"), QStringLiteral("Applications\\burrGui.exe"));
+    QVERIFY(filetype::overruled(p));
+  }
+
+  /* this program chosen by hand: Windows' own type for it gets the document
+   * icon, but not one that opens another program or has an icon already */
+  void windowsShowsTheDocumentIconForAProgramChosenByHand() {
+    auto p = place(QStringLiteral("C:/New Place/burrtools.exe"));
+    p.choice = m_key + QStringLiteral("\\Choice2");
+    const QString type = QStringLiteral("Applications\\burrtools.exe"), icon = type + QStringLiteral("\\DefaultIcon");
+    const QString ours = QStringLiteral("\"C:\\New Place\\burrtools.exe\",-2");
+    const auto set = [&](const QString & key, const QString & text) {
+      QVERIFY(RegSetKeyValueW(HKEY_CURRENT_USER, reinterpret_cast<const wchar_t *>((m_key + QLatin1Char('\\') + key).utf16()),
+                              nullptr, REG_SZ, text.utf16(), DWORD((text.size() + 1) * 2)) == ERROR_SUCCESS);
+    };
+    const QString command = type + QStringLiteral("\\shell\\open\\command");
+    set(command, QStringLiteral("\"C:\\Old Place\\burrtools.exe\" \"%1\""));
+    choose(p, QStringLiteral("UserChoiceLatest\\ProgId"), type);
+    filetype::describeChosen(p);             // another copy's
+    QCOMPARE(value(icon), QStringLiteral("(none)"));
+    QVERIFY(filetype::overruled(p));
+
+    set(command, QStringLiteral("\"C:\\New Place\\burrtools.exe\" \"%1\""));
+    QVERIFY(!filetype::overruled(p));        // chosen already: nothing to tell
+    filetype::describeChosen(p);
+    QCOMPARE(value(icon), ours);
+    QCOMPARE(value(type), QStringLiteral("BurrTools puzzle"));
+
+    set(icon, QStringLiteral("\"C:\\Old Place\\burrtools.exe\",-2"));   // the program has moved
+    filetype::describeChosen(p);
+    QCOMPARE(value(icon), ours);
+
+    set(icon, QStringLiteral("C:\\mine.ico"));
+    filetype::describeChosen(p);
+    QCOMPARE(value(icon), QStringLiteral("C:\\mine.ico"));
+  }
+
+  /* the program carries both icons under the names Windows looks for, and
+   * the version it says it is */
+  void theProgramHasItsIcons() {
+    // 14 and 16: RT_GROUP_ICON and RT_VERSION, which are narrow without UNICODE
+    const HMODULE self = GetModuleHandleW(nullptr);
+    QVERIFY(FindResourceW(self, L"IDI_ICON1", MAKEINTRESOURCEW(14)));
+    QVERIFY(FindResourceW(self, MAKEINTRESOURCEW(2), MAKEINTRESOURCEW(14)));
+    QVERIFY(FindResourceW(self, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(16)));
+  }
+#elif !defined(Q_OS_MACOS)
+  void theDesktopGetsItsFilesAndLosesThemAgain() {
+    const auto p = place(QStringLiteral("/opt/burrtools"));
+    const QDir root(m_dir.path());
+    const QStringList files{ QStringLiteral("applications/burrtools.desktop"), QStringLiteral("mime/packages/burrtools.xml"),
+      QStringLiteral("icons/hicolor/48x48/apps/burrtools.png"),
+      QStringLiteral("icons/hicolor/256x256/mimetypes/application-x-burrtools-puzzle.png") };
+    QVERIFY(filetype::add(p));
+    for (const QString & f : files)
+      QVERIFY2(QFileInfo(root.filePath(f)).size() > 100, qPrintable(f));
+    QFile entry(root.filePath(files.first()));
+    QVERIFY(entry.open(QIODevice::ReadOnly));
+    const QByteArray text = entry.readAll();
+    QVERIFY2(text.contains("\nExec=\"/opt/burrtools\" %f\n"), text.constData());
+    QVERIFY(text.contains("\nMimeType=application/x-burrtools-puzzle;\n"));
+    QVERIFY(filetype::remove(p));
+    for (const QString & f : files)
+      QVERIFY2(!root.exists(f), qPrintable(f));
+  }
+#endif
+};
 
 class TestSettings : public QObject {
   Q_OBJECT
@@ -4385,6 +4566,7 @@ int main(int argc, char ** argv) {
                            : "no graphics backend");
   }
   run(TestTheme());
+  run(TestFileType());
   run(TestSettings());
   run(TestDocument());
   run(TestLayout());

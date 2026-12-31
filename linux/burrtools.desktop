@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=BurrTools
+Comment=Design and solve interlocking burr puzzles
+Exec=burrtools %f
+Icon=burrtools
+Terminal=false
+Categories=Game;LogicGame;Education;
+MimeType=application/x-burrtools-puzzle;
+StartupWMClass=BurrTools
