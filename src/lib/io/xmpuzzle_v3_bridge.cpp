@@ -2502,6 +2502,9 @@ bool needsV3(const puzzle_c & puzzle)
   const bool bricks = puzzle.getGridType()->getType() == gridType_c::GT_BRICKS;
   for (unsigned int i = 0; i < puzzle.getNumberOfProblems(); i++) {
     const problem_c & pr = *puzzle.getProblem(i);
+    /* v2 holds a paused search, but not the settings to go on with */
+    if (pr.getSolveState() == SS_SOLVING)
+      return true;
     if (bricks && (pr.getRotations() || pr.getRotationModel() || BridgeAccess::searchedWithTurns(pr)))
       return true;
     for (unsigned int s = 0; s < pr.getNumberOfSavedSolutions(); s++) {

@@ -773,7 +773,7 @@ void puzzle_c::save(std::ostream & out, puzzleSaveFormat_e format) const
     v3::writeV3(*this, out, v3::Envelope::V2);
   } else {
     if (needsV3())
-      throw std::runtime_error("this puzzle has rotation data, which only the v3 format keeps");
+      throw std::runtime_error("this puzzle has a paused search or rotation data, which only the v3 format keeps");
     xmlWriter_c xml(out);
     saveV2(xml);
   }

@@ -185,36 +185,13 @@ void problem_c::save(xmlWriter_c & xml) const
   }
   xml.endTag("bitmap");
 
-  if (solveState == SS_SOLVING)
-  {
-    if (assm)
-    {
-      assm->save(xml);
-    }
-    else if (assemblerState != "" && assemblerVersion != "")
-    {
-      xml.newTag("assembler");
-      xml.newAttrib("version", assemblerVersion);
-      xml.addContent(assemblerState);
-      xml.endTag("assembler");
-    }
-  }
+  // a paused search is not written: only a v3 file holds one (v3::needsV3)
 
   if (solutions.size()) {
     xml.newTag("solutions");
     for (unsigned int i = 0; i < solutions.size(); i++)
       solutions[i]->save(xml);
     xml.endTag("solutions");
-  }
-
-  // Assemblies salvaged by a stop (see stashedAssemblies): found but never
-  // disassembled, so not reflected in the counters above. Without this they
-  // would be lost by stop-save-load-continue. Optional: old files lack it.
-  if (stashedAssemblies.size()) {
-    xml.newTag("stashedAssemblies");
-    for (unsigned int i = 0; i < stashedAssemblies.size(); i++)
-      stashedAssemblies[i]->save(xml);
-    xml.endTag("stashedAssemblies");
   }
 
   xml.endTag("problem");
