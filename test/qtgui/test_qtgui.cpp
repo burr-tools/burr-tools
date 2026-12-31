@@ -676,7 +676,7 @@ private slots:
     QVERIFY(FindResourceW(self, MAKEINTRESOURCEW(2), MAKEINTRESOURCEW(14)));
     QVERIFY(FindResourceW(self, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(16)));
   }
-#elif !defined(Q_OS_MACOS)
+#else   // not "but macOS": moc does not know that one there; init() skips it
   void theDesktopGetsItsFilesAndLosesThemAgain() {
     const auto p = place(QStringLiteral("/opt/burrtools"));
     const QDir root(m_dir.path());
