@@ -253,8 +253,14 @@ TEST_CASE("problem: stashed assemblies survive save and reload", "[stash][roundt
   const gridType_c * gt = problem->getPuzzle().getGridType();
   REQUIRE(gt != nullptr);
 
-  // Build valid (all non-placed) assemblies: the loader requires exactly
-  // one placement entry per part.
+  // Only a paused search has stashed assemblies. They are part of its state,
+  // which makes the file v3.
+  problem->removeAllSolutions();
+  problem->setAssembler(std::make_unique<assembler_0_c>(*problem, bttest::settings()));
+  REQUIRE(problem->getSolveState() == SS_SOLVING);
+
+  // One placement entry per piece; an assembly in a file has at least one
+  // piece that is placed.
   unsigned int pieces = 0;
   for (unsigned int i = 0; i < problem->getNumberOfParts(); i++)
     pieces += problem->getPartMaximum(i);
@@ -263,17 +269,15 @@ TEST_CASE("problem: stashed assemblies survive save and reload", "[stash][roundt
   std::vector<std::unique_ptr<assembly_c>> v;
   for (int k = 0; k < 3; k++) {
     auto a = std::make_unique<assembly_c>(gt);
-    for (unsigned int i = 0; i < pieces; i++)
+    a->addPlacement(0, k, 0, 0);
+    for (unsigned int i = 1; i < pieces; i++)
       a->addNonPlacement();
     v.push_back(std::move(a));
   }
   problem->stashAssemblies(std::move(v));
 
   std::ostringstream saved;
-  {
-    xmlWriter_c xml(saved);
-    p->save(xml);
-  }
+  p->save(saved);
   REQUIRE(saved.str().size() > 0);
 
   std::istringstream reloaded(saved.str());
@@ -284,8 +288,12 @@ TEST_CASE("problem: stashed assemblies survive save and reload", "[stash][roundt
   REQUIRE(restoredProblem != nullptr);
   std::vector<std::unique_ptr<assembly_c>> back = restoredProblem->takeStashedAssemblies();
   REQUIRE(back.size() == 3);
-  for (const auto &a : back) {
-    CHECK(a != nullptr);
+  for (int k = 0; k < 3; k++) {
+    REQUIRE(back[k] != nullptr);
+    REQUIRE(back[k]->placementCount() == pieces);
+    CHECK(back[k]->isPlaced(0));
+    CHECK(back[k]->getX(0) == k);
+    CHECK_FALSE(back[k]->isPlaced(1));
   }
 }
 
@@ -600,6 +608,86 @@ TEST_CASE("solveThread_c: a stop after the search completes stays resumable unti
   CHECK(problem->getSolveState() == SS_SOLVED);
   CHECK(problem->getNumAssemblies() == 12);
   CHECK(problem->getNumSolutions() == 1);
+}
+
+namespace {
+void runToEnd(solveThread_c & t, bool prepareOnly = false) {
+  REQUIRE(t.start(prepareOnly));
+  while (t.isRunning())
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+}
+
+TEST_CASE("solveThread_c: a paused search saved as v3 goes on with its settings", "[solvethread][v3]") {
+  auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c & problem = *p->getProblem(0);
+  problem.removeAllSolutions();
+  CHECK_FALSE(problem.getSearchSettings());
+
+  searchSettings_t set;
+  set.keepMirrored = set.keepRotated = true;
+  set.sort = SEARCH_SORT_LEVEL;
+  set.limit = 5;
+  set.keepEvery = 2;
+  {
+    // prepared, not searched: the state a pause at once leaves
+    solveThread_c st(problem, solveThread_c::searchParameters(set), bttest::settings());
+    st.setSearch(set);
+    runToEnd(st, true);
+  }
+  REQUIRE(problem.getSolveState() == SS_SOLVING);
+  REQUIRE(problem.getSearchSettings());
+  CHECK(*problem.getSearchSettings() == set);
+
+  std::stringstream file;
+  p->save(file, puzzleSaveFormat_e::V3);
+  auto back = puzzle_c::load(file);
+  REQUIRE(back != nullptr);
+  problem_c & again = *back->getProblem(0);
+  REQUIRE(again.getSearchSettings());
+  CHECK(*again.getSearchSettings() == set);
+
+  /* a front end that does not know mirrored and rotated solutions are kept:
+   * the search still is the one that was started */
+  solveThread_c st(again, solveThread_c::PAR_REDUCE, bttest::settings());
+  st.setSolutionLimits(3);
+  runToEnd(st);
+  CHECK(st.currentAction() == solveThread_c::ACT_FINISHED);
+  CHECK(again.getNumAssemblies() == 12);
+  CHECK(again.getNumberOfSavedSolutions() == 3);
+  REQUIRE(again.getSearchSettings());
+  CHECK(again.getSearchSettings()->keepMirrored);
+  CHECK(again.getSearchSettings()->keepRotated);
+  CHECK(again.getSearchSettings()->limit == 3);         // this one the user may change
+
+  // the settings go with the results: out with them, and back
+  problem_c::solveRecord_t record;
+  again.swapSolveRecord(record);
+  CHECK_FALSE(again.getSearchSettings());
+  again.swapSolveRecord(record);
+  CHECK(again.getSearchSettings());
+  again.removeAllSolutions();
+  CHECK_FALSE(again.getSearchSettings());
+
+  // a v2 file has no place for them, so a paused search is never saved as one
+  std::stringstream v2, any;
+  CHECK_THROWS(p->save(v2, puzzleSaveFormat_e::V2));
+  p->save(any);
+  const auto saved = puzzle_c::load(any);
+  REQUIRE(saved->getProblem(0)->getSearchSettings());
+  CHECK(*saved->getProblem(0)->getSearchSettings() == set);
+}
+
+TEST_CASE("solveThread_c: a limit times keep-every beyond 32 bits does not hang", "[solvethread]") {
+  auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c & problem = *p->getProblem(0);
+  problem.removeAllSolutions();
+  solveThread_c st(problem, solveThread_c::PAR_REDUCE, bttest::settings());
+  st.setSolutionLimits(65536, 32768);     // twice the product is 2^32
+  runToEnd(st);
+  CHECK(st.currentAction() == solveThread_c::ACT_FINISHED);
 }
 
 namespace {

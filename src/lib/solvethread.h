@@ -25,6 +25,7 @@
 #include "disassembler.h"
 #include "disassemblerpool.h"
 #include "rotationtables.h"
+#include "searchsettings.h"
 #include "thread_budget.h"
 #include "bt_assert.h"
 
@@ -156,6 +157,12 @@ class solveThread_c : public assembler_cb {
 
     problem_c & puzzle;
     int parameters;
+    /* the search's settings, as the problem records them: from parameters,
+     * the sort and the limits */
+    searchSettings_t searchSettings(void) const;
+    /* the live sort start() found: the record's, as the GUI may sort the
+     * list otherwise while the search runs */
+    int startLiveSort = -1;
     /* threads, engines and toggles of the assembler and the disassembly
      * pool, rotation settings for PAR_ROTATION_MOVES */
     const solverSettings_t settings;
@@ -220,17 +227,25 @@ class solveThread_c : public assembler_cb {
     std::atomic<int> liveSort;
 
     /* don't save more than this number of solutions 0 means no limit */
-    unsigned int solutionLimit;
+    /* 64 bits, these three: their products pass 32 at limits the front ends
+     * offer, and one that wraps to 0 hung the solver */
+    unsigned long long solutionLimit;
 
     /* save only every x-th solution, the others are dropped */
-    unsigned int solutionDrop;
+    unsigned long long solutionDrop;
 
     /* this is used to increase the drop with time, when the limit is reached
      * and only every 2nd valid solution is taken
      */
-    unsigned int dropMultiplicator = 1;
+    unsigned long long dropMultiplicator = 1;
 
   public:
+
+    /* Everything above, and the parameters it stands for, as a problem's
+     * record says (problem_c::getSearchSettings): the PAR_* flags to give
+     * the constructor, then the rest. The rotation moves are not in it. */
+    static int searchParameters(const searchSettings_t & s);
+    void setSearch(const searchSettings_t & s);
 
     void setSolutionLimits(unsigned int limit, unsigned int drop = 1) {
       solutionLimit = limit;
