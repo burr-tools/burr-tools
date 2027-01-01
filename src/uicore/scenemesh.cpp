@@ -20,6 +20,7 @@
  */
 #include "scenemesh.h"
 
+#include "../lib/bt_assert.h"
 #include "../lib/gridtype.h"
 #include "../lib/voxel.h"
 #include "../halfedge/polyhedron.h"
@@ -30,7 +31,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
-#include <set>
+#include <utility>
 
 namespace btui {
 
@@ -67,6 +68,47 @@ namespace btui {
       return ic + (p2 - ic) * k + n * MY;
     }
 
+    /* Which edges were seen, by a key of six numbers: a hash table with open
+     * addressing, as a shape has tens of thousands and a stroke in the
+     * editor rebuilds them every frame (a std::set took an allocation and a
+     * dozen comparisons for each). */
+    class EdgeSet {
+    public:
+      using Key = std::array<std::int64_t, 6>;
+      /* false when it was there */
+      bool insert(const Key & key) {
+        if (2 * (m_keys.size() + 1) > m_slots.size())
+          grow();
+        std::uint32_t & slot = find(key);
+        if (slot)
+          return false;
+        m_keys.push_back(key);
+        slot = std::uint32_t(m_keys.size());
+        return true;
+      }
+    private:
+      std::vector<Key> m_keys;
+      std::vector<std::uint32_t> m_slots;    ///< a key's place in m_keys and one, 0 free; a power of two
+      // the key's slot, or the free one it would take
+      std::uint32_t & find(const Key & key) {
+        std::uint64_t h = 0;
+        for (const std::int64_t k : key) {
+          h = (h ^ std::uint64_t(k)) * 0x9E3779B97F4A7C15ull;
+          h ^= h >> 32;
+        }
+        const size_t mask = m_slots.size() - 1;
+        size_t i = size_t(h) & mask;
+        while (m_slots[i] && m_keys[m_slots[i] - 1] != key)
+          i = (i + 1) & mask;
+        return m_slots[i];
+      }
+      void grow(void) {
+        m_slots.assign(std::max<size_t>(256, m_slots.size() * 2), 0);
+        for (size_t k = 0; k < m_keys.size(); k++)
+          find(m_keys[k]) = std::uint32_t(k + 1);
+      }
+    };
+
     struct Builder {
       const voxel_c & shape;
       const MeshOptions & opt;
@@ -76,13 +118,21 @@ namespace btui {
       bool cellsApart = false;
       /* the variable voxels' edges drawn so far, by their ends rounded to
        * 1/1024: an edge two faces or two voxels share is one line */
-      std::set<std::array<std::int64_t, 6>> edgesSeen{};
+      using EdgeKey = EdgeSet::Key;
+      EdgeSet edgesSeen{};
 
       Vec3 cellOf(std::uint32_t voxel) const {
         unsigned int x, y, z;
         if (shape.indexToXYZ(voxel, &x, &y, &z))
           return { float(x), float(y), float(z) };
         return { -1e4f, -1e4f, -1e4f };
+      }
+
+      /* room for `more` vertices, an eighth more than needed when it has to be
+       * taken: used again (MeshPool), it then takes the next stroke's too */
+      static void makeRoom(std::vector<MeshVertex> & v, size_t more) {
+        if (v.capacity() < v.size() + more)
+          v.reserve(v.size() + more + more / 8);
       }
 
       void push(std::vector<MeshVertex> & v, Vec3 p, Vec3 n, Rgba8 c, Vec3 cell) {
@@ -148,69 +198,126 @@ namespace btui {
        * filled and draws no face between them). With cellsApart a variable
        * voxel also faces a variable neighbour. */
       void addFlatVoxels(void) {
-        /* one voxel's sides, their corners in sidePts; the exposed faces,
-         * theirs in pts -- flat lists, so a face costs no allocation */
-        struct Side { std::uint32_t first = 0, count = 0; int nx = 0, ny = 0, nz = 0; };
-        struct Exposed { std::uint32_t first = 0, count = 0; Vec3 normal; Rgba8 col; Vec3 cell; bool variable = false; };
-        std::vector<Exposed> faces;
-        std::vector<Vec3> pts;
-        std::vector<Side> sides;
-        std::vector<Vec3> sidePts;
-        std::vector<float> fc;
+        /* The voxels with a face to draw, and which (a bit per neighbour),
+         * from the cells' states alone: no geometry for a voxel inside a
+         * solid, and the vertices' room taken at once. */
+        struct Exposed { unsigned int x = 0, y = 0, z = 0; std::uint32_t faces = 0; bool variable = false; };
+        std::vector<Exposed> voxels;
+        size_t fixedFaces = 0, variableFaces = 0;
+        int nx, ny, nz;
         for (unsigned int z = 0; z < shape.getZ(); z++)
           for (unsigned int y = 0; y < shape.getY(); y++)
             for (unsigned int x = 0; x < shape.getX(); x++) {
               if (shape.isEmpty(x, y, z))
                 continue;
-              sides.clear();
-              sidePts.clear();
-              Vec3 centre{ 0, 0, 0 };
-              int nx, ny, nz;
-              for (unsigned int n = 0; shape.getNeighbor(n, 0, int(x), int(y), int(z), &nx, &ny, &nz); n++) {
-                fc.clear();
-                shape.getConnectionFace(int(x), int(y), int(z), int(n), 0, 0, fc);
-                if (fc.size() < 9)
-                  continue;
-                Side s{ std::uint32_t(sidePts.size()), 0, nx, ny, nz };
-                Vec3 mid{ 0, 0, 0 };
-                for (size_t i = 0; i + 2 < fc.size(); i += 3) {
-                  sidePts.push_back({ fc[i], fc[i + 1], fc[i + 2] });
-                  mid = mid + sidePts.back();
-                }
-                s.count = std::uint32_t(sidePts.size()) - s.first;
-                centre = centre + mid * (1.0f / float(s.count));
-                sides.push_back(s);
-              }
-              if (sides.empty())
-                continue;
-              centre = centre * (1.0f / float(sides.size()));
-
               const bool variable = shape.isVariable(x, y, z);
-              const Rgba8 col = flatColor(shape.getColor(x, y, z), variable);
-              const Vec3 cell{ float(x), float(y), float(z) };
-              for (const Side & s : sides) {
-                const int other = shape.getState2(s.nx, s.ny, s.nz);
-                if (!(other == voxel_c::VX_EMPTY || (other == voxel_c::VX_VARIABLE && (!variable || cellsApart))))
-                  continue;
-                const Vec3 * c = sidePts.data() + s.first;
-                // outward: away from the voxel's centre
-                Vec3 nrm = cross(c[1] - c[0], c[2] - c[0]);
-                const float len = length(nrm);
-                if (len <= 1e-9f)
-                  continue;
-                nrm = nrm * (1.0f / len);
-                if (dot(nrm, c[0] - centre) < 0)
-                  nrm = nrm * -1.0f;
-                faces.push_back({ std::uint32_t(pts.size()), s.count, nrm, col, cell, variable });
-                pts.insert(pts.end(), c, c + s.count);
+              std::uint32_t mask = 0;
+              unsigned int count = 0;
+              for (unsigned int n = 0; shape.getNeighbor(n, 0, int(x), int(y), int(z), &nx, &ny, &nz); n++) {
+                bt_assert(n < 32);
+                const int other = shape.getState2(nx, ny, nz);
+                if (other == voxel_c::VX_EMPTY || (other == voxel_c::VX_VARIABLE && (!variable || cellsApart))) {
+                  mask |= std::uint32_t(1) << n;
+                  count++;
+                }
               }
+              if (!mask)
+                continue;
+              voxels.push_back({ x, y, z, mask, variable });
+              (variable ? variableFaces : fixedFaces) += count;
             }
+        // a square face is two triangles; the other grids' have one at least
+        const size_t perFace = shape.getGridType()->getType() == gridType_c::GT_BRICKS ? 6 : 3;
+        const bool seeThrough = channel(opt.variableAlpha) < 255;
+        makeRoom(out.opaque, perFace * (fixedFaces + (seeThrough ? 0 : variableFaces)));
+        if (seeThrough)
+          makeRoom(out.translucent, perFace * variableFaces);
 
-        /* every side of every exposed face is outlined in full, a thin
-         * outline round every voxel face (C06, the mock's render3d) */
+        /* one voxel's sides, their corners in sidePts: flat lists, so a
+         * face costs no allocation */
+        struct Side { std::uint32_t first = 0, count = 0; bool drawn = false; };
+        std::vector<Side> sides;
+        std::vector<Vec3> sidePts;
+        std::vector<float> fc, outline;
+        // the Edges style's faces, their corners in pts: drawn once all are known
+        std::vector<FlatFace> faces;
+        std::vector<Vec3> pts;
+        for (const Exposed & v : voxels) {
+          sides.clear();
+          sidePts.clear();
+          Vec3 centre{ 0, 0, 0 };
+          for (unsigned int n = 0; shape.getNeighbor(n, 0, int(v.x), int(v.y), int(v.z), &nx, &ny, &nz); n++) {
+            fc.clear();
+            shape.getConnectionFace(int(v.x), int(v.y), int(v.z), int(n), 0, 0, fc);
+            if (fc.size() < 9)
+              continue;
+            Side s{ std::uint32_t(sidePts.size()), 0, (v.faces >> n & 1) != 0 };
+            Vec3 mid{ 0, 0, 0 };
+            for (size_t i = 0; i + 2 < fc.size(); i += 3) {
+              sidePts.push_back({ fc[i], fc[i + 1], fc[i + 2] });
+              mid = mid + sidePts.back();
+            }
+            s.count = std::uint32_t(sidePts.size()) - s.first;
+            centre = centre + mid * (1.0f / float(s.count));
+            sides.push_back(s);
+          }
+          if (sides.empty())
+            continue;
+          centre = centre * (1.0f / float(sides.size()));
+
+          const Rgba8 col = flatColor(shape.getColor(v.x, v.y, v.z), v.variable);
+          const Vec3 cell{ float(v.x), float(v.y), float(v.z) };
+          for (const Side & s : sides) {
+            if (!s.drawn)
+              continue;
+            const Vec3 * c = sidePts.data() + s.first;
+            // outward: away from the voxel's centre
+            Vec3 nrm = cross(c[1] - c[0], c[2] - c[0]);
+            const float len = length(nrm);
+            if (len <= 1e-9f)
+              continue;
+            nrm = nrm * (1.0f / len);
+            if (dot(nrm, c[0] - centre) < 0)
+              nrm = nrm * -1.0f;
+            if (opt.style == VoxelStyle::Edges) {
+              faces.push_back({ std::uint32_t(pts.size()), s.count, nrm, col, cell, v.variable });
+              pts.insert(pts.end(), c, c + s.count);
+              continue;
+            }
+            /* every side of every exposed face is outlined in full, a thin
+             * outline round every voxel face (C06, the mock's render3d) */
+            outline.assign(s.count, 0.0f);
+            addFlatPolygon(c, s.count, nrm, col, cell, v.variable, outline.data());
+          }
+        }
+        addRegions(faces, pts);
+      }
+
+      /* an exposed face of the Edges style; its corners are pts[first] on */
+      struct FlatFace { std::uint32_t first = 0, count = 0; Vec3 normal; Rgba8 col; Vec3 cell; bool variable = false; };
+
+      /* The Edges style: the faces outlined as the flat style's, but for the
+       * sides inside a flat region. */
+      void addRegions(const std::vector<FlatFace> & faces, const std::vector<Vec3> & pts) {
         std::vector<float> outlines(pts.size(), 0.0f);
-        for (const Exposed & e : faces)
-          addFlatPolygon(pts.data() + e.first, e.count, e.normal, e.col, e.cell, e.variable, outlines.data() + e.first);
+        struct SideOf { EdgeKey key; std::uint32_t side, face; };
+        std::vector<SideOf> all;
+        all.reserve(pts.size());
+        for (std::uint32_t f = 0; f < faces.size(); f++)
+          for (std::uint32_t i = 0; i < faces[f].count; i++)
+            all.push_back({ edgeKey(pts[faces[f].first + i], pts[faces[f].first + (i + 1) % faces[f].count]),
+                            faces[f].first + i, f });
+        std::sort(all.begin(), all.end(), [](const SideOf & a, const SideOf & b) { return a.key < b.key; });
+        // the few faces that meet at one edge: two of one kind facing the
+        // same way continue each other
+        for (size_t i = 0; i < all.size(); i++)
+          for (size_t j = i + 1; j < all.size() && all[j].key == all[i].key; j++) {
+            const FlatFace & a = faces[all[i].face], & b = faces[all[j].face];
+            if (a.variable == b.variable && dot(a.normal, b.normal) > 0.999f)
+              outlines[all[i].side] = outlines[all[j].side] = kNoOutline;
+          }
+        for (const FlatFace & f : faces)
+          addFlatPolygon(pts.data() + f.first, f.count, f.normal, f.col, f.cell, f.variable, outlines.data() + f.first);
       }
 
       /* A flat-style polygon, fanned into triangles. `outline` gives for
@@ -243,31 +350,40 @@ namespace btui {
         }
       }
 
-      void addEdge(Vec3 a, Vec3 b) {
+      /* an edge by its ends rounded to 1/1024, the same either way round;
+       * `swapped` says that b comes first */
+      static EdgeKey edgeKey(Vec3 a, Vec3 b, bool * swapped = nullptr) {
         auto q = [](float v) { return std::int64_t(std::llround(double(v) * 1024.0)); };
-        std::array<std::int64_t, 6> key{ q(a.x), q(a.y), q(a.z), q(b.x), q(b.y), q(b.z) };
-        // the same edge either way round
-        if (std::lexicographical_compare(key.begin() + 3, key.end(), key.begin(), key.begin() + 3)) {
+        EdgeKey key{ q(a.x), q(a.y), q(a.z), q(b.x), q(b.y), q(b.z) };
+        const bool s = std::lexicographical_compare(key.begin() + 3, key.end(), key.begin(), key.begin() + 3);
+        if (s)
           std::swap_ranges(key.begin(), key.begin() + 3, key.begin() + 3);
-          std::swap(a, b);
-        }
-        if (!edgesSeen.insert(key).second)
+        if (swapped)
+          *swapped = s;
+        return key;
+      }
+
+      void addEdge(Vec3 a, Vec3 b) {
+        bool swapped = false;
+        if (!edgesSeen.insert(edgeKey(a, b, &swapped)))
           return;
+        if (swapped)
+          std::swap(a, b);
         // the face outline's look (C06, the mock's render3d): black at 32 %,
         // 1.2 dp, dashes of 3 dp
         out.edges.push_back({ a, b, Rgba8{ 0, 0, 0, 82 }, 1.2f, 3.0f, 3.0f });
       }
 
       /* the colour legacy drawShape() gives a face in the voxel style */
-      Rgba8 faceColor(const Face * f) const {
-        if (opt.colors == ColorMode::Voxel && f->_color > 0 && f->_color <= opt.palette.size() &&
-            !(f->_flags & FF_VARIABLE_FACE)) {
-          const Rgb & c = opt.palette[f->_color - 1];
+      Rgba8 faceColor(std::uint32_t flags, unsigned int color) const {
+        if (opt.colors == ColorMode::Voxel && color > 0 && color <= opt.palette.size() &&
+            !(flags & FF_VARIABLE_FACE)) {
+          const Rgb & c = opt.palette[color - 1];
           return rgba(c.r, c.g, c.b);
         }
-        if (f->_flags & FF_VARIABLE_FACE)
+        if (flags & FF_VARIABLE_FACE)
           return rgba(0, 0, 0);
-        if (f->_flags & FF_COLOR_LIGHT)
+        if (flags & FF_COLOR_LIGHT)
           return rgba(lightShade(opt.piece.r), lightShade(opt.piece.g), lightShade(opt.piece.b));
         return rgba(darkShade(opt.piece.r), darkShade(opt.piece.g), darkShade(opt.piece.b));
       }
@@ -276,18 +392,20 @@ namespace btui {
         if (f->hole() || (f->_flags & FF_INSIDE_FACE))
           return;
 
-        // legacy draws variable voxels opaque, told apart by the black marker
-        std::vector<MeshVertex> & dst = out.opaque;
-        const Vec3 n = toVec(f->normal());
-        const Vec3 cell = cellOf(f->_fb_index);
-        const Rgba8 col = faceColor(f);
-
-        // a fan over the face, as legacy draws it
         const std::vector<Vec3> corners = cornersOf(f);
         if (corners.size() < 3)
           return;
+        addPolygon(corners.data(), corners.size(), toVec(f->normal()), faceColor(f->_flags, f->_color),
+                   cellOf(f->_fb_index), (f->_flags & FF_VARIABLE_MARK) != 0);
+      }
 
-        for (size_t i = 1; i + 1 < corners.size(); i++) {
+      /* one face of the Classic style, with the marker of a variable voxel */
+      void addPolygon(const Vec3 * corners, size_t k, Vec3 n, Rgba8 col, Vec3 cell, bool marked) {
+        // legacy draws variable voxels opaque, told apart by the black marker
+        std::vector<MeshVertex> & dst = out.opaque;
+
+        // a fan over the face, as legacy draws it
+        for (size_t i = 1; i + 1 < k; i++) {
           push(dst, corners[0], n, col, cell);
           push(dst, corners[i], n, col, cell);
           push(dst, corners[i + 1], n, col, cell);
@@ -295,10 +413,9 @@ namespace btui {
 
         // the black marker on variable voxels (FF_VARIABLE_MARK); legacy
         // handles triangles and quadrilaterals only, and so does this
-        if ((f->_flags & FF_VARIABLE_MARK) && (corners.size() == 3 || corners.size() == 4)) {
+        if (marked && (k == 3 || k == 4)) {
           const Rgba8 black = rgba(0, 0, 0);
-          const size_t k = corners.size();
-          std::vector<Vec3> s(k);
+          std::array<Vec3, 4> s;
           for (size_t i = 0; i < k; i++)
             s[i] = shrinkCorner(corners[(i + k - 1) % k], corners[i], corners[(i + 1) % k], n);
           for (size_t i = 1; i + 1 < k; i++) {
@@ -306,6 +423,117 @@ namespace btui {
             push(dst, s[i], n, black, cell);
             push(dst, s[i + 1], n, black, cell);
           }
+        }
+      }
+
+      /* The Classic style of every grid but the spheres: the faces of the
+       * library's drawing mesh (voxel_c::getMeshInternal, the fast one), in
+       * its order and with its flags, straight from the voxels. The library
+       * builds a half-edge mesh of them -- an allocation for every corner and
+       * a search for every vertex -- which only the export needs, and which
+       * took twenty times as long as the rest of an edit. */
+      void addClassicVoxels(double bevel, double offset) {
+        // the library's own limits
+        if (bevel < 1e-5) bevel = 0;
+        if (offset < 1e-5) offset = 0;
+        std::vector<float> fc;
+
+        // the voxels that show: one with no empty neighbour shows nothing.
+        // Collected first, so the vertices get their room in one piece
+        struct Shown { unsigned int x, y, z; std::uint32_t first, count; };
+        std::vector<Shown> shown;
+        std::vector<int> open;
+        for (unsigned int z = 0; z < shape.getZ(); z++)
+          for (unsigned int y = 0; y < shape.getY(); y++)
+            for (unsigned int x = 0; x < shape.getX(); x++) {
+              if (shape.isEmpty(x, y, z))
+                continue;
+              const std::uint32_t first = std::uint32_t(open.size());
+              int nx, ny, nz;
+              for (int n = 0; shape.getNeighbor(n, 0, int(x), int(y), int(z), &nx, &ny, &nz); n++)
+                if (shape.isEmpty2(nx, ny, nz))
+                  open.push_back(n);
+              if (open.size() > first)
+                shown.push_back({ x, y, z, first, std::uint32_t(open.size()) - first });
+            }
+
+        // a face of a voxel, side n or bevel -n; no corners when there is none
+        struct Polygon { std::vector<Vec3> pts; Vec3 normal; };
+        auto polygon = [&](int x, int y, int z, int n, Polygon & p) {
+          fc.clear();
+          shape.getConnectionFace(x, y, z, n, bevel, offset, fc);
+          p.pts.clear();
+          for (size_t i = 0; i + 2 < fc.size(); i += 3)
+            p.pts.push_back({ fc[i], fc[i + 1], fc[i + 2] });
+          if (p.pts.size() < 3)
+            return false;
+          p.normal = cross(p.pts[1] - p.pts[0], p.pts[2] - p.pts[0]);
+          const float len = length(p.normal);
+          p.normal = len > 0 ? p.normal * (1.0f / len) : Vec3{ 0, 0, 0 };
+          return true;
+        };
+
+        /* Cubes are all alike: their faces are worked out once, at the
+         * origin, and moved to each voxel. The other grids' cells differ. */
+        const bool alike = shape.getGridType()->getType() == gridType_c::GT_BRICKS;
+        Polygon one;
+        // all bevels, each side, and each side with the marker
+        std::vector<MeshVertex> bevels;
+        std::vector<std::vector<MeshVertex>> sides, markedSides;
+        if (alike) {
+          std::vector<MeshVertex> room = std::exchange(out.opaque, {});   // the caller's memory, kept for the mesh
+          const Vec3 origin{ 0, 0, 0 };
+          auto made = [&](bool marked) {   // `one` as addPolygon draws it
+            addPolygon(one.pts.data(), one.pts.size(), one.normal, Rgba8{ 255, 255, 255, 255 }, origin, marked);
+            return std::exchange(out.opaque, {});
+          };
+          if (bevel > 0)
+            for (int n = 1; polygon(0, 0, 0, -n, one); n++) {
+              const std::vector<MeshVertex> b = made(false);
+              bevels.insert(bevels.end(), b.begin(), b.end());
+            }
+          for (int n = 0; polygon(0, 0, 0, n, one); n++) {
+            sides.push_back(made(false));
+            markedSides.push_back(made(true));
+          }
+          // a side is two triangles; the markers of variable voxels are extra
+          out.opaque = std::move(room);
+          makeRoom(out.opaque, shown.size() * bevels.size() + open.size() * 6);
+        }
+        // `count` of the vertices in the voxel's colour, the rest (the marker) black
+        auto addMoved = [this](const std::vector<MeshVertex> & part, size_t count, Rgba8 col, Vec3 cell) {
+          const size_t first = out.opaque.size();
+          out.opaque.insert(out.opaque.end(), part.begin(), part.end());
+          MeshVertex * v = out.opaque.data() + first;
+          for (size_t i = 0; i < part.size(); i++) {
+            v[i].pos[0] += cell.x; v[i].pos[1] += cell.y; v[i].pos[2] += cell.z;
+            v[i].cell[0] = cell.x; v[i].cell[1] = cell.y; v[i].cell[2] = cell.z;
+            if (i < count)
+              v[i].color = col;
+          }
+        };
+
+        for (const Shown & v : shown) {
+          const int x = int(v.x), y = int(v.y), z = int(v.z);
+          const std::uint32_t light = ((v.x + v.y + v.z) & 1) == 0 ? FF_COLOR_LIGHT : 0;
+          const Rgba8 col = faceColor(light, shape.getColor(v.x, v.y, v.z));
+          const Vec3 cell{ float(v.x), float(v.y), float(v.z) };
+          const bool variable = shape.isVariable(v.x, v.y, v.z);
+          const int * side = open.data() + v.first;
+          if (alike) {
+            addMoved(bevels, bevels.size(), col, cell);
+            for (std::uint32_t i = 0; i < v.count; i++) {
+              const size_t n = size_t(side[i]);
+              addMoved(variable ? markedSides[n] : sides[n], sides[n].size(), col, cell);
+            }
+            continue;
+          }
+          if (bevel > 0)
+            for (int n = 1; polygon(x, y, z, -n, one); n++)
+              addPolygon(one.pts.data(), one.pts.size(), one.normal, col, cell, false);
+          for (std::uint32_t i = 0; i < v.count; i++)
+            if (polygon(x, y, z, side[i], one))
+              addPolygon(one.pts.data(), one.pts.size(), one.normal, col, cell, variable);
         }
       }
     };
@@ -577,8 +805,9 @@ namespace btui {
     }
   }
 
-  ShapeMesh buildShapeMesh(const voxel_c & shape, const MeshOptions & opt) {
-    ShapeMesh out;
+  ShapeMesh buildShapeMesh(const voxel_c & shape, const MeshOptions & opt, ShapeMesh room) {
+    ShapeMesh out = std::move(room);
+    out.clear();
     float cx, cy, cz;
     shape.calculateSize(&cx, &cy, &cz);
     out.boundsMin = { 0, 0, 0 };
@@ -603,6 +832,15 @@ namespace btui {
     }
     Builder b{ shape, opt, out };
     if (opt.style == VoxelStyle::Legacy) {
+      if (shape.getGridType()->getType() != gridType_c::GT_SPHERES) {
+        // with a problem's play and bevel, its pieces as they are checked
+        // (D5); the numbers of getDrawingMeshFor and getDrawingMesh
+        if (opt.stlModel && shape.getGridType()->getType() == gridType_c::GT_BRICKS)
+          b.addClassicVoxels(opt.stlModel->chamfer, 0.5 * opt.stlModel->play);
+        else
+          b.addClassicVoxels(0.03, 0.005);
+        return out;
+      }
       std::unique_ptr<Polyhedron> poly(shape.getDrawingMesh());
       if (poly)
         for (Polyhedron::const_face_iterator it = poly->fBegin(); it != poly->fEnd(); ++it)

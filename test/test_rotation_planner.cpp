@@ -5,6 +5,8 @@
 #include "lib/rotationtables.h"
 #include "tools/xml.h"
 
+#include <pugixml.hpp>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -548,9 +550,10 @@ TEST_CASE("a planned rotation path survives saving and loading exactly", "[rotat
     st.save(xml, 2);
   }
   std::istringstream in(out.str());
-  xmlParser_c pars(in);
-  pars.nextTag();
-  state_c loaded(pars, 2);
+  pugi::xml_document doc;
+  std::vector<char> buf;
+  xmlLoadStream(in, doc, buf);
+  state_c loaded(doc.document_element(), 2);
 
   REQUIRE(loaded.getRotation() != nullptr);
   const pathSpec_t & p = loaded.getRotation()->path;
@@ -581,9 +584,10 @@ TEST_CASE("fixed rotation paths of every kind are saved as their polyline", "[ro
   };
   auto load = [](const std::string & text) {
     std::istringstream in(text);
-    xmlParser_c pars(in);
-    pars.nextTag();
-    state_c loaded(pars, 2);
+    pugi::xml_document doc;
+    std::vector<char> buf;
+    xmlLoadStream(in, doc, buf);
+    state_c loaded(doc.document_element(), 2);
     REQUIRE(loaded.getRotation() != nullptr);
     return loaded.getRotation()->path;
   };
@@ -614,9 +618,10 @@ TEST_CASE("fixed rotation paths of every kind are saved as their polyline", "[ro
 TEST_CASE("a state with a truncated path or an impossible orientation is rejected on loading", "[rotations]") {
   auto load = [](const std::string & inner) {
     std::istringstream in("<state><dx>0 1</dx><dy>0 2</dy><dz>0 3</dz>" + inner + "</state>");
-    xmlParser_c pars(in);
-    pars.nextTag();
-    state_c st(pars, 2);
+    pugi::xml_document doc;
+    std::vector<char> buf;
+    xmlLoadStream(in, doc, buf);
+    state_c st(doc.document_element(), 2);
   };
   const std::string planned = "<rotation axis=\"z\" pu=\"1\" pv=\"3\" angle=\"90\" pieces=\"1\" waypoints=\"";
   CHECK_NOTHROW(load(planned + "0 0 0 1.5707963267948966 0 0\"/>"));

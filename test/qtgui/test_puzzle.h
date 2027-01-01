@@ -73,6 +73,11 @@ private slots:
   void removeAllPiecesEmptiesTheProblemInOneStep();
   void theMinimumAloneMovesTheRangesFloor();
   void allPiecesOpensAndShuts();
+  void theCardsViewsAreRemembered();
+  void movementIsOnTheCubeGridOnly();
+  void piecesMayRotateIsEachProblemsUndoableSwitch();
+  void playAndBevelOutOfRangeAreRefused();
+  void aTighterModelAsksBeforeItDropsDisassemblies();
 };
 
 #endif

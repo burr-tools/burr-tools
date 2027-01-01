@@ -31,7 +31,7 @@
 
 /* The redesigned GUI's settings file.
  *
- * burrtools-qt keeps its settings in a file of its own (.burrtools-qt.rc,
+ * burrtools keeps its settings in a file of its own (.burrtools-qt.rc,
  * next to the legacy .burrtools.rc) and never writes the legacy one. The
  * legacy GUI rewrites its file on exit with only the keys it knows, so a
  * shared file would lose every key the new GUI added each time the old GUI

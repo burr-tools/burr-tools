@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import BurrTools.Ui
 
-// C06 Display menu: Show, Projection, Voxel colour. It stays open while
+// C06 Display menu: Show, Projection, Voxel colour, Outlines. It stays open while
 // options are toggled; every option persists. The layer slab and dimming
 // rows need the voxel editor on screen and are disabled without it.
 //
@@ -25,6 +25,9 @@ import BurrTools.Ui
 //   │ ③ VOXEL COLOUR              │
 //   │   ✓ Piece colour            │
 //   │     Voxel colour            │
+//   ├─────────────────────────────┤
+//   │ ⑤ OUTLINES                  │   Flat voxel style only
+//   │     Real edges only         │
 //   └─────────────────────────────┘
 Popup {
     id: root
@@ -36,6 +39,9 @@ Popup {
     property bool showItems: App.layout.workspace === LayoutController.Entities
     // the Solver's wireframe pieces (C21)
     property bool wireItems: App.layout.workspace === LayoutController.Solver
+
+    // the flat voxel style's outlines; the other styles draw none
+    property bool outlineItems: App.settings.voxelStyle === "flat"
 
     onAboutToShow: if (parent && parent.ApplicationWindow.window) parent.ApplicationWindow.window.openPopups++
     onAboutToHide: if (parent && parent.ApplicationWindow.window) parent.ApplicationWindow.window.openPopups--
@@ -179,6 +185,17 @@ Popup {
             text: qsTr("Voxel colour")
             selected: App.viewport.colourView === "voxel"
             onClicked: App.viewport.colourView = "voxel"
+        }
+        Divider { visible: root.outlineItems }
+
+        Section { visible: root.outlineItems; text: qsTr("OUTLINES") } // ⑤
+        CheckRow {
+            objectName: "entities.viewport.display.edgesOnly"
+            visible: root.outlineItems
+            width: parent.width
+            text: qsTr("Real edges only")
+            selected: App.settings.edgesOnly
+            onClicked: App.settings.edgesOnly = !App.settings.edgesOnly
         }
     }
 }

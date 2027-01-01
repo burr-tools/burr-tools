@@ -3,8 +3,8 @@
 **Date:** 2026-10-08, start-up work 2026-10-09/10
 **Status:** a guide and a record. Start-up ("first paint" and "app ready")
 is reworked and measured on Windows; macOS and Linux have a plan (below).
-Rendering and interaction: P1, P2.4, P2.5, P2.7 and the cheap half of P2.1
-are done; the rest of P2 (P2.1's cheaper sort, P2.2, P2.3, P2.6) and P3 is
+Rendering and interaction: P1, P2.2, P2.4, P2.5, P2.7 and the cheap half of
+P2.1 are done; the rest of P2 (P2.1's cheaper sort, P2.3, P2.6) and P3 is
 open. The checks under "Measuring" exist.
 **Scope:** `src/qtgui`, `src/uicore`, the QML module `BurrTools.Ui`.
 
@@ -266,20 +266,35 @@ interpenetrate. A 20³ variable core is ~80k triangles, an estimated 4-6 ms
 per sort. Verify with the depth-sort benchmark (80k) and the translucency
 render tests (`innerVariableVoxelsShowThroughTheOuterOnes`).
 
-### P2.2 Build only the visible faces
+### P2.2 Build only the visible faces — done 2026-12-27
 
-- **Where:** `addFlatVoxels`, [scenemesh.cpp](../src/uicore/scenemesh.cpp).
-- **Problem:** every face of every non-empty voxel is computed
-  (`getConnectionFace`) and copied into a freshly allocated
-  `std::vector<Vec3>` before the neighbour is checked; interior faces are
-  then dropped. About six allocations and face computations per voxel for
-  nothing in a solid shape.
-- **Approach:** check the neighbour's state first; orient the normal from the
-  voxel-to-neighbour direction instead of the centroid of all faces; corners
-  in a fixed array (a grid's face has at most a handful).
-- **Verify:** `test_ui_scenemesh.cpp` (same vertices out, every grid type);
-  a benchmark of `buildShapeMesh` at 8³, 20³ and 50³. It also shortens app
-  ready (the start-up mesh, ~50 ms for PelikanBurr).
+`addFlatVoxels` ([scenemesh.cpp](../src/uicore/scenemesh.cpp)) finds the
+exposed faces from the cells' states first (a bit mask per voxel), so a
+buried voxel costs no geometry, and takes the vertices' room once. The
+edges already drawn are kept in a flat hash instead of a `std::set`.
+
+`btui::MeshPool` ([scenemesh.h](../src/uicore/scenemesh.h)) hands out the
+memory of a mesh nobody holds any more, for the two meshes made again every
+frame: an eased move or the player (`SolverController::composeScene`) and a
+stroke (`ViewportController::buildMesh`), in the Flat, Edges and Classic
+styles. Fresh memory cost more than writing the vertices. The renderer keeps
+its vertex buffer while the new mesh fits.
+
+Measured on Windows (debug build with -O2, one machine; `test_burrtools
+"[bench]"`, `test/bench_ui.cpp`):
+
+| | before | after |
+| :--- | ---: | ---: |
+| Flat mesh, 20³ solid | 3.2–3.6 ms | 1.3–2.0 ms |
+| Flat mesh, 50³ solid | 47–49 ms | 17–18 ms |
+| Flat mesh, 16³ chequerboard | 6.8–7.3 ms | 4.7–5.0 ms |
+| Classic mesh, 16³ chequerboard | 10–11 ms | 5.9–6.1 ms |
+| Solver scene, one frame of a move, Flat | 0.34 ms | 0.04 ms |
+| the same, Classic | 2.1 ms | 0.28 ms |
+| stroke to frame, 16³ half full, Classic (`theViewIsReadyInTimeAfterAStrokeSegment`) | 9.6–9.9 ms | 2.3–2.9 ms |
+
+The builder's output is the same: 5 grids × 7 fillings × 4 styles gave the
+same vertices, in the same order, before and after.
 
 ### P2.3 Animation in step with the display
 
@@ -394,6 +409,7 @@ says so). Qt Quick's own shaders stay as the Qt build packaged them.
 | Theme colours without strings | `Theme::col()` / `dens()` | Each read builds a `QString` key: ~8 allocations per frame (inside `synchronize()`) and ~11 per cube paint, which the frame-allocation test cannot see (it counts `operator new`, Qt allocates with `malloc`). | Colours in an enum-indexed array refreshed on `changed`; count `malloc` in the test too. |
 | Image export: smaller pictures, meshes once | `ImageExportController::drawPicture` | Each picture is drawn 3× as wide as high, supersampled, and kept whole: A4 at 300 dpi with 3× supersampling is a 31572 × 10524 canvas (~1.3 GB, more with its copies), and the largest page sizes cannot be allocated at all. Every piece's mesh is built again for every picture, in both the measuring and the drawing pass. | Size the canvas from the measured content; downsample each tile as it is read back; refuse sizes past a budget up front; cache a mesh per piece for the export. |
 | ~~Pick mesh per edit~~ (done 2026-10-28) | `ViewportController::buildMesh`, `btui::buildPickMesh` | P5 rebuilt the pick mesh with every mesh, through the library's flat mesh: ~170 ms per stroke segment on a 16³ half-full shape, against AC-C08-08's 16 ms. | Made when a pick needs it, from the cells' faces (~2 ms; spheres keep the flat mesh); the 3D hover picked once a frame. `TestEditor::theViewIsReadyInTimeAfterAStrokeSegment` holds both under 16 ms. |
+| ~~The Classic look per edit~~ (done 2026-12-26) | `btui::buildShapeMesh`, `Builder::addClassicVoxels` | Classic became the default look, and its mesh came from the library's half-edge drawing mesh: ~170 ms per stroke segment on a 16³ half-full shape, 25-40 times the flat look. | The same faces straight from the voxels, a cube's worked out once (~7 ms; spheres keep the library's mesh). A Catch2 test compares them with the library's, face for face. |
 | STL style: cache the mesh | `ViewportController::buildMesh` | The STL look (the library's chamfer mesher) is rebuilt on every selection change; switching between two shapes rebuilds both every time, and each editing stroke (P4) would rebuild it. | A small cache keyed by shape and revision, or the off-thread build above. |
 
 ## The Puzzle workspace (third cut), reviewed 2026-11-15
@@ -534,7 +550,7 @@ between runs, so each figure is a range or a median of three.
 | :--- | :--- | :--- | :--- |
 | Sorted solve, the list sorted by moves | 573 s legacy, 662 s Qt | 8.7 s, 9.4 s | a new solution's place found by halving (`solvethread`); moved to `feat/staged-loading` on 2026-12-07 |
 | The Solver list during that solve | 104 full reads, 2.2 s, input up to 110 ms | about 34 reads of the new ones, 0.2 s, about 50 ms | `btui::SolutionList`; 5 Hz, 2 Hz above 2,000; none while hidden |
-| Loading the file (library) | 10.5–11.3 s, 1,361 MB | 4.8–5.5 s, 1,208 MB | the XML parser a buffer at a time; `state_c` one block; dropped on 2026-12-07 for #233 (pugixml) and #232 |
+| Loading the file (library) | 10.5–11.3 s, 1,361 MB | 4.8–5.5 s, 1,208 MB | the XML parser a buffer at a time; `state_c` one block; dropped on 2026-12-07 for #233 (pugixml) and #232, both merged since |
 | Opening it in the Qt GUI | 13.4–14.6 s, all on the GUI thread | the puzzle at 0.8 s, every solution by about 3.5 s, input up to about 60 ms | opened on a thread (≥ 1 MiB), staged (> 5 MiB of solutions), parsed on the worker threads; moved to `feat/staged-loading` on 2026-12-07 |
 | Start-up with it | workspace and puzzle at 1.0 s | workspace at 0.34 s, puzzle at 0.8 s, input up to 10 ms | the definitions read off the GUI thread; moved to `feat/staged-loading` on 2026-12-07 |
 | Manage ▸ Analyse all | 19.9 s, input up to 402 ms | 8.2 s, up to 32 ms | results by assembly number; only the analysed rows re-read |

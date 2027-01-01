@@ -27,7 +27,6 @@
 #include <optional>
 #include <string>
 
-struct HttpResult;
 class Fl_Window;
 
 namespace updatechecker {
@@ -49,17 +48,6 @@ namespace updatechecker {
    * library's cleanup among it) cannot run under the worker's feet.
    */
   bool workerRunning(void);
-
-  /* One-line, user-facing reason for a failed fetch. */
-  std::string describeFailure(const HttpResult & r);
-
-  /* `burrtools --check-for-updates`: fetch, evaluate as a manual check,
-   * print the outcome, and return the process exit code (0 when the check
-   * completed, 1 when it could not). No window is created. On Windows the
-   * GUI-subsystem binary has no console, so the output is visible only when
-   * redirected (e.g. `burrtools.exe --check-for-updates > out.txt`).
-   */
-  int runCli(void);
 }
 
 /* Runs update checks for the GUI. The request runs on a detached worker

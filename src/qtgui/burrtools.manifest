@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<!-- burrtools-qt's Windows manifest (burrtools-qt.rc), in place of the
+<!-- burrtools's Windows manifest (burrtools.rc), in place of the
      toolchain's default one, which says the same less the first part:
-     - version 6 of the common controls: the task dialog that asks to save
-       unsaved changes (nativedialogs.cpp) is only there;
+     - version 6 of the common controls: the task dialog that asks about
+       unsaved changes and a dropped file (nativedialogs.cpp) is only there;
      - asInvoker: no elevation;
      - Windows 10 and 11 (Qt 6's), so the system reports its true version.
      Not the DPI awareness: Qt sets that itself, and refuses to when a

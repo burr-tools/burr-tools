@@ -44,6 +44,7 @@
 #include "../tools/xml.h"
 #include "../tools/gzstream.h"
 #include "updatechecker.h"
+#include "../tools/updatecli.h"
 
 /* fl_open_callback() takes a plain function pointer with no user data, so
  * the window it should forward to is reached through this file-scope
@@ -92,6 +93,9 @@ public:
 
 int main(int argc, char ** argv) {
 
+  // on Windows they come in the ANSI code page; file names are UTF-8 here
+  argc = Fl::args_to_utf8(argc, argv);
+
   // A headless invariant check, so CI can catch menu-table drift without
   // linking FLTK into test_burrtools. Must run before any window exists.
   if (argc == 2 && strcmp(argv[1], "--self-check") == 0) {
@@ -104,7 +108,7 @@ int main(int argc, char ** argv) {
   // Exercises the HTTPS backend and the update logic without a window, so
   // the per-platform network code can be checked from a terminal.
   if (argc == 2 && strcmp(argv[1], "--check-for-updates") == 0)
-    return updatechecker::runCli();
+    return updatecheck::runCli(updatechecker::installedVersionString(), updatechecker::userAgent());
 
   bt_assert_init();
 

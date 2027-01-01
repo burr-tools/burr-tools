@@ -76,8 +76,10 @@ class Theme : public QObject {
   Q_PROPERTY(QColor axisY READ axisY NOTIFY changed FINAL)
   Q_PROPERTY(QColor axisZ READ axisZ NOTIFY changed FINAL)
   Q_PROPERTY(QColor danger READ danger NOTIFY changed FINAL)
+  // text on danger (a Delete button), 4.5:1 in both themes
+  Q_PROPERTY(QColor onDanger READ onDanger NOTIFY changed FINAL)
   Q_PROPERTY(QColor dangerSoft READ dangerSoft NOTIFY changed FINAL)
-  /* danger as text on panel and panel2 (a menu's Delete): >= 4.5:1 on both */
+  /* danger as text (a menu's Delete, an error): >= 4.5:1 on panel, panel2 and canvas */
   Q_PROPERTY(QColor dangerText READ dangerText NOTIFY changed FINAL)
   /* a good and a doubtful state, as text and icon on panel: >= 4.5:1 */
   Q_PROPERTY(QColor ok READ ok NOTIFY changed FINAL)
@@ -126,9 +128,15 @@ class Theme : public QObject {
   Q_PROPERTY(double puzzleTileHeight READ puzzleTileHeight NOTIFY changed FINAL)
   Q_PROPERTY(double libraryChip READ libraryChip NOTIFY changed FINAL)
   Q_PROPERTY(double solverListRow READ solverListRow NOTIFY changed FINAL)
+  // the disassembly player floating over the Solver's 3D view: its height, its widest
   Q_PROPERTY(double player READ player NOTIFY changed FINAL)
-  Q_PROPERTY(double pieceDisplay READ pieceDisplay NOTIFY changed FINAL)
+  Q_PROPERTY(double playerWidth READ playerWidth NOTIFY changed FINAL)
+  // the right card's edge while it can be dragged wider: where the pointer takes it, the line drawn
+  Q_PROPERTY(double cardEdgeHit READ cardEdgeHit NOTIFY changed FINAL)
+  Q_PROPERTY(double cardEdgeLine READ cardEdgeLine NOTIFY changed FINAL)
   Q_PROPERTY(double pieceChip READ pieceChip NOTIFY changed FINAL)
+  // a row of the Movements explorer's tree (C19 §5)
+  Q_PROPERTY(double movementRow READ movementRow NOTIFY changed FINAL)
   Q_PROPERTY(double solverColNumber READ solverColNumber NOTIFY changed FINAL)
   Q_PROPERTY(double solverColMoves READ solverColMoves NOTIFY changed FINAL)
   Q_PROPERTY(double solverColPieces READ solverColPieces NOTIFY changed FINAL)
@@ -215,6 +223,7 @@ public:
   QColor axisY(void) const { return col("axisY"); }
   QColor axisZ(void) const { return col("axisZ"); }
   QColor danger(void) const { return col("danger"); }
+  QColor onDanger(void) const { return col("onDanger"); }
   QColor dangerSoft(void) const { return col("dangerSoft"); }
   QColor dangerText(void) const { return col("dangerText"); }
   QColor ok(void) const { return col("ok"); }
@@ -265,8 +274,11 @@ public:
   qreal libraryChip(void) const { return dens("libraryChip"); }
   qreal solverListRow(void) const { return dens("solverListRow"); }
   qreal player(void) const { return dens("player"); }
-  qreal pieceDisplay(void) const { return dens("pieceDisplay"); }
+  qreal playerWidth(void) const { return dens("playerWidth"); }
+  qreal cardEdgeHit(void) const { return dens("cardEdge.0"); }
+  qreal cardEdgeLine(void) const { return dens("cardEdge.1"); }
   qreal pieceChip(void) const { return dens("pieceChip"); }
+  qreal movementRow(void) const { return dens("movementRow"); }
   qreal solverColNumber(void) const { return dens("solverColumns.0"); }
   qreal solverColMoves(void) const { return dens("solverColumns.1"); }
   qreal solverColPieces(void) const { return dens("solverColumns.2"); }

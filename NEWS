@@ -1,5 +1,29 @@
 ------------- Next version (unreleased -- DRAFT)
 
+A new program:
+- burrtools is a new program with a redesigned interface, built with Qt 6. The
+  one BurrTools had up to 0.8 is still in every download, as burrtools-legacy
+  (on macOS "BurrTools Legacy.app"); its interface no longer changes. Both read
+  and write the same puzzle files.
+- The first time it starts, burrtools takes over your settings from the old
+  program. Voxels look as they did ("Classic", or the render style you had
+  chosen); the shape colours are new, and File > Settings > Shape colours >
+  Legacy brings the old ones back. The undo history is 50 steps unless you had
+  chosen a number.
+- It needs Windows 10, macOS 14, or a Linux desktop with glibc 2.35 or later
+  (Ubuntu 22.04, Debian 12). On macOS 13.3 use BurrTools Legacy.app.
+- Where things are now: Toggle 3D (F4) is Focus 2D / Focus 3D; the drawing tools
+  are on 1 to 4 instead of F5 to F8; layers are on Page Up / Page Down; the
+  Detail window of a problem is the Table view and the piece's own card; the
+  solution list's delete buttons are in its Manage menu; the piece or constraint
+  colours are in the 3D view's Display menu.
+- A puzzle file dropped anywhere on the window opens there, or in a new window.
+- Only burrtools-legacy has: the Placements browser, Step, Just Count, Keep
+  Mirror / Keep Rotated Solutions, Add Movement, setting the maximum number of
+  holes, the layer below in the 2D grid, Grid Scale, linked grid sizes, the
+  red/cyan 3D modes, and editing by dragging in the 3D view. burrTxt2 has the
+  counting and the mirror and rotated solutions too (-c, -m, -r).
+
 Compatibility Notes:
 - The solver's environment variables are switches without a NO_ prefix
   now. The names 0.8 shipped are refused with an error that names the
@@ -10,6 +34,11 @@ Compatibility Notes:
   BURRTOOLS_DISASM_POOL=0 and BURRTOOLS_NO_BUDGET is
   BURRTOOLS_THREAD_BUDGET=0. A number with a sign or blanks is refused, and
   so is a BURRTOOLS_VECTOR naming an instruction set the CPU doesn't have.
+- Stop interrupts the disassemblies being worked out instead of finishing
+  them, with and without rotation moves. No assembly is lost: the interrupted
+  ones are saved with the puzzle and come first on Continue. The work done on
+  them is lost, their disassembly starts again from the beginning, so one that
+  takes longer than the solver is ever left running never finishes.
 - Some puzzles get a lower level than before, see "Solver" below.
 
 Solver:
@@ -17,6 +46,13 @@ Solver:
   disassembler now takes the one whose later steps are shortest. It took the
   first it found, so the level could depend on how the pieces were turned
   and in which order they were listed (19.4.3 instead of 19.4.1).
+
+Files:
+- Puzzle files are compressed and decompressed with zlib-ng, which is
+  several times faster than zlib; this shows on files with many solutions.
+  They are saved at compression level 6 instead of 9, which can make them
+  about 5% larger. The format is unchanged: older versions read the files.
+  (Arne Köhn)
 
 ------------- Version 0.8.0 Oct 2026
 

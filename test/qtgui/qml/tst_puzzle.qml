@@ -37,6 +37,11 @@ TestCase {
         App.puzzle.newProblem()
         App.puzzle.setResult(0)            // a new problem has none (2026-11-14)
         App.puzzle.selectPiece(-1)
+        // the views are remembered: set here, whatever ran before
+        App.puzzle.piecesView = "chips"
+        App.puzzle.allPiecesOpen = true
+        for (const key of ["groups", "rules", "movement"])
+            App.puzzle.setSectionOpen(key, true)
         waitForRendering(win.contentItem)
     }
 
@@ -57,6 +62,38 @@ TestCase {
         tryVerify(() => (o = findChild(win.contentItem, name)) !== null, 2000, "no item " + name)
         return o
     }
+    // a question of the window's, answered with a click (`button` is cancel or confirm)
+    function answer(name, button) {
+        let dialog = null
+        tryVerify(() => (dialog = findChild(win, name)) !== null && dialog.opened, 3000, "no dialog " + name)
+        mouseClick(findChild(dialog.footer, name + "." + button))
+        tryVerify(() => !dialog.opened, 3000)
+    }
+
+    // both questions about dropped turns open and are answered (review of #247, 2026-12-22:
+    // they never opened, and the tests answered for them)
+    function test_lessPlayAndUndoAskBeforeTheyDropTurns() {
+        App.document.openFile(Qt.resolvedUrl("../../data/turning-disassembly.xmpuzzle"))
+        App.layout.workspace = LayoutController.Puzzle
+        tryCompare(App.puzzle, "rotationPlay", 0.002)
+        const bevel = App.puzzle.rotationBevel
+        // more play starts the search over: asked, and Cancel changes nothing
+        App.puzzle.setRotationModel(0.081, 0.032)
+        answer("puzzle.rotationDropDialog", "cancel")
+        compare(App.puzzle.rotationPlay, 0.002)
+        App.puzzle.setRotationModel(0.081, 0.032)
+        answer("puzzle.rotationDropDialog", "confirm")
+        tryCompare(App.puzzle, "rotationPlay", 0.081)
+        // undo brings back less play, which drops the turning disassembly
+        App.document.undo()
+        answer("shell.turnsDropDialog", "cancel")
+        compare(App.puzzle.rotationPlay, 0.081)
+        App.document.undo()
+        answer("shell.turnsDropDialog", "confirm")
+        tryCompare(App.puzzle, "rotationPlay", 0.002)
+        compare(App.puzzle.rotationBevel, bevel)
+    }
+
     function addColours() {
         for (let i = 0; i < 3; i++)
             App.colours.addColour()
@@ -371,6 +408,180 @@ TestCase {
         compare(textOf("puzzle.problems.empty"), "No problems yet — click +")
     }
 
+    // Movement (design/2026-12-13-qtgui-rotations.md, R3): the cube grid's
+    function test_movementShowsPlayAndBevelWhilePiecesMayRotate() {
+        const sw = item("puzzle.movement.rotation")
+        verify(sw.visible)
+        verify(!sw.checked)
+        compare(item("puzzle.movement.model").visible, false)
+        compare(textOf("puzzle.movement.rotation.help"), "Pieces only slide. Most puzzles are designed this way.")
+
+        mouseClick(sw)
+        tryVerify(() => App.puzzle.rotationOn)
+        tryVerify(() => item("puzzle.movement.model").visible)
+        verify(sw.checked)
+        const play = item("puzzle.movement.play")
+        // the default of pieces that may turn (user decision 2026-12-21)
+        compare(play.text, "0.02")
+        compare(textOf("puzzle.movement.bevel"), "0.05")
+
+        // out of range: refused, saying why; the field shows the problem's value again
+        play.text = "0.0005"
+        play.editingFinished()
+        const refusal = item("puzzle.movement.refusal")
+        verify(refusal.visible)
+        verify(refusal.text.indexOf("0.001") >= 0, refusal.text)
+        compare(App.puzzle.rotationPlay, 0.02)
+        compare(play.text, "0.02")
+
+        // in range: the problem's, and the refusal goes
+        play.text = "0.004"
+        play.editingFinished()
+        compare(App.puzzle.rotationPlay, 0.004)
+        compare(play.text, "0.004")
+        verify(!refusal.visible)
+
+        // one undo step each
+        App.document.undo()
+        tryCompare(App.puzzle, "rotationPlay", 0.02)
+        App.document.undo()
+        tryVerify(() => !App.puzzle.rotationOn)
+        tryVerify(() => !item("puzzle.movement.model").visible)
+
+        // its label switches it too (once: a second click this soon is a double click)
+        mouseClick(item("puzzle.movement.rotation.label"))
+        tryVerify(() => App.puzzle.rotationOn)
+        App.document.undo()
+        tryVerify(() => !App.puzzle.rotationOn)
+    }
+
+    function typeInto(field, text) {
+        field.forceActiveFocus()
+        tryVerify(() => field.activeFocus)
+        keyClick(Qt.Key_A, Qt.ControlModifier)
+        for (const c of text)
+            keyClick(c)
+        compare(field.text, text)
+    }
+
+    // Play and Bevel let go of the keyboard with their workspace (review of #247, 2026-12-25)
+    function test_playLeavesTheKeyboardToTheNextWorkspace() {
+        App.puzzle.setRotation(true)
+        tryVerify(() => item("puzzle.movement.model").visible)
+        const play = item("puzzle.movement.play")
+        typeInto(play, "0.05")
+        keyClick(Qt.Key_Return)
+        compare(App.puzzle.rotationPlay, 0.05)
+
+        keyClick(Qt.Key_3, Qt.ControlModifier)
+        compare(App.layout.workspace, LayoutController.Solver)
+        verify(!play.activeFocus)
+        keyClick("9")
+        keyClick(Qt.Key_Return)
+        compare(play.text, "0.05")
+        compare(App.puzzle.rotationPlay, 0.05)
+        // undo is the document's there
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        compare(App.puzzle.rotationPlay, 0.02)
+
+        // half typed goes in on leaving, as from the other fields
+        App.layout.workspace = LayoutController.Puzzle
+        waitForRendering(win.contentItem)
+        typeInto(play, "0.03")
+        keyClick(Qt.Key_3, Qt.ControlModifier)
+        compare(App.puzzle.rotationPlay, 0.03)
+
+        // a count does the same
+        App.layout.workspace = LayoutController.Puzzle
+        App.puzzle.stepPiece(1, 1)
+        App.puzzle.selectPiece(1)
+        waitForRendering(win.contentItem)
+        const count = item("puzzle.piece.count.input")
+        count.forceActiveFocus()
+        tryVerify(() => count.activeFocus)
+        keyClick(Qt.Key_3, Qt.ControlModifier)
+        verify(!count.activeFocus)
+    }
+
+    // right after Enter, undo and redo are the document's; while typing, the field's
+    function test_undoAfterEnteringPlayUndoesTheEdit() {
+        App.puzzle.setRotation(true)
+        tryVerify(() => item("puzzle.movement.model").visible)
+        const play = item("puzzle.movement.play")
+        typeInto(play, "0.05")
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        verify(App.puzzle.rotationOn)               // the text only
+        typeInto(play, "0.05")
+        keyClick(Qt.Key_Return)
+        verify(play.activeFocus)
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        compare(App.puzzle.rotationPlay, 0.02)
+        compare(play.text, "0.02")
+        keyClick(Qt.Key_Y, Qt.ControlModifier)
+        compare(App.puzzle.rotationPlay, 0.05)
+        // past the switch the fields go, and the keyboard with them
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        verify(!App.puzzle.rotationOn)
+        verify(!play.activeFocus)
+        verify(item("puzzle.movement.rotation").activeFocus)
+    }
+
+    SignalSpy { id: dropSpy; target: App.puzzle; signalName: "rotationDropRequested" }
+
+    // the question takes the focus from the field: it is asked once
+    function test_playTypedAsksOnce() {
+        App.document.openFile(Qt.resolvedUrl("../../data/turning-disassembly.xmpuzzle"))
+        App.layout.workspace = LayoutController.Puzzle
+        tryCompare(App.puzzle, "rotationPlay", 0.002)
+        tryVerify(() => item("puzzle.movement.model").visible)
+        const play = item("puzzle.movement.play")
+        dropSpy.clear()
+        typeInto(play, "0.05")
+        keyClick(Qt.Key_Return)
+        answer("puzzle.rotationDropDialog", "cancel")
+        compare(App.puzzle.rotationPlay, 0.002)
+        compare(play.text, "0.002")
+        typeInto(play, "0.05")
+        keyClick(Qt.Key_Return)
+        answer("puzzle.rotationDropDialog", "confirm")
+        compare(App.puzzle.rotationPlay, 0.05)
+        compare(dropSpy.count, 2)
+        // the undo asks, in its own words
+        App.document.undo()
+        answer("shell.turnsDropDialog", "cancel")
+        compare(App.puzzle.rotationPlay, 0.05)
+    }
+
+    function test_movementIsNotOfferedOffTheCubeGrid() {
+        verify(item("puzzle.section.movement").visible)
+        App.document.newDocument(1)            // triangular prisms
+        App.layout.workspace = LayoutController.Puzzle
+        App.puzzle.newProblem()
+        waitForRendering(win.contentItem)
+        verify(!App.puzzle.rotationOffered)
+        tryVerify(() => findChild(win.contentItem, "puzzle.section.movement") === null)
+    }
+
+    function test_minimalSaysTheMovementHelpAsTooltips() {
+        App.settings.tooltips = true
+        App.settings.density = "minimal"
+        App.puzzle.setRotation(true)
+        waitForRendering(win.contentItem)
+        verify(!item("puzzle.movement.model.help").visible)
+        // the card slides for Minimal (Theme.durCollapse); hover at its end
+        // is checked again, so hover once it has stopped
+        wait(Theme.durCollapse + 50)
+        const sw = item("puzzle.movement.rotation")
+        mouseMove(sw, sw.width / 2, sw.height / 2)
+        verify(tipOpens("puzzle.movement.rotation.tip", sw).text.indexOf("quarter") >= 0)
+        away()
+        const play = item("puzzle.movement.play")
+        mouseMove(play, play.width / 2, play.height / 2)
+        verify(tipOpens("puzzle.movement.play.tip", play).text.indexOf("cube sizes") >= 0)
+        away()
+    }
+
     function test_theOnlyProblemsDeleteSaysWhyItDoesNothing() {
         // greyed out, not disabled: a disabled button has no hover for its tooltip
         App.settings.tooltips = true
@@ -608,6 +819,7 @@ TestCase {
         const used = item("puzzle.used")
         drag(chip, used, 10, chip.height / 2)
         verify(item("puzzle.used.dropZone").visible, "the zone is shown while dragging")
+        compare(Snapshots.forcedCursor(), Qt.ClosedHandCursor)
         verify(item("puzzle.used.dropZone.outline").visible, "with its dashed outline")
         verify(item("puzzle.dragGhost").visible)
         const end = used.mapToItem(win.contentItem, used.width / 2, used.height / 2)
@@ -648,9 +860,12 @@ TestCase {
         const a = grip.mapToItem(win.contentItem, grip.width / 2, grip.height / 2)
         const b = target.mapToItem(win.contentItem, 10, target.height - 2)
         mousePress(win.contentItem, a.x, a.y)
+        compare(Snapshots.forcedCursor(), -1)            // the hand closes once the drag starts
         for (let i = 1; i <= 8; i++)
             mouseMove(win.contentItem, a.x, a.y + (b.y - a.y + 6) * i / 8)
+        compare(Snapshots.forcedCursor(), Qt.ClosedHandCursor)
         mouseRelease(win.contentItem, a.x, b.y + 6)
+        compare(Snapshots.forcedCursor(), -1)
         tryVerify(() => App.puzzle.problems.value(0, "label") === "second", 1000)
         compare(App.puzzle.problem, 1)
     }
@@ -1166,6 +1381,7 @@ TestCase {
         waitForRendering(win.contentItem)
         verify(!item("puzzle.library.dropZone").visible)
         verify(!item("puzzle.dragGhost").visible)
+        compare(Snapshots.forcedCursor(), -1)
         const back = library.mapToItem(win.contentItem, library.width / 2, library.height / 2)
         mouseRelease(win.contentItem, back.x, back.y)
         compare(item("puzzle.left").dragFrom, "")
@@ -1652,11 +1868,10 @@ TestCase {
         verify(item("puzzle.used.tiles").activeFocus)
         verify(!item("puzzle.used.tile.1.ring").visible)
 
-        const seg = item("puzzle.used.view")
-        mouseClick(item("puzzle.used.view.table"))
-        verify(seg.activeFocus)
-        compare(seg.children[0].border.width, 1)
-        mouseClick(item("puzzle.used.view.chips"))
+        const all = item("puzzle.used.addAll")
+        mouseClick(all)
+        verify(all.activeFocus)
+        verify(!all.visualFocus)
 
         const cell = item("puzzle.rules.cell.C1.C2")
         mouseClick(cell)
@@ -1815,6 +2030,31 @@ TestCase {
         App.puzzle.piecesView = "table"
         waitForRendering(win.contentItem)
         compare(item("puzzle.used.row.1.max").text, "3")
+    }
+
+    // +1 All beside the title; the ⋯ menu changes between table and chips
+    function test_oneOfEachIsAButtonAndTheViewIsInTheMenu() {
+        const all = item("puzzle.used.addAll")
+        const left = item("puzzle.left")
+        compare(all.text, "+1 All")
+        compare(all.Accessible.description, "Add one of each piece")
+        mouseClick(all)
+        compare(App.puzzle.pieces.count, 3)
+        const view = findChild(left.moreContextMenu, "puzzle.moreMenu.view")
+        compare(view.text, "Show as table")
+        view.triggered()
+        compare(App.puzzle.piecesView, "table")
+        verify(item("puzzle.used.table").visible)
+        compare(view.text, "Show as chips")
+        view.triggered()
+        compare(App.puzzle.piecesView, "chips")
+        // Minimal keeps the button, and the title whole beside it
+        App.settings.density = "minimal"
+        waitForRendering(win.contentItem)
+        verify(all.visible)
+        const title = item("puzzle.used.title")
+        verify(title.width >= title.implicitWidth)
+        verify(all.mapToItem(null, all.width, 0).x < item("puzzle.used.more").mapToItem(null, 0, 0).x)
     }
 
     // AC-C16-07, T-C16-7: wherever a piece is selected, every view shows it

@@ -17,7 +17,10 @@
 #include "../src/uicore/problemlist.h"
 #include "../src/uicore/puzzlescene.h"
 #include "../src/uicore/scenemesh.h"
+#include "../src/uicore/solutionscene.h"
 #include "../src/uicore/vectorexport.h"
+#include "../src/lib/assembly.h"
+#include "../src/lib/solution.h"
 #include "../src/tools/gzstream.h"
 #include "../src/tools/xml.h"
 
@@ -48,6 +51,13 @@ namespace {
     o.piece = { 0, 0, 1 };
     return o;
   }
+
+  /* the default voxel style, Classic: the library's half-edge drawing mesh */
+  MeshOptions classic(void) {
+    MeshOptions o = blue();
+    o.style = VoxelStyle::Legacy;
+    return o;
+  }
 }
 
 TEST_CASE("building a shape's mesh", "[.][bench][scenemesh]") {
@@ -66,6 +76,9 @@ TEST_CASE("building a shape's mesh", "[.][bench][scenemesh]") {
         if ((x + y + z) % 2 == 0)
           chequer->setState(x, y, z, (x + y) % 5 == 0 ? voxel_c::VX_VARIABLE : voxel_c::VX_FILLED);
   BENCHMARK("16^3 chequerboard, every face exposed") { return buildShapeMesh(*chequer, blue()).opaque.size(); };
+  BENCHMARK("Classic, 8^3 solid") { return buildShapeMesh(*solid8, classic()).opaque.size(); };
+  BENCHMARK("Classic, 20^3 solid") { return buildShapeMesh(*solid20, classic()).opaque.size(); };
+  BENCHMARK("Classic, 16^3 chequerboard") { return buildShapeMesh(*chequer, classic()).opaque.size(); };
 }
 
 TEST_CASE("the Puzzle scene", "[.][bench][puzzlescene]") {
@@ -90,13 +103,41 @@ TEST_CASE("the Puzzle scene of an example", "[.][bench][puzzlescene]") {
   for (const char * file : { "examples/PelikanBurr.xmpuzzle", "examples/SolidSixPieceBurrs.xmpuzzle" }) {
     auto str = openGzFile(file);
     REQUIRE(str);
-    xmlParser_c pars(*str);
-    const puzzle_c p(pars);
+    const auto p_ptr = puzzle_c::load(*str);
+    const puzzle_c & p = *p_ptr;
     int selected = 0;
     BENCHMARK(std::string("another piece selected: ") + file) {
       selected = (selected + 1) % int(p.getNumberOfShapes());
       return btui::buildPuzzleScene(p, 0, selected, btui::MeshOptions{}).objects.size();
     };
+  }
+}
+
+// what each frame of an eased move costs in the Solver: every piece's
+// vertices placed anew
+TEST_CASE("the Solver scene's frame", "[.][bench][solutionscene]") {
+  auto str = openGzFile("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(str);
+  const auto p = puzzle_c::load(*str);
+  const problem_c & pr = *p->getProblem(0);
+  REQUIRE(pr.getNumberOfSavedSolutions() > 0);
+  for (const VoxelStyle style : { VoxelStyle::Flat, VoxelStyle::Legacy }) {
+    MeshOptions o;
+    o.style = style;
+    const SolutionScene scene = SolutionScene::build(pr, pr.getSavedSolution(0)->getAssembly(), o);
+    ShapeMesh kept;
+    std::vector<LineSeg> wire;
+    const std::string name = style == VoxelStyle::Flat ? "flat" : "legacy";
+    BENCHMARK("compose, a new mesh, " + name) {
+      ShapeMesh m;
+      scene.compose(m, wire, nullptr, {}, false);
+      return m.opaque.size();
+    };
+    BENCHMARK("compose, the mesh kept, " + name) {
+      scene.compose(kept, wire, nullptr, {}, false);
+      return kept.opaque.size();
+    };
+    printf("vertices %zu\n", kept.opaque.size());
   }
 }
 

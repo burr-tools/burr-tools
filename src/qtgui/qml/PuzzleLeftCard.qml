@@ -20,9 +20,9 @@ import BurrTools.Ui
 //   │ ⑤[S5] Result: Target         [Change…]   │   one row per goal slot
 //   │       19 voxels · can hold 19            │
 //   ├──────────────────────────────────────────┤
-//   │ ⑥In this puzzle (5)  ⑦[Chips|Table]  ⑧⋯ │   a short window scrolls this much,
-//   │ ⑨┌────┐┌────┐┌────┐                      │   tiles, or ⑩ the table:
-//   │  │S3  ││S4  ││S6  │                      │   Shape · Count · Range · Group
+//   │ ⑥In this puzzle (5)       ⑦[+1 All]  ⑧⋯ │   a short window scrolls this much,
+//   │ ⑨┌────┐┌────┐┌────┐                      │   tiles, or ⑩ the table (the first
+//   │  │S3  ││S4  ││S6  │                      │   time): Shape · Count · Range · Group
 //   │  │− ×1+││− ×1+││−0–1+│                    │
 //   │  └────┘└────┘└────┘                      │
 //   ├──────────────────────────────────────────┤
@@ -519,6 +519,7 @@ Card {
                                 onCentroidChanged: if (active) list.rowDragTo(row.mapToItem(list.contentItem, 0, centroid.position.y).y)
                                 onCanceled: { list.dragCancelled = true; list.dropAt = -1 }
                             }
+                            DragCursor { shown: gripDrag.active && !list.dragCancelled }
                         }
                         Chip {
                             objectName: "puzzle.problems.row." + row.index + ".chip"
@@ -775,12 +776,19 @@ Card {
                         Accessible.role: Accessible.StaticText
                         Accessible.name: qsTr("%1 pieces in this puzzle").arg(App.puzzle.pieces.count)
                     }
-                    Segmented { // ⑦
-                        objectName: "puzzle.used.view"
-                        Accessible.name: qsTr("Show the pieces as")
-                        options: [ { value: "chips", label: qsTr("Chips") }, { value: "table", label: qsTr("Table") } ]
-                        value: App.puzzle.piecesView
-                        onActivated: (v) => App.puzzle.piecesView = v
+                    BtButton { // ⑦
+                        id: addAllButton
+                        objectName: "puzzle.used.addAll"
+                        small: true
+                        text: qsTr("+1 All")
+                        enabled: App.puzzle.library.count > 0
+                        Accessible.description: addAllTip.text
+                        onClicked: App.puzzle.addOneOfEach()
+                        BtToolTip {
+                            id: addAllTip
+                            shown: addAllButton.hovered || addAllButton.visualFocus
+                            text: qsTr("Add one of each piece")
+                        }
                     }
                     IconButton { // ⑧
                         id: moreButton
@@ -1357,10 +1365,11 @@ Card {
         id: moreMenu
         objectName: "puzzle.moreMenu"
         AppMenuItem {
-            objectName: "puzzle.moreMenu.addAll"
-            text: qsTr("Add one of each piece")
-            onTriggered: App.puzzle.addOneOfEach()
+            objectName: "puzzle.moreMenu.view"
+            text: root.chipsShown ? qsTr("Show as table") : qsTr("Show as chips")
+            onTriggered: App.puzzle.piecesView = root.chipsShown ? "table" : "chips"
         }
+        AppMenuSeparator {}
         AppMenuItem {
             objectName: "puzzle.moreMenu.range"
             text: qsTr("Set range for all pieces…")
@@ -1473,6 +1482,7 @@ Card {
         }
     }
 
+    DragCursor { shown: root.dragFrom !== "" }
     Rectangle { // ⑰
         id: ghost
         objectName: "puzzle.dragGhost"

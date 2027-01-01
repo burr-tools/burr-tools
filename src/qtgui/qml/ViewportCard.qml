@@ -31,7 +31,8 @@ import BurrTools.Ui
 //     section 3); the pointer near the top, Tab, its menu or O P E F show it
 //   ⑨ Puzzle's view tag: [P1] Small · Result [S5]
 //   ⑪ Solver's view tag: [P1] Small · Solution 3 of 5
-//   ⑫ Solver: "Assembler state — 3 of 6 pieces placed" (accent, top centre)
+//   ⑫ Solver: the disassembly player, floating at the bottom centre
+//     (SolverPlayer), above the hint where they would meet
 Rectangle {
     id: root
     objectName: "entities.viewport"
@@ -120,6 +121,8 @@ Rectangle {
     readonly property bool entities: App.layout.workspace === LayoutController.Entities
     readonly property bool puzzle: App.layout.workspace === LayoutController.Puzzle
     readonly property bool solver: App.layout.workspace === LayoutController.Solver
+    // the player's Analyse gave up the keyboard: Main hands it to the right card
+    signal solverFocusAway(bool hidden)
     readonly property bool focus2d: App.layout.focus === LayoutController.Focus2d
     readonly property bool compact: focus2d || Theme.minimal
 
@@ -365,7 +368,7 @@ Rectangle {
         height: tagRow.height + (stackedWords.visible ? stackedWords.height + 2 : 0)
         readonly property real spacing: 8
         readonly property bool named: App.solver.problemLabel.length > 0
-        readonly property bool tagged: App.solver.tagText.length > 0 && !App.solver.assemblerStateShown
+        readonly property bool tagged: App.solver.tagText.length > 0
         // the width up to the toolbar, or the view's where it hides itself
         readonly property bool toolbarAside: !root.autoHide && toolbar.visible
         readonly property real besideToolbar: solverTag.toolbarAside ? toolbar.x - 8 - 14 : root.width - 28
@@ -469,16 +472,6 @@ Rectangle {
         text: App.solver.tagStackedText
         textFormat: Text.PlainText
         font.pixelSize: Theme.fontSecondary
-    }
-    Text { // ⑫
-        objectName: "solver.viewport.assembler"
-        visible: root.solver && App.solver.assemblerStateShown
-        anchors { top: toolbar.bottom; topMargin: 10; horizontalCenter: parent.horizontalCenter }
-        text: App.solver.assemblerCaption
-        textFormat: Text.PlainText
-        color: Theme.accent
-        font.pixelSize: Theme.fontSecondary
-        font.weight: Font.DemiBold
     }
 
     // --- view tag (top left) ---
@@ -757,8 +750,12 @@ Rectangle {
         objectName: "entities.viewport.hint"
         /* it steps aside where the drawn content reaches it -- zoomed in,
          * panned over it, or a scene that fills the view -- and comes back
-         * when the content leaves (user feedback 2026-11-28) */
-        visible: !root.focus2d && !Theme.minimal && opacity > 0
+         * when the content leaves (user feedback 2026-11-28). By its opacity
+         * only: hidden, a positioner is not laid out again, and kept the
+         * size of the workspace before, which moved the player once the hint
+         * first showed (user feedback 2026-12-13). Faded out, assistive tech
+         * does not read it (the view's description says the gestures). */
+        visible: !root.focus2d && !Theme.minimal
         opacity: App.viewport.hintCovered ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: Theme.reducedMotion ? 0 : 150 } }
         anchors { left: parent.left; bottom: parent.bottom; margins: 14 }
@@ -776,59 +773,116 @@ Rectangle {
          * beside the scene (user feedback 2026-11-28) */
         component HintText: Text {
             property bool effect: false
+            Accessible.ignored: App.viewport.hintCovered
             anchors.verticalCenter: parent ? parent.verticalCenter : undefined
             color: Theme.muted
             font.pixelSize: Theme.fontMicro
             font.weight: effect ? Font.DemiBold : Font.Normal
         }
         component Dot: HintText { text: "  ·  " }
+        component HintKey: KeyBadge { silent: App.viewport.hintCovered }
+        // one pair, with the dot after it: kept together where a line breaks
+        component Pair: Row { spacing: 4 }
+        // the pairs in one line, or in more where the view is too narrow (#240)
+        component HintLine: Flow {
+            id: line
+            spacing: 4
+            readonly property real wanted: {
+                let w = 0
+                for (let i = 0; i < line.children.length; i++)
+                    w += (i > 0 ? line.spacing : 0) + line.children[i].implicitWidth
+                return Math.ceil(w)
+            }
+            width: Math.min(wanted, root.width - 28)
+        }
 
         // line 1, fixed: the quick tools (Entities)
-        Row {
+        HintLine {
             objectName: "entities.viewport.hint.tools"
             visible: root.entities
-            spacing: 4
-            KeyBadge { text: "Shift" }
-            HintText { text: qsTr("+click") }
-            HintText { effect: true; text: qsTr("fixed voxel") }
-            Dot {}
-            KeyBadge { text: App.commands.variableKeyName }
-            HintText { text: qsTr("+click") }
-            HintText { effect: true; text: qsTr("variable voxel") }
-            Dot {}
-            KeyBadge { text: App.commands.eraseKeyName }
-            HintText { text: qsTr("+click") }
-            HintText { effect: true; text: qsTr("erase") }
+            Pair {
+                HintKey { text: "Shift" }
+                HintText { text: qsTr("+click") }
+                HintText { effect: true; text: qsTr("fixed voxel") }
+                Dot {}
+            }
+            Pair {
+                HintKey { text: App.commands.variableKeyName }
+                HintText { text: qsTr("+click") }
+                HintText { effect: true; text: qsTr("variable voxel") }
+                Dot {}
+            }
+            Pair {
+                HintKey { text: App.commands.eraseKeyName }
+                HintText { text: qsTr("+click") }
+                HintText { effect: true; text: qsTr("erase") }
+            }
         }
         // line 1 in Puzzle (C18)
-        Row {
+        HintLine {
             objectName: "puzzle.viewport.hint"
             visible: root.puzzle
-            spacing: 4
-            HintText { text: qsTr("Click a piece") }
-            HintText { effect: true; text: qsTr("select it") }
-            Dot {}
-            HintText { text: qsTr("Click empty space") }
-            HintText { effect: true; text: qsTr("deselect") }
-            Dot {}
-            HintText { text: qsTr("Drag") }
-            HintText { effect: true; text: qsTr("rotate every piece in place") }
+            Pair {
+                HintText { text: qsTr("Click a piece") }
+                HintText { effect: true; text: qsTr("select it") }
+                Dot {}
+            }
+            Pair {
+                HintText { text: qsTr("Click empty space") }
+                HintText { effect: true; text: qsTr("deselect") }
+                Dot {}
+            }
+            Pair {
+                HintText { text: qsTr("Drag") }
+                HintText { effect: true; text: qsTr("rotate every piece in place") }
+            }
+        }
+        // line 1 in the Solver: a look inside the assembly
+        HintLine {
+            objectName: "solver.viewport.hint"
+            visible: root.solver && App.solver.selectedRow >= 0
+            Pair {
+                HintKey { text: "Shift" }
+                HintText { text: qsTr("+click a piece") }
+                HintText { effect: true; text: qsTr("hide it") }
+            }
         }
         // line 2 follows the navigation mode: what a plain drag does first
-        Row {
+        HintLine {
+            id: navigationHint
             objectName: "entities.viewport.hint.navigation"
             readonly property bool orbit: App.viewport.navMode === "orbit"
-            spacing: 4
-            HintText { text: parent.orbit ? qsTr("Drag") : qsTr("Drag or middle-drag") }
-            HintText { effect: true; text: parent.orbit ? qsTr("orbit") : qsTr("pan") }
-            Dot {}
-            KeyBadge { text: "Shift" }
-            HintText { text: parent.orbit ? qsTr("+drag or middle-drag") : qsTr("+drag") }
-            HintText { effect: true; text: parent.orbit ? qsTr("pan") : qsTr("orbit") }
-            Dot {}
-            HintText { text: qsTr("Wheel") }
-            HintText { effect: true; text: qsTr("zoom") }
+            Pair {
+                HintText { text: navigationHint.orbit ? qsTr("Drag") : qsTr("Drag or middle-drag") }
+                HintText { effect: true; text: navigationHint.orbit ? qsTr("orbit") : qsTr("pan") }
+                Dot {}
+            }
+            Pair {
+                HintKey { text: "Shift" }
+                HintText { text: navigationHint.orbit ? qsTr("+drag or middle-drag") : qsTr("+drag") }
+                HintText { effect: true; text: navigationHint.orbit ? qsTr("pan") : qsTr("orbit") }
+                Dot {}
+            }
+            Pair {
+                HintText { text: qsTr("Wheel") }
+                HintText { effect: true; text: qsTr("zoom") }
+            }
         }
+    }
+
+    // --- the Solver's player (bottom centre) ---
+    SolverPlayer { // ⑫
+        id: player
+        visible: root.solver && App.solver.selectedRow >= 0
+        width: Math.min(Theme.playerWidth, root.width - 28)
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        /* above the hint where the two would meet, else level with it: where
+         * the hint has its place, shown or faded out -- the player stays put
+         * while the hint fades (user feedback 2026-12-13) */
+        readonly property bool meetsHint: hint.visible && (root.width - player.width) / 2 < hint.x + hint.width + 8
+        anchors.bottomMargin: player.meetsHint ? 14 + hint.height + 8 : 14
+        onFocusAway: (hidden) => root.solverFocusAway(hidden)
     }
 
     // --- empty states ---

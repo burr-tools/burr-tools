@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs the real burrtools-qt the ways CI and the documentation do.
+"""Runs the real burrtools the ways CI and the documentation do.
 
 The Qt tests drive the controllers and the QML in their own programs; this
 starts the application itself, headless (QT_QPA_PLATFORM=offscreen), on a
@@ -13,6 +13,7 @@ was asked to:
   <missing file>                a file that does not load still starts
   <puzzle> --help, -h <puzzle>  the help, wherever the flag is among the others
   --self-check <puzzle>         the same for the invariant check
+  --check-for-updates           the update check, printed
   --bogus                       an unknown option is named and ignored
   BURRTOOLS_RHI=<unknown>       an unknown graphics API is named and ignored
   -qmljsdebugger=<...>          qmlprofiler's argument is not a puzzle
@@ -29,7 +30,7 @@ EXE = os.path.abspath(sys.argv[1])
 failures = []
 
 
-def run(name, args, env=None, expect_png=None, expect_stderr=None, expect_stdout=None):
+def run(name, args, env=None, expect_png=None, expect_stderr=None, expect_stdout=None, codes=(0,)):
     with tempfile.TemporaryDirectory() as tmp:
         e = dict(os.environ)
         e.update({
@@ -46,7 +47,7 @@ def run(name, args, env=None, expect_png=None, expect_stderr=None, expect_stdout
             failures.append(f'{name}: did not exit within 60 s')
             return
         problems = []
-        if p.returncode != 0:
+        if p.returncode not in codes:
             problems.append(f'exit code {p.returncode}')
         if expect_png and not (os.path.isfile(png) and os.path.getsize(png) > 1000):
             problems.append('no screenshot written')
@@ -69,9 +70,12 @@ run('a file that does not load', ['no-such-puzzle.xmpuzzle', '--screenshot={png}
 run('an unknown graphics API', ['--screenshot={png}'], env={'BURRTOOLS_RHI': 'bogus'},
     expect_png=True, expect_stderr='BURRTOOLS_RHI=bogus is not one of')
 run('qmlprofiler\'s argument', ['-qmljsdebugger=port:3768', puzzle, '--screenshot={png}'], expect_png=True)
-run('--help after a file', [puzzle, '--help'], expect_stdout='burrtools-qt [options]')
-run('-h before a file', ['-h', puzzle], expect_stdout='burrtools-qt [options]')
+run('--help after a file', [puzzle, '--help'], expect_stdout='burrtools [options]')
+run('-h before a file', ['-h', puzzle], expect_stdout='burrtools [options]')
 run('--self-check with a file', ['--self-check', puzzle], expect_stdout='self-check OK')
+# 1: no network, or GitHub's rate limit; the answer is not this test's
+run('--check-for-updates', ['--check-for-updates'], env={'BURRTOOLS_UPDATE_VERSION_OVERRIDE': '0.0.1'},
+    expect_stdout='installed: 0.0.1', codes=(0, 1))
 run('an unknown option', ['--bogus', '--screenshot={png}'], expect_png=True,
     expect_stderr='unknown option --bogus ignored')
 run('the start-up trace, quitting once ready', [], env={'BURRTOOLS_STARTUP_TRACE': 'quit'},

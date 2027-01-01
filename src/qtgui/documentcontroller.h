@@ -35,7 +35,9 @@
 /* The document as the GUI sees it: file name, modified state, undo/redo,
  * and the New / Open / Import / Save / Save as / Quit flows.
  *
- * Every question for the user is asked by QML with an OS-native dialog. The
+ * Every question for the user is asked by QML: the file pickers are the
+ * system's, everything else is a dialog of the program's own (NoticeDialog;
+ * on Windows the system's for unsaved changes and drops, NativeDialogs). The
  * controller asks for one by emitting a ...Requested() signal and carries on
  * when QML calls back -- resolveDiscard(), openFile(), saveAsFile(),
  * newDocument() -- so a flow such as "New with unsaved changes -> Save ->
@@ -119,6 +121,17 @@ public:
   bool mayDropProblemSolutions(bool drops, const std::vector<unsigned int> & problems, std::function<void()> retry);
   /* the answer to solutionsWarningRequested() */
   Q_INVOKABLE void resolveSolutionsWarning(bool goOn);
+  /* An undo or redo that brings back another play or bevel can start a
+   * problem's search over, and drops the disassemblies that turn pieces when
+   * there is less of either (DocumentSession::lostByUndo), as the direct
+   * edit does: it asks first, every time (turnsDropRequested), and goes on
+   * with resolveTurnsDrop(true). True: go on now. */
+  bool mayDropTurns(const puzzleHistory_c::modelLoss_t & loss, bool redo, std::function<void()> retry);
+  Q_INVOKABLE void resolveTurnsDrop(bool goOn);
+  /* the title and the button of a question about another play or bevel, the
+   * direct edit's (PuzzleController::setRotationModel) and mayDropTurns' */
+  static QString modelLossTitle(unsigned int dropped, bool resetsSearch);
+  static QString modelLossConfirm(unsigned int dropped);
 
   /* The official voxel type names in the File ▸ New order (spec C14). The
    * legacy dialog's "Tetrahedra-Octahera" is corrected.
@@ -134,6 +147,18 @@ public:
   /* open a file named by the OS or the command line; still asks about
    * unsaved changes first */
   Q_INVOKABLE void requestOpenPath(const QString & path);
+
+  /* Files dropped on the window: one puzzle. A blank document gives way to it
+   * at once; else dropQuestionRequested asks whether to open it here -- saving
+   * first what is unsaved -- or in a window of its own, and resolveDrop()
+   * takes the answer. A file that is no puzzle is refused with the reason. */
+  Q_INVOKABLE void dropFiles(const QList<QUrl> & files);
+  enum DropChoice { KeepDocument = 0, OpenHere = 1, OpenInNewWindow = 2 };
+  Q_ENUM(DropChoice)
+  Q_INVOKABLE void resolveDrop(int choice);
+  /* what opens a file in a window of its own (App: another burrtools);
+   * false when it could not be started */
+  void setWindowOpener(std::function<bool(const QString &)> open) { m_openWindow = std::move(open); }
 
   Q_INVOKABLE void save(void);
   Q_INVOKABLE void requestSaveAs(void);
@@ -334,10 +359,18 @@ signals:
   void busyRefused(const QString & text);
   /* for the status bar: Quit waits for the solver to stop */
   void flashRequested(const QString & text);
+  /* a file dropped while this document is open: its name, this one's, whether
+   * this one has unsaved changes, and whether it can give way at all (not
+   * while the solver runs); then resolveDrop() */
+  void dropQuestionRequested(const QString & name, const QString & current, bool unsaved, bool canOpenHere);
+  /* a dropped file is no puzzle, or its window did not come up: said, no answer needed */
+  void dropFailed(const QString & title, const QString & text);
   /* an edit would cost solutions, the first this session; or tooBigToKeep,
    * a voxel edit whose solutions the undo history has no room for: QML
    * warns, then resolveSolutionsWarning() */
   void solutionsWarningRequested(bool tooBigToKeep);
+  /* mayDropTurns: QML asks, its button saying `confirm`, then resolveTurnsDrop() */
+  void turnsDropRequested(const QString & title, const QString & text, const QString & confirm);
 
   void confirmDiscardRequested(const QString & action);
   void newFileTypeRequested(void);
@@ -351,7 +384,7 @@ signals:
 
 private:
 
-  enum class Pending { None, New, Open, Import, Quit, OpenPath };
+  enum class Pending { None, New, Open, Import, Quit, OpenPath, Drop };
 
   void start(Pending p, const char * action);
   void proceed(void);
@@ -368,10 +401,13 @@ private:
   Pending m_pending = Pending::None;
   bool m_busy = false;
   std::function<void()> m_requestStop;
+  std::function<bool(const QString &)> m_openWindow;
   bool m_quitAfterStop = false;          ///< Quit asked the solver to stop, and goes on when it has
   QString m_busyText;                    ///< setBusy's why
   bool m_solutionsWarned = false;
   std::function<void()> m_heldEdit;      ///< the edit the solutions warning holds
+  std::function<void()> m_heldHistory;   ///< the undo or redo the turns question holds
+  bool m_turnsDropAnswered = false;      ///< resolveTurnsDrop runs it: not asked again
   bool m_heldTooBig = false;             ///< ... warned of as too big to keep (mayDropSolutions)
   bool m_dropAnswered = false;           ///< that warning's held edit is running: it goes ahead
   puzzleHistory_c::selection_t m_restored; ///< what the last undo or redo selected

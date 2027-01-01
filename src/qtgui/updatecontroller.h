@@ -68,6 +68,8 @@ public:
   /* the installed version as the check sees it: the build's, or
    * BURRTOOLS_UPDATE_VERSION_OVERRIDE (testing) */
   static QString installedVersion(void);
+  /* "BurrTools/<version>", sent with every request */
+  static std::string userAgent(void);
 
   /* How a check fetches GitHub's latest release: httpGet() unless set.
    * Tests hand it a canned reply; it runs on the worker thread. */

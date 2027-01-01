@@ -36,6 +36,7 @@
 #include <optional>
 
 class LayoutController;
+class SettingsController;
 class ShapesModel;
 
 /* The Puzzle workspace (C16, C17; contract section 10): which problem and
@@ -79,7 +80,7 @@ class PuzzleController : public QObject {
   Q_PROPERTY(RowsModel * colours READ colours CONSTANT FINAL)
   Q_PROPERTY(RowsModel * rules READ rules CONSTANT FINAL)
 
-  // the session's view choices (overview/03)
+  // the view choices (overview/03), kept across restarts
   Q_PROPERTY(QString piecesView READ piecesView WRITE setPiecesView NOTIFY viewChanged FINAL)
   Q_PROPERTY(bool allPiecesOpen READ allPiecesOpen WRITE setAllPiecesOpen NOTIFY viewChanged FINAL)
 
@@ -101,9 +102,17 @@ class PuzzleController : public QObject {
   Q_PROPERTY(QString summaryDetail READ summaryDetail NOTIFY stateChanged FINAL)
   Q_PROPERTY(QString holeLimitText READ holeLimitText NOTIFY stateChanged FINAL)
 
+  /* Movement: rotation moves (design/2026-12-13-qtgui-rotations.md, R3), the
+   * selected problem's; offered on the cube grid only */
+  Q_PROPERTY(bool rotationOffered READ rotationOffered NOTIFY stateChanged FINAL)
+  Q_PROPERTY(bool rotationOn READ rotationOn NOTIFY stateChanged FINAL)
+  Q_PROPERTY(double rotationPlay READ rotationPlay NOTIFY stateChanged FINAL)
+  Q_PROPERTY(double rotationBevel READ rotationBevel NOTIFY stateChanged FINAL)
+
 public:
 
-  PuzzleController(DocumentController * doc, ShapesModel * shapes, LayoutController * layout, QObject * parent = nullptr);
+  PuzzleController(SettingsController * settings, DocumentController * doc, ShapesModel * shapes, LayoutController * layout,
+                   QObject * parent = nullptr);
 
   int problem(void) const { return m_problem; }
   QString problemIdText(void) const { return m_view.problemIdText; }
@@ -147,6 +156,10 @@ public:
   QString summaryTitle(void) const { return m_view.summaryTitle; }
   QString summaryDetail(void) const { return m_view.summaryDetail; }
   QString holeLimitText(void) const { return m_view.holeLimitText; }
+  bool rotationOffered(void) const { return m_view.rotationOffered; }
+  bool rotationOn(void) const { return m_view.rotationOn; }
+  double rotationPlay(void) const { return m_view.rotationPlay; }
+  double rotationBevel(void) const { return m_view.rotationBevel; }
 
   /* the status bar's sentence, legacy StatProblemInfo's (C16); empty
    * without a result */
@@ -209,6 +222,17 @@ public:
 
   Q_INVOKABLE void clearHoleLimit(void);
 
+  /* Movement: whether the selected problem's pieces may rotate, one undo step */
+  Q_INVOKABLE void setRotation(bool on);
+  /* Why these play and bevel cannot be the problem's, with the range; empty
+   * when they can */
+  Q_INVOKABLE QString rotationModelError(double play, double bevel) const;
+  /* Set them, one undo step. One that drops disassemblies or starts the
+   * search over asks first (rotationDropRequested), and waits for
+   * confirmRotationModel(). */
+  Q_INVOKABLE void setRotationModel(double play, double bevel);
+  Q_INVOKABLE void confirmRotationModel(void);
+
   // --- the right card's sections ------------------------------------------
 
   Q_INVOKABLE void setSectionOpen(const QString & key, bool open);
@@ -243,6 +267,10 @@ signals:
   void announceRequested(const QString & text);
   /* a field holding typed text commits it (keep) or drops it */
   void typingEnding(bool keep);
+  /* setRotationModel would drop disassemblies that turn pieces or start the
+   * search over: QML asks, its button saying `confirm`, then
+   * confirmRotationModel() */
+  void rotationDropRequested(const QString & title, const QString & text, const QString & confirm);
 
 private:
 
@@ -258,6 +286,8 @@ private:
     bool pieceRange = false;
     bool fits = false;
     QString summaryTitle, summaryDetail, holeLimitText;
+    bool rotationOffered = false, rotationOn = false;
+    double rotationPlay = 0, rotationBevel = 0;
     bool operator==(const View &) const = default;
   };
 
@@ -298,6 +328,7 @@ private:
   QString sectionTitle(int section) const;
   QString sectionKey(int section) const;
 
+  SettingsController * m_settings;
   DocumentController * m_doc;
   ShapesModel * m_shapes;
   LayoutController * m_layout;
@@ -325,9 +356,19 @@ private:
     btui::PieceCount counts;
   };
   std::optional<HeldCounts> m_heldCounts;
-  QString m_piecesView = QStringLiteral("chips");
+  /* the play and bevel waiting for the answer to rotationDropRequested */
+  struct HeldModel {
+    int problem;
+    double play, bevel;
+  };
+  std::optional<HeldModel> m_heldModel;
+  QString m_piecesView = QStringLiteral("table");
   bool m_allPiecesOpen = true;
+  /* the sections the user opened or closed: the settings keep them, but for
+   * the selected piece's (btui::sectionRemembered), here for the session */
   std::map<QString, bool> m_sectionOpen;
+  bool sectionOpen(btui::PuzzleSection s) const;
+  void rememberSection(const QString & key, bool open);
   bool m_stale = true;
   View m_view;
 };

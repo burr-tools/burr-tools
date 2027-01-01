@@ -28,13 +28,13 @@
 
 #include "../tools/cliargs.h"
 #include "../tools/fileexists.h"
-#include "../tools/gzstream.h"
 #include "../tools/xml.h"
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
-#include <random>
 #include <string>
+#include <string_view>
 
 namespace btui {
 
@@ -69,7 +69,7 @@ namespace btui {
     }
 
     // openGzFile() can still fail after fileExists() passed: the file may
-    // have gone in between, or gzopen() may fail to allocate
+    // have gone in between, or may not be readable
     auto str = openGzFile(file);
     if (!str) {
       r.error = "The file could not be opened.";
@@ -103,8 +103,7 @@ namespace btui {
     std::unique_ptr<puzzle_c> np;
 
     try {
-      xmlParser_c pars(in);
-      np = std::make_unique<puzzle_c>(pars);
+      np = puzzle_c::load(in);
     }
     catch (xmlParserException_c & e) {
       r.error = std::string("load error: ") + e.what();
@@ -148,6 +147,78 @@ namespace btui {
     return r;
   }
 
+  bool DocumentSession::isPuzzleSolver3D(const std::filesystem::path & file) {
+    std::string ext = file.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return ext == ".puz";
+  }
+
+  DocumentSession::LoadResult DocumentSession::open(const std::filesystem::path & file) {
+    return isPuzzleSolver3D(file) ? importPuzzleSolver3D(file) : load(file);
+  }
+
+  namespace {
+
+    /* The text's root element is <puzzle>: past the byte order mark, white
+     * space, the declaration, comments and a document type. */
+    bool startsPuzzle(std::string_view s) {
+      if (s.starts_with("\xEF\xBB\xBF"))
+        s.remove_prefix(3);
+      const std::string_view root = "<puzzle";
+      while (true) {
+        const size_t at = s.find_first_not_of(" \t\r\n");
+        if (at == std::string_view::npos)
+          return false;
+        s.remove_prefix(at);
+        const std::string_view end = s.starts_with("<!--") ? "-->" : s.starts_with("<?") ? "?>"
+                                   : s.starts_with("<!") ? ">" : "";
+        if (end.empty())
+          return s.starts_with(root) && s.size() > root.size() &&
+                 std::string_view(" \t\r\n/>").find(s[root.size()]) != std::string_view::npos;
+        const size_t close = s.find(end);
+        if (close == std::string_view::npos)
+          return false;
+        s.remove_prefix(close + end.size());
+      }
+    }
+  }
+
+  std::string DocumentSession::whyNotPuzzle(const std::filesystem::path & file) {
+
+    std::error_code ec;
+    if (std::filesystem::is_directory(file, ec))
+      return "It is a folder.";
+    if (!std::filesystem::exists(file, ec))
+      return "The file does not exist.";
+
+    if (isPuzzleSolver3D(file)) {
+      // small: read whole
+      try {
+        DocumentSession probe;
+        return probe.importPuzzleSolver3D(file).error;
+      }
+      catch (const std::exception &) {
+        return "The file is damaged.";
+      }
+    }
+
+    auto str = openGzFile(file);
+    if (!str)
+      return "The file could not be opened.";
+    // comments may stand before the root element: room for long ones
+    std::string head(64 * 1024, '\0');
+    str->read(head.data(), std::streamsize(head.size()));
+    head.resize(size_t(std::max<std::streamsize>(str->gcount(), 0)));
+    if (head.empty())
+      return "The file is empty or damaged.";
+    return startsPuzzle(head) ? std::string() : "The file does not hold a puzzle.";
+  }
+
+  bool DocumentSession::isFile(const std::filesystem::path & file) const {
+    std::error_code ec;
+    return !fname.empty() && std::filesystem::equivalent(fname, file, ec) && !ec;
+  }
+
   bool DocumentSession::convert(gridType_c::gridType to) {
     puzzle_c * p = doConvert(puz.get(), to);
     if (!p)
@@ -165,100 +236,36 @@ namespace btui {
     return out;
   }
 
-  /* Write the puzzle the way legacy cb_Save does. ogzstream takes a narrow
-   * name, so on Windows this has the legacy limitation for paths outside the
-   * active code page.
-   *
-   * Whether the file opened is asked of the stream buffer, not the stream:
-   * ogzstream's std::ostream base runs init() after gzstreambase has set
-   * badbit for a failed open and resets it to good (the trap openGzFile()
-   * documents for reading). `if (!ostr)` therefore never catches an
-   * unwritable path -- which is why legacy cb_Save reports such a save as a
-   * success.
-   *
-   * Written to a copy first, beside the file or, in a folder that cannot be
-   * written to, in the system's temporary folder, and then copied over the
-   * file: a save that fails while writing (a full disk, an error thrown)
-   * leaves the previous file as it was, where writing in place had already
-   * truncated it. Copied, not renamed over it, so the file stays the same
-   * file: a symbolic link to it still points to it, and its permissions,
-   * owner, ACLs and other hard links are kept. The copy is removed, unless
-   * copying it over failed part way: then it is the only complete one.
-   */
-  static bool writePuzzle(const puzzle_c & p, const std::filesystem::path & file) {
-    // the copy goes on every way out but a copy over the file that failed
-    class Discard {
-    public:
-      explicit Discard(const std::filesystem::path & f) : file(f) {}
-      Discard(const Discard &) = delete;
-      Discard & operator=(const Discard &) = delete;
-      ~Discard() {
-        std::error_code ec;
-        if (!keep)
-          std::filesystem::remove(file, ec);
-      }
-      bool keep = false;
-    private:
-      const std::filesystem::path & file;
-    };
-    // named once it is open, so that a file in the way is not removed; and
-    // the stream, declared after, is closed before the copy is removed
-    std::filesystem::path tmp;
-    Discard discard(tmp);
-    std::filesystem::path beside = file;
-    beside += ".tmp";
-    auto ostr = std::make_unique<ogzstream>(beside.string().c_str());
-    if (ostr->rdbuf()->is_open()) {
-      tmp = beside;
-    } else {
-      std::error_code ec;
-      std::random_device rd;
-      const std::filesystem::path other = std::filesystem::temp_directory_path(ec) /
-          (file.filename().string() + "." + std::to_string(rd()) + ".tmp");
-      if (ec)
-        return false;
-      ostr = std::make_unique<ogzstream>(other.string().c_str());
-      if (!ostr->rdbuf()->is_open())
-        return false;
-      tmp = other;
-    }
-    {
-      xmlWriter_c xml(*ostr);
-      p.save(xml);
-      ostr->close();
-      if (!*ostr)
-        return false;
-      ostr.reset();
-    }
-    std::ifstream in(tmp, std::ios::binary);
-    if (!in)
-      return false;
-    std::ofstream out(file, std::ios::binary | std::ios::trunc);
-    if (!out)
-      return false;                                // the file is untouched
-    out << in.rdbuf();
-    out.close();
-    if (!out || in.bad()) {
-      discard.keep = true;
+  /* puzzle_c::save writes to a copy first, so a failed save leaves the
+   * file as it was; any error is a failed save here */
+  static bool writePuzzle(const puzzle_c & p, const std::filesystem::path & file,
+                          std::filesystem::path * keptCopy) {
+    try {
+      p.save(file, keptCopy);
+      return true;
+    } catch (const std::exception &) {
       return false;
     }
-    return true;
   }
 
-  bool DocumentSession::save(void) {
+  bool DocumentSession::save(std::filesystem::path * keptCopy) {
+    if (keptCopy)
+      keptCopy->clear();
     if (fname.empty())
       return false;
     splitStroke();
-    if (!writePuzzle(*puz, fname))
+    if (!writePuzzle(*puz, fname, keptCopy))
       return false;
     hist->markSaved();
     return true;
   }
 
-  bool DocumentSession::saveAs(const std::filesystem::path & file) {
+  bool DocumentSession::saveAs(const std::filesystem::path & file, std::filesystem::path * keptCopy) {
+    if (keptCopy)
+      keptCopy->clear();
     std::filesystem::path target = withPuzzleExtension(file);
     splitStroke();
-    if (!writePuzzle(*puz, target))
+    if (!writePuzzle(*puz, target, keptCopy))
       return false;
     fname = target;
     hist->markSaved();

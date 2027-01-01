@@ -32,11 +32,10 @@ For `src/uicore/`.
   replaces one.
 - **Shared with legacy:** a change to `puzzlehistory` or to `palette`'s
   colours changes the legacy GUI too — run `test_puzzle_history.cpp` and
-  the `[ui]` tests, and keep legacy's behaviour unless the change is meant
-  for both. `palette`'s colours are legacy's arithmetic to the bit (double
+  the `[ui]` tests, and keep legacy's behaviour: that GUI is frozen. `palette`'s colours are legacy's arithmetic to the bit (double
   where it used double); `test_ui_palette` pins them.
-  The rules while both GUIs exist (fixes go where both get them, legacy
-  moves onto uicore piece by piece) are in
+  The rules while both GUIs exist (no UI changes in legacy, fixes go where
+  both get them) are in
   [`gui-migration.md`](../design-spec/gui-migration.md#the-legacy-gui-while-both-exist).
 - **Changing the puzzle:** `DocumentSession::puzzle()` is read-only. A
   change goes through `edit(kind, shape, f)` — one undo step when `f`

@@ -23,6 +23,7 @@
 #include "../lib/assembly.h"
 #include "../lib/disassembly.h"
 #include "../lib/problem.h"
+#include "../lib/rotationtables.h"
 #include "../lib/solution.h"
 #include "../lib/solvethread.h"
 
@@ -68,10 +69,22 @@ namespace btui {
     return searchSortAvailable(o, o.sort) ? o.sort : SearchSort::Id;
   }
 
-  int changedOptions(const SolverOptions & o) {
+  int changedOptions(const SolverOptions & o, bool rotates) {
     const SolverOptions d;
     return int(o.dropDisassemblies != d.dropDisassemblies) + int(o.thoroughRotation != d.thoroughRotation)
-         + int(o.sort != d.sort) + int(o.keepEvery != d.keepEvery) + int(o.limit != d.limit);
+         + int(o.sort != d.sort) + int(o.keepEvery != d.keepEvery) + int(o.limit != d.limit)
+         + int(rotates && o.rotation != d.rotation);
+  }
+
+  rotationMode_e rotationMode(const SolverOptions & o, bool rotates) {
+    if (!rotates)
+      return ROTATION_OFF;
+    switch (o.rotation) {
+      case RotationSearch::Fast:     return ROTATION_FAST;
+      case RotationSearch::Balanced: return ROTATION_BALANCED;
+      case RotationSearch::Slow:     return ROTATION_SLOW;
+    }
+    return ROTATION_OFF;
   }
 
   SolverOptions normalised(SolverOptions o) {
@@ -82,10 +95,11 @@ namespace btui {
     return o;
   }
 
-  SolverParameters solverParameters(const SolverOptions & opt) {
+  SolverParameters solverParameters(const SolverOptions & opt, bool rotates) {
     const SolverOptions o = normalised(opt);
     SolverParameters p;
     p.flags = solveThread_c::PAR_REDUCE;
+    if (checksDisassembly(o) && rotationMode(o, rotates) != ROTATION_OFF) p.flags |= solveThread_c::PAR_ROTATION_MOVES;
     if (o.dropDisassemblies) p.flags |= solveThread_c::PAR_DROP_DISASSEMBLIES;
     if (checksDisassembly(o)) p.flags |= solveThread_c::PAR_DISASSM;
     if (o.thoroughRotation) p.flags |= solveThread_c::PAR_COMPLETE_ROTATIONS;
@@ -142,10 +156,6 @@ namespace btui {
         b.prepare = b.start = free && f.solvable;
         // OQ-29: Continue runs a stopped search, and a prepared one too
         b.cont = free && f.solvable && (s == RunState::Paused || s == RunState::Ready) && f.canContinue;
-        // legacy: the placement browser and Step need the assembler, no thread;
-        // Step also an unfinished search
-        b.placements = free && f.hasAssembler;
-        b.step = b.placements && f.solveState != SS_SOLVED;
         break;
       case RunState::Preparing:
       case RunState::Running:
@@ -180,6 +190,30 @@ namespace btui {
       case SS_UNKNOWN: return Activity::Partial;
       default:         return Activity::None;
     }
+  }
+
+  RunNote runNote(const RunFacts & f) {
+    const Activity a = activity(f);
+    if (a != Activity::Finished && a != Activity::Paused)
+      return RunNote::None;
+    if (f.otherRotationMoves)
+      return RunNote::OtherRotationMoves;
+    if (a == Activity::Finished && f.turnsSkipped)
+      return RunNote::TurnsMayBeMissing;
+    return RunNote::None;
+  }
+
+  std::vector<SkippedTurns> skippedTurns(unsigned int skipped) {
+    std::vector<SkippedTurns> out;
+    if (skipped & rotationContext_c::SKIP_RADIUS)
+      out.push_back(SkippedTurns::Radius);
+    if (skipped & rotationContext_c::SKIP_PLANNER)
+      out.push_back(SkippedTurns::Planner);
+    if (skipped & rotationContext_c::SKIP_PIECES)
+      out.push_back(SkippedTurns::Pieces);
+    if (skipped & rotationContext_c::SKIP_GROUPS)
+      out.push_back(SkippedTurns::Groups);
+    return out;
   }
 
   TimeText timeText(double t) {
@@ -271,7 +305,9 @@ namespace btui {
         f.level.push_back(n);
       f.moves = int(d->sumMoves());
       if (const separation_c * tree = s.getDisassembly())
-        f.turns = tree->sumRotations() > 0;
+        f.turns = tree->sumRotations();
+      if (const std::optional<solutionPlay_t> & p = s.getPlay())
+        f.play = MeasuredPlay{ p->upper, p->lower, p->bevel, p->hasBevel, p->bevelUpper, p->bevelLower, p->bevelPlay };
     } else if (std::binary_search(cannot.begin(), cannot.end(), f.key()))
       f.da = DaState::Cannot;
     return f;
@@ -335,13 +371,6 @@ namespace btui {
       return f.da == DaState::Stored || f.da == DaState::LevelOnly;
     }
 
-    /* the sort in effect: Level and Moves fall back to Number while no
-     * solution has them, ascending */
-    ListSort sortInEffect(const std::vector<SolutionFacts> & all, ListSort sort) {
-      const ListKey key = listKeyAvailable(all, sort.key) ? sort.key : ListKey::Number;
-      return { key, key == sort.key ? sort.descending : false };
-    }
-
     /* whether a row comes before b in the sort in effect: the key in the
      * sort's direction, the number of a tie always ascending (by Number, the
      * number itself is the key) */
@@ -354,6 +383,21 @@ namespace btui {
         return a.key() > b.key();
       return a.key() < b.key();
     }
+  }
+
+  ListSort sortInEffect(const std::vector<SolutionFacts> & all, ListSort sort) {
+    const ListKey key = listKeyAvailable(all, sort.key) ? sort.key : ListKey::Number;
+    return { key, key == sort.key ? sort.descending : false };
+  }
+
+  int bestRow(const std::vector<SolutionFacts> & all, const std::vector<int> & shown, ListSort sort, int row) {
+    const ListSort eff = sortInEffect(all, sort);
+    if (shown.empty() || (eff.key != ListKey::Level && eff.key != ListKey::Moves))
+      return -1;
+    const int best = eff.descending ? 0 : int(shown.size()) - 1;
+    if (row < 0 || row >= int(shown.size()))
+      return best;
+    return compareBy(all[size_t(shown[size_t(row)])], all[size_t(shown[size_t(best)])], eff.key) == 0 ? row : best;
   }
 
   std::vector<int> shownSolutions(const std::vector<SolutionFacts> & all, bool onlyDisassemblable, ListSort sort) {
@@ -737,38 +781,28 @@ namespace btui {
 
   // --- the pieces ------------------------------------------------------------------
 
-  namespace {
-    std::vector<PieceChip> chipsOf(const problem_c & prob, const assembly_c * assembly) {
-      std::vector<PieceChip> out;
-      int piece = 0;
-      for (unsigned p = 0; p < prob.getNumberOfParts(); p++) {
-        const unsigned copies = prob.getPartMaximum(p);
-        const int shape = int(prob.getShapeIdOfPart(p));
-        for (unsigned q = 0; q < copies; q++, piece++) {
-          if (assembly && (unsigned(piece) >= assembly->placementCount() || !assembly->isPlaced(unsigned(piece))))
-            continue;
-          PieceChip c;
-          c.id = "S" + std::to_string(shape + 1);
-          if (copies > 1)
-            c.id += "." + std::to_string(q + 1);
-          c.shape = shape;
-          c.copy = int(q);
-          c.piece = piece;
-          out.push_back(std::move(c));
-        }
-      }
-      return out;
-    }
-  }
-
   std::vector<PieceChip> pieceChips(const problem_c & prob, const assembly_c * assembly) {
+    std::vector<PieceChip> out;
     if (!assembly)
-      return {};
-    return chipsOf(prob, assembly);
-  }
-
-  std::vector<PieceChip> pieceChips(const problem_c & prob) {
-    return chipsOf(prob, nullptr);
+      return out;
+    int piece = 0;
+    for (unsigned p = 0; p < prob.getNumberOfParts(); p++) {
+      const unsigned copies = prob.getPartMaximum(p);
+      const int shape = int(prob.getShapeIdOfPart(p));
+      for (unsigned q = 0; q < copies; q++, piece++) {
+        if (unsigned(piece) >= assembly->placementCount() || !assembly->isPlaced(unsigned(piece)))
+          continue;
+        PieceChip c;
+        c.id = "S" + std::to_string(shape + 1);
+        if (copies > 1)
+          c.id += "." + std::to_string(q + 1);
+        c.shape = shape;
+        c.copy = int(q);
+        c.piece = piece;
+        out.push_back(std::move(c));
+      }
+    }
+    return out;
   }
 
   std::vector<int> placedShapes(const problem_c & prob, const assembly_c * assembly) {

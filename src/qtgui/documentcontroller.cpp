@@ -23,6 +23,7 @@
 #include "localpath.h"
 
 #include "../lib/puzzle.h"
+#include "../uicore/commenttext.h"
 #include "../uicore/problemlist.h"
 
 #include <QDir>
@@ -41,12 +42,18 @@ namespace {
   }
 
   // a writer that throws is a failed save, never an exception out of a slot
-  bool saveCatching(btui::DocumentSession & session) {
+  bool saveCatching(btui::DocumentSession & session, std::filesystem::path * keptCopy) {
     try {
-      return session.save();
+      return session.save(keptCopy);
     } catch (const std::exception &) {
       return false;
     }
+  }
+
+  QString saveFailureText(const QString & base, const std::filesystem::path & keptCopy) {
+    if (!keptCopy.empty())
+      return base + DocumentController::tr("\nA complete copy was kept at:\n%1").arg(fromPath(keptCopy));
+    return base;
   }
 }
 
@@ -191,6 +198,7 @@ void DocumentController::proceed(void) {
       loadPath(path);
       break;
     }
+    case Pending::Drop:        // waits for resolveDrop
     case Pending::None:
       break;
   }
@@ -206,6 +214,58 @@ void DocumentController::requestOpenPath(const QString & path) {
     return;
   m_pendingPath = path;
   start(Pending::OpenPath, "open that puzzle");
+}
+
+void DocumentController::dropFiles(const QList<QUrl> & files) {
+  guarded([&] {
+    if (m_pending != Pending::None || files.isEmpty())
+      return;
+    if (files.size() > 1) {
+      emit flashRequested(tr("Drop one puzzle at a time"));
+      return;
+    }
+    const QString path = localPath(files.constFirst());
+    const QString name = path.isEmpty() ? files.constFirst().toDisplayString() : QFileInfo(path).fileName();
+    const std::string why = path.isEmpty() ? tr("It is not a file on this computer.").toStdString()
+                                           : btui::DocumentSession::whyNotPuzzle(toPath(path));
+    if (!why.empty()) {
+      emit dropFailed(tr("Not a BurrTools puzzle"),
+                      tr("“%1” cannot be opened. %2\n\nBurrTools opens its own puzzles (.xmpuzzle) and imports PuzzleSolver3D files (.puz).")
+                        .arg(name, QString::fromStdString(why)));
+      return;
+    }
+    if (m_session.isFile(toPath(path))) {
+      emit flashRequested(tr("%1 is already open here").arg(name));
+      return;
+    }
+    if (m_session.isBlank() && !m_busy) {
+      loadPath(path);
+      return;
+    }
+    m_pendingPath = path;
+    setPending(Pending::Drop);
+    emit dropQuestionRequested(name, m_session.fileName().empty() ? tr("Untitled") : fileName(),
+                               m_session.isModified(), !m_busy);
+  });
+}
+
+void DocumentController::resolveDrop(int choice) {
+  guarded([&] {
+    if (m_pending != Pending::Drop)
+      return;
+    const QString path = m_pendingPath;
+    if (choice == OpenHere && !refuseWhileBusy()) {
+      setPending(Pending::OpenPath);
+      if (m_session.isModified())
+        resolveDiscard(Save);        // goes on to the file once saved
+      else
+        proceed();
+      return;
+    }
+    setPending(Pending::None);
+    if (choice == OpenInNewWindow && !(m_openWindow && m_openWindow(path)))
+      emit dropFailed(tr("Open in new window"), tr("A new BurrTools window could not be started."));
+  });
 }
 
 void DocumentController::resolveDiscard(int choice) {
@@ -227,13 +287,16 @@ void DocumentController::resolveDiscard(int choice) {
         if (m_session.fileName().empty()) {
           m_continueAfterSaveAs = true;
           emit saveAsRequested();
-        } else if (saveCatching(m_session)) {
-          emit stateChanged();
-          proceed();
         } else {
-          // the work must not be thrown away after a failed save
-          setPending(Pending::None);
-          emit messageRequested(tr("Save"), tr("The puzzle could not be saved."));
+          std::filesystem::path kept;
+          if (saveCatching(m_session, &kept)) {
+            emit stateChanged();
+            proceed();
+          } else {
+            // the work must not be thrown away after a failed save
+            setPending(Pending::None);
+            emit messageRequested(tr("Save"), saveFailureText(tr("The puzzle could not be saved."), kept));
+          }
         }
         break;
 
@@ -275,7 +338,8 @@ void DocumentController::finishLoad(const btui::DocumentSession::LoadResult & r,
   if (r.containsStartedSearch)
     emit messageRequested(tr("Open"), tr("This puzzle file contains started but not finished search for solutions."));
   if (r.showComment)
-    emit messageRequested(tr("Comment"), comment());
+    emit messageRequested(tr("Comment"),
+                          QString::fromStdString(btui::joinedLines(comment().toStdString())));
 }
 
 void DocumentController::setStartupFiles(const QStringList & files) {
@@ -295,7 +359,7 @@ void DocumentController::loadStartupFiles(void) {
 bool DocumentController::loadPath(const QString & path) {
   btui::DocumentSession::LoadResult r;
   try {
-    r = m_session.load(toPath(path));
+    r = m_session.open(toPath(path));
   } catch (const std::exception & e) {
     r.ok = false;
     r.error = e.what();
@@ -368,8 +432,9 @@ void DocumentController::save(void) {
       emit saveAsRequested();
       return;
     }
-    if (!saveCatching(m_session))
-      emit messageRequested(tr("Save"), tr("The puzzle was NOT saved."));
+    std::filesystem::path kept;
+    if (!saveCatching(m_session, &kept))
+      emit messageRequested(tr("Save"), saveFailureText(tr("The puzzle was NOT saved."), kept));
     emit stateChanged();
   });
 }
@@ -389,8 +454,9 @@ void DocumentController::saveAsFile(const QUrl & file) {
     }
     const QString path = localPath(file);
     bool ok = false;
+    std::filesystem::path kept;
     try {
-      ok = !path.isEmpty() && m_session.saveAs(toPath(path));
+      ok = !path.isEmpty() && m_session.saveAs(toPath(path), &kept);
     } catch (const std::exception &) {
       ok = false;
     }
@@ -398,7 +464,7 @@ void DocumentController::saveAsFile(const QUrl & file) {
     if (!ok) {
       if (m_continueAfterSaveAs)
         setPending(Pending::None);
-      emit messageRequested(tr("Save"), tr("The puzzle was NOT saved."));
+      emit messageRequested(tr("Save"), saveFailureText(tr("The puzzle was NOT saved."), kept));
       emit stateChanged();
       return;
     }
@@ -425,9 +491,15 @@ void DocumentController::undo(void) {
     // the history keeps no solutions: the session's one warning first
     if (!mayCostSolutions(m_session.undoCostsSolutions(), [this] { undo(); }))
       return;
+    const puzzleHistory_c::modelLoss_t loss = m_session.lostByUndo();
+    if (!mayDropTurns(loss, false, [this] { undo(); }))
+      return;
     emit aboutToApplyHistory();
     const bool wasStroke = m_session.inStroke();
     auto r = m_session.undo();
+    // what goes is not in the history: never back to saved
+    if (loss.any())
+      m_session.markModified();
     m_restored = r.selection;
     if (wasStroke)
       emit strokeInterrupted();
@@ -442,9 +514,14 @@ void DocumentController::redo(void) {
       return;
     if (!mayCostSolutions(m_session.redoCostsSolutions(), [this] { redo(); }))
       return;
+    const puzzleHistory_c::modelLoss_t loss = m_session.lostByRedo();
+    if (!mayDropTurns(loss, true, [this] { redo(); }))
+      return;
     emit aboutToApplyHistory();
     const bool wasStroke = m_session.inStroke();
     auto r = m_session.redo();
+    if (loss.any())
+      m_session.markModified();
     m_restored = r.selection;
     if (wasStroke)
       emit strokeInterrupted();
@@ -527,6 +604,55 @@ bool DocumentController::mayDropProblemSolutions(bool drops, const std::vector<u
   if (!drops || m_dropAnswered || m_session.keepsSolutionsOfProblems(problems))
     return true;
   return holdForWarning(std::move(retry), true);
+}
+
+bool DocumentController::mayDropTurns(const puzzleHistory_c::modelLoss_t & loss, bool redo, std::function<void()> retry) {
+  if (!loss.any() || m_turnsDropAnswered)
+    return true;
+  // one question at a time: a second undo while it is up waits for nothing
+  if (m_heldHistory)
+    return false;
+  m_heldHistory = std::move(retry);
+  // what goes, as PuzzleController::setRotationModel asks it
+  QStringList lost;
+  if (loss.searches > 0)
+    lost << (redo ? tr("Redo brings back another play or bevel, so the problem's search starts over: it may have used turns, and other pieces turn differently.")
+                  : tr("Undo brings back another play or bevel, so the problem's search starts over: it may have used turns, and other pieces turn differently."));
+  if (loss.dropped > 0)
+    lost << (redo
+      ? (loss.dropped == 1 ? tr("Redo brings back less play or a smaller bevel, which can make a turn collide, so the disassembly that turns pieces is dropped.")
+                           : tr("Redo brings back less play or a smaller bevel, which can make a turn collide, so the %1 disassemblies that turn pieces are dropped.").arg(loss.dropped))
+      : (loss.dropped == 1 ? tr("Undo brings back less play or a smaller bevel, which can make a turn collide, so the disassembly that turns pieces is dropped.")
+                           : tr("Undo brings back less play or a smaller bevel, which can make a turn collide, so the %1 disassemblies that turn pieces are dropped.").arg(loss.dropped)))
+         << tr("Their solutions stay; Analyse finds the disassemblies again.");
+  lost << (redo ? tr("Undo does not bring back what goes.") : tr("Redo does not bring back what goes."));
+  emit turnsDropRequested(modelLossTitle(loss.dropped, loss.searches > 0), lost.join(QLatin1Char(' ')),
+                          modelLossConfirm(loss.dropped));
+  return false;
+}
+
+QString DocumentController::modelLossTitle(unsigned int dropped, bool resetsSearch) {
+  if (!resetsSearch)
+    return dropped == 1 ? tr("Drop 1 disassembly?") : tr("Drop %1 disassemblies?").arg(dropped);
+  if (dropped == 0)
+    return tr("Start the search over?");
+  return dropped == 1 ? tr("Start the search over and drop 1 disassembly?")
+                      : tr("Start the search over and drop %1 disassemblies?").arg(dropped);
+}
+
+QString DocumentController::modelLossConfirm(unsigned int dropped) {
+  return dropped > 0 ? tr("Drop") : tr("Change the pieces");
+}
+
+void DocumentController::resolveTurnsDrop(bool goOn) {
+  std::function<void()> held = std::move(m_heldHistory);
+  m_heldHistory = nullptr;
+  if (!goOn || !held)
+    return;
+  // the undo or redo the answer was for goes ahead, not asked again
+  m_turnsDropAnswered = true;
+  guarded([&] { held(); });
+  m_turnsDropAnswered = false;
 }
 
 bool DocumentController::holdForWarning(std::function<void()> retry, bool tooBigToKeep) {

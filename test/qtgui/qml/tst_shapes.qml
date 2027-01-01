@@ -347,6 +347,27 @@ TestCase {
         compare(label(0), first)
     }
 
+    function test_theHandClosesOnceTheDragStarts() {
+        const l = list(), y0 = row(0).height / 2
+        mousePress(l, 10, y0)
+        compare(Snapshots.forcedCursor(), -1)            // a press is no drag yet
+        for (let i = 1; i <= 10; i++)
+            mouseMove(l, 10, y0 + 4 * i)
+        compare(Snapshots.forcedCursor(), Qt.ClosedHandCursor)
+        keyClick(Qt.Key_Escape)
+        compare(Snapshots.forcedCursor(), -1)            // the drag is called off, the button still down
+        mouseRelease(l, 10, y0 + 40)
+        compare(Snapshots.forcedCursor(), -1)
+        // a drop, and an edit that takes the row away under the drag
+        dragRow0(40, 10, () => compare(Snapshots.forcedCursor(), Qt.ClosedHandCursor))
+        compare(Snapshots.forcedCursor(), -1)
+        dragRow0(40, 10, () => {
+            App.document.newDocument(0)
+            tryVerify(() => Snapshots.forcedCursor() === -1, 1000)
+        })
+        compare(Snapshots.forcedCursor(), -1)
+    }
+
     function test_escCancelsADrag() {
         const first = label(0)
         const pitch = row(0).height + list().spacing

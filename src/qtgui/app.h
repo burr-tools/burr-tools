@@ -188,7 +188,7 @@ private:
   KeyboardCues * m_cues;
   UpdateController * m_updates;
   PopupWindowStyle * m_popupStyle;
-  NativeDialogs * m_nativeDialogs = nullptr;
+  NativeDialogs * m_nativeDialogs;
   BuildQueue * m_builds;
 };
 

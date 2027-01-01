@@ -28,15 +28,17 @@
 #include <vector>
 
 class assembly_c;
+class gridType_c;
 class piecePositions_c;
 class problem_c;
 class voxel_c;
 
 /* The Solver's 3D scene (C21): one assembly, every piece where the
  * disassembly puts it at the player's position, each solid, wireframe or
- * hidden. The pieces' meshes are built once per assembly and voxel style;
- * a move position only moves them (compose), so the player can redraw every
- * frame (AC-C20-02).
+ * hidden. The pieces' meshes are built once per assembly and voxel style,
+ * and once more for every other orientation a disassembly with rotation
+ * moves turns a piece to, when first shown; a move position only moves and
+ * turns them (compose), so the player can redraw every frame (AC-C20-02).
  */
 namespace btui {
 
@@ -65,12 +67,14 @@ namespace btui {
     float radius = 0.5f;
 
     /* One frame: the pieces at `positions` (null: assembled; a piece whose
-     * alpha there is 0 has left), in `states` by piece number (missing ones
+     * alpha there is 0 has left), in the orientation they give
+     * (piecePositions_c::getTrans) and, mid rotation move, turned about the
+     * move's pivot (getTurn), in `states` by piece number (missing ones
      * solid). Solid pieces are their mesh in the options' voxel style;
      * wireframe ones are only the outlines the Entities view draws round
      * variable voxels (the flat style's dashes on every voxel face's
-     * sides) in the piece's colour, whatever the voxel style or colour
-     * view, and no faces -- spheres, which have
+     * sides, or on the piece's edges alone in the edges style) in the
+     * piece's colour, whatever the colour view, and no faces -- spheres, which have
      * no outline there, the variable voxels' tint instead. The outlines are
      * in `mesh.edges`, depth-tested like the solids', or with `wireOnTop` in
      * `wire`, for the view to draw over the solids (Show through solid
@@ -79,9 +83,16 @@ namespace btui {
     void compose(ShapeMesh & mesh, std::vector<LineSeg> & wire, piecePositions_c * positions,
                  const std::vector<PieceState> & states, bool wireOnTop) const;
 
+    /* The solid piece a ray meets first in the frame compose() draws with the
+     * same `positions` and `states`, by its number in the assembly; -1 where
+     * it meets none. Wireframe pieces have no faces to meet. */
+    int pieceAt(Vec3 origin, Vec3 dir, piecePositions_c * positions, const std::vector<PieceState> & states) const;
+
   private:
 
+    struct Pose;
     struct Piece;
+    std::shared_ptr<const gridType_c> grid;   ///< a copy: the pieces' shapes point to it
     std::vector<std::unique_ptr<Piece>> pieces;
   };
 }

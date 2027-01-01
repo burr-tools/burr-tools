@@ -35,6 +35,7 @@
 #include "statuscontroller.h"
 #include "theme.h"
 
+#include "../uicore/assemblyscene.h"
 #include "../uicore/palette.h"
 #include "../uicore/vectorexport.h"
 #include "../uicore/vocabulary.h"
@@ -321,7 +322,9 @@ void ViewportController::buildMesh(void) {
     // once per burst of selection, history and edit changes (scheduleMesh)
     m_mesh.reset();
     guarded([&] {
-      auto mesh = std::make_shared<btui::ShapeMesh>(btui::buildShapeMesh(*m_shape, opt));
+      // a stroke builds it every frame: in memory used before
+      std::shared_ptr<btui::ShapeMesh> mesh = m_meshPool.take();
+      *mesh = btui::buildShapeMesh(*m_shape, opt, std::move(*mesh));
       // the pick mesh when a pick needs it: a stroke in the 2D grid never does
       m_pick.clear();
       m_pickDirty = true;
@@ -342,12 +345,14 @@ void ViewportController::buildMesh(void) {
   emit frameChanged();
 }
 
-btui::MeshOptions ViewportController::meshOptions(const puzzle_c & p, btui::VoxelStyle style, btui::ColorMode colours) {
+btui::MeshOptions ViewportController::meshOptions(const puzzle_c & p, btui::VoxelStyle style, btui::ColorMode colours,
+                                                  int problem) {
   btui::MeshOptions opt;
   opt.style = style;
   opt.shapeColours = Theme::shapeColours();
   opt.colors = colours;
-  opt.stlModel = p.getRotationModel();
+  if (problem >= 0 && unsigned(problem) < p.getNumberOfProblems())
+    opt.stlModel = btui::drawnRotationModel(p.getProblem(unsigned(problem)));
   for (unsigned i = 0; i < p.colorNumber(); i++) {
     unsigned char r, g, b;
     p.getColor(i, &r, &g, &b);
@@ -390,7 +395,7 @@ QString ViewportController::countWords(int shape) const {
 void ViewportController::buildPuzzleMesh(void) {
   const puzzle_c & p = m_doc->session().puzzle();
   m_puzzle->refresh();
-  const btui::MeshOptions opt = meshOptions(p, m_voxelStyle, colourViewValue());
+  const btui::MeshOptions opt = meshOptions(p, m_voxelStyle, colourViewValue(), m_puzzle->problem());
   guarded([&] {
     /* a stack's two lines as ViewportCard draws them, bold as when lit: its
      * column is that much wider on the view, so they fit at every zoom.
@@ -797,6 +802,14 @@ void ViewportController::click(float x, float y, Qt::KeyboardModifiers mods) {
     const int hit = objectAt(x, y);
     const bool piece = hit >= 0 && m_scene.objects[size_t(hit)].role == btui::SceneRole::Piece;
     m_puzzle->selectPiece(piece ? m_scene.objects[size_t(hit)].shape : -1);
+    return;
+  }
+  if (inSolver()) {
+    // a look inside the assembly; its chip, or Show all, brings the piece back
+    if (mods == Qt::ShiftModifier) {
+      const btui::Camera::Ray r = m_camera.rayAt(x, y);
+      m_solver->hidePieceAt(r.origin, r.dir);
+    }
     return;
   }
   const btui::Target3d t = targetAt(x, y, mods);

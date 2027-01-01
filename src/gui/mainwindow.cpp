@@ -81,6 +81,7 @@
 #include "../lib/solution.h"
 
 #include "../tools/cliargs.h"
+#include "../tools/fileexists.h"
 #include "../tools/gzstream.h"
 #include "../tools/xml.h"
 
@@ -112,24 +113,9 @@
 #include <algorithm>
 
 #include <climits>
+#include <filesystem>
 #include <fstream>
 #include <string>
-
-/* returns true, if file exists, this is not the
- optimal way to do this. It would be better to open
- the directory the file is supposed to be in and look there
- but this is not really portable so this
- */
-bool fileExists(const char *n) {
-
-  FILE *f = fopen(n, "r");
-
-  if (f) {
-    fclose(f);
-    return true;
-  } else
-    return false;
-}
 
 static void cb_AddColor_stub(Fl_Widget* /*o*/, void* v) { ((mainWindow_c*)v)->cb_AddColor(); }
 void mainWindow_c::cb_AddColor(void) {
@@ -451,21 +437,23 @@ static void cb_SolProbSel_stub(Fl_Widget* o, void* v) { static_cast<mainWindow_c
 static void cb_RotationModel_stub(Fl_Widget* /*o*/, void* v) { static_cast<mainWindow_c*>(v)->cb_RotationModel(); }
 void mainWindow_c::cb_RotationModel(void) {
 
-  if (assmThread)
+  if (assmThread || problemSelector->getSelection() >= puzzle->getNumberOfProblems())
     return;
+  /* the selected problem's pieces: problems sharing shapes may be made
+   * differently */
+  problem_c * pr = puzzle->getProblem(problemSelector->getSelection());
 
   const rotationGeometry::model_t model = { RotationPlay->value(), RotationBevel->value() };
-  const rotationGeometry::model_t now = rotationModelOf(*puzzle);
+  const rotationGeometry::model_t now = rotationModelInUse(*pr);
   if (model.play == now.play && model.chamfer == now.chamfer)
     return;
 
-  const bool valid = puzzle_c::validRotationModel(model);
-  const unsigned int dropped = valid ? puzzle->droppedByRotationModel(model) : 0;
-  const unsigned int reset = valid ? puzzle->resetByRotationModel(model) : 0;
+  const bool valid = problem_c::validRotationModel(model);
+  const unsigned int dropped = valid ? pr->droppedByRotationModel(model) : 0;
+  const bool reset = valid && pr->resetByRotationModel(model);
   std::string lost;
   if (reset)
-    lost += "The search of " + std::to_string(reset) + (reset == 1 ? " problem" : " problems") +
-            " starts over: it may have used turns, and other pieces turn differently.\n";
+    lost += "The problem's search starts over: it may have used turns, and other pieces turn differently.\n";
   if (dropped)
     lost += "With less play or bevel, the " + std::to_string(dropped) +
             (dropped == 1 ? " disassembly that turns pieces is" : " disassemblies that turn pieces are") +
@@ -474,11 +462,11 @@ void mainWindow_c::cb_RotationModel(void) {
     fl_message("The play must be at least 0.001 and below 1, the bevel at least 0 and below half a cube.");
   else if (lost.empty() ||
            fl_choice("%sUndo does not bring this back.", "Cancel", "Change the pieces", 0, lost.c_str())) {
-    /* other pieces are an edit of every problem: their solutions become
+    /* other pieces are an edit of the problem: its solutions become
      * unknown, and tighter ones drop the disassemblies that turn, which
      * the animation may still point into */
     disassemble.reset();
-    puzzle->setRotationModel(model);
+    pr->setRotationModel(model);
     puzzleHistory->record(puzzle.get(), puzzleHistory_c::AK_PROBLEM_STRUCTURAL);
     /* undo restores the model, not what it dropped: never back to saved */
     if (!lost.empty())
@@ -495,6 +483,11 @@ static const rotationMode_e rotationModes[] = { ROTATION_OFF, ROTATION_FAST, ROT
 rotationMode_e mainWindow_c::rotationMode(void) const {
   const int v = RotationMoves->value();
   return (v >= 0 && v < (int)std::size(rotationModes)) ? rotationModes[v] : ROTATION_OFF;
+}
+
+rotationGeometry::model_t mainWindow_c::rotationModelInUse(const problem_c & problem) const {
+  return problem.getRotationModel().value_or(
+    defaultRotationModel(problem.getRotations() || rotationMode() != ROTATION_OFF));
 }
 
 static void cb_RotationMode_stub(Fl_Widget* /*o*/, void* v) { static_cast<mainWindow_c*>(v)->cb_RotationMode(); }
@@ -1242,7 +1235,7 @@ void mainWindow_c::cb_BtnCont(bool prep_only) {
   problem_c * solved = puzzle->getProblem(prob);
   if (!prep_only && (par & solveThread_c::PAR_DISASSM) && (par & solveThread_c::PAR_ROTATION_MOVES) &&
       ggt->getGridType()->getType() == gridType_c::GT_BRICKS)
-    storeSolveRotationModel(*puzzle, settings.rotation);
+    storeSolveRotationModel(*solved, settings.rotation);
   /* which mode the results come from, so that the tab can say when the
    * choice differs (in memory only, like the choice); Prepare disassembles
    * nothing, the Continue after it records its own */
@@ -1546,7 +1539,7 @@ void mainWindow_c::cb_AddDisasm(void) {
     return;
   auto ctx = rotationContextForGui(*pr, settings);
   if (ctx)
-    storeSolveRotationModel(*puzzle, settings.rotation);
+    storeSolveRotationModel(*pr, settings.rotation);
   auto dis = std::make_unique<disassembler_0_c>(*pr, settings, std::move(ctx));
 
   auto d = dis->disassemble(pr->getSavedSolution(sol)->getAssembly());
@@ -1584,7 +1577,7 @@ void mainWindow_c::cb_AddAllDisasm(bool all) {
     return;
   auto ctx = rotationContextForGui(*pr, settings);
   if (ctx)
-    storeSolveRotationModel(*puzzle, settings.rotation);
+    storeSolveRotationModel(*pr, settings.rotation);
   auto dis = std::make_unique<disassembler_0_c>(*pr, settings, std::move(ctx));
   disassemble.reset();
 
@@ -1747,7 +1740,7 @@ void mainWindow_c::cb_3dClick(void) {
 void cb_Undo_stub(Fl_Widget* /*o*/, void* v) { static_cast<mainWindow_c*>(v)->cb_Undo(); }
 void mainWindow_c::cb_Undo(void) {
   if (!puzzleHistory->canUndo() || assmThread) return;
-  if (!confirmHistoryDrop(puzzleHistory->droppedByUndo(*puzzle), "Undo", "Redo")) return;
+  if (!confirmHistoryDrop(false)) return;
   /* restoring a tighter rotation model drops turning disassemblies that the
    * animation may still point into */
   disassemble.reset();
@@ -1758,22 +1751,29 @@ void mainWindow_c::cb_Undo(void) {
 void cb_Redo_stub(Fl_Widget* /*o*/, void* v) { static_cast<mainWindow_c*>(v)->cb_Redo(); }
 void mainWindow_c::cb_Redo(void) {
   if (!puzzleHistory->canRedo() || assmThread) return;
-  if (!confirmHistoryDrop(puzzleHistory->droppedByRedo(*puzzle), "Redo", "Undo")) return;
+  if (!confirmHistoryDrop(true)) return;
   disassemble.reset();
   auto res = puzzleHistory->redo(puzzle.get());
   applyHistoryRestore((unsigned int)res.tab, res.selectedShape);
 }
 
-/* an undo or redo back to less play or bevel drops the disassemblies that
- * turn pieces, as the direct edit does (cb_RotationModel): ask as it asks */
-bool mainWindow_c::confirmHistoryDrop(unsigned int dropped, const char * step, const char * other) {
-  if (dropped == 0)
+/* an undo or redo back to another play or bevel can start the search over,
+ * and with less of either drops the disassemblies that turn pieces, as the
+ * direct edit does (cb_RotationModel): ask as it asks */
+bool mainWindow_c::confirmHistoryDrop(bool redo) {
+  const puzzleHistory_c::modelLoss_t loss = redo ? puzzleHistory->lostByRedo(*puzzle) : puzzleHistory->lostByUndo(*puzzle);
+  if (!loss.any())
     return true;
-  if (!fl_choice("%s brings back less play or bevel: the %u disassemblies that turn pieces\n"
-                 "are dropped, they may no longer work. %s does not bring them back.",
-                 "Cancel", "Drop them", 0, step, dropped, other))
+  std::string lost = std::string(redo ? "Redo" : "Undo") + " brings back another play or bevel.\n";
+  if (loss.searches)
+    lost += "The problem's search starts over: it may have used turns, and other pieces turn differently.\n";
+  if (loss.dropped)
+    lost += "With less play or bevel, the " + std::to_string(loss.dropped) +
+            (loss.dropped == 1 ? " disassembly that turns pieces is" : " disassemblies that turn pieces are") +
+            " dropped: they may no longer work.\n";
+  if (!fl_choice("%s%s does not bring this back.", "Cancel", "Change the pieces", 0, lost.c_str(), redo ? "Undo" : "Redo"))
     return false;
-  /* what is dropped is not snapshotted: never back to saved */
+  /* what goes is not snapshotted: never back to saved */
   puzzleHistory->markModified();
   return true;
 }
@@ -1975,19 +1975,8 @@ void mainWindow_c::cb_Save(void) {
     if (fname.empty())
       cb_SaveAs();
 
-    else {
-      ogzstream ostr(fname.c_str());
-
-      if (ostr) {
-        xmlWriter_c xml(ostr);
-        puzzle->save(xml);
-      }
-
-      if (!ostr)
-        fl_alert("puzzle NOT saved!!");
-      else
-        puzzleHistory->markSaved();
-    }
+    else if (savePuzzle(fname))
+      puzzleHistory->markSaved();
   }
 }
 
@@ -2118,6 +2107,18 @@ void mainWindow_c::cb_AssembliesToShapes(void) {
   }
 }
 
+/* the puzzle written to a copy first (puzzle_c::save), so a failed save
+ * leaves the old file as it was; says why it failed */
+bool mainWindow_c::savePuzzle(const std::string & file) {
+  try {
+    puzzle->save(std::filesystem::path(file));
+    return true;
+  } catch (const std::exception & e) {
+    fl_alert("The puzzle was NOT saved: %s", e.what());
+  }
+  return false;
+}
+
 void cb_SaveAs_stub(Fl_Widget* /*o*/, void* v) { ((mainWindow_c*)v)->cb_SaveAs(); }
 void mainWindow_c::cb_SaveAs(void) {
 
@@ -2142,18 +2143,9 @@ void mainWindow_c::cb_SaveAs(void) {
           f2 = f;
         }
 
-        ogzstream ostr(f2.c_str());
-
-        if (ostr)
-        {
-          xmlWriter_c xml(ostr);
-          puzzle->save(xml);
-        }
-
-        if (!ostr)
-          fl_alert("puzzle NOT saved!!!");
-        else
-          puzzleHistory->markSaved();
+        if (!savePuzzle(f2))
+          return;
+        puzzleHistory->markSaved();
 
         fname = f2;
 
@@ -2293,7 +2285,8 @@ void mainWindow_c::startUpdateCheck(bool manual) {
 
 void mainWindow_c::cb_About(void) {
 
-  fl_message("This is the GUI for BurrTools\n"
+  fl_message("This is BurrTools Legacy, the GUI BurrTools had up to version 0.8.\n"
+             "The current one is burrtools; this one gets fixes only.\n"
              "Version %s\n"
              "BurrTools (c) 2003-2026 by Andreas Röver\n"
              "with contributions from Joe Becker, George Bell, Derek Bosch,\n"
@@ -2309,7 +2302,7 @@ void mainWindow_c::cb_About(void) {
              "or see www.fsf.org\n"
              "\n"
              "The program uses\n"
-             "- Fltk, libZ, libpng, gzstream, gl2ps, Lua\n"
+             "- Fltk, libZ, zlib-ng, libpng, gzstream, gl2ps, Lua\n"
              "- Manifold (https://github.com/elalish/manifold)\n"
              "- nlohmann/json (https://github.com/nlohmann/json)\n"
              "- libcurl on Linux (https://curl.se)\n"
@@ -2421,11 +2414,9 @@ bool mainWindow_c::tryToLoad(const char * f, bool * reportedError) {
   if (!f) return false;
   if (!fileExists(f)) return false;
 
-  auto str = openGzFile(f);
-  // openGzFile() can still return nullptr here even though fileExists()
-  // just passed: TOCTOU (the file was removed/renamed between the two
-  // calls) or a gzopen() allocation failure. Match the fileExists() early
-  // return above rather than dereferencing a null stream.
+  auto str = openGzFile(std::filesystem::path(f));   // UTF-8, as FLTK's names are
+  // openGzFile() can still fail after fileExists() passed: the file may have
+  // gone in between, or may not be readable
   if (!str) return false;
 
   return loadPuzzle(*str, f, reportedError);
@@ -2446,12 +2437,10 @@ bool mainWindow_c::tryToLoadStdin(void) {
 
 bool mainWindow_c::loadPuzzle(std::istream & str, const char * name, bool * reportedError) {
 
-  xmlParser_c pars(str);
-
   std::unique_ptr<puzzle_c> newPuzzle;
 
   try {
-    newPuzzle = std::make_unique<puzzle_c>(pars);
+    newPuzzle = puzzle_c::load(str);
   }
 
   catch (xmlParserException_c &e)
@@ -3030,13 +3019,13 @@ void mainWindow_c::updateInterface(void) {
     problem_c * pr = (problemSelector->getSelection() < puzzle->getNumberOfProblems())
       ? puzzle->getProblem(problemSelector->getSelection()) : 0;
 
-    /* the puzzle's pieces, else the default; cube grids only, not while a
+    /* the problem's pieces, else the default; cube grids only, not while a
      * solve reads them */
     {
-      const rotationGeometry::model_t model = rotationModelOf(*puzzle);
+      const rotationGeometry::model_t model = pr ? rotationModelInUse(*pr) : slideModel;
       RotationPlay->value(model.play);
       RotationBevel->value(model.chamfer);
-      if (ggt->getGridType()->getType() == gridType_c::GT_BRICKS && !assmThread) {
+      if (pr && ggt->getGridType()->getType() == gridType_c::GT_BRICKS && !assmThread) {
         RotationPlay->activate();
         RotationBevel->activate();
       } else {
@@ -4224,8 +4213,8 @@ void mainWindow_c::CreateProblemTab(void) {
     layouter_c * group = new layouter_c(0, 0);
     group->box(FL_FLAT_BOX);
 
-    /* the pieces as printed: shapes are shared by the problems, so their
-     * play and bevel belong to the puzzle */
+    /* the pieces as printed, of the problem selected below: problems that
+     * share shapes may be made differently */
     new LSeparator_c(0, 0, 1, 1, "Pieces", false);
     {
       layouter_c * m = new layouter_c(0, 1, 1, 1);
@@ -4233,12 +4222,12 @@ void mainWindow_c::CreateProblemTab(void) {
       RotationPlay = new LFl_Value_Input(1, 0, 1, 1);
       new LFl_Box(" Bevel ", 2, 0, 1, 1);
       RotationBevel = new LFl_Value_Input(3, 0, 1, 1);
-      RotationPlay->tooltip(" Gap between neighbouring cubes, in cube sizes, saved with the puzzle: rotation\n"
+      RotationPlay->tooltip(" Gap between neighbouring cubes, in cube sizes, saved with the problem: rotation\n"
                             " moves are checked against it and the STL export makes it. From puzzlecad:\n"
-                            " 2 $burr_inset / $burr_scale. The default 0.002 is made for slides: turns usually\n"
-                            " need more (around 0.05 with sharp edges, less with a bevel) ");
+                            " 2 $burr_inset / $burr_scale. Without a stored one: 0.02 while the pieces may\n"
+                            " turn, else 0.002, made for slides ");
       RotationBevel->tooltip(" Length a 45 degree bevel cuts off each cube face, in cube sizes, saved with the\n"
-                             " puzzle. From puzzlecad: $burr_bevel / (1.414 $burr_scale). A bevel lets pieces\n"
+                             " problem. From puzzlecad: $burr_bevel / (1.414 $burr_scale). A bevel lets pieces\n"
                              " turn with less play: around 0.1 at the 0.01 play of a 3D print ");
       for (Fl_Value_Input * in : { RotationPlay, RotationBevel }) {
         in->step(0.0001);
@@ -4481,9 +4470,9 @@ void mainWindow_c::CreateSolveTab(void) {
                              "   Balanced (the usual choice): also plans turns those paths make with more play.\n"
                              "   Slow: also plans every other turn that ends in a free place; can take long,\n"
                              "   and up to about 1 GB of memory.\n"
-                             " The Play and Bevel defaults are the STL export's, made for slides; turns usually\n"
-                             " need more clearance: a play around 0.05 with sharp edges, or a bevel around 0.1\n"
-                             " at the 0.01 play of a 3D print. Optimize Turns measures what a solution needs. ");
+                             " Without stored ones, Play and Bevel are 0.02 and 0.05 where the pieces may turn.\n"
+                             " Sharp edges need a play around 0.05, a 3D print's 0.01 play a bevel around 0.1.\n"
+                             " Optimize Turns measures what a solution needs. ");
       RotationMoves->clear_visible_focus();
       r->end();
     }

@@ -79,6 +79,22 @@ namespace btui {
       /* Load a BurrTools file. On failure the current document is untouched. */
       LoadResult load(const std::filesystem::path & file);
 
+      /* What open() does with a file: a PuzzleSolver3D file (.puz) is
+       * imported, anything else is a BurrTools file and is loaded. */
+      static bool isPuzzleSolver3D(const std::filesystem::path & file);
+      LoadResult open(const std::filesystem::path & file);
+
+      /* Whether open() would take the file, without opening it here: why not,
+       * for the user, or empty. A BurrTools file is read as far as its root
+       * element, so one damaged further in passes, and fails when opened. */
+      static std::string whyNotPuzzle(const std::filesystem::path & file);
+
+      /* the document is this file (by any path to it) */
+      bool isFile(const std::filesystem::path & file) const;
+
+      /* a new puzzle nobody has touched: nothing is lost by replacing it */
+      bool isBlank(void) const { return fname.empty() && !isModified(); }
+
       /* Load a BurrTools puzzle from a stream; on failure the current document
        * is untouched. No file stands behind it, so it becomes the document
        * unsaved and without a file name, and the first Save asks where.
@@ -100,15 +116,17 @@ namespace btui {
       bool convert(gridType_c::gridType to);
 
       /* Write to fileName(). False when there is no name yet or the write
-       * failed; the document stays modified in both cases.
+       * failed; the document stays modified in both cases. When copying over
+       * the file fails part way, *keptCopy (if given) receives the kept copy's
+       * path.
        */
-      bool save(void);
+      bool save(std::filesystem::path * keptCopy = nullptr);
 
       /* Write to file (with ".xmpuzzle" appended when missing) and adopt it as
        * the document's name. On failure neither the name nor the modified
-       * state change.
+       * state change; *keptCopy (if given) receives any kept copy's path.
        */
-      bool saveAs(const std::filesystem::path & file);
+      bool saveAs(const std::filesystem::path & file, std::filesystem::path * keptCopy = nullptr);
 
       /* The name saveAs() will really write to. */
       static std::filesystem::path withPuzzleExtension(const std::filesystem::path & file);
@@ -137,6 +155,12 @@ namespace btui {
        * problem holds (the history keeps neither), for the warning before it */
       bool undoCostsSolutions(void) const { return hist->undoCostsSolutions(puz.get()); }
       bool redoCostsSolutions(void) const { return hist->redoCostsSolutions(puz.get()); }
+      /* the disassemblies that turn pieces and the searches the undo / redo
+       * takes, bringing back another play or bevel
+       * (puzzleHistory_c::lostByUndo): asked about first, as the direct edit
+       * asks; neither brings them back */
+      puzzleHistory_c::modelLoss_t lostByUndo(void) const { return hist->lostByUndo(*puz); }
+      puzzleHistory_c::modelLoss_t lostByRedo(void) const { return hist->lostByRedo(*puz); }
       puzzleHistory_c::undoResult_t undo(void);
       puzzleHistory_c::undoResult_t redo(void);
 

@@ -1,10 +1,12 @@
-# burrtools-qt — the redesigned GUI (Qt 6 Quick)
+# burrtools — the GUI (Qt 6 Quick)
 
-`burrtools-qt` is a second program next to the FLTK `burrtools`. It shows
-the same puzzles through a redesigned interface, built with Qt 6 Quick and
-drawn through Qt's GPU layer. The legacy GUI is unchanged and still the
-released program; this one is a **preview** that grows phase by phase until
-it can replace it.
+`burrtools` is the GUI BurrTools releases, built with Qt 6 Quick and drawn
+through Qt's GPU layer. The FLTK program it replaced (`src/gui`) is released
+beside it as `burrtools-legacy` for now; that one is frozen, and every change
+to the user interface is made here
+([the rules](../../design-spec/gui-migration.md#the-legacy-gui-while-both-exist);
+how the switch was made: `design/2026-12-26-qt-default-binary.md`).
+Up to 2026-12-26 it was called `burrtools-qt`. "Legacy" is the FLTK GUI.
 
 - **What it should become:** [`design-spec/BurrTools-SPEC-FULL-FINAL-v6.md`](../../design-spec/BurrTools-SPEC-FULL-FINAL-v6.md),
   the whole spec in one file: components C00–C22, primitives PR-01…PR-32,
@@ -16,7 +18,7 @@ it can replace it.
   icons and tokens are in `resources/`.)
 - **Why Qt Quick, and how:** [`design-spec/gui-migration.md`](../../design-spec/gui-migration.md)
   and the spec's `foundations/qtquick-implementation-guide.md` part.
-- **How to build, run, test and package it:** [`BUILD.md`](../../BUILD.md#qt-gui-burrtools-qt).
+- **How to build, run, test and package it:** [`BUILD.md`](../../BUILD.md#the-gui-burrtools-qt-6).
 
 ## Status
 
@@ -37,7 +39,7 @@ it can replace it.
 | — Entities review (2026-10-29) | The Shapes tab against the spec: every AC of C00–C14 and C22, the element ids both ways, the docs; saving after every kind of edit tested (`TestSaving`) | Done; findings in *Spec review of the Entities workspace* below |
 | — Puzzle review (2026-11-14) | The Puzzle tab against the spec: every AC of C16–C18 and those of C11, C15 and the density that name it, the element ids, the test plan's T-C16 … T-C18 | Done; findings in *Spec review of the Puzzle workspace* below |
 | P10 Puzzle (C16, C17, C18) | The problems (new, duplicate, delete, rename inline, reorder by the grip, the list's keys), the Result card, In this puzzle as tiles or a table, All pieces with add by +, double-click or drag, the summary strip and status sentence; the Piece & rules card: the selected piece's count, range and groups, Groups, the labelled colour matrix; both collapsed rails; the 3D scene: one object per copy, each turning in place; the PieceTile, LibraryChip, SummaryStrip, MatrixToggle, DashedFrame primitives | Done (third cut); decisions in *P10 decisions* |
-| P11 Solver (C19, C20, C21) | Solver card: the problem, What to check, Search options (n changed), Prepare / Start / Continue / Stop with the progress bar, activity, counters and times, Placements / Movements / Step; Solutions card: List (sortable headers, DA marks, moves bars) and Slider views, the empty states, the disassembly player (0.5×–8×, fixed height), Manage (remove with hover preview and confirmation, delete and analyse disassemblies in the background), Export Solution to STL, the piece chips; the 3D scene of the selected solution at the player's move, wireframe pieces (the outlines Entities draws round variable voxels, Show through solid pieces), the assembler's state (the docked explorer drawer built, then taken out for #216); edits refused while a solve or an analysis runs; the PieceChipButton and DaMark primitives. Beyond the spec (2026-11-15/16): lists of tens of thousands of solutions (incremental reads, 5 / 2 Hz), Analyse (opening a large file in stages and the faster XML parser moved to `feat/staged-loading` and the XML stack of #232-#234) by assembly number | Done (fourth cut, draft #216): every AC of C19–C21 built; decisions in *P11 decisions*, plan and resolved open questions in `design/2026-11-13-qtgui-solver-workspace.md`; *Spec review of the Solver workspace* below lists the criteria still without a test |
+| P11 Solver (C19, C20, C21) | Solver card: the problem, What to check, Search options (n changed), Prepare / Start / Continue / Stop with the progress bar, activity, counters and times, the piece chips (Placements removed 2026-12-10, Step 2026-12-12); Solutions card: Manage (remove with hover preview and confirmation, delete and analyse disassemblies in the background), Movements and Export Solution to STL above List (sortable headers, DA marks, moves bars) and Slider views, the empty states; the disassembly player (0.5×–8×, fixed height) floating at the 3D view's bottom centre; the 3D scene of the selected solution at the player's move, wireframe pieces (the outlines Entities draws round variable voxels, Show through solid pieces), the docked explorer drawer (built, then taken out for #216; back on 2026-12-10 as the Movements explorer, in the Solutions card under the list since 2026-12-12: legacy's movement tree with Analyze, Analyze all, Prune, loops and the solution's path, following the player); edits refused while a solve or an analysis runs; the PieceChipButton and DaMark primitives. Beyond the spec (2026-11-15/16): lists of tens of thousands of solutions (incremental reads, 5 / 2 Hz), Analyse by assembly number (opening a large file in stages moved to `feat/staged-loading`; the faster XML parser came with #232-#234) | Done (fourth cut, #216, merged 2026-12-10): every AC of C19–C21 built; decisions in *P11 decisions*, plan and resolved open questions in `design/2026-11-13-qtgui-solver-workspace.md`; *Spec review of the Solver workspace* below lists the criteria still without a test |
 
 ### Deferred to the next phase
 
@@ -54,20 +56,19 @@ below, lists them per phase).
 | Linux start-up | performance guide | Measured on Windows and macOS only (macOS 15, Apple Silicon, 2026-10-29: `just startup-time` ~0.4 s cold and warm beyond its fixed 1.5 s wait); the plan is in the guide | P8 |
 | **Accessibility** (review of 2026-10-13) | WCAG 2.1 AA, spec P8 | Fixed then: shape list and rail chips as named, selectable list items; status bar role, plain-text name, announcements and kept last message; Display menu focus, arrow keys, Esc and radio rows; Settings named; one contrast-based chip-text rule (the 3D tag too); Status problem cells say "no"; tooltips on keyboard focus and as descriptions; dialogs' initial focus and Enter; toggle and tab states; export / import fields named; Alt kept from the menus while a dialog is up. The rest: | |
 | — Text size and high contrast | WCAG 1.4.4, 1.4.11 | Fonts are constant dp sizes: Windows' "Make text bigger" changes nothing, and chips/buttons have fixed heights that would clip. High-contrast themes are not detected; the tokens override them. Wants a text-scale factor on the font tokens and a high-contrast token set | P8 |
-| — Small screens | WCAG 1.4.10 | The 960 × 640 dp minimum is taller than 1920 × 1080 at 200 % or 1366 × 768 at 150 %; placement lets the minimum win, so the bottom falls off-screen. Clamp to the screen; scroll or collapse to rails below the design minimum | P8 |
-| — Dark-theme button text | WCAG 1.4.3 | White on the dark danger button (2.71:1): a design-token decision (dark text, as `onAccent` took for the accent, or a darker token). The accent button's was fixed 2026-11-07 (`onAccent`, 6.76:1) | P8 |
-| — Remaining contrast | WCAG 1.4.3, 1.4.11 | Light theme: muted text on the canvas, bg and accentSoft (4.05–4.32:1), danger on the canvas 3.93; toggled toolbar icons differ by hue only (the list now rings its selection when focused). The control borders and the unchecked switch and matrix cell were fixed 2026-11-07 (`controlLine`, 3:1 on the panels) | P8 |
+| — Small screens | WCAG 1.4.10 | Done 2026-12-26: the window is never larger than the screen it opens on; below 960 × 640 dp its content keeps the least size it is readable at (`LayoutModel::leastWidth`: less with a card shown as its rail) and scrolls, by wheel, bars and keyboard focus. Text does not reflow | — |
+| — Dark-theme button text | WCAG 1.4.3 | Done: the danger button 2026-12-27 (`onDanger`, dark text in the dark theme, 6.92:1; white was 2.71:1), the accent button 2026-11-07 (`onAccent`, 6.76:1) | — |
+| — Remaining contrast | WCAG 1.4.3, 1.4.11 | Done 2026-12-27: the light theme's `muted` is darker (≥ 4.5:1 on every ground and on accentSoft over the panels; was 3.79–4.32:1), the STL preview's error takes `dangerText`, and a toolbar or icon button that is on has a 1 dp accent edge besides its tint. Left: the light theme's accent as small text on accentSoft, 3.6–3.9:1 (the option on in a segmented control, the lit toolbar and rail captions). The control borders and the unchecked switch and matrix cell were fixed 2026-11-07 (`controlLine`, 3:1 on the panels) | P8 |
 | — Progress and errors announced | WCAG 4.1.3 | The Status dialog's progress is drawn rectangles (no ProgressBar), image export's progress text and the STL preview's error are not announced. The solver's is done (P11): a named ProgressBar, the run's start, end and stop announced | P8 |
-| — Lists by keyboard | WCAG 2.1.1 | The Shortcuts window and off-screen Settings rows cannot be scrolled to by keyboard (the collapsed rail's chips are a Tab stop since P2) | P8 |
+| — Lists by keyboard | WCAG 2.1.1 | Done 2026-12-27: ↑ ↓ PgUp PgDn scroll the Shortcuts window and the Settings page from their search fields (`ScrollKeys`), the shortcut list is a Tab stop (Home and End too), and a Settings row that takes the focus scrolls into view whole (`ScrollToFocus.rowPrefix`). The collapsed rail's chips are a Tab stop since P2 | — |
 | — Shape row actions by keyboard | WCAG 2.1.1 | The row's buttons are no Tab stops (C01: the list is one); their actions are the list's keys and its context menu (Menu key, Shift+F10). Check with a screen reader that this is found | P8 |
 | QML left to the JavaScript engine | `qtgui_qml_aot` | P2–P6's QML was measured only with Qt 6.12 locally, where the report does not compare; on CI's 6.11 it left 731 bindings to the engine against the first cut's 441 (the baseline, raised 2026-10-29 to what is), 757 with the roving Tab stops (2026-10-29): a QML type's members "can be shadowed" and Qt 6.8 has no `final` properties, so each `roving.` lookup in ActionButton and GlyphButton and RovingFocus's own arrays stay with the engine -- a C++ RovingFocus (FINAL properties) would compile them. The rest is typing work: `QVariantMap` / `var` data read by property (the inspector's buttons, the tools' and planes' models -- typed C++ value types or `required` properties), colour bindings 6.11 cannot populate, fonts read as `double` into `int` pixel sizes, untyped functions. Biggest: Inspector 107, VoxelEditorCard 83, Main 71, ShapesCard 33. The Puzzle workspace took it to 917 (baseline raised 2026-11-15, from CI's 6.11 report): PuzzleLeftCard 73, PuzzleRightCard 37, GroupPicker 16, the collapsed rails 13, DashedFrame's Canvas 9, ScrollToFocus 9, NumberEntry 8; the new files have not had the typing pass yet | P8 |
 | Command enabled-state bumps | performance guide | Selection and count changes now bump `CommandController::revision` too (~80 bindings re-read, < 0.1 ms); coalesce to one per event loop if it shows | P8 |
 | A press that may change nothing still warns | C08 | Only when the solutions are too big for the undo history to keep (a voxel edit asks nothing otherwise, since 2026-11-14): a stroke's first press asks before anyone knows the stroke will change a voxel, and a resize that is then blocked has asked too. A 3D click and every Puzzle change are tried on a copy first | P8 |
 | Deletes keep their solutions for undo | PR 181 review | Voxel edits and changes to what a problem asks for keep theirs in the undo step (2026-11-14). A problem's delete, a shape's delete and a colour's remove still clear them for good behind the once-a-session warning: the history's kept records go by problem index, which a delete moves | P8 |
 | The solver QML's AOT count | `qtgui_qml_aot` | The Solver's QML took CI's Qt 6.11 count from 917 to 1052 (baseline raised 2026-11-16 from #216's report), 1026 after the same day's Solutions card changes (the drawer removed; the transport's RovingFocus lookups, which stay with the engine as ActionButton's do): SolverRightCard 61, SolverLeftCard 17, PieceChipButton 19, Main 70 -> 80, StlExportDialog 22 -> 25, RadioCard 1 (LibraryChip 4 -> 2). Most are the known causes above (QColor, fonts, shadowable methods); the new files have not had the typing pass yet | P8 |
-| Playing a disassembly that turns pieces | #231 | The player moves pieces along the axes only; a stored disassembly with rotations (`separation_c::sumRotations()`) is listed with its level and moves, but its player says "This disassembly turns pieces; the player can't show turns yet" (`PlayerState::HasTurns`). An analysis, which searches without turns, keeps such a disassembly rather than calling the assembly *cannot be disassembled* (2026-12-10) | After P8 |
-| The step-by-step explorer's Placements and Movements | C21, AC-C21-05, OQ-28 | Off for #216 (product decision 2026-11-16): the buttons show disabled ("Not in this version") and the docked drawer is gone. Placements browsed the assembler's state piece by piece, Movements the selected disassembly's levels, neither as legacy's browsers do (Movements without legacy's node tree: analyse a node, the next levels, add a movement, prune). `SolverController`'s explorer state and its tests stay for when it comes back. Step stays (`assembler_c::debug_step`); #226, which replaces the assembler, removes it when it lands | After P8 |
-| Fade-out of removed pieces as a setting | legacy `fadeout` | Pieces that leave the assembly fade (legacy's default); legacy's setting to turn that off has no Settings row yet | P8 |
+| Searching with turns | #231 | Since 2026-12-13 the player plays a stored disassembly that turns pieces (`btui::SolutionScene` draws each piece in the orientation the move gives it and turns it about the move's pivot; `design/2026-12-13-qtgui-rotations.md` R1). The Puzzle tab's Movement section (cube grid only) sets whether the selected problem's pieces may rotate, and its play and bevel, each an undoable edit; a tighter model asks before it drops the disassemblies that turn (R3). Where they may, the solver and Analyse search with turns, at the Search options' Rotation search (Fast, Balanced, Slow; R4), and the Moves tile counts the turns and shows the play measured (R5). An analysis without turns keeps a turning disassembly rather than calling the assembly *cannot be disassembled* (2026-12-10). The Movements explorer turns pieces too, searching as the solve does (R7). The Activity's "turns may be missing" says why in its tooltip, and Stop gives up the disassemblies in flight instead of waiting for them (2026-12-14). Manage ▸ Optimize turns measures a solution's play and bevel on a worker; Keep stores the measured paths and play (R6). Undo and redo ask before bringing back a model that drops turning disassemblies or starts the search over, and the Legacy style draws the problem's play and bevel (R8). Left: the Flat style's play and bevel (deferred by the user, 2026-12-14); per-piece renderer matrices, if a measurement asks for them | — |
+| The movements explorer's leftovers | C21, #231 | Built 2026-12-10 (`design/2026-12-10-qtgui-movements-explorer.md`). Since 2026-12-13 it turns pieces where the problem's may rotate (rotations plan R7): its tables are built on a worker first ("Preparing the turns…"), a turn is a row with its axis and sense (an arrow icon and "x", tagged *turn*; "x ccw" in text), a stored path is followed through its turns, and a picked turn eases along its path. A group that can come out is one removal, not also turned at every pivot it reaches (user feedback 2026-12-14; `movementAnalysator_c::setSkipPartialRemovals`, as for slides). It searches turns as a solve would, with the Rotation search chosen, a state's search on a worker thread (since 2026-12-14): balanced's planner took 293 s on one state of AAA_most_rotations (fast: 4 ms), so Stop cuts the planner short and drops that state's search, and the document is busy while it searches. **Placements is removed for good** (product decision 2026-12-10): legacy's placement browser is not ported. **Step is removed** (2026-12-12): the assembler's `debug_step`, its stepped scene and caption, with the left card's Advanced section | After P8 |
 | Small piece buttons | WCAG 2.5.8 (2.2) | The library chip's − and + are 16 x 20, the tile's 22 wide (18 in Minimal): fine for 2.1 AA, short of 2.2's 24 x 24. Wider ones change the fixed sizes of C16 | P8 |
 | The matrix at the top colour counts | performance guide | A shut section builds nothing, but an open matrix at 63 colours is 3969 items, about 3 s to first draw (20 colours 155 ms). A view that reuses its cells would need a table model | After P8 |
 | One draw per shape | performance guide | A selection rebuilds the Puzzle scene's one mesh; `maxSceneVertices` keeps that under about a third of a second by leaving copies out. Instancing each shape would remove both the cost and the limit | After P8 |
@@ -94,10 +95,11 @@ Everything that decides *what* happens — which menu holds which command,
 how the camera turns, which faces a voxel shows, how wide a card is — sits in
 `src/uicore`, free of Qt and FLTK, so it is tested without a window and
 could serve another front end. `src/qtgui` turns it into Qt objects and
-pixels. The legacy GUI (`src/gui`) shares the library and two files with
+pixels. The legacy GUI (`src/gui`) shares the library and three files with
 it: `src/uicore/puzzlehistory`, the undo history, which gained a depth limit
-both use, and `src/uicore/palette`, the piece colours, which legacy's
-`piececolor` wraps.
+both use, `src/uicore/palette`, the piece colours, which legacy's
+`piececolor` wraps, and `src/uicore/stlnames`, the file names of Export
+Solution to STL.
 
 So the interface `src/qtgui` builds on has two parts: uicore, and the
 library's own classes (`puzzle_c`, `voxel_c`, `problem_c`, `disassembly_c`,
@@ -118,7 +120,7 @@ editor); it is not a stable interface yet.
 
 | Controller | Job |
 | :--- | :--- |
-| `SettingsController` | the new GUI's own settings file `.burrtools-qt.rc`, seeded once from legacy's `.burrtools.rc` and never writing it |
+| `SettingsController` | the program's own settings file `.burrtools-qt.rc`, seeded once from legacy's `.burrtools.rc` and never writing it |
 | `DocumentController` | open, save, new, the window title, the undo / redo session |
 | `CommandController` | the command table (`uicore/commands`) as menus and shortcuts, per platform |
 | `LayoutController` | workspaces, card collapse, Focus 2D / 3D, the column widths |
@@ -128,6 +130,7 @@ editor); it is not a stable interface yet.
 | `ViewportController` (a `SceneController`) | the 3D view: camera, gestures, display options, the frame to draw (the slab from the editor's plane and layer, the ghosts, a Transform button's preview) |
 | `PuzzleController` | the Puzzle workspace (C16, C17): the selected problem and piece, the lists as `RowsModel`s, every change to a problem through `btui::problemlist` as one undo step, the status sentence |
 | `SolverController` | the Solver workspace (C19–C21): the problem and its search options, the one `solveThread_c` (polled ten times a second for the counters and the bar; legacy's `update()` runs once a second), the background analysis, the solutions as the list shows them (`btui::SolutionList`: a read during a solve takes only the new solutions and inserts their rows where they belong, five times a second, twice past 2,000 solutions, and not while another workspace shows), the player, the piece chips, Manage, the scene of the selected solution (`btui::SolutionScene`); the rules are `btui::solver`'s. Results change the puzzle through `DocumentController::editResults` (unsaved, no undo step); while it runs the document is busy |
+| `MovementsController` | the Movements explorer (C21, `App.solver.movements`): the selected solution's moves as a tree (`btui::MovementTree`, legacy's movement analysis without its window): Analyze a state, Analyze all (each state's search on a worker, as many states a call as fit in 8 ms), Prune; loops point back to the state they reach; the solution's path in the accent. A picked row leads the 3D scene (eased over the move); the player playing leads it back and the tree follows its step |
 | `RowsModel` | a list of rows handed over whole, keeping delegates through a change; what a controller works out from the puzzle |
 | `InspectorController` | the inspector: its sections' open state, the voxel type's Transform buttons, whether each operation may run and why not, running it (one undo step) through `btui::shapeops`, the 3D preview of a Transform button |
 | `StlExportController`, `ImageExportController`, `ToolsController` | the export dialogs and the puzzle tools |
@@ -141,7 +144,7 @@ The QML files in `qml/` are compiled into the program as the module
 `BurrTools.Ui` (`qml/meson.build`). `Main.qml` is the window; the primitives
 (`IconButton`, `BtButton`, `Segmented`, `Dropdown`, `BtToolTip`, …) re-skin
 Qt Quick Controls' Basic style to the design tokens. `Gallery.qml` shows
-each primitive in each state (`burrtools-qt --gallery`). Items carry the
+each primitive in each state (`burrtools --gallery`). Items carry the
 spec's element ids as `objectName`s, which is how the tests find them.
 
 qmlcachegen compiles the QML to C++ ahead of time where it knows the types.
@@ -193,7 +196,7 @@ or when a number in the drawing does not mark exactly one place in the code
 (or a marker in the code is not in the drawing). Primitives (`BtButton`,
 `Segmented`, ...) need none; the gallery (`--gallery`) shows them.
 
-**Outlines at run time.** `BURRTOOLS_QML_OUTLINES=1 burrtools-qt` outlines
+**Outlines at run time.** `BURRTOOLS_QML_OUTLINES=1 burrtools` outlines
 every item the QML gave an `objectName`. The item under the mouse pointer is
 highlighted and labelled with that name and the file and line that declare
 it (`ShapesCard.qml:103`), and its chain of named parents is printed on
@@ -208,7 +211,7 @@ stderr as the pointer moves onto it:
 ```
 
 The overlay takes no input, so the window works as usual underneath
-(`qmloutlines.cpp`). `burrtools-qt --help` lists this and every other
+(`qmloutlines.cpp`). `burrtools --help` lists this and every other
 environment variable.
 
 ### The command table
@@ -262,12 +265,16 @@ export and the render tests through `OffscreenRenderer`.
   keeps its rows through edits (insert, remove, update in place) and counts
   each shape's voxels once per change.
 - **Voxel styles** (Settings ▸ 3D view ▸ Voxel style).
-  *Flat*, the default, is the redesign's: plain faces, each voxel face
+  *Classic*, the default since 2026-12-26, is legacy's look: bevelled voxels in
+  a light and dark checker, variable voxels opaque with a black marker. *Flat*
+  is the redesign's: plain faces, each voxel face
   outlined in the fragment shader (no extra geometry, no depth fighting),
   variable voxels see-through with dashed outlines and every translucent
   layer blended back to front, so inner variable voxels show through the
-  outer ones. *Classic* is legacy's look: bevelled voxels in a light and dark
-  checker, variable voxels opaque with a black marker. *STL* is the shape as
+  outer ones. In Flat the 3D view's Display menu has *Real edges only*
+  (`edgesOnly`, off by default): no line between two faces of one kind that
+  continue each other, as 0.8's "edges" style announced
+  (`btui::VoxelStyle::Edges`). *STL* is the shape as
   Export ▸ STL makes it -- the library's chamfer meshers
   (`voxel_c::getSTLMesh`), no outlines, the shape's colour -- and leaves the
   variable voxels out, as an exported piece does. One rule decides how each
@@ -285,9 +292,13 @@ export and the render tests through `OffscreenRenderer`.
 
 ### Settings
 
-The new GUI never writes legacy's settings. On its first start it copies
-what legacy has (tooltips, lighting, rotation method, …) into
-`.burrtools-qt.rc`; from then on that file is its own. `BURRTOOLS_QT_SETTINGS`
+The program never writes legacy's settings. On its first start it copies
+what legacy has (tooltips, rotation method, render style, …) into
+`.burrtools-qt.rc`; from then on that file is its own. The undo depth is
+copied only when the user had chosen one: legacy writes its default, 25, as 0,
+and the default here is 50. Lighting and the fading of removed pieces are
+always on and have no setting (2026-12-26); neither has legacy's OpenGL
+display lists, which mean nothing here. `BURRTOOLS_QT_SETTINGS`
 names another file — the tests and scripted runs use a scratch one, and the
 pipeline caches follow it, so they never touch the user's.
 
@@ -343,6 +354,10 @@ the network.
   behind a gear in the top bar; the keyboard-shortcuts page moved to
   Help ▸ Keyboard shortcuts. There is no top bar: the window has the
   system's title bar and a menu bar, which can be hidden (View ▸ Show menu bar).
+- **Settings left out** (2026-12-26, product decision): Lighting and Fade out
+  removed pieces are always on, and Use OpenGL display lists is gone (C12 lists
+  all three). **Undo history depth** is 50 by default (C12: 25), and Voxel
+  style, which C12 does not have, is Classic.
 - **Theme** defaults to Light, as legacy looks (spec: System).
 - **Element ids**: the collapsed side cards' expand buttons are the
   shell's, `workspace.left.rail.expand` / `workspace.right.rail.expand`, one
@@ -366,10 +381,10 @@ the network.
   option row's (over all of the row, the words that flip the switch too),
   a stepper's. A greyed-out control gets no hover, so a **disabled radio
   card keeps its reason on the card** ("no disassembler": a state, not
-  help), and the explorer's "later version" note is the row's tooltip
-  over its greyed-out buttons and part of Step's. The list's key hint
-  shows **below** the list, not over its sort headers; the Manage menu,
-  wider than the card, opens leftwards from the button's right edge.
+  help); Movements says what it does, or why it is greyed out, in its
+  tooltip. The list's key hint shows over the list's foot, not over its
+  sort headers; the Manage menu, wider than the card, opens leftwards from
+  the button's right edge.
 - **Variable voxels** (Flat) are 60 % opaque and the inner ones show
   through (spec: 50 %, outer surface only). The **Classic** and **STL**
   voxel styles are additions.
@@ -421,7 +436,7 @@ the network.
   as C09 says (legacy kept the next colour). **Add** is refused at the
   library's 63 colours, where legacy's Add reached an assert. **Add is
   quick**: a preset colour at once, as the mock does (C09 asked for the
-  chooser); Edit colour… opens the platform's chooser (`ColorDialog`). The
+  chooser); Edit colour… opens `ColourDialog`. The
   palette has a row of its own under the current colour, as wide as the
   card (C09 put it beside the name, where it had room for one swatch); in
   a card with room for it (Focus 2D) it sits on the colour's line, between
@@ -459,12 +474,34 @@ the network.
   (24 units, 1.8 strokes) in the button's tint, the drop in the drawing
   colour: the cursor's drawing cropped to fill the button drew its lines
   twice as heavy as the toolbar's other icons.
-- **Unsaved changes on Windows ask with the system's dialog** (product
-  decision 2026-11-04): Save / Don't Save / Cancel in a Task Dialog
-  (`NativeDialogs`, comctl32 v6 via the app's manifest). Elsewhere, and
-  when the Task Dialog cannot be shown, Qt Quick Dialogs' MessageDialog
-  asks: the system's own on macOS, Qt's drawing on Linux (it is native on
-  macOS, iOS and Android only).
+- **One kind of dialog, and the system's on Windows and macOS for unsaved
+  changes and drops** (product decisions 2026-11-04, 2026-12-27 and
+  2026-12-28): messages, questions and choosers are a `BtDialog`. `NoticeDialog` says something (OK) or asks
+  with up to three answers, the first the default; `ConfirmDialog` asks
+  before a loss, Cancel the default; `ColourDialog` edits a colour (Qt's own,
+  which Windows gets, drew its buttons in the panel's colour). Enter presses
+  the focused button, else the default; Esc cancels; a dialog opened from a
+  menu keeps the keys when the menu has faded. On Windows a Task Dialog
+  (`NativeDialogs`, comctl32 v6 via the app's manifest) and on macOS an alert
+  (Qt's cocoa plugin shows it; no sheet, Qt 6.11 has none from macOS 26 on) ask
+  about unsaved changes and a dropped file, and say why a dropped file is
+  refused; a
+  `NoticeDialog` holds the question and takes the answer, and is shown itself
+  on Linux or when the system's cannot be. The file and folder pickers are
+  the system's everywhere.
+- **A puzzle dropped anywhere on the window opens** (2026-12-27, the spec's
+  C00): at once over an untouched new document, else after a question (here,
+  saving first if need be, in a new window, or not). The new window is a
+  second BurrTools process. What the root element says is not a puzzle is
+  refused with the reason before anything is asked.
+- **View choices kept across restarts** (2026-12-27, the spec's Rev 6.1): the
+  Puzzle's table or chips, All pieces, Groups, Colour rules and Movement, the
+  Solver's list or slider, Show through solid pieces. The solutions' order is
+  not: each start is by level, highest first.
+- **While a search runs the best solution is the selected one**
+  (`btui::bestRow`), as legacy's view did with the last one selected; not
+  while the player plays or has moved, Movements is open, or another row was
+  chosen.
 - **The view's keys** (P5): Alt+1 … 6 for the cube's faces, Ctrl+arrows
   for its turns (Option on macOS); the spec asks for them without naming keys.
 - **Inspector** (P6, product decisions 2026-10-28): **Fit & scale follows
@@ -522,22 +559,19 @@ the network.
   module, renderer, resources), `test/qtgui` and `test/test_ui_*.cpp`.
 - Build: the `qt_gui` meson option (auto; needs Qt ≥ 6.8), `just build-qt`,
   `run-qt`, `run-gallery`, `test-qt`, `update-snapshots`, `deploy-qt`.
-- CI: Qt jobs on Linux, Windows and macOS that build, test (renders
-  included) and upload a self-contained preview build of `burrtools-qt`
-  for each platform (`scripts/package-qt.sh`: stripped, with only the Qt
-  parts it loads); the release job takes only the legacy builds.
-- A standalone Windows program: `-Dqt_static=true` links a static Qt
-  (MSYS2's qt6-static) into one ~50 MB `burrtools-qt.exe`
-  (`scripts/build-qt-static.sh`, `scripts/qt_static_link.py`), built on
-  demand by the *Qt standalone build* workflow, which can attach it to a
-  given release.
+- CI: Qt jobs on Linux, Windows and macOS that build and test (renders
+  included). Releases ship `burrtools` as one file: on Windows with a static
+  Qt linked in (`-Dqt_static=true`, `scripts/build-qt-static.sh`,
+  `scripts/qt_static_link.py`), on macOS as an app and on Linux as an AppImage with the shared Qt inside
+  (`scripts/package-qt.sh`), stripped, with only the Qt parts it loads; the
+  `package-*` jobs.
 - Shared: the undo history moved from `src/gui` to
   `src/uicore/puzzlehistory` and gained an undo-depth limit, with tests.
   Lowering the limit now drops the oldest steps at once, in legacy too.
-- `burrtools-qt` builds into the build folder itself (`build/burrtools-qt`),
-  beside `burrtools` and `burrTxt`.
+- `burrtools` builds into the build folder itself (`build/burrtools`),
+  beside `burrtools-legacy` and `burrTxt`.
 - Every environment variable is in one table, `src/tools/envvars.h`;
-  `burrtools-qt --help`, `burrTxt --help` and `burrTxt2 --help` print the
+  `burrtools --help`, `burrTxt --help` and `burrTxt2 --help` print the
   ones each reads, and `test_envvars.cpp` fails on one the code reads but
   the table does not list.
 - Reading the QML: wireframe headers in every panel and dialog, checked by
@@ -546,8 +580,10 @@ the network.
   loaded when first opened, the Direct3D device made early on a thread;
   first paint ~0.3 s and app ready ~0.5 s warm on Windows (the performance
   guide has the measurements and what was tried).
-- Saving a puzzle writes beside the file and renames it over, so a save
-  that fails part way leaves the old file intact (it used to truncate it).
+- Saving a puzzle writes to a copy first and then copies it over the file,
+  so a save that fails leaves the old file intact (it used to truncate it).
+  Since 2026-12-25 this is the library's `puzzle_c::save(path)`, which
+  legacy and burrTxt use too.
 - Help ▸ Check for updates, and the same check at launch (at most daily;
   Settings ▸ General ▸ Check for updates at launch), as legacy has since
   #137: the shared rules in `src/tools/updatecheck`, the platform's HTTPS
@@ -573,7 +609,7 @@ column is what the review of #140 asks of the phase.
 | **P5** 3D editing (rest of C06) — done | Edit mode and `E`, quick tools, ghosts under the 3D pointer (the hover preview's second source), picking in use, the keyboard 3D view | The same edit and stroke paths as P4 |
 | **P6** Inspector (C03–C05) — done | Transform per grid type, fit and scale, repair and surface | A blocked operation's reason is decided in uicore (`btui::shapeops`), so that legacy can share it |
 | **P10** Puzzle (C16–C18) — done | The left and right cards, their rails, the scene | The rules in `uicore/problemlist` and `puzzlescene`; legacy's `cb_NewProblem` and the rest stay as they are, with a row in the drift table |
-| **P11** Solver (C19–C21) — done | The left and right cards and the scene (the explorer drawer deferred); large files and long lists | Solver results go through `editWithoutUndo` (`DocumentController::editResults`) |
+| **P11** Solver (C19–C21) — done | The left and right cards and the scene; the Movements explorer (2026-12-10, in place of the explorer drawer); long lists | Solver results go through `editWithoutUndo` (`DocumentController::editResults`) |
 | **P12a** — done, **P8** | Minimal's auto-hiding toolbar; then polish and cut-over, with the deferred work below | Legacy is removed only at cut-over. Until then the rules in `gui-migration.md` apply |
 
 ### Deferred work by phase
@@ -619,7 +655,7 @@ moves to a later phase says why in that table.
   Display menu, and O P E F (1.4 s, `CommandController::toolbarModeUsed`);
   hidden 700 ms after the pointer leaves the strip, 500 ms when it leaves
   the view; Esc or a press in the view lets go of its focus.
-- **P8 Polish and cut-over:** the OS pointer in the edit cursors (done
+- **P8 Polish** (the cut-over is done, 2026-12-26): the OS pointer in the edit cursors (done
   2026-10-29: the system's arrow and pointer size, `systempointer`); Dim
   other layers in the STL style (done 2026-10-29 for every voxel type);
   STL export writing in place; image export
@@ -629,8 +665,8 @@ moves to a later phase says why in that table.
   2026-10-28: the system's QAccessibilityHints::motionPreference from Qt
   6.12, before it macOS's and Windows' own switch (`systemmotion`), sets every
   Theme duration, the toolbar's fade and the 3D view's snaps to none), text
-  size and high contrast, small screens, dark-theme button text, remaining
-  contrast, progress and errors announced, lists by keyboard, small items
+  size and high contrast, small screens (done 2026-12-26), button text, contrast and lists
+  by keyboard (done 2026-12-27), progress and errors announced, small items
   -- and the screen reader and real-system checks (the shape row's
   actions, the P2 / P3 lists and menus, the accessibility tree); the
   double-click rename test (done 2026-11-14: `Snapshots.doubleClick`);
@@ -638,12 +674,6 @@ moves to a later phase says why in that table.
 
 - **After the spec is done:** improvements beyond it, once P8 is through:
   *Ideas for after the redesign*, below.
-
-Alongside these, and independent of them, are the two **legacy follow-ups**
-from [`gui-migration.md`](../../design-spec/gui-migration.md#the-legacy-gui-while-both-exist):
-legacy saves through the atomic write, and legacy's Convert, Import
-assemblies and Status call `btui::puzzletools`. Each is a small pull request
-of its own (rule 4).
 
 Every phase's pull request follows what #140 settled:
 
@@ -700,7 +730,7 @@ would take; open questions are the product's to settle before it starts.
      (Duplicate is there already) or a problem per result shape.
 
 4. **More voxel styles and materials** (C06 Display menu, `btui::VoxelStyle`).
-   Today a voxel is Flat, Legacy or STL, in the shape colours (Okhsl, Muted
+   Today a voxel is Classic, Flat or STL, in the shape colours (Okhsl, Muted
    or Legacy). Materials would make a shape look like what it is made of:
    metallic in a choice of metals (brass, copper, steel, aluminium, gold),
    wooden in a choice of woods, 3D printed with the printer's layer lines.
@@ -1054,14 +1084,14 @@ Product decisions of 2026-11-06, unless a line says otherwise.
   answer; `goalSlots` lists the shapes a problem names, one today, and the
   Result card, the scene's top row and the shapes left out of All pieces read
   it, so a source piece beside the target is a row there. Nothing of this is
-  on screen or in the file yet. **Which scope play and bevel have is open**:
-  #193 makes them the puzzle's, which is not settled, and nothing here assumes it.
+  on screen or in the file yet. **Play and bevel are the problem's** (user
+  decision 2026-12-13; #193 made them the puzzle's): built in #247, nothing here has them.
 - **The scene** (`btui::buildPuzzleScene`): one mesh, each object's vertices
   around its own centre and its place carried in `cell`, added after the
   rotation (`SceneFrame::anchored`, one uniform and a few lines of shader), so
   a turn rebuilds nothing. Frames, captions and clicks use each object's
   reach, not its shape, so they stay still while it turns; a click hit-tests
-  the frames (`objectAt`), no ray picking. At most 100 copies are drawn and
+  the frames (`objectAt`), no ray picking. At most 300 copies (`maxSceneObjects`) are drawn and
   the rest counted: a count can be 65535.
 - **A new problem has no result** (2026-11-14; C16 took the first shape). The
   Result row says "Result: Please choose a shape" and its button "Choose…";
@@ -1188,7 +1218,9 @@ Product decisions of 2026-11-06, unless a line says otherwise.
 - **What is typed goes in before anything moves under it**
   (`PuzzleController::typingEnding`): a selection, an edit, an undo or a drag first
   commits the field or the rename in progress, to the piece and problem it was
-  typed for. A new document drops it.
+  typed for. A new document drops it. Leaving the workspace commits it too, and
+  the right card's fields let go of the keyboard there; Play and Bevel leave undo
+  and redo to the document while nothing is typed in them.
 - **Undo moves the selection back** (product decision 2026-11-07): each step of
   this workspace records the problem and piece it found and left
   (`puzzleHistory_c::beginStep`, `endStep`); undo goes back to the first, redo to
@@ -1219,7 +1251,7 @@ Product decisions of 2026-11-06, unless a line says otherwise.
 - **Names are plain text** everywhere: `textFormat: Text.PlainText` on every Text
   showing a label, a tooltip or a file's words. `Text`'s default would render
   markup in them and load images they name.
-- **The scene has a vertex budget** (`maxSceneVertices`, 3 million) beside the 100
+- **The scene has a vertex budget** (`maxSceneVertices`, 3 million) beside the 300
   copies: copies past it are counted in the same "not drawn" note.
 - **The left card scrolls in a short window, its summary stays**: what is above
   the strip scrolls by the bar and the wheel, never by dragging, which the lists
@@ -1306,8 +1338,7 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
   or replaces the puzzle asks first and says "Stop the solver first" in the
   status bar ("Stop the analysis first" while Manage ▸ Analyse runs);
   quitting stops the solve as legacy's window does. The solver's results go
-  in through `editResults`, and so does Step, whose search position the
-  file keeps.
+  in through `editResults`.
 - **The scene** builds each piece's mesh once per solution and voxel style
   and only moves them for a move position (`btui::SolutionScene`), so the
   player redraws every frame, in the voxel style and Display ▸ Voxel colour
@@ -1323,10 +1354,62 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
   they look the same either way.
   Heavier shapes stay still because the disassembler already moves the
   lighter side (`movementAnalysator_c::newNode`), AC-C21-06.
-- **The explorer drawer** (OQ-28; taken out for #216 on 2026-11-16, see the Solutions card entry below): Placements lists each piece with the
-  assembler's placements for it and the pieces the stepped state places;
-  Step and Run are C19's. Movements lists the selected disassembly piece by
-  piece and drives the player. Legacy's movement tree waits (deferred).
+- **The explorer drawer** (OQ-28; taken out for #216 on 2026-11-16, back
+  as the Movements explorer on 2026-12-10, `design/2026-12-10-qtgui-movements-explorer.md`):
+  since 2026-12-12 the lower part of the Solutions card: its button sits
+  between Manage and Export STL above the list, which folds to two rows
+  while it is open (the selected one in view), the tree below with a close
+  button. For the room, the player floats at the bottom centre of the 3D
+  view and the piece display ends the left card. While it is open the
+  left card shows as its rail (a fold for the session: its collapse flag
+  stays, and expanding the rail shows it until Movements opens again), and
+  the right card's left edge drags it wider, a line on hover, from the
+  card's own width to what leaves the 3D view 480 dp; the width is kept
+  (`layout.solver.movementsWidth`) for the next opening (2026-12-13,
+  `btui::LayoutModel::setExploring`). The edge is the mouse's only. (On
+  2026-12-10 it was a drawer of its own between the left card and the 3D
+  view, which folded the left card.)
+  It is legacy's movement analysis (`movementAnalysator_c`) as a tree:
+  - Analyze finds a state's moves, Analyze all every state's to 20,000
+    (a state's search on a worker thread, its rows added on the GUI
+    thread; Stop ends it, cutting a planner run short) and opens each, so the
+    whole tree shows (2026-12-13; from 2026-12-11 it left them shut).
+    Twenty thousand rows take ~100 ms to lay out, so while it runs the rows
+    come at most every 150 ms or four times what the last layout took.
+    A group that can come out is one removal row: the analysator's slides
+    of that group partway out the same way (one per unit, to ~10,000 for a
+    free piece) are left out (`movementAnalysator_c::setSkipPartialRemovals`,
+    on only for the tree; a merge of two slides that makes one is dropped
+    by the tree, 2026-12-13). Sher-Lock 42's first 20,000 nodes took 1.6 s
+    with them, 47 ms without.
+    Prune keeps only the
+    path from the assembly to the selected step. Every child is a column
+    right of its parent, so a pruned tree keeps its columns and lines;
+    Analyze finds the pruned moves again. No Undo and
+    no up/down buttons (product feedback 2026-12-10): the keys move.
+    A tree deeper than the card is wide goes sideways by itself as it is
+    scrolled or grows: the rows in the middle of the view stay in the middle
+    of the card. Rows that go by under the pointer meanwhile are not
+    hovered (2026-12-23).
+  - A row is the move first, then the pieces that make it. A move back to
+    a state already in the tree is a loop: solid lines on the right to the
+    state it reaches, faint until the row or its target is hovered or
+    selected; Enter or a double-click goes there. No icon of its own (it
+    looked like a turn).
+  - The stored solution's moves are the path, drawn in the theme's accent
+    and counted in the meter. While Movements is open the player leads the
+    scene and the tree follows its step, adding the path's states (built
+    from the stored moves, not analysed) and expanding the way there; a
+    picked row leads the scene instead and stops the player. Closing
+    Movements empties it; it opens again at the assembly and follows from
+    the player's next move.
+  - Hovering a move below the selection shows its pieces solid and the
+    rest of its part as wireframes in the 3D view.
+  - Any selected solution opens: without a stored disassembly, or with
+    one that turns pieces (the tree searches slides), it has no path.
+  Placements, which listed each piece with the assembler's placements for
+  it, was removed on 2026-12-10 (product decision: legacy's placement
+  browser is not ported).
 - **Export Solution to STL** is the Export ▸ STL dialog in a solution mode:
   the solution's shapes, the exporter's parameters and preview, a folder,
   one file per shape, one overwrite question. The file names are legacy's,
@@ -1338,6 +1421,16 @@ Decisions of 2026-11-13, to be confirmed by the product owner:
   (`ShortcutOverride`) while the list, the solution slider, the seekbar or a
   chip has the focus: otherwise PageDown or Space went to a window command.
   Esc is the player's only while it plays (it pauses).
+- **The player** (2026-12-13): Tab enters the transport at Play until
+  another button is used (`RovingFocus.preferred`); the move at the left, the transport in the
+  middle, the speed at the right, a flat dropdown 54 dp wide whose list
+  opens upward. Over the hint line it rises above it where the two would
+  meet; whether they meet is the view's width, not whether the hint shows,
+  so the player stays put while the hint fades. The hint fades by its
+  opacity only and stays laid out: hidden, a positioner is not laid out
+  again, so a hint faded out in Entities kept its two lines in the Solver
+  and the player dropped once the hint first showed. Faded out, its text
+  is not read by assistive tech (`KeyBadge.silent`).
 
 Changed after the review of 2026-11-13 (the review's items, all fixed):
 
@@ -1346,7 +1439,7 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
   undo or redo, which keeps a problem it does not change as the same object
   (2026-12-10; they used to be forgotten); another document forgets them.
 - **An edit forgets the search state it no longer matches**: a prepared
-  search, the assembler's stepped state and the explorer drawer showing it,
+  search, the Movements tree showing a solution of it,
   "cannot be disassembled" marks and the progress floor.
 - **Quitting stops the solver first** (the window's close and the Quit
   command alike), then asks about unsaved changes; the program's end and an
@@ -1378,9 +1471,9 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
 - **The delete preview** tints the rows with `dangerSoft` (a new colour
   token, both themes) and strikes their text through.
 - **Undo and redo ask before they drop solutions** (decided 2026-11-14): the
-  history keeps no solutions (they can be large), so an undo or redo that
-  would empty a problem holding saved solutions or a running or finished
-  search asks first, under the session's one solutions warning
+  history keeps only the solutions an edit dropped, within its budget (*Voxel
+  edits and solutions* above), so an undo or redo that would empty a problem
+  holding other saved solutions or a running or finished search asks first, under the session's one solutions warning
   (`mayCostSolutions`), whose text now names undo and redo. The history
   answers by a dry run of the same restore on a copy of the puzzle without
   its solutions (`puzzleHistory_c::undoCostsSolutions`), made only when a
@@ -1401,23 +1494,25 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
   - In the Slider view Sort by sits under the slider it orders, not under
     the player, named "Sort by" before its options, or above them where a
     system's fonts leave the card too narrow for both.
-  - The selection area is no longer all the height left: the list ten
-    rows' height (the same while a solve adds rows), the Slider view only
-    what it needs. The piece display takes the rest, at least its own
-    height (AC-C20-08 fixed it).
-  - Placements and Movements are disabled and the explorer drawer is gone
-    (*Deferred to the next phase*); Step stays.
+  - The selection area takes the height left under Manage, Movements and
+    Export STL (2026-12-12; from 2026-11-16 the list kept ten rows and the
+    piece display took the rest). The player floats at the bottom centre
+    of the 3D view and the piece display ends the left card.
+  - Movements was disabled and the explorer drawer gone until the
+    Movements explorer (2026-12-10, above). Placements was removed on
+    2026-12-10, Step on 2026-12-12.
 - **Opening a large file in stages moved to a branch of its own**
   (2026-12-07). Reading a large puzzle's definitions first and its
   solutions after, on threads (`src/lib/puzzleloader`), the open on a
   thread, the Solutions card's reading bar, leaving out a solution that
   does not read, and the solve thread placing a sorted solution by halving
   (`problem_c::placeSorted`) are on `feat/staged-loading`, to be redone on the XML stack
-  of #232-#234 (pugixml, `<solutions>` read in chunks); its contract is
+  of #232-#234 (pugixml, `<solutions>` read in chunks; merged 2026-12-24 and
+  -25); its contract is
   `design/2026-12-07-incremental-loading-contract.md` there. The faster
   XML parser and a disassembly state in one block left too: #233 replaces
   the parser with pugixml and #232 stores the states compactly. Here a file
-  opens whole, on the GUI thread, with master's parser, as in the third cut.
+  opens whole, on the GUI thread, with that parser (`puzzle_c::load`).
 - **From the review of 2026-12-04** (2026-12-07). A Continue whose saved
   search does not restore (another version's, damaged, or a parallel one
   interrupted) drops it, and an interrupted one's solutions: the document
@@ -1445,9 +1540,10 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
     `asmNum` reads them all as 0) are told apart by their place among
     those of that number (`btui::SolutionKey`): selection, analysis results
     and *cannot be disassembled* marks no longer go to the first of them.
-  - The selection area gives way in a short window, the list down to three
-    rows, so the piece display stays whole; the player is centred in its
-    height. Search options lines up with the rows above it. Manage's
+  - The selection area gave way in a short window, the list down to three
+    rows, so the piece display stayed whole (since 2026-12-12 the piece
+    display is in the left card, which scrolls); the player is centred in
+    its height. Search options lines up with the rows above it. Manage's
     entries lost their legacy hints (*D DA*, *A M DA*, ...).
   - The 3D view's tag stops short of the toolbar: the problem's name elides
     at a quarter of the view, then "Solution 1 of 12" shortens to "Soln
@@ -1559,7 +1655,7 @@ TapHandler takes as one: TestCase's own leaves each press a first tap.
 | C16-04 | +, double-click and drag add; − at 1, the menu and a drag onto All pieces remove; the drop zone shown while dragging | `test_aChipDraggedInAddsAndATileDraggedOutRemoves`, `test_aLibraryChipAdds`, `test_aChipsMinusTakesOneAway` | The zone is dashed (`DashedFrame`, since the review). Double-click add and the menu's Remove: `test_aDoubleClickAddsAndTheMenuRemoves` (since the review) |
 | C16-05 | Chips and Table on the same model; a typed count after a pause | `test_theTableEditsTheSameData`, the field and GroupPicker tests | The chips, scene and summary, and switching back: `test_aTableEditReachesTheChipsTheSceneAndTheSummary` (since the review) |
 | C16-06 | The summary's titles, totals and derived holes; the legacy status sentence | `theSummaryAndStatusSayTheTotals`, uicore | The file's hole limit is shown with a Clear (a decision) |
-| C16-07 | One selection, from a tile, a library chip, a table row, a 3D copy | `aClickSelectsAPieceNotTheResult`, `test_aRowsFieldSelectsItsPiece`, `test_aLibraryChipAdds` | Every view agrees: `test_aSelectionShowsInEveryView` (since the review) |
+| C16-07 | One selection, from a tile, a library chip, a table row, a 3D copy | `aClickSelectsAPieceAnythingElseNone`, `test_aRowsFieldSelectsItsPiece`, `test_aLibraryChipAdds` | Every view agrees: `test_aSelectionShowsInEveryView` (since the review) |
 | C16-08 | Set range for all: Min ≥ 0, Max ≥ 1 and not below Min | `test_setRangeForAllAppliesFromItsDialog`, `test_setRangeTakesWhatIsTypedAtEnter`, uicore | The dialog itself: `test_setRangeRaisesMaxWithMin` (since the review) |
 | C17-01, 02 | One stepper; the switch shows Min and Max inside their boxes; min ≤ max; off keeps Max | `aRangeStaysOnShowWhileItsNumbersMeet`, `test_minAndMaxStayInTheirBoxes`, `aCancelledRangeLeavesTheSwitchOff` | |
 | C17-03 | Groups as the library has them: several per piece, a count each; the section always shown | `aPieceCanBeInSeveralGroups`, the GroupPicker tests, uicore | Changed on purpose (*P10 decisions*) |
@@ -1567,7 +1663,7 @@ TapHandler takes as one: TestCase's own leaves each press a first tap.
 | C17-05 | No hole input; the file's limit shown, with a Clear | `theHoleLimitShowsAndClears` | The exception is a decision |
 | C18-01 | One object per copy, "k/N", optional copies see-through with dashed outlines and "(optional)" | `theSceneHasAnObjectPerCopy`, `test_ui_puzzlescene` | Optional copies are drawn as the others, captioned "(optional)" (*P10 decisions*, since the review) |
 | C18-02 | Each object turns about its own centre; frames stay; pan and zoom move the layout | `framesStayPutWhileTheObjectsTurn`, `panAndZoomMoveTheWholeLayout` | |
-| C18-03 | Hover frame, click selects every copy, the result not selectable | `aClickSelectsAPieceNotTheResult` | The hover frame is dashed: `test_aHoveredCopyIsFramedDashedASelectedOneSolid` (since the review) |
+| C18-03 | Hover frame, click selects every copy, the result not selectable (a click on it deselects since 2026-11-17) | `aClickSelectsAPieceAnythingElseNone` | The hover frame is dashed: `test_aHoveredCopyIsFramedDashedASelectedOneSolid` (since the review) |
 | C18-04 | No Edit button, tool keys, slab, dim or overlays; the Display menu's Show items hidden | `test_theViewportHasNoEditing`, `tst_viewport` (the hint), the command table's `inEntities` | The Display menu: `test_theDisplayMenuHoldsOnlyProjectionAndColour` (since the review) |
 | C18-05 | Every voxel type's own geometry, from the Entities meshers | `test_ui_puzzlescene` ("every voxel type and style makes its scene") | Drawn per type: `TestPuzzle::everyVoxelTypeDrawsItsScene`; spheres touch: `test_ui_scenemesh` (since the review) |
 | C11-02, 04 | Both Puzzle cards collapse to rails, per workspace | `tst_shell` (the Puzzle cards' columns) | The 960 dp test with both cards collapsed runs in Puzzle too (since the review) |
@@ -1578,7 +1674,7 @@ TapHandler takes as one: TestCase's own leaves each press a first tap.
 
 | Item | Spec | Now |
 | :--- | :--- | :--- |
-| Element ids | overview/06 §10 names the mock's ids (`#pz-problems`, `.ut[data-u]`, `.mxc[data-i][data-j]` …), and the implementation guide wants them as `objectName`s | The dotted ids of the Entities tab's form, one for each: `puzzle.problems.list` / `.new`, `puzzle.result` / `puzzle.goal.result.change`, `puzzle.used` with `.tile.<i>` and `.row.<i>`, `puzzle.used.view` / `.more`, `puzzle.library.header` / `.chip.<i>`, `puzzle.summary`, `puzzle.piece.rangeSwitch` / `.min` / `.max` / `.group.<g>`, `puzzle.section.groups`, `puzzle.rules.cell.<piece>.<result>` (by colour name, not index) and `.identity` / `.all` / `.clear` |
+| Element ids | overview/06 §10 names the mock's ids (`#pz-problems`, `.ut[data-u]`, `.mxc[data-i][data-j]` …), and the implementation guide wants them as `objectName`s | The dotted ids of the Entities tab's form, one for each: `puzzle.problems.list` / `.new`, `puzzle.result` / `puzzle.goal.result.change`, `puzzle.used` with `.tile.<i>` and `.row.<i>`, `puzzle.used.addAll` / `.more`, `puzzle.library.header` / `.chip.<i>`, `puzzle.summary`, `puzzle.piece.rangeSwitch` / `.min` / `.max` / `.group.<g>`, `puzzle.section.groups`, `puzzle.rules.cell.<piece>.<result>` (by colour name, not index) and `.identity` / `.all` / `.clear` |
 | The selected piece's fixed count | C17: the label "Copies in the puzzle", a 150 dp stepper, "Fixed count" under it | One line, "Copies, fixed count" ("Not in this puzzle" at 0), beside a 112 dp stepper, as the card's other rows |
 
 **Still open, knowingly.** The deferred rows: see-through voxels' sorting,
@@ -1618,8 +1714,8 @@ duplicate and delete (Enter, Ctrl+D, Del; Alt+↑/↓ move a problem), a tile's 
 
 C19–C21's acceptance criteria and the test plan's T-C19 … T-C21 cases,
 read against what is built and the tests that check it. Everything is
-built and tested but the explorer drawer, which is off for this version
-(product decision 2026-11-16).
+built and tested; the explorer drawer, off for #216 (product decision
+2026-11-16), came back as the Movements explorer on 2026-12-10.
 
 | Criterion | Built | Tested by |
 | :--- | :--- | :--- |
@@ -1627,20 +1723,20 @@ built and tested but the explorer drawer, which is off for this version
 | AC-C19-02 radio cards, "Don't keep" | yes | `test_ui_solver` |
 | AC-C19-03 options collapsed, "n changed", Level / Moves need disassembly | yes | `tst_solver`, `test_solver`, `test_ui_solver` |
 | AC-C19-04 run states, progress, incremental results | yes | `test_solver`, `test_ui_solver` |
-| AC-C19-05 explorer enabling, Movements closes | yes | `test_solver` |
+| AC-C19-05 explorer enabling, Movements closes | Movements opens on any selected solution, with or without a stored disassembly (2026-12-12); closes while a search runs; no Step | `test_solver` |
 | AC-C20-01 list, sort and reverse, keys, scrolling | yes | `test_solver` (sorting), `tst_solver` (keys, `test_aDoubleClickOnARowPlaysIt`) |
 | AC-C20-02 slider without a new slider | yes | `tst_solver` `test_theSliderViewScrubsWithoutANewSlider` |
 | AC-C20-03 filter and empty state | yes | `test_solver`, `test_ui_solver` |
-| AC-C20-04 player fixed height, speeds | yes | `test_solver`, the density tests |
+| AC-C20-04 player fixed height, speeds | yes, floating at the 3D view's bottom centre (2026-12-12) | `test_solver`, the density tests, `tst_solver` `test_theCardsReplaceThePlaceholders` |
 | AC-C20-05 Manage, preview, confirmation, Analyse | yes | `tst_solver`, `test_solver` |
 | AC-C20-06 piece chips | yes | `tst_solver`, `test_solver` |
 | AC-C20-07 one key map, focus kept over the view and through refills | yes | `tst_solver` (the list over the view, `test_theListKeepsTheKeysWhileASolveRefillsIt`; T-C20-8: `test_theSliderAndTheSeekbarTakeTheSameKeys`, `test_theSliderChangesSolutionByTheKeysAndKeepsThem`, `test_aChipTakesEnterAndTheArrows`), `test_solver`, `test_ui_solver` |
-| AC-C20-08 heights per density | the player fixed; the piece display at least its height (2026-11-16) | `tst_solver` `test_theFixedHeightsFollowTheDensity`, `test_theSliderViewHasItsSortByItsSliderAndOnlyItsHeight` |
+| AC-C20-08 heights per density | the player fixed (72 / 60 since it floats); the piece display a section of the left card (2026-12-12) | `tst_solver` `test_theFixedHeightsFollowTheDensity`, `test_theSolverFitsASmallWindow` |
 | AC-C21-01 scene at the move, piece states | yes | `test_solver` |
 | AC-C21-02 wireframe edges, X-ray | yes, as variable voxels look (*Deviations*) | `test_solver`, `test_ui_solutionscene` |
-| AC-C21-03 assembler-state mode | yes | `test_solver` |
+| AC-C21-03 assembler-state mode | removed with Step (product decision 2026-12-12) | — |
 | AC-C21-04 read-only view, toolbar, Display menu | yes | `tst_solver` `test_theViewIsReadOnly` |
-| AC-C21-05 docked drawer (250 dp), cards unchanged | not in this version (2026-11-16): Placements and Movements disabled, the drawer removed | `tst_solver` `test_theExplorerIsNotInThisVersion`; the controller's explorer in `test_solver` |
+| AC-C21-05 docked drawer (250 dp), cards unchanged | the Movements explorer (2026-12-10) in the Solutions card under the list, which folds to two rows while it is open (2026-12-12; a drawer folding the left card before); the left card a rail and the right card's width dragged meanwhile (2026-12-13); Placements removed (2026-12-10) | `tst_solver` `test_movementsOpensUnderTheSolutionsFoldedToTwoRows`, `test_theMovementsTreeWalksAndCloses`, `test_theRightCardsEdgeWidensItWhileMovementsIsOpen`; `test_solver` (the explorer, the tree, the player, the hover); `test_ui_movementtree` |
 | AC-C21-06 heavier shapes stay (T-C21-4) | yes, by the disassembler (`movementAnalysator_c::newNode` moves the lighter side) | `test_ui_solver` (a piece that moves stays put once its shape weighs 3, at every step the player shows) |
 
 Journeys J14–J16 and J19 run through these; they are not scripted as a

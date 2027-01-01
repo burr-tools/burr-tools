@@ -1,8 +1,12 @@
 # The Solver workspace in burrtools-qt (P11) — plan, resolutions, status
 
-**Status (2026-11-16): done.** Every step below is done, and so is the work
-of §5 that came after; the branch is draft PR #216, whose CI gave the
-macOS gallery references and the Qt 6.11 AOT baseline (1052).
+**Status (2026-11-16): done**, merged as #216 on 2026-12-10. Every step below
+is done, and so is the work of §5 that came after. **Changed since** (#246):
+Placements (2026-12-10) and Step (2026-12-12) are removed, with the
+assembler-state scene and the explorer drawer; Movements is a tree in the
+right card, the player floats over the 3D view and the piece display ends the
+left card (`2026-12-10-qtgui-movements-explorer.md`). What this plan says of
+those is history.
 `src/qtgui/README.md` ▸ *Spec review of the Solver workspace* lists the
 criteria still without a test.
 
@@ -124,7 +128,7 @@ Other facts read there:
 | 6 | QML: SolverLeftCard (C19) | done |
 | 7 | QML: SolverRightCard (C20): list, slider, player, manage, chips | done (`tst_solver.qml`) |
 | 8 | Viewport: tag, hint, toolbar, Display menu's Wireframe section, empty messages, assembler-state caption | done |
-| 9 | Explorer drawer (C21, PR-31) | done, then taken out for #216 (2026-11-16): Placements and Movements disabled, the drawer removed; deferred past P8 |
+| 9 | Explorer drawer (C21, PR-31) | done, then taken out for #216 (2026-11-16): Placements and Movements disabled, the drawer removed. Movements is back as a tree in the right card (2026-12-10, #246); Placements is dropped for good |
 | 10 | Export Solution to STL dialog | done (the STL dialog's solution mode) |
 | 11 | README: status, decisions, deferred; density tokens off the pending list; gallery rows for the new primitives | done; macOS references wait for a Mac |
 | 12 | review of 2026-11-13 (design, performance, accessibility, keyboard, undo, grids, 1000+ results, mixed results): every item fixed, with tests | done; README's P11 decisions list the changes |
@@ -145,7 +149,7 @@ XML), release build; each item has its tests and its entry in README's
 | B, C | the list reads only new solutions (`btui::SolutionList`), 5 Hz, 2 Hz above 2,000, not while hidden | done |
 | D, F | sort clicks off the GUI thread; piece chips made lazily | dropped (measured: not needed) |
 | E | Analyse stores by assembly number, re-reads only the analysed rows: 19.9 s → 8.2 s, input waits 402 → 32 ms | done |
-| G | the XML parser about twice as fast and a disassembly state in one block (replaced by #233 and #232), a large file opening on a thread, its puzzle first and its solutions after on the worker threads, a broken solution left out: moved to `feat/staged-loading` on 2026-12-07, to be redone on the XML stack of #232–#234 | split off |
+| G | the XML parser about twice as fast and a disassembly state in one block (replaced by #233 and #232), a large file opening on a thread, its puzzle first and its solutions after on the worker threads, a broken solution left out: moved to `feat/staged-loading` on 2026-12-07, to be redone on the XML stack of #232–#234 (merged 2026-12-24 and -25) | split off |
 | I | a solution limit of 0 hangs `solveThread_c::start` | issue #214 |
 | J | the QML tests allow Qt's animation-driver warning | done |
-| K | CI for the branch | draft PR #216 |
+| K | CI for the branch | done; #216 merged 2026-12-10 |

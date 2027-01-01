@@ -72,17 +72,13 @@ TestCase {
     function closeChooser() {
         const d = findChild(win, "entities.editor.colour.chooser")
         verify(d !== null, "the colour chooser was made")
-        tryVerify(() => d.visible, 1000)
-        d.close()
-        tryVerify(() => !d.visible, 1000)
-        // Headless, the chooser is Qt's QML one (the platform's own on a
-        // desktop), in a window of its own: it hands the focus back after
-        // its exit transition, which would land after the test's next click,
-        // and leaves the main window to be activated again, as the desktop
-        // does when a native chooser closes
-        wait(400)
+        tryVerify(() => d.opened, 1000)
+        // after a menu, a window of its own: the desktop activates the window again
         win.requestActivate()
         tryVerify(() => win.active, 3000)
+        tryVerify(() => findChild(d.contentItem, "colour.square").activeFocus, 1000)
+        keyClick(Qt.Key_Escape)
+        tryVerify(() => !d.visible, 1000)
     }
     function menuItem(menu, key) {
         for (let i = 0; i < menu.count; i++)
@@ -204,6 +200,78 @@ TestCase {
         mouseDoubleClickSequence(swatch(0))              // Default has no colour to edit
         compare(chooser.count, 0)
         compare(App.colours.drawColour, 0)
+    }
+
+    function test_theChooserPicksByMouseKeyAndNumber() {
+        addColour()                                      // #ef4444
+        const open = () => {
+            mouseDoubleClickSequence(swatch(1))
+            const d = findChild(win, "entities.editor.colour.chooser")
+            tryVerify(() => d.opened, 1000)
+            verify(win.modalOpen)
+            return d
+        }
+        let d = open()
+        const square = findChild(d.contentItem, "colour.square")
+        const hue = findChild(d.contentItem, "colour.hue")
+        const hex = findChild(d.contentItem, "colour.hex")
+        const ok = findChild(d.footer, "colour.ok")
+        compare(d.title, "Change colour C1")
+        verify(square.activeFocus)
+        compare(hex.text, "#ef4444")
+        verify(!findChild(d.footer, "colour.cancel").primary && ok.primary)
+
+        // OK without a change keeps the very colour, no rounding by the way
+        const before = App.colours.colourOf(1)
+        keyClick(Qt.Key_Return)
+        tryVerify(() => !d.visible, 1000)
+        compare(App.colours.colourOf(1), before)
+
+        // the square's far corner is the pure hue; black keeps the hue for later
+        d = open()
+        mousePress(square, square.width - 1, 1)
+        mouseMove(square, square.width + 30, -30)
+        mouseRelease(square, square.width + 30, -30)
+        compare(d.sat, 1)
+        compare(d.val, 1)
+        compare(d.now, Qt.color("#ff0000"))
+        hue.forceActiveFocus()
+        keyClick(Qt.Key_End)
+        verify(d.hue > 0.99)
+        keyClick(Qt.Key_PageDown)
+        compare(Math.round(d.hue * 360), 329)
+        keyClick(Qt.Key_Home)
+        keyClick(Qt.Key_Right)
+        compare(Math.round(d.hue * 360), 1)
+        keyClick(Qt.Key_Left)
+        compare(d.now, Qt.color("#ff0000"))
+        square.forceActiveFocus()
+        keyClick(Qt.Key_Left, Qt.ShiftModifier)
+        compare(hex.text, "#ff1919")
+        keyClick(Qt.Key_Down)
+        compare(Math.round(d.val * 100), 99)
+
+        // the number; half of one is no colour, and OK waits
+        hex.forceActiveFocus()
+        hex.selectAll()
+        for (const c of "12ab")
+            keyClick(c)
+        verify(!ok.enabled)
+        keyClick(Qt.Key_Return)
+        verify(d.opened)
+        keyClick("3")
+        keyClick("4")
+        verify(ok.enabled)
+        compare(d.now, Qt.color("#12ab34"))
+        keyClick(Qt.Key_Return)
+        tryVerify(() => !d.visible, 1000)
+        compare(App.colours.colourOf(1), Qt.color("#12ab34"))
+
+        // Esc: nothing changed
+        d = open()
+        keyClick(Qt.Key_Down)
+        closeChooser()
+        compare(App.colours.colourOf(1), Qt.color("#12ab34"))
     }
 
     function test_thePalettesKeys() {

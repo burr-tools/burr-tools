@@ -4,7 +4,7 @@
 #   test_qtgui_qml  Qt Quick Test: the QML shell, by the spec's object ids,
 #                   and the component gallery against its reference images
 #                   (snapshots/<os>/), once per device-pixel ratio
-#   qtgui_smoke     the burrtools-qt program itself, run headless
+#   qtgui_smoke     the burrtools program itself, run headless
 #
 # Both run headless (QT_QPA_PLATFORM=offscreen) from the project root, so
 # example files resolve, and are part of the fast suite: `just test` covers
@@ -54,13 +54,15 @@ if qt6_test_dep.found()
     cpp_args: qt_test_args + qt_cpp_args + (qtgui_dxbc ? ['-DBURRTOOLS_DXBC=1'] : []),
     link_args: qt_macos_args,
     build_rpath: qt_build_rpath,
-    dependencies: [qt6_test_dep, thread_dep, zlib_dep, manifold_dep, httpget_dep],
+    dependencies: [qt6_test_dep, thread_dep, manifold_dep, httpget_dep],
   )
 
   test('qtgui', test_qtgui,
     suite: 'fast',
     env: qt_test_env,
-    timeout: 120,
+    # some 95 s on a Windows desktop; under coverage 216 s with the turning
+    # solves, and over 240 s on a slow CI runner (2026-12-22)
+    timeout: 480,
     workdir: meson.project_source_root())
 
   test_qtgui_qml = executable('test_qtgui_qml',
@@ -71,7 +73,7 @@ if qt6_test_dep.found()
     cpp_args: qt_test_args + qt_cpp_args,
     link_args: qt_macos_args,
     build_rpath: qt_build_rpath,
-    dependencies: [qt6_test_dep, thread_dep, zlib_dep, manifold_dep, httpget_dep],
+    dependencies: [qt6_test_dep, thread_dep, manifold_dep, httpget_dep],
   )
 
   # where the reference images are, and where grabs that did not match go
@@ -84,8 +86,9 @@ if qt6_test_dep.found()
     args: ['-input', meson.current_source_dir() / 'qml'],
     suite: 'fast',
     env: qt_snapshot_env,
-    # some 200 s on a Windows desktop (435 cases, 2026-12-02): room to grow
-    timeout: 300,
+    # some 200 s on an idle Windows desktop (435 cases, 2026-12-02), 340 s on
+    # one busy with other work (465 cases, 2026-12-26)
+    timeout: 480,
     workdir: meson.project_source_root())
 
   # the gallery again at the spec's other dp ratios (P0: 1.0 / 1.5 / 2.0)

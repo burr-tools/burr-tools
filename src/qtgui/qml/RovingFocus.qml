@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 
 // A group of buttons as one Tab stop (a roving tab index, as a toolbar):
-// Tab enters at the button last used -- the first shown, until one is --
+// Tab enters at the button last used -- `preferred`, or the first shown,
+// until one is --
 // and goes on past the group; the arrows move between its buttons by where
 // they sit: ← / → along the reading order, ↑ / ↓ to the nearest one in the
 // row above or below, Home / End to the first and the last. A click makes
@@ -16,10 +17,14 @@ QtObject {
     property list<AbstractButton> members
     // the one used last; null until one is
     property AbstractButton current: null
+    // where Tab enters before any is used (the player's Play); null: the first shown
+    property AbstractButton preferred: null
     // the button Tab stops on: the one used last while it is shown, else the first shown
     readonly property AbstractButton stop: {
         if (current !== null && current.visible && current.enabled)
             return current
+        if (preferred !== null && preferred.visible && preferred.enabled)
+            return preferred
         for (let i = 0; i < members.length; i++)
             if (members[i].visible && members[i].enabled)
                 return members[i]

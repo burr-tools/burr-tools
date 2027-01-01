@@ -2,6 +2,11 @@
 
 BurrTools uses the Meson build system. This document describes how to build the project on Linux and macOS, and how to cross-compile for Windows.
 
+Two graphical programs are built: `burrtools`, the GUI, made with Qt 6
+("The GUI" below says how to get Qt), and
+`burrtools-legacy`, the older one made with FLTK. Without Qt 6.8 and meson 1.7
+the build leaves `burrtools` out, with a warning, and makes everything else.
+
 ## Prerequisites
 
 ### macOS
@@ -14,8 +19,8 @@ brew install meson ninja cmake
 
 - **Xcode Command Line Tools**: If not already installed, run `xcode-select --install` to obtain Apple Clang (with C++20 support) and Git.
 - **CMake**: Required by Meson because FLTK is built from source as a CMake subproject.
-- **Libraries**: Dependencies (FLTK 1.4, Manifold, Catch2, pybind11, libpng, zlib) are automatically fetched and built as subprojects, and linked against native macOS frameworks (`Cocoa`, `OpenGL`, `ScreenCaptureKit`, `UniformTypeIdentifiers`).
-- **Minimum macOS**: `burrtools` and `burrTxt` run on macOS 13.3 Ventura and later (`-Dmacos_deployment_target=13.3`, the default; the first macOS whose libc++ formats floating point with `std::to_chars`); `burrtools-qt` on macOS 14 Sonoma and later (`-Dqt_macos_deployment_target=14.0`, the default).
+- **Libraries**: Dependencies (FLTK 1.4, Manifold, Catch2, pybind11, libpng, zlib, zlib-ng) are automatically fetched and built as subprojects, and linked against native macOS frameworks (`Cocoa`, `OpenGL`, `ScreenCaptureKit`, `UniformTypeIdentifiers`).
+- **Minimum macOS**: `burrtools-legacy` and `burrTxt` run on macOS 13.3 Ventura and later (`-Dmacos_deployment_target=13.3`, the default; the first macOS whose libc++ formats floating point with `std::to_chars`); `burrtools` on macOS 14 Sonoma and later (`-Dqt_macos_deployment_target=14.0`, the default).
 
 #### Optional Static Analysis Tools (macOS)
 
@@ -27,8 +32,8 @@ brew install cppcheck llvm just
 
 ### Linux
 
-Install the required dependencies. FLTK 1.4, Manifold, Catch2 and
-pybind11 are built automatically from the wraps in `subprojects/` (FLTK
+Install the required dependencies. FLTK 1.4, Manifold, Catch2,
+pybind11 and zlib-ng are built automatically from the wraps in `subprojects/` (FLTK
 is always built from source, never taken from the system, which is why
 `cmake` is required; a system `libfltk1.3-dev` is ignored).
 
@@ -111,10 +116,15 @@ ninja -C build
 ```
 
 3. The executables and modules will be created in the `build/` directory:
-   - `build/burrtools` - Main GUI application
+   - `build/burrtools` - The GUI (when Qt was found)
+   - `build/burrtools-legacy` - The older GUI
    - `build/burrTxt` - Command-line tool
    - `build/burrTxt2` - Command-line tool
    - `build/burrtools*.so` - Python wrapper extension module
+
+In a build directory from before the names changed (2026-12), `build/burrtools`
+is the old FLTK program: delete it if Qt is not found, as nothing replaces it
+then.
 
 ## Cross-Compiling for Windows
 
@@ -133,7 +143,8 @@ ninja -C build-win
 ```
 
 3. The Windows executables will be created in the `build-win/` directory:
-   - `build-win/burrtools.exe` - Main GUI application
+   - `build-win/burrtools-legacy.exe` - The older GUI (`burrtools.exe` is not
+     cross-compiled; build it on Windows, see "The GUI" below)
    - `build-win/burrTxt.exe` - Command-line tool
    - `build-win/burrTxt2.exe` - Command-line tool
 
@@ -257,13 +268,12 @@ just build-asan    # AddressSanitizer & UndefinedBehaviorSanitizer
 just build-tsan    # ThreadSanitizer (useful for diagnosing solver data races)
 ```
 
-## Qt GUI (burrtools-qt)
+## The GUI (burrtools, Qt 6)
 
-`burrtools-qt` is the redesigned GUI, a preview next to the FLTK
-`burrtools`; what it is and how it is built inside is described in
-[`src/qtgui/README.md`](src/qtgui/README.md). It is built when Qt is found
-(the `qt_gui` meson option is `auto`; `-Dqt_gui=enabled` makes a missing Qt
-an error).
+`burrtools` is what BurrTools releases as its GUI; how it is built inside is
+described in [`src/qtgui/README.md`](src/qtgui/README.md). It is built when Qt
+is found (the `qt_gui` meson option is `auto`; `-Dqt_gui=enabled` makes a
+missing Qt an error).
 
 **Needs:** Qt ≥ 6.8 with the Declarative (Qt Quick), ShaderTools, Svg and
 Tools modules, and meson ≥ 1.7.
@@ -271,7 +281,7 @@ Tools modules, and meson ≥ 1.7.
 | Platform | Getting Qt |
 | :--- | :--- |
 | Windows | MSYS2 UCRT64: `pacman -S mingw-w64-ucrt-x86_64-qt6-{base,declarative,shadertools,svg,tools} zip` |
-| macOS | the Qt online installer or `aqtinstall` (as CI does), whose Qt runs on macOS 13 and later; `brew install qt` works too (not covered by CI: its private headers are only in the frameworks, and `meson.build` adds them from there), but Homebrew builds it for your own macOS, so `burrtools-qt` then targets that version (the build finds it in Qt's frameworks; the legacy binaries keep theirs) |
+| macOS | the Qt online installer or `aqtinstall` (as CI does), whose Qt runs on macOS 13 and later; `brew install qt` works too (not covered by CI: its private headers are only in the frameworks, and `meson.build` adds them from there), but Homebrew builds it for your own macOS, so `burrtools` then targets that version (the build finds it in Qt's frameworks; the legacy binaries keep theirs) |
 | Linux | Distributions shipping Qt ≥ 6.8 (e.g. Ubuntu 25.10+, Debian `forky`/`sid`; check with `apt-cache policy qt6-base-dev`) via apt, else the Qt online installer or `aqtinstall` (e.g. Ubuntu 22.04 ships 6.2, 24.04 ships 6.4), always with `qtshadertools`; the render tests also use `mesa-vulkan-drivers` |
 
 ```bash
@@ -294,8 +304,7 @@ just run-qt [file]   # run it, optionally on a puzzle file
 just run-gallery     # the component gallery: every primitive in every state
 just test-qt         # the self-check and the Qt tests (controllers, renders, QML)
 just update-snapshots [rows] # rewrite the gallery reference images that changed (all rows, or e.g. button,switch)
-just deploy-qt       # a self-contained build in artifacts/qt (zip / .app / AppImage)
-just build-qt-static # Windows: one standalone burrtools-qt.exe (static Qt) in artifacts/qt-static
+just deploy-qt       # the program as released, in artifacts/qt (static .exe / .app / AppImage)
 just qml-aot [--update] # QML bindings left to the JS engine, against test/qtgui/qml_aot_baseline.json
 just bench-ui        # micro-benchmarks of src/uicore's hot paths (release build)
 just startup-time    # cold and warm start-up times (artifacts/profile)
@@ -303,20 +312,39 @@ just profile-qml     # a qmlprofiler trace (a -Dqml_debug=true build of its own,
 just heap-qt         # a heaptrack profile (Linux)
 ```
 
-**Standalone Windows program.** `just build-qt-static` (an MSYS2 UCRT64
-shell with `mingw-w64-ucrt-x86_64-qt6-static` installed, a 2.8 GB package)
-links Qt and the C/C++ runtimes into one `burrtools-qt.exe` of about 50 MB
-(20 MB zipped) that needs nothing beside it on Windows 10 and later. It
-configures a separate `build-static` directory with `-Dqt_static=true`;
-`scripts/qt_static_link.py` works out the static link line and the plugin
-imports. CI builds it only on demand (the *Qt standalone build* workflow,
-which can attach it to a given release), not on every push or release tag.
+**The release build.** Releases ship `burrtools` as one file to start, with its
+Qt inside. `just deploy-qt` makes it in `artifacts/qt`, starts it once, and
+fails if it needs a library other computers may not have.
 
-`burrtools-qt` also takes `--gallery`, `--screenshot=<file.png>` (draw the
+| System | What is made | With which Qt |
+| :--- | :--- | :--- |
+| Windows | `burrtools.exe` with Qt and the C++ runtime linked in (`scripts/build-qt-static.sh`), for Windows 10 and later | MSYS2's static Qt |
+| macOS | `BurrTools.app`, zipped (`scripts/package-qt.sh`, `macdeployqt`), for this Mac's processor type | the shared Qt it was built with |
+| Linux | an AppImage (`scripts/package-qt.sh`, `linuxdeploy`) | the shared Qt it was built with |
+
+- **Windows:** run it in an MSYS2 UCRT64 shell with
+  `mingw-w64-ucrt-x86_64-qt6-static` (2.8 GB) and
+  `mingw-w64-ucrt-x86_64-libatomic` installed beside the packages above. It
+  configures a separate `build-static` directory with `-Dqt_static=true`, where
+  `scripts/qt_static_link.py` works out the link line and the plugin imports.
+  The program is about 63 MB, 24 MB zipped.
+- **Linux:** the AppImage needs a glibc as new as that of the system it was
+  built on, so releases build it in the Ubuntu 22.04 container of
+  `scripts/linux-release.Dockerfile`, whose head shows the commands; it works
+  on any computer with Docker. The graphics drivers' libraries, libX11,
+  libxcb, libwayland-client, fontconfig, FreeType and the C++ runtime stay the
+  system's.
+
+`scripts/package-release.sh <dir with burrtools> <dir with the others>` then
+makes the package. In CI the `package-*` jobs of `build-and-release.yml` do all
+this, and a release publishes what they made.
+
+`burrtools` also takes `--gallery`, `--screenshot=<file.png>` (draw the
 window once, save it, quit), `--command=<key>` (run a command, e.g.
-`export.stl`, once the window is up), `--self-check` and `--help`.
+`export.stl`, once the window is up), `--check-for-updates`, `--self-check` and
+`--help`.
 
-Environment variables (`burrtools-qt --help`, `burrTxt --help` and
+Environment variables (`burrtools --help`, `burrTxt --help` and
 `burrTxt2 --help` print the ones each program reads, with the solver's; the
 full list is `src/tools/envvars.h`, which a test keeps complete):
 
@@ -330,9 +358,9 @@ full list is `src/tools/envvars.h`, which a test keeps complete):
 | `BURRTOOLS_REQUIRE_SNAPSHOTS` | a missing gallery reference image fails instead of skipping |
 | `BURRTOOLS_UPDATE_SNAPSHOTS=1` | gallery checks write their grabs as the new references, only where missing or no longer matching |
 | `BURRTOOLS_SNAPSHOTS_ONLY` | comma-separated gallery rows (`button,switch`) to check or update; unset: all |
-| `BURRTOOLS_EARLY_DEVICE=0` | burrtools-qt leaves the main window's Direct3D 11 device to Qt instead of making it at start-up on a thread of its own (`src/qtgui/earlydevice.h`); for A/B start-up comparisons |
-| `BURRTOOLS_STARTUP_TRACE` | `1`: burrtools-qt prints on stderr how long start-up took to each step -- the process start (Windows), Main.qml, the first frame on screen, the first with the workspace (and the opened puzzle) in it, and app ready -- the GUI thread idle after that; `quit` also quits there |
-| `BURRTOOLS_QML_OUTLINES=1` | burrtools-qt outlines every named item; the one under the mouse is highlighted and labelled with its `objectName` and QML file:line, and its parents are printed on stderr — for finding the code behind what is on screen (`src/qtgui/README.md`, "Reading the QML") |
+| `BURRTOOLS_EARLY_DEVICE=0` | burrtools leaves the main window's Direct3D 11 device to Qt instead of making it at start-up on a thread of its own (`src/qtgui/earlydevice.h`); for A/B start-up comparisons |
+| `BURRTOOLS_STARTUP_TRACE` | `1`: burrtools prints on stderr how long start-up took to each step -- the process start (Windows), Main.qml, the first frame on screen, the first with the workspace (and the opened puzzle) in it, and app ready -- the GUI thread idle after that; `quit` also quits there |
+| `BURRTOOLS_QML_OUTLINES=1` | burrtools outlines every named item; the one under the mouse is highlighted and labelled with its `objectName` and QML file:line, and its parents are printed on stderr — for finding the code behind what is on screen (`src/qtgui/README.md`, "Reading the QML") |
 | `BURRTOOLS_PROFILE_PUZZLE` | the puzzle `scripts/profile-qt.sh` opens (default `examples/PelikanBurr.xmpuzzle`) |
 
 Performance checks and profiles (what each measures, which fail CI and which
@@ -349,9 +377,7 @@ rasteriser on Windows and need no GPU; on Linux they need Vulkan, which
 Mesa's lavapipe provides (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`
 and `BURRTOOLS_TEST_QPA=xcb` under `xvfb-run`, as CI does).
 
-CI builds and tests the Qt GUI on Linux, Windows and macOS and uploads a
-preview build of each as the workflow artifact `burrtools-qt-<os>`. The
-*Qt standalone build* workflow (`.github/workflows/qt-standalone.yml`) makes
-the standalone Windows program. It runs only by hand, from the Actions tab,
-optionally naming a release tag to attach the program to; release tags do
-not start it, so a release ships only the legacy GUI unless someone asks.
+CI builds and tests the GUI on Linux, Windows and macOS. To try a pull request
+that touches it without building it, take a workflow artifact (Actions ▸ a run ▸
+Artifacts): `burrtools-windows` and `burrtools-linux` are the packages a release
+would ship, `preview-macos` is the macOS app.

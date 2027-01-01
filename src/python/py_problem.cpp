@@ -1,6 +1,7 @@
 #include "py_problem.h"
 #include "py_solution_iterator.h"
 #include "py_shape.h"
+#include "lib/gridtype.h"
 #include "lib/puzzle.h"
 #include "lib/problem.h"
 #include "lib/rotationtables.h"
@@ -106,3 +107,38 @@ std::unique_ptr<SolutionIterator> PyProblem::solve(bool disassemble,
   );
 }
 
+bool PyProblem::get_rotations() const {
+  return get_problem()->getRotations();
+}
+
+namespace {
+  /* rotation moves exist only on the cube grid: a file holding them on
+   * another one does not load */
+  void requireCubeGrid(const problem_c & p, const char * what) {
+    if (p.getPuzzle().getGridType()->getType() != gridType_c::GT_BRICKS)
+      throw std::invalid_argument(std::string(what) + " needs the cube grid");
+  }
+}
+
+void PyProblem::set_rotations(bool on) {
+  if (on)
+    requireCubeGrid(*get_problem(), "rotations");
+  get_problem()->setRotations(on);
+}
+
+std::pair<double, double> PyProblem::get_rotation_model() const {
+  const rotationGeometry::model_t m = rotationModelOf(*get_problem());
+  return { m.play, m.chamfer };
+}
+
+void PyProblem::set_rotation_model(const std::optional<std::pair<double, double>> & model) {
+  if (!model) {
+    get_problem()->clearRotationModel();
+    return;
+  }
+  requireCubeGrid(*get_problem(), "rotation_model");
+  const rotationGeometry::model_t m = { model->first, model->second };
+  if (!problem_c::validRotationModel(m))
+    throw std::invalid_argument("rotation_model needs 0.001 <= play < 1 and 0 <= bevel < half a cube");
+  get_problem()->setRotationModel(m);
+}

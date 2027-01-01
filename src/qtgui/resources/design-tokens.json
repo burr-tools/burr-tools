@@ -18,7 +18,7 @@
       "line": "#dde1e8",
       "line2": "#c6ccd7",
       "text": "#1a1f29",
-      "muted": "#667085",
+      "muted": "#5a6478",
       "accent": "#2f6df6",
       "accentSoft": "rgba(47,109,246,0.12)",
       "onAccent": "#ffffff",
@@ -28,6 +28,7 @@
       "axisY": "#2fa85a",
       "axisZ": "#2f6df6",
       "danger": "#d92d20",
+      "onDanger": "#ffffff",
       "dangerSoft": "rgba(217,45,32,0.12)",
       "dangerText": "#b42318",
       "ok": "#1a7f37",
@@ -52,6 +53,7 @@
       "axisY": "#4bd17f",
       "axisZ": "#5b9bff",
       "danger": "#ff7066",
+      "onDanger": "#0b1220",
       "dangerSoft": "rgba(255,112,102,0.16)",
       "dangerText": "#ff7066",
       "ok": "#4cc38a",
@@ -232,9 +234,14 @@
         9,
         12
       ],
-      "player": 112,
-      "pieceDisplay": 104,
-      "pieceChip": 26
+      "player": 72,
+      "playerWidth": 460,
+      "cardEdge": [
+        10,
+        3
+      ],
+      "pieceChip": 26,
+      "movementRow": 24
     },
     "minimal": {
       "topBar": 32,
@@ -287,9 +294,14 @@
         7,
         10
       ],
-      "player": 84,
-      "pieceDisplay": 76,
+      "player": 60,
+      "playerWidth": 420,
+      "cardEdge": [
+        10,
+        3
+      ],
       "pieceChip": 24,
+      "movementRow": 22,
       "toolbarAutoHide": {
         "revealZone": 72,
         "hideDelayMs": 700,

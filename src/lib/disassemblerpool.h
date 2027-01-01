@@ -96,15 +96,18 @@ public:
   void abort();
 
   /** Signal pool to stop accepting work and wake any blocked submitters
-   * and idle-parked workers. Unlike abort(), in-flight jobs run to
-   * completion and already-filed results are still delivered. But queued
-   * (never-started) assemblies are moved to the salvage store instead of
-   * being disassembled, so stop returns promptly instead of draining the
-   * backlog. The caller moves the salvage to the problem after finish(),
-   * which re-submits it on the next run -- required for pause/continue
-   * correctness, because the assembler never finds them again: its resume
-   * holds only territory it had not searched yet. Teardown still
-   * completes via finish()/abort().
+   * and idle-parked workers. Unlike abort(), already-filed results are
+   * still delivered. Queued (never-started) assemblies are moved to the
+   * salvage store instead of being disassembled, so stop returns promptly
+   * instead of draining the backlog; so are the in-flight jobs, whose
+   * disassemblers give up at their next node (disassembler_a_c::setStop):
+   * with turns, one job can run the planner for minutes. A job the stop
+   * reached is salvaged even when it ended on its own, as a planner run cut
+   * short (rotationContext_c::stop) can make it end wrongly. The caller
+   * moves the salvage to the problem after finish(), which re-submits it on
+   * the next run -- required for pause/continue correctness, because the
+   * assembler never finds them again: its resume holds only territory it
+   * had not searched yet. Teardown still completes via finish()/abort().
    */
   void requestStop();
 
@@ -171,6 +174,10 @@ private:
   // in submit order. Guarded by queue_mutex. Moved to the problem after
   // finish() and re-submitted on the next run (see requestStop()).
   std::vector<std::unique_ptr<assembly_c>> salvaged_;
+  // In-flight jobs the stop reached (see requestStop()), by sequence
+  // number: their sequence numbers come before every queued one, so
+  // takeSalvaged() hands them out first. Guarded by queue_mutex.
+  std::map<uint64_t, std::unique_ptr<assembly_c>> salvagedInFlight_;
   // Bounded buffers (SPEC-DIS-2/3/4, model-checked in spec/DisasmPool.tla):
   // the submit window (queue + reorder) is what guarantees a filing
   // worker always finds a reorder slot.
