@@ -131,6 +131,12 @@ class xmlParserException_c : public std::exception
 
     const char * what(void) const noexcept override { return description.c_str(); }
 
+  protected:
+
+    /** a message for users as it is, without the technical prefix */
+    struct plain_t {};
+    xmlParserException_c(const std::string & desc, plain_t) : description(desc) {}
+
   private:
 
     std::string description;
@@ -162,14 +168,5 @@ std::string xmlText(const pugi::xml_node & node);
 /** Like xmlText(), but requires the first child of `node` to be a pcdata or
  *  cdata node. Throws xmlParserException_c otherwise. */
 std::string xmlRequireText(const pugi::xml_node & node, const char * desc);
-
-/** A double for an attribute: the shortest text of 10 to 17 significant
- *  digits that reads back exactly (0.081, not 0.081000000000000003), since
- *  turns are certified at the exact value; the classic locale keeps the
- *  decimal point. */
-std::string xmlDouble(double value);
-
-/** Read what xmlDouble wrote: false unless the whole text is one number. */
-bool xmlParseDouble(const std::string & text, double * value);
 
 #endif

@@ -22,12 +22,7 @@
 
 #include <pugixml.hpp>
 
-#include <cctype>
-#include <charconv>
-#include <cmath>
 #include <cstring>
-#include <locale>
-#include <sstream>
 
 static void outIndent(std::ostream & s, size_t cnt)
 {
@@ -291,25 +286,4 @@ std::string xmlRequireText(const pugi::xml_node & node, const char * desc)
   if (!textNode || (textNode.type() != pugi::node_pcdata && textNode.type() != pugi::node_cdata))
     xmlError(node, desc);
   return xmlText(node);
-}
-
-std::string xmlDouble(double value) {
-  /* the shortest text that reads back as exactly this value, independent
-   * of the C locale */
-  char buf[32];   // the longest shortest double, "-2.2250738585072014e-308", is 24
-  return std::string(buf, std::to_chars(buf, buf + sizeof(buf), value).ptr);
-}
-
-bool xmlParseDouble(const std::string & text, double * value) {
-  /* the whole text one finite number, as xmlDouble writes them: no leading
-   * space, no "inf" or "nan". std::from_chars for double needs macOS 26, so
-   * read with a stream pinned to the classic locale */
-  if (text.empty() || std::isspace(static_cast<unsigned char>(text[0]))) return false;
-  std::istringstream in(text);
-  in.imbue(std::locale::classic());
-  double v;
-  in >> v;
-  if (in.fail() || in.peek() != std::char_traits<char>::eof() || !std::isfinite(v)) return false;
-  *value = v;
-  return true;
 }

@@ -61,6 +61,27 @@ namespace btui {
           break;
         }
     }
+    /* what the search was run with, where the file or this session knows */
+    if (const auto was = prob.getSearchSettings()) {
+      o.disassemble = canDisassemble && was->disassemble;
+      o.dropDisassemblies = o.disassemble && !was->keepDisassemblies;
+      o.thoroughRotation = was->thoroughRotationCheck;
+      switch (was->sort) {
+        case SEARCH_SORT_FOUND:  o.sort = SearchSort::Id; break;
+        case SEARCH_SORT_MOVES:  o.sort = SearchSort::Moves; break;
+        case SEARCH_SORT_LEVEL:  o.sort = SearchSort::Level; break;
+        case SEARCH_SORT_PIECES: o.sort = SearchSort::Pieces; break;
+      }
+      o.keepEvery = int(std::min(was->keepEvery, unsigned(maxSolverCount)));
+      o.limit = int(std::min(was->limit, unsigned(maxSolverCount)));
+    }
+    if (const auto mode = prob.getSolveRotationMode())
+      switch (*mode) {
+        case ROTATION_FAST:     o.rotation = RotationSearch::Fast; break;
+        case ROTATION_BALANCED: o.rotation = RotationSearch::Balanced; break;
+        case ROTATION_SLOW:     o.rotation = RotationSearch::Slow; break;
+        case ROTATION_OFF:      break;    // "Rotation search" has no off
+      }
     return o;
   }
 

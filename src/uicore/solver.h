@@ -22,6 +22,7 @@
 #define BTUI_SOLVER_H
 
 #include "../lib/rotationtables.h"
+#include "../lib/searchsettings.h"
 
 #include <functional>
 #include <memory>
@@ -73,7 +74,7 @@ namespace btui {
     bool operator==(const SolverOptions &) const = default;
   };
 
-  constexpr int maxSolverCount = 100000000;   ///< legacy's bounds of Drop and Limit
+  constexpr int maxSolverCount = int(searchSettings_t::maxCount);   ///< legacy's bounds of Drop and Limit
 
   /* the disassembly is checked: "Assemblies and disassembly", or its
    * "Don't keep" sub-switch (AC-C19-02) */
@@ -81,7 +82,8 @@ namespace btui {
   /* Level and Moves need the disassembly; without it the choice falls back
    * to the search order (AC-C19-03) */
   bool searchSortAvailable(const SolverOptions & o, SearchSort s);
-  /* A problem's options before any were chosen for it: the defaults, with
+  /* A problem's options before any were chosen for it: those its search was
+   * run with (problem_c::getSearchSettings), else the defaults, with
    * the disassembly checked when a saved solution carries what a check of
    * it found (the file was solved so) and the grid can take pieces apart
    * (`canDisassemble`). Takes the problem's solutions lock. */

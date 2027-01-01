@@ -79,6 +79,11 @@ You can stop a running search and save the puzzle; opening the file again
 and pressing Continue picks the search up where it stopped, without
 repeating anything it already reported.
 
+The file also keeps what the search was run with, such as the limit, the sort
+order and whether to disassemble, and continues with it. That needs the new
+file format (v3), so a puzzle with a paused search is always saved in it, and
+BurrTools 0.8 cannot open the file.
+
 Stop takes effect at once: disassemblies being worked out are interrupted,
 not finished. No assembly is lost. The interrupted ones are saved with the
 puzzle and come first when you continue, but the work done on them is lost:

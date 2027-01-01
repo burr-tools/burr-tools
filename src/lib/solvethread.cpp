@@ -75,6 +75,16 @@ void solveThread_c::run(void){
      */
     assembler_c * a = 0;
 
+    /* A search that continues goes on over the placements it was started
+     * with, whatever the front end says now: with others its saved position
+     * would mean something else. An assembler still in memory has them
+     * already; the record then stays right too. */
+    if (puzzle.getSolveState() == SS_SOLVING)
+      if (const auto was = puzzle.getSearchSettings()) {
+        const int fixed = PAR_KEEP_MIRROR | PAR_KEEP_ROTATIONS | PAR_COMPLETE_ROTATIONS;
+        parameters = (parameters & ~fixed) | (searchParameters(*was) & fixed);
+      }
+
     /* first check, if there is an assembler available with the
      * problem, if there is one take that
      */
@@ -125,6 +135,8 @@ void solveThread_c::run(void){
       a = puzzle.getAssembler();
       assm.store(a, std::memory_order_release);
     }
+
+    puzzle.noteSearchSettings(searchSettings());
 
     if (return_after_prep) {
       action = solveThread_c::ACT_PAUSING;
@@ -305,6 +317,40 @@ assm(0)
   }
 }
 
+int solveThread_c::searchParameters(const searchSettings_t & s) {
+  int par = PAR_REDUCE;
+  if (s.disassemble) par |= PAR_DISASSM;
+  if (s.disassemble && !s.keepDisassemblies) par |= PAR_DROP_DISASSEMBLIES;
+  if (s.countOnly) par |= PAR_JUST_COUNT;
+  if (s.keepMirrored) par |= PAR_KEEP_MIRROR;
+  if (s.keepRotated) par |= PAR_KEEP_ROTATIONS;
+  if (s.thoroughRotationCheck) par |= PAR_COMPLETE_ROTATIONS;
+  return par;
+}
+
+void solveThread_c::setSearch(const searchSettings_t & s) {
+  setSortMethod(s.sort == SEARCH_SORT_MOVES ? SRT_COMPLETE_MOVES : s.sort == SEARCH_SORT_LEVEL ? SRT_LEVEL : SRT_UNSORT);
+  setLiveSort(s.sort == SEARCH_SORT_PIECES ? 3 : -1);
+  setSolutionLimits(s.limit, s.keepEvery);
+}
+
+searchSettings_t solveThread_c::searchSettings(void) const {
+  searchSettings_t s;
+  s.disassemble = parameters & PAR_DISASSM;
+  s.keepDisassemblies = !(parameters & PAR_DROP_DISASSEMBLIES);
+  s.countOnly = parameters & PAR_JUST_COUNT;
+  s.keepMirrored = parameters & PAR_KEEP_MIRROR;
+  s.keepRotated = parameters & PAR_KEEP_ROTATIONS;
+  s.thoroughRotationCheck = parameters & PAR_COMPLETE_ROTATIONS;
+  s.sort = sortMethod == SRT_COMPLETE_MOVES ? SEARCH_SORT_MOVES
+         : sortMethod == SRT_LEVEL          ? SEARCH_SORT_LEVEL
+         : startLiveSort == 3               ? SEARCH_SORT_PIECES
+                                            : SEARCH_SORT_FOUND;
+  s.limit = static_cast<unsigned int>(solutionLimit);
+  s.keepEvery = static_cast<unsigned int>(solutionDrop);
+  return s;
+}
+
 bool solveThread_c::rotationMoves(void) const {
   return disasm_pool && disasm_pool->getRotationContext();
 }
@@ -354,13 +400,13 @@ bool solveThread_c::assembly(std::unique_ptr<assembly_c> a) {
   // this is the case for assembly only
   // we need to thin out the list
   if (solutionLimit && (puzzle.getNumberOfSavedSolutions() > solutionLimit)) {
-    unsigned int idx = puzzle.getNumAssemblies() - 1;
+    unsigned long long idx = puzzle.getNumAssemblies() - 1;
     idx = (idx % (solutionLimit * solutionDrop * dropMultiplicator)) / (solutionDrop * dropMultiplicator);
 
     if (idx == solutionLimit - 1)
       dropMultiplicator *= 2;
 
-    puzzle.removeSolution(idx + 1);
+    puzzle.removeSolution(static_cast<unsigned int>(idx + 1));
   }
 
   int ls = liveSort.load(std::memory_order_relaxed);
@@ -479,14 +525,14 @@ void solveThread_c::onDisassemblyResult(uint64_t /*seqNo*/, std::unique_ptr<asse
   puzzle.incNumAssemblies();
 
   if (solutionLimit && (puzzle.getNumberOfSavedSolutions() > solutionLimit)) {
-    unsigned int idx = puzzle.getNumSolutions() - 1;
+    unsigned long long idx = puzzle.getNumSolutions() - 1;
 
     idx = (idx % (solutionLimit * solutionDrop * dropMultiplicator)) / (solutionDrop * dropMultiplicator);
 
     if (idx == solutionLimit - 1)
       dropMultiplicator *= 2;
 
-    puzzle.removeSolution(idx + 1);
+    puzzle.removeSolution(static_cast<unsigned int>(idx + 1));
   }
 
   int ls = liveSort.load(std::memory_order_relaxed);
@@ -532,6 +578,7 @@ bool solveThread_c::start(bool stop_after_prep) {
   if (running.load(std::memory_order_acquire) || worker_thread.joinable())
     bt_te("solveThread_c::start: thread already started, use one object per run");
 
+  startLiveSort = liveSort.load(std::memory_order_relaxed);
   stopPressed = false;
   return_after_prep = stop_after_prep;
   startTime = time(0);
@@ -540,7 +587,7 @@ bool solveThread_c::start(bool stop_after_prep) {
 
   dropMultiplicator = 1;
 
-  unsigned int a;
+  unsigned long long a;
 
   // only when we save count the possible assemblies we use the assembly counter, in all
   // other cases we use the solution counter
