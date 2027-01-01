@@ -13,13 +13,14 @@ namespace {
 /* every variable resolve() reads and the names 0.8 shipped, unset for the
  * scope, so that none from the shell reaches these tests */
 struct CleanEnv {
-  ScopedEnv vars[21] = {
+  ScopedEnv vars[22] = {
     { "BURRTOOLS_THREADS", nullptr }, { "BURRTOOLS_BITPARALLEL", nullptr },
     { "BURRTOOLS_VECTOR", nullptr }, { "BURRTOOLS_DISASM_VECTOR", nullptr },
     { "BURRTOOLS_DISASM_POOL", nullptr }, { "BURRTOOLS_HUANG_MEM_MB", nullptr },
     { "BURRTOOLS_SPLIT_ORDER", nullptr }, { "BURRTOOLS_DONATE", nullptr },
     { "BURRTOOLS_THREAD_BUDGET", nullptr }, { "BURRTOOLS_ROT_MODE", nullptr },
     { "BURRTOOLS_ROT_STATS", nullptr },
+    { "BURRTOOLS_DISASM_TIES", nullptr },
     { "BURRTOOLS_NO_SIMD", nullptr }, { "BURRTOOLS_NO_VECTOR", nullptr },
     { "BURRTOOLS_NO_AVX2", nullptr }, { "BURRTOOLS_NO_NEON", nullptr },
     { "BURRTOOLS_NO_AVX512", nullptr }, { "BURRTOOLS_NO_DISASM_SIMD", nullptr },
@@ -48,6 +49,7 @@ TEST_CASE("solver settings: defaults without a choice or an environment", "[conf
   CHECK(s.vector == VECTOR_AUTO);
   CHECK(s.disassemblerVector);
   CHECK(s.disassemblerPool);
+  CHECK(s.disassemblerTies);
   CHECK(s.huangMemoryBytes == d.huangMemoryBytes);
   CHECK(s.splitFanout == SplitFanout::kDefault);
   CHECK_FALSE(s.splitBreadthFirst);
@@ -62,6 +64,7 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
   CleanEnv clean;
   ScopedEnv threads("BURRTOOLS_THREADS", "3"), bits("BURRTOOLS_BITPARALLEL", "0"),
             vec("BURRTOOLS_VECTOR", "scalar"), dvec("BURRTOOLS_DISASM_VECTOR", "0"),
+            ties("BURRTOOLS_DISASM_TIES", "0"),
             pool("BURRTOOLS_DISASM_POOL", "0"), mem("BURRTOOLS_HUANG_MEM_MB", "7"),
             fan("BURRTOOLS_SPLIT_FANOUT", "2"), order("BURRTOOLS_SPLIT_ORDER", "breadth"),
             donate("BURRTOOLS_DONATE", "0"), every("BURRTOOLS_DONATE_EVERY", "5"),
@@ -76,6 +79,7 @@ TEST_CASE("solver settings: the environment fills what the caller leaves unset",
   CHECK_FALSE(s.neon());
   CHECK_FALSE(s.disassemblerVector);
   CHECK_FALSE(s.disassemblerPool);
+  CHECK_FALSE(s.disassemblerTies);
   CHECK(s.huangMemoryBytes == (uint64_t(7) << 20));
   /* the fan-out and the donation interval have no variable */
   CHECK(s.splitFanout == SplitFanout::kDefault);

@@ -39,6 +39,13 @@ Compatibility Notes:
   ones are saved with the puzzle and come first on Continue. The work done on
   them is lost, their disassembly starts again from the beginning, so one that
   takes longer than the solver is ever left running never finishes.
+- Some puzzles get a lower level than before, see "Solver" below.
+
+Solver:
+- Where several ways to take pieces out need equally few moves, the
+  disassembler now takes the one whose later steps are shortest. It took the
+  first it found, so the level could depend on how the pieces were turned
+  and in which order they were listed (19.4.3 instead of 19.4.1).
 
 Files:
 - Puzzle files are compressed and decompressed with zlib-ng, which is

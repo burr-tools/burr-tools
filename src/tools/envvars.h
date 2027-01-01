@@ -59,6 +59,7 @@ namespace btenv {
     { "BURRTOOLS_VECTOR", Scope::Solver, "auto|scalar|avx2|avx512|neon", "the most of the vector instructions a run may use (default auto: what the CPU has); scalar is the portable word loop, avx2 keeps AVX2 but not AVX-512; naming one the CPU lacks is an error (benchmarking)" },
     { "BURRTOOLS_DISASM_VECTOR", Scope::Solver, "0|1", "0: the disassembler's movement analysis without vector kernels (benchmarking)" },
     { "BURRTOOLS_DISASM_POOL", Scope::Solver, "0|1", "0: disassemble on the solving thread instead of a pool of workers (benchmarking)" },
+    { "BURRTOOLS_DISASM_TIES", Scope::Solver, "0|1", "0: of several separations with the fewest moves, the disassembler takes the first it finds instead of the one whose later steps are shortest (benchmarking)" },
     { "BURRTOOLS_THREAD_BUDGET", Scope::Solver, "0|1", "0: no shared cap on the solver's threads: each pool takes all it asks for (benchmarking)" },
     { "BURRTOOLS_HUANG_MEM_MB", Scope::Solver, "<MB>", "memory budget for assembler 1's SIMD path; 0 turns that path off (benchmarking)" },
     { "BURRTOOLS_SPLIT_ORDER", Scope::Solver, "depth|breadth", "breadth: assembler 0 queues the tasks a split makes at the back of the pool instead of the front (benchmarking)" },
