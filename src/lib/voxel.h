@@ -31,7 +31,7 @@
 #include <vector>
 
 class xmlWriter_c;
-class xmlParser_c;
+namespace pugi { class xml_node; }
 class Polyhedron;
 namespace rotationGeometry { struct model_t; }
 
@@ -221,7 +221,7 @@ public:
   /**
    * Load a voxel space from xml node
    */
-  voxel_c(xmlParser_c & pars, const gridType_c * gt);
+  voxel_c(const pugi::xml_node & node, const gridType_c * gt);
 
   /**
    * Copy constructor using reference. Transformation allows to
@@ -768,6 +768,14 @@ public:
    * these values.
    */
   Polyhedron * getSTLMeshFor(const rotationGeometry::model_t & model) const;
+
+  /**
+   * The drawing mesh (getDrawingMesh) of pieces of a given play and bevel:
+   * on the cube grid each voxel's faces play / 2 in and its edges bevelled
+   * by the model's bevel, where getDrawingMesh uses a fixed 0.005 and 0.03.
+   * Other grids have no rotation moves and draw getDrawingMesh().
+   */
+  Polyhedron * getDrawingMeshFor(const rotationGeometry::model_t & model) const;
 
   /**
    * this function must return a polygon that is the connecting face to the neighbour n for the

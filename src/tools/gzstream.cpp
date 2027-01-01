@@ -27,11 +27,14 @@
 // ============================================================================
 
 #include "gzstream.h"
+#include <errno.h>
+#include <fcntl.h>   // for open, _wopen and their flags
+#include <zlib-ng.h>
 #include <string.h>  // for memcpy
 
 #ifdef _WIN32
-#include <io.h>      // for _dup, _close, _setmode
-#include <fcntl.h>   // for _O_BINARY
+#include <io.h>      // for _dup, _close, _setmode, _wopen
+#include <sys/stat.h> // for _S_IREAD, _S_IWRITE
 #else
 #include <unistd.h>  // for dup, close
 #endif
@@ -45,6 +48,20 @@
 // --------------------------------------
 
 gzstreambuf* gzstreambuf::open( const char* name, int open_mode) {
+    return openWith( open_mode, [name]( const char* fmode) { return zng_gzopen( name, fmode); });
+}
+
+gzstreambuf* gzstreambuf::open( const std::filesystem::path& name, int open_mode) {
+#ifdef _WIN32
+    // zng_gzopen() reads a narrow name in the ANSI code page, but string() is UTF-8
+    return openWith( open_mode, [&name]( const char* fmode) { return zng_gzopen_w( name.c_str(), fmode); });
+#else
+    return open( name.c_str(), open_mode);
+#endif
+}
+
+template<typename F>
+gzstreambuf* gzstreambuf::openWith( int open_mode, F && openFile) {
     if ( is_open())
         return (gzstreambuf*)0;
     mode = open_mode;
@@ -59,9 +76,9 @@ gzstreambuf* gzstreambuf::open( const char* name, int open_mode) {
     else if ( mode & std::ios::out)
         *fmodeptr++ = 'w';
     *fmodeptr++ = 'b';
-    *fmodeptr++ = '9';
+    *fmodeptr++ = '6';
     *fmodeptr = '\0';
-    file = gzopen( name, fmode);
+    file = openFile( fmode);
     if (file == 0)
         return (gzstreambuf*)0;
     opened = 1;
@@ -69,10 +86,40 @@ gzstreambuf* gzstreambuf::open( const char* name, int open_mode) {
     return this;
 }
 
+gzstreambuf* gzstreambuf::create( const std::filesystem::path& name, std::error_code& error) {
+    error.clear();
+    if ( is_open()) {
+        error = std::make_error_code( std::errc::device_or_resource_busy);
+        return (gzstreambuf*)0;
+    }
+#ifdef _WIN32
+    const int fd = _wopen( name.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY | _O_NOINHERIT,
+                           _S_IREAD | _S_IWRITE);
+#else
+    const int fd = ::open( name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+#endif
+    if ( fd < 0) {
+        error = std::error_code( errno, std::generic_category());
+        return (gzstreambuf*)0;
+    }
+    if ( openWith( std::ios::out, [fd]( const char* fmode) { return zng_gzdopen( fd, fmode); }))
+        return this;
+    // zlib-ng is out of memory: leave neither the descriptor nor the empty file
+#ifdef _WIN32
+    _close( fd);
+#else
+    ::close( fd);
+#endif
+    std::error_code ignored;
+    std::filesystem::remove( name, ignored);
+    error = std::make_error_code( std::errc::not_enough_memory);
+    return (gzstreambuf*)0;
+}
+
 gzstreambuf* gzstreambuf::open( int fd) {
     if ( is_open())
         return (gzstreambuf*)0;
-    file = gzdopen( fd, "rb");
+    file = zng_gzdopen( fd, "rb");
     if (file == 0)
         return (gzstreambuf*)0;
     mode = std::ios::in;
@@ -85,7 +132,7 @@ gzstreambuf * gzstreambuf::close() {
     if ( is_open()) {
         sync();
         opened = 0;
-        if ( gzclose( file) == Z_OK)
+        if ( zng_gzclose( file) == Z_OK)
             return this;
     }
     return (gzstreambuf*)0;
@@ -102,9 +149,10 @@ int gzstreambuf::underflow() { // used for input buffer only
     if ( n_putback > 4)
         n_putback = 4;
     // the put-back area and its source can overlap: memmove (ASan: memcpy-param-overlap)
-    memmove( buffer + (4 - n_putback), gptr() - n_putback, n_putback);
+    char * buf = buffer.data();
+    memmove( buf + (4 - n_putback), gptr() - n_putback, n_putback);
 
-    int num = gzread( file, buffer+4, bufferSize-4);
+    int num = zng_gzread( file, buf+4, bufferSize-4);
     if (num <= 0) { // ERROR or EOF
         if (num < 0)
             failed = true;
@@ -112,9 +160,9 @@ int gzstreambuf::underflow() { // used for input buffer only
     }
 
     // reset buffer pointers
-    setg( buffer + (4 - n_putback),   // beginning of putback area
-          buffer + 4,                 // read position
-          buffer + 4 + num);          // end of buffer
+    setg( buf + (4 - n_putback),   // beginning of putback area
+          buf + 4,                 // read position
+          buf + 4 + num);          // end of buffer
 
     // return next character
     return * reinterpret_cast<unsigned char *>( gptr());
@@ -124,7 +172,7 @@ int gzstreambuf::flush_buffer() {
     // Separate the writing of the buffer from overflow() and
     // sync() operation.
     int w = pptr() - pbase();
-    if ( gzwrite( file, pbase(), w) != w)
+    if ( zng_gzwrite( file, pbase(), w) != w)
         return EOF;
     pbump( -w);
     return w;
@@ -162,11 +210,21 @@ gzstreambase::gzstreambase( const char* name, int mode) {
     open( name, mode);
 }
 
+gzstreambase::gzstreambase( const std::filesystem::path& name, int mode) {
+    init( &buf);
+    open( name, mode);
+}
+
 gzstreambase::~gzstreambase() {
     buf.close();
 }
 
 void gzstreambase::open( const char* name, int open_mode) {
+    if ( ! buf.open( name, open_mode))
+        clear( rdstate() | std::ios::badbit);
+}
+
+void gzstreambase::open( const std::filesystem::path& name, int open_mode) {
     if ( ! buf.open( name, open_mode))
         clear( rdstate() | std::ios::badbit);
 }
@@ -178,7 +236,9 @@ void gzstreambase::close() {
 }
 
 
-std::unique_ptr<std::istream> openGzFile(const char * name)
+/* T is const char * or std::filesystem::path */
+template<typename T>
+static std::unique_ptr<std::istream> openGzFileAs(const T & name)
 {
   auto gz = std::make_unique<igzstream>(name);
 
@@ -197,7 +257,7 @@ std::unique_ptr<std::istream> openGzFile(const char * name)
     if (file->is_open())
       return file;
 
-    // Neither zlib nor a plain read could open the file. Returning gz here
+    // Neither zlib-ng nor a plain read could open the file. Returning gz here
     // would hand back a non-null stream that reads zero bytes, which a
     // caller cannot tell apart from a file that is genuinely empty.
     return nullptr;
@@ -206,9 +266,14 @@ std::unique_ptr<std::istream> openGzFile(const char * name)
   return gz;
 }
 
+std::unique_ptr<std::istream> openGzFile(const char * name)
+{
+  return openGzFileAs(name);
+}
+
 std::unique_ptr<std::istream> openGzFile(const std::filesystem::path & path)
 {
-  return openGzFile(path.string().c_str());
+  return openGzFileAs(path);
 }
 
 std::unique_ptr<igzstream> openGzDescriptor(int fd)
@@ -217,7 +282,7 @@ std::unique_ptr<igzstream> openGzDescriptor(int fd)
   if (fd < 0)
     return nullptr;
 
-  // gzclose() closes the descriptor gzdopen() was given, so it gets a
+  // zng_gzclose() closes the descriptor zng_gzdopen() was given, so it gets a
   // duplicate. On Windows that one reads in binary mode: text mode turns CR LF
   // into LF and ends at the first ^Z, which corrupts compressed data. The mode
   // belongs to the descriptor, so the caller's stays as it was.

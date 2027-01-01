@@ -1459,7 +1459,8 @@ void voxelFrame_c::showSingleShape(const puzzle_c * puz, unsigned int shapeNum) 
 
   hideMarker();
   clearSpaces();
-  spaceModel = puz->getRotationModel();
+  // a shape is shared between problems, whose pieces may be made differently
+  spaceModel.reset();
   unsigned int num = addSpace(puz->getGridType()->getVoxel(puz->getShape(shapeNum)));
 
   setSpaceColor(num, pieceColorR(shapeNum), pieceColorG(shapeNum), pieceColorB(shapeNum), 1);
@@ -1568,7 +1569,7 @@ void voxelFrame_c::showProblem(const puzzle_c * puz, unsigned int problem, unsig
   if (puz && problem < puz->getNumberOfProblems()) {
 
     const problem_c * pr = puz->getProblem(problem);
-    spaceModel = pr->getPuzzle().getRotationModel();
+    spaceModel = pr->getRotationModel();
 
     float diagonal = 1;
 
@@ -1697,7 +1698,7 @@ void voxelFrame_c::showAssembly(const problem_c * puz, unsigned int solNum) {
    * missing solution, rather than read out of bounds.
    */
   if (puz)
-    spaceModel = puz->getPuzzle().getRotationModel();
+    spaceModel = puz->getRotationModel();
 
   if (puz &&
       (solNum < puz->getNumberOfSavedSolutions()) &&
@@ -1773,7 +1774,7 @@ void voxelFrame_c::showAssemblerState(const problem_c * puz, const assembly_c * 
   hideMarker();
   clearSpaces();
   if (puz)
-    spaceModel = puz->getPuzzle().getRotationModel();
+    spaceModel = puz->getRotationModel();
 
   if (puz) {
 
@@ -1838,7 +1839,7 @@ void voxelFrame_c::showPlacement(const problem_c * puz, unsigned int piece, unsi
   {
     // not proper number of shapes in there, letes start from fresh
     clearSpaces();
-    spaceModel = puz->getPuzzle().getRotationModel();
+    spaceModel = puz->getRotationModel();
 
     placeOnly = false;
   }

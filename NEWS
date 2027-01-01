@@ -10,6 +10,18 @@ Compatibility Notes:
   BURRTOOLS_DISASM_POOL=0 and BURRTOOLS_NO_BUDGET is
   BURRTOOLS_THREAD_BUDGET=0. A number with a sign or blanks is refused, and
   so is a BURRTOOLS_VECTOR naming an instruction set the CPU doesn't have.
+- Stop interrupts the disassemblies being worked out instead of finishing
+  them, with and without rotation moves. No assembly is lost: the interrupted
+  ones are saved with the puzzle and come first on Continue. The work done on
+  them is lost, their disassembly starts again from the beginning, so one that
+  takes longer than the solver is ever left running never finishes.
+
+Files:
+- Puzzle files are compressed and decompressed with zlib-ng, which is
+  several times faster than zlib; this shows on files with many solutions.
+  They are saved at compression level 6 instead of 9, which can make them
+  about 5% larger. The format is unchanged: older versions read the files.
+  (Arne Köhn)
 
 ------------- Version 0.8.0 Oct 2026
 

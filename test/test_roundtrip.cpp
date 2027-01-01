@@ -1,10 +1,12 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "test_helpers.h"
 
 #include "lib/gridtype.h"
 #include "lib/problem.h"
 #include "lib/puzzle.h"
+#include "lib/solution.h"
 #include "tools/gzstream.h"
 #include "tools/xml.h"
 
@@ -198,8 +200,8 @@ TEST_CASE("puzzle: an in-memory puzzle survives a save and reload", "[roundtrip]
   REQUIRE(saved.str().size() > 0);
 
   std::istringstream reloaded(saved.str());
-  xmlParser_c pars(reloaded);
-  puzzle_c restored(pars);
+  auto restored_ptr = puzzle_c::load(reloaded);
+  puzzle_c & restored = *restored_ptr;
 
   REQUIRE(bttest::puzzlesRoundtripEqual(original, restored));
 }
@@ -228,11 +230,24 @@ TEST_CASE("puzzle: a comment made up only of XML-special characters survives a s
   REQUIRE(saved.str().size() > 0);
 
   std::istringstream reloaded(saved.str());
-  xmlParser_c pars(reloaded);
-  puzzle_c restored(pars);
+  auto restored_ptr = puzzle_c::load(reloaded);
+  puzzle_c & restored = *restored_ptr;
 
   REQUIRE(restored.getComment() == "<&>\"'");
   REQUIRE(bttest::puzzlesRoundtripEqual(original, restored));
+}
+
+TEST_CASE("puzzle: XML comments and CDATA in a hand-edited file lose no text", "[roundtrip]") {
+  std::istringstream in(
+      "<puzzle version=\"2\"><gridType type=\"0\"/><shapes>"
+      "<voxel x=\"2\" y=\"1\" z=\"1\" type=\"0\">#<!-- x -->_</voxel></shapes>"
+      "<comment>first<!-- x -->second <![CDATA[<b>]]> third</comment></puzzle>");
+  auto loaded = puzzle_c::load(in);
+  puzzle_c & p = *loaded;
+
+  REQUIRE(p.getComment() == "firstsecond <b> third");
+  REQUIRE(p.getNumberOfShapes() == 1);
+  REQUIRE(p.getShape(0)->countState(voxel_c::VX_FILLED) == 1);
 }
 
 TEST_CASE("puzzle: saving a reloaded puzzle reproduces the same document", "[roundtrip]") {
@@ -279,8 +294,8 @@ TEST_CASE("puzzle: saving a reloaded puzzle reproduces the same document", "[rou
   }
 
   std::istringstream in(first.str());
-  xmlParser_c pars(in);
-  puzzle_c restored(pars);
+  auto restored_ptr = puzzle_c::load(in);
+  puzzle_c & restored = *restored_ptr;
 
   std::ostringstream second;
   {
@@ -341,8 +356,8 @@ TEST_CASE("puzzle: a roundtrip through a gzipped file preserves the puzzle", "[r
   std::unique_ptr<std::istream> in(openGzFile(name.c_str()));
   REQUIRE(in != nullptr);
 
-  xmlParser_c pars(*in);
-  puzzle_c restored(pars);
+  auto restored_ptr = puzzle_c::load(*in);
+  puzzle_c & restored = *restored_ptr;
 
   REQUIRE(bttest::puzzlesRoundtripEqual(original, restored));
 }
@@ -375,8 +390,8 @@ TEST_CASE("puzzle: the roundtrip holds on every grid", "[roundtrip]") {
     }
 
     std::istringstream in(saved.str());
-    xmlParser_c pars(in);
-    puzzle_c restored(pars);
+    auto restored_ptr = puzzle_c::load(in);
+    puzzle_c & restored = *restored_ptr;
 
     REQUIRE(bttest::puzzlesRoundtripEqual(original, restored));
   }
@@ -487,7 +502,7 @@ TEST_CASE("gzstream: an output stream opened in a mode gzstreambuf refuses stays
   const std::string name = dir.file("modes.gz");
 
   /* gzstreambuf::open rejects append, at-end, and simultaneous read/write:
-     zlib's file handle supports none of them, and quietly downgrading would
+     zlib-ng's file handle supports none of them, and quietly downgrading would
      truncate a file the caller meant to extend. The rejection has to be
      observable as "not open" rather than as a stream that silently writes
      nowhere. */
@@ -537,3 +552,376 @@ TEST_CASE("gzstream: opening an already-open stream is refused rather than leaki
   got << in->rdbuf();
   REQUIRE(got.str() == "still working");
 }
+
+TEST_CASE("puzzle: streaming-chunked load matches full-DOM load across multiple problems and comments",
+          "[roundtrip][xml][chunked]") {
+  const std::string xml =
+      "<?xml version=\"1.0\"?>\n"
+      "<puzzle version=\"2\">\n"
+      " <gridType type=\"0\"/>\n"
+      " <colors/>\n"
+      " <shapes>\n"
+      "  <voxel x=\"2\" y=\"1\" z=\"1\" type=\"0\">##</voxel>\n"
+      "  <voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>\n"
+      " </shapes>\n"
+      " <problems>\n"
+      "  <problem name=\"p1\" state=\"2\" assemblies=\"3\" solutions=\"3\" time=\"0\">\n"
+      "   <shapes><shape id=\"1\" count=\"2\"/></shapes>\n"
+      "   <result id=\"0\"/>\n"
+      "   <bitmap/>\n"
+      "   <solutions>\n"
+      "    <!-- decoy </solution> and </solutions> inside a comment -->\n"
+      "    <solution asmNum=\"1\" solNum=\"1\"><assembly>0 0 0 0 1 0 0 0</assembly></solution>\n"
+      "    <solution asmNum=\"2\" solNum=\"2\"><assembly>1 0 0 0 0 0 0 0</assembly></solution>\n"
+      "    <solution asmNum=\"3\" solNum=\"3\"><assembly>0 0 0 0 1 0 0 0</assembly></solution>\n"
+      "   </solutions>\n"
+      "  </problem>\n"
+      "  <problem name=\"p2\" state=\"2\" assemblies=\"1\" solutions=\"1\" time=\"0\">\n"
+      "   <shapes><shape id=\"0\" count=\"1\"/></shapes>\n"
+      "   <result id=\"0\"/>\n"
+      "   <bitmap/>\n"
+      "   <solutions>\n"
+      "    <solution asmNum=\"1\"><assembly>0 0 0 0</assembly></solution>\n"
+      "   </solutions>\n"
+      "  </problem>\n"
+      " </problems>\n"
+      " <comment>chunked test</comment>\n"
+      "</puzzle>\n";
+
+  std::istringstream inFull(xml);
+  auto full = puzzle_c::load(inFull, 0);
+
+  std::istringstream inChunked(xml);
+  auto chunked = puzzle_c::load(inChunked, 64);
+
+  std::ostringstream outFull, outChunked;
+  { xmlWriter_c w(outFull); full->save(w); }
+  { xmlWriter_c w(outChunked); chunked->save(w); }
+
+  REQUIRE(outChunked.str() == outFull.str());
+  REQUIRE(chunked->getNumberOfProblems() == 2);
+  REQUIRE(chunked->getProblem(0)->getNumberOfSavedSolutions() == 3);
+  REQUIRE(chunked->getProblem(1)->getNumberOfSavedSolutions() == 1);
+  REQUIRE(chunked->getComment() == "chunked test");
+}
+
+TEST_CASE("puzzle: streaming-chunked load rejects malformed and unclosed <solutions>",
+          "[roundtrip][xml][chunked][malformed]") {
+  const std::string unclosed =
+      "<?xml version=\"1.0\"?>"
+      "<puzzle version=\"2\"><gridType type=\"0\"/><shapes>"
+      "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>"
+      "</shapes><problems><problem state=\"2\">"
+      "<shapes><shape id=\"0\" count=\"1\"/></shapes><result id=\"0\"/>"
+      "<solutions><solution><assembly>0 0 0 0</assembly></solution>";
+
+  std::istringstream in1(unclosed);
+  REQUIRE_THROWS_AS(puzzle_c::load(in1, 64), xmlParserException_c);
+
+  const std::string badSol =
+      "<?xml version=\"1.0\"?>"
+      "<puzzle version=\"2\"><gridType type=\"0\"/><shapes>"
+      "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>"
+      "</shapes><problems><problem state=\"2\">"
+      "<shapes><shape id=\"0\" count=\"1\"/></shapes><result id=\"0\"/>"
+      "<solutions><solution><assembly>0 0 0 999</assembly></solution></solutions>"
+      "</problem></problems></puzzle>";
+
+  std::istringstream in2(badSol);
+  REQUIRE_THROWS_AS(puzzle_c::load(in2, 64), xmlParserException_c);
+}
+
+TEST_CASE("puzzle: streaming-chunked load handles commented gridType, whitespace close tags, and forged markers",
+          "[roundtrip][xml][chunked]") {
+  // Commented-out gridType="3" before real gridType="0", whitespace before '>'
+  // in </solution > and </solutions >, a forged _chunkIdx="0" on problem 0,
+  // and literal '>' / '/>' inside quoted attribute values.
+  const std::string xml =
+      "<?xml version=\"1.0\"?>\n"
+      "<puzzle version=\"2\">\n"
+      " <!-- <gridType type=\"3\"/> -->\n"
+      " <gridType type=\"0\"/>\n"
+      " <colors/>\n"
+      " <shapes>\n"
+      "  <voxel x=\"2\" y=\"1\" z=\"1\" type=\"0\">##</voxel>\n"
+      "  <voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>\n"
+      " </shapes>\n"
+      " <problems>\n"
+      "  <problem name=\"forger\" state=\"2\">\n"
+      "   <shapes><shape id=\"0\" count=\"1\"/></shapes>\n"
+      "   <result id=\"0\"/>\n"
+      "   <solutions _chunkIdx=\"0\"/>\n"
+      "  </problem>\n"
+      "  <problem name=\"a/>b>c\" state=\"2\" assemblies=\"2\" solutions=\"2\" time=\"0\">\n"
+      "   <shapes><shape id=\"1\" count=\"2\"/></shapes>\n"
+      "   <result id=\"0\"/>\n"
+      "   <solutions>\n"
+      "    <solution asmNum=\"1\"><assembly>0 0 0 0 1 0 0 0</assembly></solution >\n"
+      "    <solution asmNum=\"2\"><assembly>1 0 0 0 0 0 0 0</assembly></solution >\n"
+      "   </solutions >\n"
+      "  </problem>\n"
+      " </problems>\n"
+      "</puzzle>\n";
+
+  std::istringstream inFull(xml);
+  auto full = puzzle_c::load(inFull, 0);
+  std::istringstream inChunked(xml);
+  auto chunked = puzzle_c::load(inChunked, 64);
+
+  REQUIRE(chunked->getGridType()->getType() == gridType_c::GT_BRICKS);
+  REQUIRE(chunked->getProblem(0)->getNumberOfSavedSolutions() == 0);
+  REQUIRE(chunked->getProblem(1)->getNumberOfSavedSolutions() == 2);
+
+  std::ostringstream outFull, outChunked;
+  { xmlWriter_c w(outFull); full->save(w); }
+  { xmlWriter_c w(outChunked); chunked->save(w); }
+  REQUIRE(outChunked.str() == outFull.str());
+}
+
+TEST_CASE("puzzle: streaming-chunked load matches DOM on negative/wrapped shape counts",
+          "[roundtrip][xml][chunked][malformed]") {
+  // count="-1" wraps to 65535 in unsigned short, +3 = 65538 pieces, while the
+  // solution only has 2 placements -> must be rejected just like DOM load.
+  const std::string xml =
+      "<?xml version=\"1.0\"?>"
+      "<puzzle version=\"2\"><gridType type=\"0\"/><shapes>"
+      "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>"
+      "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>"
+      "</shapes><problems><problem state=\"2\">"
+      "<shapes><shape id=\"0\" count=\"-1\"/><shape id=\"1\" count=\"3\"/></shapes>"
+      "<result id=\"0\"/>"
+      "<solutions><solution><assembly>0 0 0 0 1 0 0 0</assembly></solution></solutions>"
+      "</problem></problems></puzzle>";
+
+  std::istringstream inFull(xml);
+  REQUIRE_THROWS_AS(puzzle_c::load(inFull, 0), xmlParserException_c);
+
+  std::istringstream inChunked(xml);
+  REQUIRE_THROWS_AS(puzzle_c::load(inChunked, 64), xmlParserException_c);
+}
+
+TEST_CASE("puzzle: streaming-chunked load matches full-DOM load across all example puzzles",
+          "[roundtrip][xml][chunked]") {
+  namespace fs = std::filesystem;
+  size_t tested = 0;
+  for (const auto & entry : fs::directory_iterator("examples")) {
+    if (entry.path().extension() != ".xmpuzzle") continue;
+    auto in1 = openGzFile(entry.path());
+    REQUIRE(in1 != nullptr);
+    auto full = puzzle_c::load(*in1, 0);
+
+    auto in2 = openGzFile(entry.path());
+    REQUIRE(in2 != nullptr);
+    auto chunked = puzzle_c::load(*in2, 64);
+
+    std::ostringstream outFull, outChunked;
+    { xmlWriter_c w(outFull); full->save(w); }
+    { xmlWriter_c w(outChunked); chunked->save(w); }
+    REQUIRE(outChunked.str() == outFull.str());
+    tested++;
+  }
+  REQUIRE(tested > 10);
+}
+
+TEST_CASE("puzzle: streaming-chunked load handles multiple <problems> blocks and nested <gridType>/<problem>",
+          "[roundtrip][xml][chunked]") {
+  // No top-level <gridType> (defaults to cubes), a nested <gridType type="3"/>
+  // and <problem> inside an unknown element, and two separate <problems> blocks
+  // whose problems share the same piece count.
+  const std::string xml =
+      "<?xml version=\"1.0\"?>\n"
+      "<puzzle version=\"2\">\n"
+      " <extra><gridType type=\"3\"/><problem name=\"decoy\"/></extra>\n"
+      " <shapes>\n"
+      "  <voxel x=\"2\" y=\"1\" z=\"1\" type=\"0\">##</voxel>\n"
+      "  <voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>\n"
+      " </shapes>\n"
+      " <problems>\n"
+      "  <problem name=\"p0\" state=\"2\" assemblies=\"1\" solutions=\"1\" time=\"0\">\n"
+      "   <shapes><shape id=\"1\" count=\"2\"/></shapes>\n"
+      "   <result id=\"0\"/>\n"
+      "   <solutions><solution asmNum=\"10\"><assembly>0 0 0 0 1 0 0 0</assembly></solution></solutions>\n"
+      "  </problem>\n"
+      " </problems>\n"
+      " <problems>\n"
+      "  <problem name=\"q0\" state=\"2\" assemblies=\"1\" solutions=\"1\" time=\"0\">\n"
+      "   <shapes><shape id=\"1\" count=\"2\"/></shapes>\n"
+      "   <result id=\"0\"/>\n"
+      "   <solutions><solution asmNum=\"20\"><assembly>1 0 0 0 0 0 0 0</assembly></solution></solutions>\n"
+      "  </problem>\n"
+      "  <problem name=\"q1\" state=\"2\" assemblies=\"1\" solutions=\"1\" time=\"0\">\n"
+      "   <shapes><shape id=\"1\" count=\"2\"/></shapes>\n"
+      "   <result id=\"0\"/>\n"
+      "   <solutions><solution asmNum=\"30\"><assembly>0 0 0 0 1 0 0 0</assembly></solution></solutions>\n"
+      "  </problem>\n"
+      " </problems>\n"
+      "</puzzle>\n";
+
+  std::istringstream inFull(xml);
+  auto full = puzzle_c::load(inFull, 0);
+  std::istringstream inChunked(xml);
+  auto chunked = puzzle_c::load(inChunked, 64);
+
+  REQUIRE(chunked->getGridType()->getType() == gridType_c::GT_BRICKS);
+  REQUIRE(chunked->getNumberOfProblems() == 3);
+  REQUIRE(chunked->getProblem(0)->getSavedSolution(0)->getAssemblyNumber() == 10);
+  REQUIRE(chunked->getProblem(1)->getSavedSolution(0)->getAssemblyNumber() == 20);
+  REQUIRE(chunked->getProblem(2)->getSavedSolution(0)->getAssemblyNumber() == 30);
+
+  std::ostringstream outFull, outChunked;
+  { xmlWriter_c w(outFull); full->save(w); }
+  { xmlWriter_c w(outChunked); chunked->save(w); }
+  REQUIRE(outChunked.str() == outFull.str());
+}
+
+TEST_CASE("puzzle: streaming-chunked load refuses a DOCTYPE and a gridType after the solutions", "[roundtrip][chunked]") {
+  /* pugixml skips the puzzle in the DOCTYPE, so its solutions are not the
+     file's; and solutions point into the grid they were read with, so no
+     other may come after them */
+  const std::string problem = "<shapes><shape id=\"0\" count=\"1\"/></shapes><result id=\"0\"/>";
+  const std::string grid = "<gridType type=\"0\"/>";
+  const std::string shapes = "<colors/><shapes><voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel></shapes>";
+  const std::string solved = "<problems><problem state=\"0\">" + problem +
+      "<solutions><solution><assembly>0 0 0 0</assembly></solution></solutions></problem></problems>";
+  const std::string unsolved = "<problems><problem state=\"0\">" + problem + "<solutions/></problem></problems>";
+  auto load = [](const std::string & xml) {
+    std::istringstream in(xml);
+    return puzzle_c::load(in, 1);
+  };
+  for (const std::string & hidden : {std::string(), grid})
+    CHECK_THROWS_WITH(load("<!DOCTYPE puzzle [ <!-- x> <puzzle version=\"2\">" + hidden + solved + "</puzzle> --> ]>"
+                           "<puzzle version=\"2\">" + grid + shapes + unsolved + "<comment/></puzzle>"),
+                      Catch::Matchers::ContainsSubstring("DOCTYPE"));
+  CHECK_THROWS_WITH(load("<puzzle version=\"2\">" + shapes + solved + grid + "<comment/></puzzle>"),
+                    Catch::Matchers::ContainsSubstring("before the solutions"));
+  CHECK_NOTHROW(load("<puzzle version=\"2\">" + grid + shapes + solved + "<comment/></puzzle>"));
+}
+
+TEST_CASE("puzzle: streaming-chunked load refuses piece counts the solutions do not have", "[roundtrip][chunked][malformed]") {
+  /* the counts add up to 4 billion pieces: reserving that many placements
+     for the one in the text would throw std::bad_alloc, which the front ends
+     do not take for a load error */
+  std::string xml = "<puzzle version=\"2\"><gridType type=\"0\"/><colors/><shapes>"
+                    "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel></shapes>"
+                    "<problems><problem state=\"0\"><shapes>";
+  for (int i = 0; i < 65000; i++)
+    xml += "<shape id=\"0\" count=\"65535\"/>";
+  xml += "</shapes><result id=\"0\"/><solutions><solution><assembly>0 0 0 0</assembly></solution></solutions>"
+         "</problem></problems><comment/></puzzle>";
+  std::istringstream in(xml);
+  CHECK_THROWS_AS(puzzle_c::load(in, 1), xmlParserException_c);
+}
+
+TEST_CASE("puzzle_c::save(path): a file that cannot be written throws", "[roundtrip]") {
+  TempDir dir;
+  std::unique_ptr<puzzle_c> p = puzzle_c::load("examples/PelikanBurr.xmpuzzle");
+  /* a folder that does not exist: gzstream's stream would still say good */
+  const std::filesystem::path missing = std::filesystem::path(dir.file("missing")) / "x.xmpuzzle";
+  CHECK_THROWS_AS(p->save(missing), std::runtime_error);
+  CHECK_FALSE(std::filesystem::exists(missing));
+
+  const std::filesystem::path ok = dir.file("ok.xmpuzzle");
+  p->save(ok);
+  CHECK(puzzle_c::load(ok)->getNumberOfShapes() == p->getNumberOfShapes());
+}
+
+TEST_CASE("puzzle_c::save(path): a name outside ASCII is the file's name", "[roundtrip]") {
+  /* on Windows zlib reads a narrow name in the ANSI code page: the first
+   * name is in the Western one, the second in no single one with it */
+  for (const char8_t * name : {u8"W\u00fcrfel.xmpuzzle", u8"\u7acb\u65b9\u4f53.xmpuzzle"}) {
+    TempDir dir;
+    const std::filesystem::path file = std::filesystem::path(dir.file("")) / std::filesystem::path(name);
+    puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+    p.setComment("named");
+    p.save(file);
+    CHECK(puzzle_c::load(file)->getComment() == "named");
+
+    std::vector<std::filesystem::path> files;
+    for (const auto & entry : std::filesystem::directory_iterator(file.parent_path()))
+      files.push_back(entry.path().filename());
+    CHECK(files == std::vector<std::filesystem::path>{file.filename()});
+  }
+}
+
+TEST_CASE("puzzle_c::save(path): files named like its copy are left alone", "[roundtrip]") {
+  /* one may be the complete copy that a save kept when it failed part way */
+  TempDir dir;
+  const std::vector<std::string> kept = {dir.file("x.xmpuzzle.tmp"), dir.file("x.xmpuzzle.1.tmp")};
+  for (const auto & k : kept)
+    std::ofstream(k) << "kept";
+  auto check = [&] {
+    for (const auto & k : kept) {
+      std::ifstream in(k);
+      CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == "kept");
+    }
+    CHECK_FALSE(std::filesystem::exists(dir.file("x.xmpuzzle.2.tmp")));
+  };
+
+  puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  const std::filesystem::path file = dir.file("x.xmpuzzle");
+  p.save(file);
+  check();
+  CHECK(puzzle_c::load(file)->getComment() == p.getComment());
+
+  /* a folder in the file's place: the copy is written, then the save fails */
+  std::filesystem::remove(file);
+  std::filesystem::create_directory(file);
+  CHECK_THROWS_AS(p.save(file), std::runtime_error);
+  check();
+}
+
+TEST_CASE("puzzle_c::save(path): a save that fails while copying over the file keeps the complete copy", "[roundtrip]") {
+  const std::filesystem::path devFull("/dev/full");
+  if (!std::filesystem::exists(devFull))
+    return;
+
+  puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  p.setComment("kept-copy-test");
+  std::filesystem::path kept;
+  CHECK_THROWS_AS(p.save(devFull, &kept), std::runtime_error);
+  REQUIRE_FALSE(kept.empty());
+  CHECK(std::filesystem::exists(kept));
+  CHECK(puzzle_c::load(kept)->getComment() == "kept-copy-test");
+  // the file may be private, and the temporary folder is not
+  CHECK((std::filesystem::status(kept).permissions() & std::filesystem::perms::all) ==
+        (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+
+  std::error_code ec;
+  std::filesystem::remove(kept, ec);
+}
+
+#ifndef _WIN32
+TEST_CASE("puzzle_c::save(path): a name as long as the file system allows", "[roundtrip]") {
+  /* no room for a longer name beside it */
+  TempDir dir;
+  const std::string name = std::string(255 - 9, 'a') + ".xmpuzzle";
+  const std::filesystem::path file = dir.file(name.c_str());
+  puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  p.setComment("long");
+  p.save(file);
+  CHECK(puzzle_c::load(file)->getComment() == "long");
+  const std::filesystem::directory_iterator files(file.parent_path());
+  CHECK(std::distance(begin(files), end(files)) == 1);
+}
+
+TEST_CASE("puzzle_c::save(path): a folder that takes no new file", "[roundtrip]") {
+  TempDir dir;
+  const std::filesystem::path folder = dir.file("");
+  const std::filesystem::path file = dir.file("x.xmpuzzle"), added = dir.file("new.xmpuzzle");
+  puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  p.save(file);
+
+  using std::filesystem::perms;
+  std::filesystem::permissions(folder, perms::owner_read | perms::owner_exec);
+  if (std::ofstream(dir.file("probe")).is_open()) {
+    std::filesystem::permissions(folder, perms::owner_all);
+    SKIP("a read-only folder is still writable here (running as root)");
+  }
+  p.setComment("changed");
+  CHECK_NOTHROW(p.save(file));             // the file itself can be written
+  CHECK_THROWS_AS(p.save(added), std::runtime_error);
+  std::filesystem::permissions(folder, perms::owner_all);     // to be removed
+  CHECK(puzzle_c::load(file)->getComment() == "changed");
+  CHECK_FALSE(std::filesystem::exists(added));
+}
+#endif

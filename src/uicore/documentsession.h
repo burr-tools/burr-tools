@@ -100,15 +100,17 @@ namespace btui {
       bool convert(gridType_c::gridType to);
 
       /* Write to fileName(). False when there is no name yet or the write
-       * failed; the document stays modified in both cases.
+       * failed; the document stays modified in both cases. When copying over
+       * the file fails part way, *keptCopy (if given) receives the kept copy's
+       * path.
        */
-      bool save(void);
+      bool save(std::filesystem::path * keptCopy = nullptr);
 
       /* Write to file (with ".xmpuzzle" appended when missing) and adopt it as
        * the document's name. On failure neither the name nor the modified
-       * state change.
+       * state change; *keptCopy (if given) receives any kept copy's path.
        */
-      bool saveAs(const std::filesystem::path & file);
+      bool saveAs(const std::filesystem::path & file, std::filesystem::path * keptCopy = nullptr);
 
       /* The name saveAs() will really write to. */
       static std::filesystem::path withPuzzleExtension(const std::filesystem::path & file);
@@ -133,6 +135,16 @@ namespace btui {
        */
       bool canUndo(void) const;
       bool canRedo(void) const;
+      /* whether the undo / redo would drop solutions or a search state a
+       * problem holds (the history keeps neither), for the warning before it */
+      bool undoCostsSolutions(void) const { return hist->undoCostsSolutions(puz.get()); }
+      bool redoCostsSolutions(void) const { return hist->redoCostsSolutions(puz.get()); }
+      /* the disassemblies that turn pieces and the searches the undo / redo
+       * takes, bringing back another play or bevel
+       * (puzzleHistory_c::lostByUndo): asked about first, as the direct edit
+       * asks; neither brings them back */
+      puzzleHistory_c::modelLoss_t lostByUndo(void) const { return hist->lostByUndo(*puz); }
+      puzzleHistory_c::modelLoss_t lostByRedo(void) const { return hist->lostByRedo(*puz); }
       puzzleHistory_c::undoResult_t undo(void);
       puzzleHistory_c::undoResult_t redo(void);
 

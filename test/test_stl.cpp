@@ -712,3 +712,61 @@ TEST_CASE("stl look: the cube grid draws pieces of the rotation model's play and
   CHECK(lowest(*tight) == Approx(0.01).margin(1e-6));
   CHECK(volume(*wide) < volume(*tight));
 }
+
+TEST_CASE("legacy look: the cube grid draws pieces of the rotation model's play and bevel",
+          "[stl][rotations]") {
+  gridType_c cubes(gridType_c::GT_BRICKS);
+  std::unique_ptr<voxel_c> v(cubes.getVoxel(1, 1, 1, voxel_c::VX_FILLED));
+
+  auto range = [](const Polyhedron & p, int axis) {
+    double lo = 1e9, hi = -1e9;
+    for (auto it = p.vBegin(); it != p.vEnd(); ++it) {
+      const double c = axis == 0 ? (*it)->position().x() : axis == 1 ? (*it)->position().y() : (*it)->position().z();
+      lo = std::min(lo, c);
+      hi = std::max(hi, c);
+    }
+    return std::make_pair(lo, hi);
+  };
+
+  /* each face play / 2 into its cell, where the drawing mesh's own is 0.005 */
+  const std::unique_ptr<Polyhedron> plain(v->getDrawingMesh());
+  const std::unique_ptr<Polyhedron> wide(v->getDrawingMeshFor({ 0.2, 0.05 }));
+  const std::unique_ptr<Polyhedron> tight(v->getDrawingMeshFor({ 0.02, 0.05 }));
+  REQUIRE(plain);
+  REQUIRE(wide);
+  REQUIRE(tight);
+  for (int axis = 0; axis < 3; axis++) {
+    CHECK(range(*plain, axis).first == Approx(0.005).margin(1e-6));
+    CHECK(range(*wide, axis).first == Approx(0.1).margin(1e-6));
+    CHECK(range(*wide, axis).second == Approx(0.9).margin(1e-6));
+    CHECK(range(*tight, axis).first == Approx(0.01).margin(1e-6));
+  }
+
+  /* the bevel: a face's corner moves in by it along both of its edges, so
+   * no vertex lies on two faces' planes at once */
+  const std::unique_ptr<Polyhedron> sharp(v->getDrawingMeshFor({ 0.02, 0.0 }));
+  REQUIRE(sharp);
+  auto corners = [](const Polyhedron & p, double at) {
+    int n = 0;
+    for (auto it = p.vBegin(); it != p.vEnd(); ++it) {
+      const auto & q = (*it)->position();
+      if (std::fabs(q.x() - at) < 1e-6 && std::fabs(q.y() - at) < 1e-6 && std::fabs(q.z() - at) < 1e-6)
+        n++;
+    }
+    return n;
+  };
+  CHECK(corners(*sharp, 0.01) > 0);
+  CHECK(corners(*tight, 0.01) == 0);
+
+  /* other grids have no rotation moves: their own drawing mesh */
+  gridType_c prisms(gridType_c::GT_TRIANGULAR_PRISM);
+  std::unique_ptr<voxel_c> r(prisms.getVoxel(2, 1, 1, voxel_c::VX_FILLED));
+  const std::unique_ptr<Polyhedron> own(r->getDrawingMesh());
+  const std::unique_ptr<Polyhedron> forModel(r->getDrawingMeshFor({ 0.2, 0.05 }));
+  REQUIRE(own);
+  REQUIRE(forModel);
+  for (int axis = 0; axis < 3; axis++) {
+    CHECK(range(*own, axis).first == Approx(range(*forModel, axis).first));
+    CHECK(range(*own, axis).second == Approx(range(*forModel, axis).second));
+  }
+}

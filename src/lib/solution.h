@@ -21,13 +21,14 @@
 #ifndef __SOLUTION_H__
 #define __SOLUTION_H__
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 
 class assembly_c;
 class separation_c;
 class separationInfo_c;
-class xmlParser_c;
+namespace pugi { class xml_node; }
 class xmlWriter_c;
 class gridType_c;
 class disassembly_c;
@@ -103,7 +104,7 @@ public:
   solution_c & operator=(solution_c &&) noexcept;
 
   /** load a solution from file */
-  solution_c(xmlParser_c & pars, unsigned int pieces, const gridType_c * gt);
+  solution_c(const pugi::xml_node & node, unsigned int pieces, const gridType_c * gt);
 
   ~solution_c(void);
 
@@ -152,6 +153,13 @@ public:
 
   /** add count not placed pieces starting at position start */
   void addNonPlacedPieces(unsigned int start, unsigned int count);
+
+  /** A count, over every solution of the process, of the changes to a
+   *  stored solution that can move it in a sorted list: its disassembly set,
+   *  replaced or removed, its pieces exchanged, removed or added. The
+   *  Solver's list (btui::SolutionList) checks it to know whether a solution
+   *  it shows changed since it read them. */
+  static uint64_t changeCount(void);
 };
 
 #endif

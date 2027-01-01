@@ -135,12 +135,17 @@ public:
   /** Re-apply the next snapshot. Returns shape selection + tab. */
   undoResult_t redo(puzzle_c * puzzle);
 
-  /** How many disassemblies undo() / redo() would drop: those that turn
-   *  pieces, when the step brings back less play or bevel. Solutions are
-   *  not snapshotted, so the opposite step does not bring them back: front
-   *  ends ask first, as for a direct edit (puzzle_c::droppedByRotationModel). */
-  unsigned int droppedByUndo(const puzzle_c & puzzle) const;
-  unsigned int droppedByRedo(const puzzle_c & puzzle) const;
+  /** What a restore takes from the problems whose play or bevel it changes. */
+  struct modelLoss_t {
+    unsigned int dropped = 0;    ///< disassemblies that turn pieces (problem_c::droppedByRotationModel)
+    unsigned int searches = 0;   ///< problems whose search starts over (problem_c::resetByRotationModel)
+    bool any(void) const { return dropped > 0 || searches > 0; }
+  };
+  /** What undo() / redo() would take that way. The snapshots hold neither,
+   *  so the opposite step does not bring them back: front ends ask first, as
+   *  for a direct edit. */
+  modelLoss_t lostByUndo(const puzzle_c & puzzle) const;
+  modelLoss_t lostByRedo(const puzzle_c & puzzle) const;
 
   /** Solve records an edit discarded: the problem's index and what it held. */
   typedef std::vector<std::pair<unsigned int, problem_c::solveRecord_t>> discarded_t;
@@ -179,6 +184,15 @@ public:
   static size_t bytesIn(const discarded_t & d);
   /** records of this many bytes more would fit in the budget */
   static bool roomForSolutions(size_t bytes);
+
+  /** Whether undo() / redo() would drop what a problem holds now -- saved
+   *  solutions, or a search running or finished: a problem the step removes,
+   *  or one it rebuilds or whose shapes it changes and holds no record for
+   *  (keepDiscarded). A dry run of the same restore on a copy of the puzzle
+   *  without its solutions, made only when some problem holds any; false
+   *  when there is no step. */
+  bool undoCostsSolutions(const puzzle_c * puzzle) const;
+  bool redoCostsSolutions(const puzzle_c * puzzle) const;
 
   /** Set the runtime undo stack limit (clamped to [1, MAX_UNDO]). A lower
    *  limit drops the oldest undo steps at once, then the redo steps furthest
@@ -219,6 +233,11 @@ private:
     std::set<uint32_t> colorConstraints;
     std::vector<partSnap_t> parts;
     unsigned int maxHoles = 0xFFFFFFFF;  ///< as problem_c stores it: this value is "no limit"
+    /* whether the pieces may turn, and their play and bevel (problem_c::
+     * getRotations, getRotationModel): not part of the structure, a
+     * restore sets them on the problem it pairs the snapshot with */
+    bool rotations = false;
+    std::optional<rotationGeometry::model_t> rotationModel;
     /* the problem object that stood here when the snapshot was taken, never
      * dereferenced: the library moves a problem by moving its pointer, so a
      * reorder keeps it, and restore tells twins alike in name and structure
@@ -231,7 +250,6 @@ private:
     std::vector<std::shared_ptr<const voxel_c>> shapes; ///< COW — unchanged shapes shared across snapshots
     std::vector<uint32_t> colors;                       ///< R | G<<8 | B<<16
     std::vector<problemSnap_t> problems;
-    std::optional<rotationGeometry::model_t> rotationModel;
     unsigned int selectedShape;
     actionKind_e kind;
     /* What this step discarded while in the state after it, what undoing it
@@ -284,19 +302,36 @@ private:
     std::vector<unsigned int> rebuiltProblems;   ///< whose structure it changed; they still hold their solutions
   };
   /* A problem whose structure the snapshot leaves as it is keeps its
-   * solutions; one it rebuilds keeps them until settleSolutions. */
-  restored_t restore(puzzle_c * puzzle, const snapshot_t * snap) const;
-  /** the disassemblies restoring snap's rotation model drops */
-  static unsigned int droppedByRestore(const puzzle_c & puzzle, const snapshot_t & snap);
+   * solutions; one it rebuilds keeps them until settleSolutions. `removed`,
+   * when given, collects the problems it removes, before they go;
+   * `identities`, when given, is the problem object each of the puzzle's
+   * problems stands in for (matchProblems). */
+  restored_t restore(puzzle_c * puzzle, const snapshot_t * snap,
+                     std::vector<const problem_c *> * removed = nullptr,
+                     const std::vector<const void *> * identities = nullptr) const;
+  /* a copy of the puzzle to try a restore on, without its solutions */
+  struct trial_t;
+  modelLoss_t lostByRestore(const puzzle_c & puzzle, const snapshot_t & snap) const;
   static problemSnap_t snapProblem(const problem_c * pr);
-  void matchProblems(puzzle_c * puzzle, const snapshot_t * snap) const;
+  /* `identities[j]`, when given, is the problem object the puzzle's problem
+   * j stands for, as the snapshots know it: a copy's problems are other
+   * objects (costsSolutions) */
+  void matchProblems(puzzle_c * puzzle, const snapshot_t * snap,
+                     const std::vector<const void *> * identities = nullptr) const;
   void matchShapes(puzzle_c * puzzle, const snapshot_t * snap) const;
-  /* the same parts, result, groups, colour constraints and holes (the name aside) */
-  static bool sameStructure(const problem_c & pr, const problemSnap_t & ps);
+  /* the same parts, result, groups, colour constraints (unless `rules` is
+   * false) and holes, the name aside */
+  static bool sameStructure(const problem_c & pr, const problemSnap_t & ps, bool rules = true);
+  /* the problems of the restored puzzle whose solutions settleSolutions
+   * drops: rebuilt, or using a shape the restore changed, and no record of
+   * the step's for them */
+  static std::vector<unsigned int> droppedBy(const puzzle_c & puzzle, const restored_t & restored,
+                                             const snapshot_t & step);
   /* after a restore: the step's kept solve records swapped in or out, and
-   * the solutions of the other problems rebuilt or using a changed shape
-   * dropped */
+   * the solutions of the problems droppedBy() names dropped */
   static void settleSolutions(puzzle_c * puzzle, const restored_t & restored, snapshot_t & step);
+  /* undoCostsSolutions, redoCostsSolutions: snap restored, step settled */
+  bool costsSolutions(const puzzle_c * puzzle, const snapshot_t * snap, const snapshot_t & step) const;
 
   bool canCoalesce(actionKind_e kind, unsigned int selectedShape) const;
   void pushOrReplace(puzzle_c * puzzle, actionKind_e kind,

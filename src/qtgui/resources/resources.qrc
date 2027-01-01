@@ -43,6 +43,8 @@
   <file>icons/transport-step-back.svg</file>
   <file>icons/transport-step-forward.svg</file>
   <file>icons/trash.svg</file>
+  <file>icons/turn-ccw.svg</file>
+  <file>icons/turn-cw.svg</file>
   <file>icons/unfocus.svg</file>
   <file>glyphs/light/center-on-grid.svg</file>
   <file>glyphs/light/edit-tool-erase.svg</file>

@@ -90,8 +90,8 @@ TEST_CASE("the Puzzle scene of an example", "[.][bench][puzzlescene]") {
   for (const char * file : { "examples/PelikanBurr.xmpuzzle", "examples/SolidSixPieceBurrs.xmpuzzle" }) {
     auto str = openGzFile(file);
     REQUIRE(str);
-    xmlParser_c pars(*str);
-    const puzzle_c p(pars);
+    const auto p_ptr = puzzle_c::load(*str);
+    const puzzle_c & p = *p_ptr;
     int selected = 0;
     BENCHMARK(std::string("another piece selected: ") + file) {
       selected = (selected + 1) % int(p.getNumberOfShapes());

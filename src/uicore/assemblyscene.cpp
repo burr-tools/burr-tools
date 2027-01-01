@@ -101,6 +101,13 @@ namespace btui {
     }
   }
 
+  std::optional<rotationGeometry::model_t> drawnRotationModel(const problem_c * prob) {
+    if (!prob || !prob->getRotations())
+      return std::nullopt;
+    // its own, else the default of pieces that turn
+    return rotationModelOf(*prob);
+  }
+
   SceneContent buildShapeScene(const puzzle_c & puz, unsigned int shape, ColorMode colors, VoxelStyle style) {
     SceneContent c;
     if (shape < puz.getNumberOfShapes()) {
@@ -109,7 +116,6 @@ namespace btui {
       opt.colors = colors;
       opt.piece = pieceColor(int(shape));
       opt.palette = paletteOf(puz);
-      opt.stlModel = puz.getRotationModel();
       c.mesh = buildShapeMesh(*puz.getShape(shape), opt);
       // the main view frames a shape on its grid box; so does this
       const Vec3 lo = c.mesh.boundsMin, hi = c.mesh.boundsMax;
@@ -122,12 +128,19 @@ namespace btui {
   /* legacy showAssembly() + updatePositions() + dimStaticPieces() */
   SceneContent buildAssemblyScene(const problem_c & prob, unsigned int solution, ColorMode colors,
                                   piecePositions_c * positions, bool dimStatic, VoxelStyle style) {
+    // the list read under its lock: a solve may change it meanwhile
+    auto lock = prob.lockSolutions();
+    if (solution >= prob.getNumberOfSavedSolutions() || !prob.getSavedSolution(solution)->getAssembly())
+      return SceneContent();
+    return buildAssemblyScene(prob, *prob.getSavedSolution(solution)->getAssembly(), colors, positions, dimStatic, style);
+  }
+
+  SceneContent buildAssemblyScene(const problem_c & prob, const assembly_c & assembly, ColorMode colors,
+                                  piecePositions_c * positions, bool dimStatic, VoxelStyle style) {
     SceneContent c;
-    if (!prob.resultValid() || solution >= prob.getNumberOfSavedSolutions())
+    if (!prob.resultValid() || assembly.placementCount() != prob.getNumberOfPieces())
       return c;
-    const assembly_c * assm = prob.getSavedSolution(solution)->getAssembly();
-    if (!assm)
-      return c;
+    const assembly_c * assm = &assembly;
 
     const puzzle_c & puz = prob.getPuzzle();
     const std::vector<Rgb> palette = paletteOf(puz);
@@ -168,7 +181,7 @@ namespace btui {
         opt.colors = colors;
         opt.piece = pieceColor(int(prob.getShapeIdOfPart(p)), int(q));
         opt.palette = palette;
-        opt.stlModel = prob.getPuzzle().getRotationModel();
+        opt.stlModel = drawnRotationModel(&prob);
         append(c.mesh, buildShapeMesh(*vx, opt), Vec3{ x - hx, y - hy, z - hz }, alpha, dim);
       }
 

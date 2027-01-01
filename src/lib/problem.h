@@ -26,10 +26,13 @@
  */
 #include "assembler.h"
 #include "bt_assert.h"
+#include "rotationgeometry.h"
 
 #include <stdint.h>
 #include <vector>
+#include <map>
 #include <set>
+#include <utility>
 #include <string>
 #include <mutex>
 #include <atomic>
@@ -46,7 +49,7 @@ class puzzle_c;
 class part_c;
 class solution_c;
 class xmlWriter_c;
-class xmlParser_c;
+namespace pugi { class xml_node; }
 enum rotationMode_e : unsigned char;   // rotationtables.h
 
 /**
@@ -106,6 +109,9 @@ private:
    * call the locking mutators below without deadlocking.
    */
   mutable std::recursive_mutex solutionMutex;
+
+  /* solutionsRevision(): one more for every change to the list itself */
+  uint64_t solutionsRev = 0;
 
   /**
    * Assemblies salvaged by disassemblerPool_c::requestStop(): found, never
@@ -196,6 +202,21 @@ private:
   bool solveRotationModeMixed = false;
 
   /**
+   * Whether the pieces of this problem may turn (getRotations), and the
+   * play and bevel the turns are checked for (getRotationModel). Both the
+   * problem's and saved with it: problems that share shapes may be made
+   * differently.
+   */
+  bool rotations = false;
+  std::optional<rotationGeometry::model_t> rotationModel;
+  /* the file said whether they may turn (load): nothing is inferred then
+   * (adoptPuzzleRotationModel) */
+  bool rotationsStated = false;
+  /* a solve turned the pieces: a disassembly or a measured play, or a
+   * search state found with turns */
+  bool turnedBefore(void) const;
+
+  /**
    * number of holes maximally allowed
    * this value *may* be used to limit the number of holes, if you have piece ranges
    * in your puzzle. As soon as there are no piece ranges, this value can be calculated
@@ -207,6 +228,14 @@ private:
   /** called, when the problem gets changed */
   void editProblem(void);
 
+  friend class puzzle_c;
+
+  using preloadedSolutions_t = std::map<std::pair<size_t, size_t>, std::vector<std::unique_ptr<solution_c>>>;
+
+  /** internal constructor used by streaming-chunked puzzle_c::load() */
+  problem_c(puzzle_c & puz, const pugi::xml_node & node,
+            size_t problemIdx, preloadedSolutions_t * preloadedSolutions);
+
 public:
 
   /**
@@ -216,7 +245,7 @@ public:
   /**
    * constructor: load a problem from the given XML node for the given puzzle
    */
-  problem_c(puzzle_c & puz, xmlParser_c & pars);
+  problem_c(puzzle_c & puz, const pugi::xml_node & node);
   /**
    * constructor: copy the given problem, except for label and solutions
    */
@@ -406,7 +435,7 @@ public:
   /** invalidate the value */
   void setMaxHolesInvalid(void) { maxHoles = 0xFFFFFFFF; }
 
-  /** The puzzle's pieces changed (puzzle_c::setRotationModel): the
+  /** The problem's pieces changed (setRotationModel): the
    *  solutions become unknown (searchDependsOnRotationModel: unless the
    *  search was made without turns), and when the pieces got tighter (less play
    *  or a smaller bevel, which adds material) the disassemblies that turn
@@ -419,6 +448,46 @@ public:
    *  which mode found it is unknown (a file without the problem's
    *  rotationMode, mixed runs) */
   bool searchDependsOnRotationModel(void) const;
+
+  /** Whether the pieces may turn as well as slide: what a front end offers
+   *  the turn search for (the Qt GUI); the library solves with turns
+   *  whenever it is asked to (rotationContextFor), as burrTxt -R and
+   *  Python's solve(rotations=...) do. Cube grids only. */
+  bool getRotations(void) const { return rotations; }
+  void setRotations(bool on) { rotations = on; }
+
+  /** The pieces' play and bevel (rotationGeometry::model_t) the turns are
+   *  checked for, unset for the default (rotationSettings_t::model, see
+   *  rotationModelOf); the STL export makes them and the views' STL style
+   *  draws them. */
+  const std::optional<rotationGeometry::model_t> & getRotationModel(void) const { return rotationModel; }
+  /** Store the model; throws when it is not a valid one (validRotationModel).
+   *  Other pieces are an edit of the problem: piecesChanged, when the model
+   *  differs from the one in force (tighter when the play or the bevel
+   *  shrinks). A front end drops what points into a disassembly first. */
+  void setRotationModel(const rotationGeometry::model_t & model);
+  /** back to the default model, an edit like setRotationModel */
+  void clearRotationModel(void);
+  /** the model as loaded or restored, without piecesChanged: for the file
+   *  loader and the undo history's snapshots */
+  void adoptRotationModel(const std::optional<rotationGeometry::model_t> & model) { rotationModel = model; }
+  /** how many disassemblies setRotationModel(model) drops: those that turn,
+   *  when the model is tighter */
+  unsigned int droppedByRotationModel(const rotationGeometry::model_t & model) const;
+  /** whether setRotationModel(model) resets the search
+   *  (searchDependsOnRotationModel), when the model differs */
+  bool resetByRotationModel(const rotationGeometry::model_t & model) const;
+  /** rotationGeometry::minPlay (0.001) <= play < 1 and 0 <= bevel < half the cube */
+  static bool validRotationModel(const rotationGeometry::model_t & model);
+  /** A file from before the model was the problem's (2026-12) stored one
+   *  for the whole puzzle: it becomes this problem's, and the pieces may
+   *  rotate when a solve already turned them (a disassembly or a measured
+   *  play) or a search state was found with turns, unless the file says
+   *  whether they may (rotations="0", which save writes for that case).
+   *  Without a model anywhere such a file's turns were checked for
+   *  slideModel, which is stored; a file that says whether the pieces may
+   *  rotate is newer, and its problem keeps the default. */
+  void adoptPuzzleRotationModel(const std::optional<rotationGeometry::model_t> & model);
   //@}
 
   /**
@@ -612,6 +681,11 @@ public:
     return std::unique_lock<std::recursive_mutex>(solutionMutex);
   }
 
+  /** Grows with every change to the list of saved solutions: one added,
+   *  removed, the list sorted, cleared, loaded or swapped. Changes inside a
+   *  solution are solution_c::changeCount(). Read it under lockSolutions(). */
+  uint64_t solutionsRevision(void) const { return solutionsRev; }
+
   const solution_c * getSavedSolution(unsigned int sol) const { bt_assert(sol < solutions.size()); return solutions[sol].get(); }
   solution_c * getSavedSolution(unsigned int sol) { bt_assert(sol < solutions.size()); return solutions[sol].get(); }
   //@}
@@ -622,8 +696,15 @@ public:
   /** remove the i-th solution from the solution list */
   void removeSolution(unsigned int sol);
 
+  /** remove the saved solutions at these indices, in one pass: linear in
+   *  the list where one removeSolution() per index is quadratic. Indices
+   *  past the end, and repeated ones, are ignored; the order does not matter.
+   *  Returns how many were removed. */
+  unsigned int removeSolutions(const std::vector<unsigned int> & indices);
+
   /** sort solutions by 0=assembly, 1=level, 2=sumMoves, 3=pieces */
   void sortSolutions(int by);
+
   //@}
 
   /** \name stashed assemblies (stop/continue support) */

@@ -28,6 +28,8 @@
 #include "assembly.h"
 #include "disassembly.h"
 
+#include <algorithm>
+
 disassembler_a_c::disassembler_a_c(const problem_c & puz, const solverSettings_t & settings,
                                    std::shared_ptr<rotationContext_c> rotationContext) :
   disassembler_c(), puzzle(puz), groups(std::make_unique<grouping_c>()) {
@@ -151,10 +153,12 @@ separation_c * disassembler_a_c::checkSubproblems(const disassemblerNode_c * st,
     /* both subproblems are solvable -> construct tree */
     erg = new separation_c(left, remove, pieces);
 
+    std::vector<state_c> revStates;
     const disassemblerNode_c * st2 = st;
 
     do {
-      auto s = std::make_unique<state_c>(pieces.size());
+      revStates.emplace_back(pieces.size());
+      state_c & s = revStates.back();
 
       for (unsigned int i = 0; i < pieces.size(); i++) {
 
@@ -164,17 +168,17 @@ separation_c * disassembler_a_c::checkSubproblems(const disassemblerNode_c * st,
            */
           bt_assert(st2->getComefrom());
 
-          s->set(i, st2->getComefrom()->getX(i) + 20000*st2->getX(i),
+          s.set(i, st2->getComefrom()->getX(i) + 20000*st2->getX(i),
               st2->getComefrom()->getY(i) + 20000*st2->getY(i),
               st2->getComefrom()->getZ(i) + 20000*st2->getZ(i));
 
         } else
-          s->set(i, st2->getX(i), st2->getY(i), st2->getZ(i));
+          s.set(i, st2->getX(i), st2->getY(i), st2->getZ(i));
 
         /* with rotation moves pieces may have turned, so every state
          * records the orientations; removed pieces keep their last one */
         if (rotation)
-          s->setTrans(i, st2->is_piece_removed(i) ? st2->getComefrom()->getTrans(i) : st2->getTrans(i));
+          s.setTrans(i, st2->is_piece_removed(i) ? st2->getComefrom()->getTrans(i) : st2->getTrans(i));
       }
 
       if (st2->isRotation()) {
@@ -185,13 +189,14 @@ separation_c * disassembler_a_c::checkSubproblems(const disassemblerNode_c * st,
         for (unsigned int i = 0; i < pieces.size(); i++)
           if (st2->getRotationGroup() & (1u << i))
             r.pieces.push_back(i);
-        s->setRotation(r);
+        s.setRotation(r);
       }
-
-      erg->addstate(std::move(s));
 
       st2 = st2->getComefrom();
     } while (st2);
+
+    std::reverse(revStates.begin(), revStates.end());
+    erg->addstates(std::move(revStates));
 
   } else {
 
@@ -246,6 +251,7 @@ std::unique_ptr<separation_c> disassembler_a_c::disassemble(const assembly_c * a
 
   bt_assert(puzzle.getNumberOfPieces() == assembly->placementCount());
   groups->reSet();
+  wasStopped = false;
 
   disassemblerNode_c * start = new disassemblerNode_c(assembly);
 
@@ -269,10 +275,15 @@ std::unique_ptr<separation_c> disassembler_a_c::disassemble(const assembly_c * a
   rotationContext_c * rotation = analyse->getRotationContext();
   const bool reoriented = rotation && rotation->canonicalize(start, pieces);
 
-  separation_c * s = disassemble_rec(pieces, start);
+  std::unique_ptr<separation_c> s(disassemble_rec(pieces, start));
 
   if (start->decRefCount())
     delete start;
+
+  /* cut short: a subproblem given up on can still read as solved (its
+   * pieces grouped, checkSubproblem), so nothing found is kept */
+  if (wasStopped)
+    s.reset();
 
   /* States record orientations because pieces may turn. When none did,
    * move the reoriented pieces back to the assembly's orientations and drop
@@ -287,6 +298,6 @@ std::unique_ptr<separation_c> disassembler_a_c::disassemble(const assembly_c * a
     s->clearTrans();
   }
 
-  return std::unique_ptr<separation_c>(s);
+  return s;
 }
 

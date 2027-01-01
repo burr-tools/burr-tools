@@ -72,7 +72,7 @@ on one side can silently miss the other. The rules while both exist:
    own code only when the other does not have the behaviour.
 3. **Legacy moves onto uicore piece by piece,** when a duplicated part is
    next touched. Legacy may compile uicore files, as it does
-   `puzzlehistory` and `palette`; uicore stays free of FLTK and Qt, and
+   `puzzlehistory`, `palette` and `stlnames`; uicore stays free of FLTK and Qt, and
    nothing in `src/uicore` or `src/qtgui` depends on `src/gui`.
 4. **A change that reaches legacy is visible:** its own commit, and listed
    in the pull request's description.
@@ -84,18 +84,20 @@ Where the two GUIs implement the same behaviour:
 | Undo history | `uicore/puzzlehistory` | the same code | shared; a colour removal's step now copies the shapes it renumbers, which fixes legacy's Remove colour then Undo / Redo too (#140 second cut) |
 | Piece colours | `uicore/palette` | `gui/piececolor.cpp` wraps it | shared, to the bit (#140) |
 | STL parameter limits (sphere *Recursions*) | `lib/stl_2` | the same exporter | shared (#140) |
+| Export Solution to STL's file names | `uicore/stlnames` | `gui/stlexportsolution.cpp` calls it | shared (2026-12-10) |
 | Update check | `tools/updatecheck`, `tools/httpget` | the same code | shared |
 | Menu commands | `uicore/commands` | `gui/mainmenu.cpp` | separate; `test_ui_commands` checks the new table against legacy's |
-| Open, save, import `.puz` | `uicore/documentsession`: writes beside the file and renames over it; an imported `.puz` is unsaved and has no name | `mainWindow_c` (`cb_Save`, `tryToLoad`, `cb_Load_Ps3d`): writes the file in place; keeps the `.puz` name | **to do:** legacy saves through the atomic write |
+| Open, save | `uicore/documentsession` over `puzzle_c::load` and `puzzle_c::save(path)`: to a copy, then copied over the file; a copy kept after a failure is named | `mainWindow_c` (`cb_Save`, `savePuzzle`, `tryToLoad`) over the same two | shared in `src/lib` since 2026-12-25 (#243) |
+| Import `.puz` | `uicore/documentsession`: the import is unsaved and has no name | `cb_Load_Ps3d`: keeps the `.puz` name | separate |
 | Convert, Import assemblies, Status | `uicore/puzzletools`: an import that adds nothing records no undo step | `convertwindow`, `assmimportwindow`, `statuswindow` | **to do:** legacy calls `btui::puzzletools` |
 | Colour list: add, edit, remove | `uicore/drawcolours` (P3): add stops at the library's 63; remove asks before it loses solutions | `mainWindow_c` `cb_AddColor`, `cb_ChangeColor`, `cb_RemoveColor`, `changeColor` | separate; legacy calls `btui::drawcolours` when it is next touched (rule 3) -- its Add can reach the library's assert at 63 colours |
-| Problems: new, copy, delete, label, reorder; result, counts, ranges, groups, colour rules | `uicore/problemlist` (P10): a new problem's result is the first shape; delete keeps one problem; an edit that costs solutions warns once a session | `mainWindow_c` `cb_NewProblem`, `cb_CopyProblem`, `cb_DeleteProblem`, `cb_RenameProblem`, `cb_ProblemExchange`, `cb_ShapeToResult`, `cb_AddShapeToProblem`, `cb_RemoveShapeFromProblem`, `cb_SetAllRange`, `cb_AllowColor`, `cb_DisallowColor`, `groupsEditor_c` | separate; legacy calls `btui::problemlist` when it is next touched (rule 3) |
+| Problems: new, copy, delete, label, reorder; result, counts, ranges, groups, colour rules | `uicore/problemlist` (P10): a new problem has no result until one is chosen (2026-11-14); delete keeps one problem; an edit that costs solutions warns once a session | `mainWindow_c` `cb_NewProblem`, `cb_CopyProblem`, `cb_DeleteProblem`, `cb_RenameProblem`, `cb_ProblemExchange`, `cb_ShapeToResult`, `cb_AddShapeToProblem`, `cb_RemoveShapeFromProblem`, `cb_SetAllRange`, `cb_AllowColor`, `cb_DisallowColor`, `groupsEditor_c` | separate; legacy calls `btui::problemlist` when it is next touched (rule 3) |
 | Shape list: new, copy, delete, label, weight, reorder | `uicore/shapelist` (P2): weight stops at 0; delete keeps one shape and asks before it loses solutions | `mainWindow_c` `cb_NewShape`, `cb_CopyShape`, `cb_DeleteShape`, `cb_NameShape`, `cb_WeightChange`, `cb_ShapeExchange` | separate; legacy calls `btui::shapelist` when it is next touched (rule 3) |
 | Image and vector export, the 3D view | `uicore/imagepages`, `vectorexport`, `assemblyscene`, drawn on QRhi | `imageExport_c`, gl2ps, `voxelFrame_c` | separate by design: different renderers |
 | Settings | `uicore/settingsstore`, seeded once from legacy's file | `configuration_c` | separate by design; legacy's file is never written |
 
-The two **to do** rows are follow-up pull requests, each a small change to
-legacy under rule 4.
+The **to do** row is a follow-up pull request, a small change to legacy
+under rule 4.
 
 ## Full Analysis
 

@@ -12,6 +12,7 @@
 #include "lib/stl.h"
 #include "test_helpers.h"
 
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <memory>
@@ -194,7 +195,7 @@ TEST_CASE("the puzzle's stored model wins over the settings' default", "[rotatio
   CHECK(plain->getSettings().model.play == SMALL.model.play);
   CHECK(plain->getSettings().model.chamfer == SMALL.model.chamfer);
 
-  puzzle->setRotationModel({ 0.06, 0.04 });
+  problem.setRotationModel({ 0.06, 0.04 });
   auto stored = rotationContextFor(problem, SMALL);
   REQUIRE(stored != nullptr);
   CHECK(stored->getSettings().model.play == 0.06);
@@ -238,6 +239,44 @@ TEST_CASE("each rotation mode gets the context it needs", "[rotations]") {
   CHECK(slow->planner());
   CHECK(slow->endPoseClosure());
   CHECK(&slow->closureTables() == &slow->tables());
+}
+
+TEST_CASE("a tables job run ahead on another thread leaves rotationContextFor nothing to build", "[rotations]") {
+
+  /* settings of its own, pure turns to keep the builds short; balanced, so
+   * that the job builds the gate's tables too */
+  const rotationSettings_t own = { { 0.067, 0 }, {}, {}, ROTATION_BALANCED };
+  releaseRotationTables();
+
+  /* where there is no context there is nothing to build */
+  rotationSettings_t off = own;
+  off.mode = ROTATION_OFF;
+  CHECK_FALSE(rotationTablesJob(pelikan(), off).needed());
+  CHECK(rotationTablesJob(pelikan(), off).run().empty());
+
+  const rotationTablesJob_c job = rotationTablesJob(pelikan(), own);
+  REQUIRE(job.needed());
+  CHECK(job == rotationTablesJob(pelikan(), own));
+  rotationSettings_t fast = own;
+  fast.mode = ROTATION_FAST;
+  CHECK_FALSE(job == rotationTablesJob(pelikan(), fast));
+
+  /* as a front end runs it, holding what it gives */
+  const auto held = std::async(std::launch::async, [job] { return job.run(); }).get();
+  REQUIRE(held.size() == 2);
+
+  static std::atomic<int> builds;
+  builds = 0;
+  auto before = setRotationTableBuildHook([] { builds++; });
+  auto context = rotationContextFor(pelikan(), own);
+  setRotationTableBuildHook(before);
+  REQUIRE(context != nullptr);
+  CHECK(builds == 0);
+  CHECK(&context->tables() == held[0].get());
+  CHECK(&context->closureTables() == held[1].get());
+
+  context.reset();
+  releaseRotationTables();
 }
 
 TEST_CASE("the shared pair cache keeps the first set stored for a key", "[rotations]") {
@@ -332,7 +371,7 @@ TEST_CASE("rotation contexts reach the disassemblers only when requested", "[rot
   }
 }
 
-TEST_CASE("a shape's pieces are checked for the puzzle's model", "[rotations][stl]") {
+TEST_CASE("each problem's pieces are checked for its own model", "[rotations][stl]") {
 
   puzzle_c puzzle(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
   const unsigned int piece = puzzle.addShape(1, 1, 1);
@@ -342,25 +381,31 @@ TEST_CASE("a shape's pieces are checked for the puzzle's model", "[rotations][st
   a.setShapeMaximum(piece, 1);
   b.setShapeMaximum(piece, 2);
 
-  const rotationGeometry::model_t def = rotationSettings_t{}.model;
+  /* without a stored model: the pieces of slides, room for turns while
+   * they may turn (user decision 2026-12-21) */
+  const rotationGeometry::model_t def = slideModel;
   CHECK(rotationModelOf(a).play == def.play);
+  CHECK_FALSE(a.getRotationModel());
+  a.setRotations(true);
+  CHECK(rotationModelOf(a).play == turnModel.play);
+  CHECK(rotationModelOf(a).chamfer == turnModel.chamfer);
+  CHECK(rotationSettings_t{}.model.play == turnModel.play);
+  a.setRotations(false);
 
-  /* the views draw stored models only */
-  CHECK_FALSE(puzzle.getRotationModel());
-
-  /* the pieces are the puzzle's: every problem and shape has them */
-  puzzle.setRotationModel({ 0.0126, 0.05 });
+  /* the pieces are the problem's: problems sharing a shape may make it
+   * differently */
+  a.setRotationModel({ 0.0126, 0.05 });
   CHECK(rotationModelOf(a).chamfer == 0.05);
-  CHECK(rotationModelOf(b).chamfer == 0.05);
-  CHECK(rotationModelOf(puzzle).play == 0.0126);
+  CHECK(rotationModelOf(a).play == 0.0126);
+  CHECK(rotationModelOf(b).chamfer == def.chamfer);
 
   /* the export dialog's note */
   std::unique_ptr<stlExporter_c> stl(puzzle.getGridType()->getStlExporter());
   stl->followModel({ 0.0126, 0.05 });
-  CHECK(stlModelNote(*stl, rotationModelOf(puzzle)).find("the pieces rotation moves are checked for")
+  CHECK(stlModelNote(*stl, rotationModelOf(a)).find("the pieces rotation moves are checked for")
         != std::string::npos);
   stl->setParameter(4, 1.0);
-  CHECK(stlModelNote(*stl, rotationModelOf(puzzle)).find("but rotation moves are checked for play 0.0126")
+  CHECK(stlModelNote(*stl, rotationModelOf(a)).find("but rotation moves are checked for play 0.0126")
         != std::string::npos);
 
   gridType_c rhombic(gridType_c::GT_RHOMBIC);

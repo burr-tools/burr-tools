@@ -30,6 +30,9 @@ import BurrTools.Ui
 //   ⑧ Minimal: the toolbar hidden, a handle where it is (density.md
 //     section 3); the pointer near the top, Tab, its menu or O P E F show it
 //   ⑨ Puzzle's view tag: [P1] Small · Result [S5]
+//   ⑪ Solver's view tag: [P1] Small · Solution 3 of 5
+//   ⑫ Solver: the disassembly player, floating at the bottom centre
+//     (SolverPlayer), above the hint where they would meet
 Rectangle {
     id: root
     objectName: "entities.viewport"
@@ -117,6 +120,9 @@ Rectangle {
 
     readonly property bool entities: App.layout.workspace === LayoutController.Entities
     readonly property bool puzzle: App.layout.workspace === LayoutController.Puzzle
+    readonly property bool solver: App.layout.workspace === LayoutController.Solver
+    // the player's Analyse gave up the keyboard: Main hands it to the right card
+    signal solverFocusAway(bool hidden)
     readonly property bool focus2d: App.layout.focus === LayoutController.Focus2d
     readonly property bool compact: focus2d || Theme.minimal
 
@@ -345,6 +351,129 @@ Rectangle {
         }
     }
 
+    // --- the Solver's view tag (C21) ---
+    /* It stays clear of the toolbar. The problem's name elides at a quarter
+     * of the view; where the solution's words still do not fit beside the
+     * chip they shorten ("Soln 1/100"), then go to a line of their own under
+     * the chip, stacked ("Solution" over "1 of 100"); only then does the name
+     * give way. Where not even that fits beside the toolbar, the tag goes
+     * under it. Without a name, no "·" before the words. */
+    Item { // ⑪
+        id: solverTag
+        objectName: "solver.viewport.tag"
+        visible: root.solver && App.solver.problem >= 0
+        anchors { left: parent.left; leftMargin: 14; top: parent.top
+                  topMargin: solverTag.below ? toolbar.y + toolbar.height + 6 : 14 }
+        width: Math.max(tagRow.width, stackedWords.visible ? stackedWords.width : 0)
+        height: tagRow.height + (stackedWords.visible ? stackedWords.height + 2 : 0)
+        readonly property real spacing: 8
+        readonly property bool named: App.solver.problemLabel.length > 0
+        readonly property bool tagged: App.solver.tagText.length > 0
+        // the width up to the toolbar, or the view's where it hides itself
+        readonly property bool toolbarAside: !root.autoHide && toolbar.visible
+        readonly property real besideToolbar: solverTag.toolbarAside ? toolbar.x - 8 - 14 : root.width - 28
+        // not even the chip over the stacked words fits beside it: under it
+        readonly property bool below: solverTag.toolbarAside && solverTag.tagged
+            && solverTag.besideToolbar < Math.max(problemChip.width, stackedMeasure.implicitWidth)
+        readonly property real room: solverTag.below ? root.width - 28 : solverTag.besideToolbar
+        readonly property real nameWanted: solverTag.named ? Math.min(nameMeasure.implicitWidth, root.width * 0.25) + solverTag.spacing : 0
+        readonly property real dotWidth: solverTag.named ? dotMeasure.implicitWidth : 0
+        // the first form that fits: 0 full and 1 short beside the chip, 2 stacked under it
+        readonly property int form: !solverTag.tagged ? 0
+            : problemChip.width + solverTag.nameWanted + solverTag.spacing + solverTag.dotWidth
+              + longMeasure.implicitWidth <= solverTag.room ? 0
+            : problemChip.width + solverTag.nameWanted + solverTag.spacing + solverTag.dotWidth
+              + shortMeasure.implicitWidth <= solverTag.room ? 1 : 2
+        // what the words take in the chip's row
+        readonly property real wordsWidth: !solverTag.tagged || solverTag.form === 2 ? 0
+            : solverTag.spacing + solverTag.dotWidth
+              + (solverTag.form === 0 ? longMeasure.implicitWidth : shortMeasure.implicitWidth)
+        readonly property real nameWidth: !solverTag.named ? 0
+            : Math.max(0, Math.min(solverTag.nameWanted - solverTag.spacing,
+                                   solverTag.room - problemChip.width - solverTag.wordsWidth - solverTag.spacing))
+        readonly property bool nameShown: solverTag.nameWidth >= 24
+        readonly property string dot: solverTag.nameShown ? qsTr("· ") : ""
+
+        Row {
+            id: tagRow
+            spacing: solverTag.spacing
+            Chip {
+                id: problemChip
+                anchors.verticalCenter: parent.verticalCenter
+                kind: Chip.Header
+                text: App.solver.problemIdText
+                fill: Theme.accent
+                textColor: Theme.onAccent
+            }
+            Text {
+                objectName: "solver.viewport.tag.name"
+                anchors.verticalCenter: parent.verticalCenter
+                visible: solverTag.nameShown
+                width: solverTag.nameWidth
+                elide: Text.ElideRight
+                text: App.solver.problemLabel
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.pixelSize: Theme.fontSecondary
+            }
+            Text {
+                objectName: "solver.viewport.tag.solution"
+                anchors.verticalCenter: parent.verticalCenter
+                visible: solverTag.tagged && solverTag.form < 2
+                text: solverTag.dot + (solverTag.form === 0 ? App.solver.tagText : App.solver.tagShortText)
+                textFormat: Text.PlainText
+                color: Theme.muted
+                font.pixelSize: Theme.fontSecondary
+            }
+        }
+        Text {
+            id: stackedWords
+            objectName: "solver.viewport.tag.stacked"
+            anchors { left: parent.left; top: tagRow.bottom; topMargin: 2 }
+            visible: solverTag.tagged && solverTag.form === 2
+            text: App.solver.tagStackedText
+            textFormat: Text.PlainText
+            color: Theme.muted
+            font.pixelSize: Theme.fontSecondary
+        }
+    }
+    // the forms measured, and the "·"
+    Text {
+        id: dotMeasure
+        visible: false
+        text: qsTr("· ")
+        textFormat: Text.PlainText
+        font.pixelSize: Theme.fontSecondary
+    }
+    Text {
+        id: nameMeasure
+        visible: false
+        text: App.solver.problemLabel
+        textFormat: Text.PlainText
+        font.pixelSize: Theme.fontSecondary
+    }
+    Text {
+        id: longMeasure
+        visible: false
+        text: App.solver.tagText
+        textFormat: Text.PlainText
+        font.pixelSize: Theme.fontSecondary
+    }
+    Text {
+        id: shortMeasure
+        visible: false
+        text: App.solver.tagShortText
+        textFormat: Text.PlainText
+        font.pixelSize: Theme.fontSecondary
+    }
+    Text {
+        id: stackedMeasure
+        visible: false
+        text: App.solver.tagStackedText
+        textFormat: Text.PlainText
+        font.pixelSize: Theme.fontSecondary
+    }
+
     // --- view tag (top left) ---
     Row { // ②
         objectName: "entities.viewport.tag"
@@ -566,6 +695,7 @@ Rectangle {
         Accessible.role: Accessible.Graphic
         Accessible.name: App.layout.workspace === LayoutController.Puzzle && App.puzzle.sceneName.length > 0
                          ? qsTr("3D view of %1").arg(App.puzzle.sceneName)
+                         : root.solver ? (App.solver.tagText.length > 0 ? qsTr("3D view of %1 %2").arg(App.solver.problemIdText).arg(App.solver.tagText) : qsTr("3D view"))
                          : App.viewport.hasShape ? qsTr("3D view of %1 %2").arg(App.viewport.shapeId).arg(App.viewport.shapeLabel) : qsTr("3D view")
         Accessible.description: App.viewport.navMode === "orbit"
                                 ? qsTr("Drag to orbit, Shift-drag or middle-drag to pan, wheel to zoom. With the view focused: arrows orbit, Shift+arrows pan, + and − zoom. O orbit mode, P pan mode, Home home view, F fit.")
@@ -620,8 +750,12 @@ Rectangle {
         objectName: "entities.viewport.hint"
         /* it steps aside where the drawn content reaches it -- zoomed in,
          * panned over it, or a scene that fills the view -- and comes back
-         * when the content leaves (user feedback 2026-11-28) */
-        visible: !root.focus2d && !Theme.minimal && opacity > 0
+         * when the content leaves (user feedback 2026-11-28). By its opacity
+         * only: hidden, a positioner is not laid out again, and kept the
+         * size of the workspace before, which moved the player once the hint
+         * first showed (user feedback 2026-12-13). Faded out, assistive tech
+         * does not read it (the view's description says the gestures). */
+        visible: !root.focus2d && !Theme.minimal
         opacity: App.viewport.hintCovered ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: Theme.reducedMotion ? 0 : 150 } }
         anchors { left: parent.left; bottom: parent.bottom; margins: 14 }
@@ -639,27 +773,29 @@ Rectangle {
          * beside the scene (user feedback 2026-11-28) */
         component HintText: Text {
             property bool effect: false
+            Accessible.ignored: App.viewport.hintCovered
             anchors.verticalCenter: parent ? parent.verticalCenter : undefined
             color: Theme.muted
             font.pixelSize: Theme.fontMicro
             font.weight: effect ? Font.DemiBold : Font.Normal
         }
         component Dot: HintText { text: "  ·  " }
+        component HintKey: KeyBadge { silent: App.viewport.hintCovered }
 
         // line 1, fixed: the quick tools (Entities)
         Row {
             objectName: "entities.viewport.hint.tools"
             visible: root.entities
             spacing: 4
-            KeyBadge { text: "Shift" }
+            HintKey { text: "Shift" }
             HintText { text: qsTr("+click") }
             HintText { effect: true; text: qsTr("fixed voxel") }
             Dot {}
-            KeyBadge { text: App.commands.variableKeyName }
+            HintKey { text: App.commands.variableKeyName }
             HintText { text: qsTr("+click") }
             HintText { effect: true; text: qsTr("variable voxel") }
             Dot {}
-            KeyBadge { text: App.commands.eraseKeyName }
+            HintKey { text: App.commands.eraseKeyName }
             HintText { text: qsTr("+click") }
             HintText { effect: true; text: qsTr("erase") }
         }
@@ -685,13 +821,28 @@ Rectangle {
             HintText { text: parent.orbit ? qsTr("Drag") : qsTr("Drag or middle-drag") }
             HintText { effect: true; text: parent.orbit ? qsTr("orbit") : qsTr("pan") }
             Dot {}
-            KeyBadge { text: "Shift" }
+            HintKey { text: "Shift" }
             HintText { text: parent.orbit ? qsTr("+drag or middle-drag") : qsTr("+drag") }
             HintText { effect: true; text: parent.orbit ? qsTr("pan") : qsTr("orbit") }
             Dot {}
             HintText { text: qsTr("Wheel") }
             HintText { effect: true; text: qsTr("zoom") }
         }
+    }
+
+    // --- the Solver's player (bottom centre) ---
+    SolverPlayer { // ⑫
+        id: player
+        visible: root.solver && App.solver.selectedRow >= 0
+        width: Math.min(Theme.playerWidth, root.width - 28)
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        /* above the hint where the two would meet, else level with it: where
+         * the hint has its place, shown or faded out -- the player stays put
+         * while the hint fades (user feedback 2026-12-13) */
+        readonly property bool meetsHint: hint.visible && (root.width - player.width) / 2 < hint.x + hint.width + 8
+        anchors.bottomMargin: player.meetsHint ? 14 + hint.height + 8 : 14
+        onFocusAway: (hidden) => root.solverFocusAway(hidden)
     }
 
     // --- empty states ---
@@ -701,7 +852,7 @@ Rectangle {
         visible: text.length > 0
         text: root.puzzle ? (App.puzzle.problem < 0 ? (Theme.minimal ? qsTr("No problem yet — click + in Problems") : qsTr("No problem yet — click + New in Problems"))
                              : App.viewport.sceneObjects.count === 0 ? qsTr("Choose a result and add pieces") : "")
-             : !root.entities ? qsTr("The Solver scene arrives with the Solver phase")
+             : root.solver ? App.solver.sceneMessage
              : !App.viewport.hasShape ? qsTr("No shape — open a puzzle or add a shape")
              : !App.viewport.emptyShape ? ""
              : App.viewport.editorVisible && App.viewport.displayLayerSlab

@@ -31,6 +31,7 @@
 #include <time.h>
 #include <atomic>
 #include <memory>
+#include <string>
 #include <thread>
 
 class problem_c;
@@ -44,8 +45,10 @@ class problem_c;
  *
  * Pause (stop() -> stopInternal()): assembler->stop() fires the run token
  * and wakes parked pool workers; disasm_pool->requestStop() salvages queued
- * (never-started) assemblies while in-flight disassemblies run to
- * completion. The worker unwinds at task boundaries: assemble() returns,
+ * (never-started) assemblies, and the in-flight disassemblies give up at
+ * their next node and are salvaged too (the rotation context's planner
+ * runs cut short with them: one job can take minutes with turns). The
+ * worker unwinds at task boundaries: assemble() returns,
  * disasm_pool->finish() drains filed results, and takeSalvaged() moves the
  * salvage into the problem's stashed assemblies. On the assembly side the
  * pool is drained after the workers join: never-started plus re-queued
@@ -187,6 +190,9 @@ class solveThread_c : public assembler_cb {
     /** Limits that made the disassembly skip rotation moves, a bit set of
      *  rotationContext_c::skip_e; 0 without rotation moves. */
     unsigned int rotationsSkipped(void) const;
+    /** how far from a pivot the rotation tables reach, in cells: the radius
+     *  SKIP_RADIUS names; 0 without rotation moves */
+    unsigned int rotationRadius(void) const;
 
   private:
 
@@ -234,9 +240,13 @@ class solveThread_c : public assembler_cb {
   private:
 
     assert_exception ae;
+    /* what another exception said (ae.expr points into it) */
+    std::string failure;
 
   public:
 
+    /* after ACT_ASSERT: the failed check, or what another exception that
+     * ended the run (std::bad_alloc, one a disassembler worker threw) said */
     const assert_exception & getAssertException(void) {
       return ae;
     }
@@ -317,6 +327,9 @@ private:
 
   // helper to stop without virtual dispatch in destructor
   void stopInternal(void);
+
+  // the run ended in an exception (ae says which): ACT_ASSERT, the results reset
+  void runFailed(void);
 
 protected:
 

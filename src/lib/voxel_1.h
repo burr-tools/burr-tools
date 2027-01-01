@@ -41,7 +41,7 @@ class voxel_1_c : public voxel_c {
   public:
 
     voxel_1_c(unsigned int x, unsigned int y, unsigned int z, const gridType_c * gt, voxel_type init = 0) : voxel_c(x, y, z, gt, init) {}
-    voxel_1_c(xmlParser_c & pars, const gridType_c * gt) : voxel_c(pars, gt) {}
+    voxel_1_c(const pugi::xml_node & node, const gridType_c * gt) : voxel_c(node, gt) {}
     voxel_1_c(const voxel_c & orig) : voxel_c(orig) { }
     voxel_1_c(const voxel_c * orig) : voxel_c(orig) { }
 

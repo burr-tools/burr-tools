@@ -34,6 +34,7 @@ namespace btui {
 
   struct Rgb {
     float r, g, b;
+    bool operator==(const Rgb &) const = default;
   };
 
   /* The piece colours come in a set for a light background (the default,

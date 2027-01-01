@@ -603,7 +603,8 @@ namespace btui {
     }
     Builder b{ shape, opt, out };
     if (opt.style == VoxelStyle::Legacy) {
-      std::unique_ptr<Polyhedron> poly(shape.getDrawingMesh());
+      // with a problem's play and bevel, its pieces as they are checked (D5)
+      std::unique_ptr<Polyhedron> poly(opt.stlModel ? shape.getDrawingMeshFor(*opt.stlModel) : shape.getDrawingMesh());
       if (poly)
         for (Polyhedron::const_face_iterator it = poly->fBegin(); it != poly->fEnd(); ++it)
           b.addFace(*it);

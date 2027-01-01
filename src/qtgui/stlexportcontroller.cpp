@@ -24,8 +24,12 @@
 #include "localpath.h"
 #include "shapesmodel.h"
 
+#include "../uicore/assemblyscene.h"
+#include "../uicore/stlnames.h"
+
 #include "../halfedge/polyhedron.h"
 #include "../halfedge/volume.h"
+#include "../lib/problem.h"
 #include "../lib/puzzle.h"
 #include "../lib/rotationtables.h"
 #include "../lib/stl.h"
@@ -102,6 +106,9 @@ void StlExportController::begin(void) {
   m_insides = false;
   const int n = int(m_doc->session().puzzle().getNumberOfShapes());
   m_shape = std::clamp(m_shapes->selected(), 0, std::max(0, n - 1));
+  // a solution's export previews its own shapes, the first to begin with
+  if (!m_solution.isEmpty() && !m_solution.contains(m_shape))
+    m_shape = m_solution.first();
   followShapeModel(true);
   m_camera.home();
   m_revision++;
@@ -112,13 +119,22 @@ void StlExportController::begin(void) {
   rebuild();
 }
 
+const problem_c * StlExportController::modelProblem(void) const {
+  const puzzle_c & p = m_doc->session().puzzle();
+  if (m_solution.isEmpty() || m_solutionProblem < 0 || unsigned(m_solutionProblem) >= p.getNumberOfProblems())
+    return nullptr;
+  return p.getProblem(unsigned(m_solutionProblem));
+}
+
 void StlExportController::followShapeModel(bool start) {
-  const puzzle_c & puzzle = m_doc->session().puzzle();
-  /* a new exporter follows only a model the puzzle stores: else bevel and
-   * offset stay the exporter's mm, as in earlier releases */
-  if (!m_stl || !(start ? puzzle.getRotationModel().has_value() : m_stl->followsModel()))
+  /* a new exporter follows only a model the solution's problem stores for
+   * pieces that may rotate: else bevel and offset stay the exporter's mm,
+   * as in earlier releases */
+  const std::optional<rotationGeometry::model_t> model = btui::drawnRotationModel(modelProblem());
+  if (!m_stl)
     return;
-  m_stl->followModel(rotationModelOf(puzzle));
+  if (start ? model.has_value() : m_stl->followsModel())
+    m_stl->followModel(model.value_or(slideModel));
 }
 
 QString StlExportController::modelNote(void) const {
@@ -127,8 +143,15 @@ QString StlExportController::modelNote(void) const {
   const puzzle_c & p = m_doc->session().puzzle();
   if (unsigned(m_shape) >= p.getNumberOfShapes())
     return {};
-  const stlModelState_t s = stlModelState(*m_stl, rotationModelOf(p));
+  /* a solution's pieces are its problem's; a shape alone is compared with
+   * the problems that turn it (review of #247) */
+  const problem_c * pr = modelProblem();
+  const std::optional<rotationGeometry::model_t> expected = pr ? rotationModelOf(*pr) : shapeRotationModel(p, unsigned(m_shape));
+  const stlModelState_t s = stlModelState(*m_stl, expected.value_or(slideModel));
   auto f = [](double v) { return QString::number(v, 'f', 4); };
+  if (!expected && s.match != stlModelState_t::NO_CUBES)
+    return tr("Play %1, bevel %2. The problems that turn this shape check rotation moves for different play and bevel.")
+      .arg(f(s.now.play), f(s.now.chamfer));
   switch (s.match) {
     case stlModelState_t::NO_CUBES:
       return {};
@@ -174,6 +197,8 @@ void StlExportController::documentChanged(void) {
 
 void StlExportController::end(void) {
   m_open = false;
+  setSolutionShapes({});
+  setSolutionProblem(-1);
   m_stl.reset();
   m_mesh.reset();
   m_meshRevision++;
@@ -318,4 +343,79 @@ bool StlExportController::exportTo(const QUrl & file) {
   }
   emit exported(QFileInfo(path).fileName());
   return true;
+}
+
+// --- Export Solution to STL -------------------------------------------------
+
+void StlExportController::setSolutionShapes(const QList<int> & shapes) {
+  if (shapes == m_solution)
+    return;
+  m_solution = shapes;
+  // the preview starts on the solution's first shape
+  if (!m_solution.isEmpty() && !m_solution.contains(m_shape))
+    setShape(m_solution.first());
+  emit solutionChanged();
+}
+
+void StlExportController::setSolutionProblem(int problem) {
+  if (problem == m_solutionProblem)
+    return;
+  m_solutionProblem = problem;
+  emit solutionChanged();
+}
+
+QStringList StlExportController::solutionPaths(const QString & folder) const {
+  // named together, so shapes whose names clash get files of their own
+  const puzzle_c & p = m_doc->session().puzzle();
+  std::vector<std::string> names;
+  std::vector<unsigned int> numbers;
+  for (int shape : m_solution) {
+    names.push_back(unsigned(shape) < p.getNumberOfShapes() ? p.getShape(unsigned(shape))->getName() : std::string());
+    numbers.push_back(unsigned(shape) + 1);
+  }
+  QStringList out;
+  for (const std::string & name : btui::pieceFileNames(names, numbers))
+    out << QDir(folder).filePath(QString::fromStdString(name + ".stl"));
+  return out;
+}
+
+int StlExportController::existingSolutionFiles(const QUrl & folder) const {
+  const QString dir = localPath(folder);
+  if (dir.isEmpty())
+    return 0;
+  int n = 0;
+  for (const QString & path : solutionPaths(dir))
+    n += QFileInfo::exists(path) ? 1 : 0;
+  return n;
+}
+
+int StlExportController::exportSolution(const QUrl & folder) {
+  const puzzle_c & p = m_doc->session().puzzle();
+  const QString dir = localPath(folder);
+  if (!m_stl || dir.isEmpty() || m_solution.isEmpty())
+    return 0;
+  m_stl->setBinaryMode(m_binary);
+  int written = 0;
+  QStringList errors;
+  const QStringList paths = solutionPaths(dir);
+  for (qsizetype i = 0; i < m_solution.size(); i++) {
+    const int shape = m_solution[i];
+    if (unsigned(shape) >= p.getNumberOfShapes())
+      continue;
+    const QString & path = paths[i];
+    try {
+      // fopen() inside: a local 8-bit name, as exportTo()
+      m_stl->write(QFile::encodeName(QDir::toNativeSeparators(path)).constData(), *p.getShape(unsigned(shape)));
+      written++;
+    } catch (const stlException_c & e) {
+      errors << tr("%1: %2").arg(QFileInfo(path).fileName(), QString::fromUtf8(e.comment));
+    } catch (...) {
+      errors << tr("%1: %2").arg(QFileInfo(path).fileName(), QString::fromLatin1(faultyMesh));
+    }
+  }
+  if (!errors.isEmpty())
+    emit failed(errors.join(QLatin1Char('\n')));
+  if (written > 0)
+    emit exported(written == 1 ? tr("1 piece shape") : tr("%1 piece shapes").arg(written));
+  return written;
 }

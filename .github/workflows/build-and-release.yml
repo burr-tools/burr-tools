@@ -582,7 +582,7 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: coverage-testlog-qt
-        path: build-cov/meson-logs/testlog.txt
+        path: build-cov/meson-logs/testlog*.txt   # test_qtgui's is its own (justfile)
         if-no-files-found: ignore
 
     - name: Upload HTML coverage report

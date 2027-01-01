@@ -59,6 +59,7 @@ private slots:
   void everyGridTypeRenders();
   void orthographicDiffersFromPerspective();
   void theStlPreviewDrawsTheMeshAndItsInsides();
+  void theSolversWireframeLooksTheSameShownThroughOrNot();
   void theFlatStyleOutlinesEveryVoxelFace();
   void translucencyBlendsInLinearLight();
   void variableVoxelsAreOneBodyShowingTheirNearestSurface();

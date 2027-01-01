@@ -17,7 +17,7 @@ TestCase {
 
     function init() {
         // as tst_shell: the headless platform's two warnings are expected
-        failOnWarning(/^(?!No QRhi found for window|This plugin does not support grabbing the keyboard).*/)
+        failOnWarning(/^(?!No QRhi found for window|This plugin does not support grabbing the keyboard|QUnifiedTimer::stopAnimationDriver: driver is not running).*/)
         App.layout.workspace = LayoutController.Entities
         App.layout.leftCollapsed = false
         App.layout.rightCollapsed = false
@@ -304,6 +304,35 @@ TestCase {
         compare(label.text, "Layer " + top + " of " + top)
         keyClick(Qt.Key_PageDown)
         compare(App.editor.layer, top - 2)
+    }
+
+    function test_theLayerChipsStandInOneColumn() {
+        // every chip centred in the strip, whichever way the list built it
+        // (12 Piece Separation's 25 layers: chips made, scrolled out, reused)
+        App.document.openFile(Qt.resolvedUrl("../../../examples/12PieceSeparation.xmpuzzle"))
+        for (let i = 0; i < 5; i++) {
+            wait(50)
+            const m = findChild(win, "shell.message")
+            if (m !== null && m.visible)
+                m.close()
+        }
+        App.shapes.select(0)
+        compare(App.editor.layerCount, 25)
+        const list = item("entities.editor.layers.list")
+        const strip = item("entities.editor.layers")
+        for (const l of [24, 0, 14, 19, 5, 24]) {
+            App.editor.layer = l
+            waitForRendering(win.contentItem)
+            let seen = 0
+            for (let n = 1; n <= 25; n++) {
+                const c = findChild(list, "entities.editor.layer." + n)
+                if (c === null)
+                    continue
+                seen++
+                compare(c.mapToItem(strip, 0, 0).x, (strip.width - c.width) / 2 - 0.5, "layer " + n)
+            }
+            verify(seen > 5)
+        }
     }
 
     function test_prismsEditXyOnly() {

@@ -7,13 +7,16 @@ import BurrTools.Ui
 // PR-19 Dropdown: h30, min-w 120, radius 8, 1 dp line2, panel fill, value
 // text 13, chevron at the right; opens a PR-11 popup listing the options
 // with the current one checked. Up/Down change the value when focused,
-// Space/Enter open it.
+// Space/Enter open it. Flat (ComboBox.flat), it draws no box, only a hover
+// fill and the focus ring (the Solver's player, over the scene).
 ComboBox {
     id: root
+    property real popupWidth: Math.max(root.width, 140)
+    property bool opensUp: false     // where there is no room below (the bottom of the view)
     implicitWidth: 120
     implicitHeight: 30
-    leftPadding: 10
-    rightPadding: 30
+    leftPadding: flat ? 6 : 10
+    rightPadding: flat ? 20 : 30
     font.pixelSize: Theme.fontBody
     // ComboBox follows the platform's hover hint; the hover fill is ours
     hoverEnabled: true
@@ -27,17 +30,18 @@ ComboBox {
     }
 
     indicator: Icon {
-        x: root.width - width - 10
+        x: root.width - width - (root.flat ? 4 : 10)
         anchors.verticalCenter: parent.verticalCenter
         name: "chevron-down"
-        size: 14
+        rotation: root.opensUp ? 180 : 0
+        size: root.flat ? 12 : 14
         color: Theme.muted
     }
 
     background: Rectangle {
         radius: Theme.radiusControl
-        color: root.hovered ? Theme.panel2 : Theme.panel
-        border.width: root.visualFocus ? 2 : 1
+        color: root.hovered ? Theme.panel2 : root.flat ? "transparent" : Theme.panel
+        border.width: root.visualFocus ? 2 : root.flat ? 0 : 1
         border.color: root.visualFocus ? Theme.accent : Theme.line2
     }
 
@@ -56,8 +60,8 @@ ComboBox {
     }
 
     popup: Popup {
-        y: root.height + 4
-        width: Math.max(root.width, 140)
+        y: root.opensUp ? -height - 4 : root.height + 4
+        width: root.popupWidth
         padding: 6
         implicitHeight: contentItem.implicitHeight + 12
         contentItem: ListView {

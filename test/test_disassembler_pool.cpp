@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <atomic>
 #include <mutex>
+#include <stdexcept>
 
 namespace {
 
@@ -32,8 +33,7 @@ using bttest::ScopedSettings;
 std::unique_ptr<puzzle_c> loadPuzzle(const char * path) {
   auto str = openGzFile(path);
   if (!str) return nullptr;
-  xmlParser_c pars(*str);
-  return std::make_unique<puzzle_c>(pars);
+  return puzzle_c::load(*str);
 }
 
 /* Collects a handful of real assemblies from a solved problem to feed a
@@ -277,8 +277,8 @@ TEST_CASE("problem: stashed assemblies survive save and reload", "[stash][roundt
   REQUIRE(saved.str().size() > 0);
 
   std::istringstream reloaded(saved.str());
-  xmlParser_c pars(reloaded);
-  puzzle_c restored(pars);
+  auto restored_ptr = puzzle_c::load(reloaded);
+  puzzle_c & restored = *restored_ptr;
 
   problem_c * restoredProblem = restored.getProblem(0);
   REQUIRE(restoredProblem != nullptr);
@@ -600,6 +600,36 @@ TEST_CASE("solveThread_c: a stop after the search completes stays resumable unti
   CHECK(problem->getSolveState() == SS_SOLVED);
   CHECK(problem->getNumAssemblies() == 12);
   CHECK(problem->getNumSolutions() == 1);
+}
+
+namespace {
+/* Throws on the worker thread when the search ends, as an allocation
+ * failing there would */
+class throwingSolveThread_c : public solveThread_c {
+public:
+  using solveThread_c::solveThread_c;
+  ~throwingSolveThread_c() override { joinThread(); }
+
+protected:
+  void assemblyPhaseEnded(void) override { throw std::runtime_error("out of something"); }
+};
+}
+
+TEST_CASE("solveThread_c: an exception other than a failed check ends the run as an internal error", "[solvethread][lifecycle]") {
+  auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c * problem = p->getProblem(0);
+  REQUIRE(problem != nullptr);
+  problem->removeAllSolutions();
+
+  // escaping the thread, it would have ended the program here
+  throwingSolveThread_c run(*problem, solveThread_c::PAR_DISASSM, bttest::withThreads(1));
+  REQUIRE(run.start(false));
+  run.joinThread();
+  CHECK(run.currentAction() == solveThread_c::ACT_ASSERT);
+  CHECK(std::string(run.getAssertException().what()) == "out of something");
+  // as after a failed check: the results are reset
+  CHECK(problem->getSolveState() == SS_UNSOLVED);
 }
 
 namespace {

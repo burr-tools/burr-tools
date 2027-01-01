@@ -57,8 +57,7 @@ ProblemFixture makeProblemFixture(unsigned int numShapes) {
 std::unique_ptr<puzzle_c> loadFreshPuzzle(const char * path) {
   std::unique_ptr<std::istream> str(openGzFile(path));
   REQUIRE(str != nullptr);
-  xmlParser_c pars(*str);
-  return std::make_unique<puzzle_c>(pars);
+  return puzzle_c::load(*str);
 }
 
 /* examples/PelikanBurr.xmpuzzle's only problem is fully solved (state "2",
@@ -777,6 +776,35 @@ TEST_CASE("problem: removeSolution drops exactly the addressed saved solution --
 
   REQUIRE(pr->getNumberOfSavedSolutions() == before - 1);
   REQUIRE(pr->getSavedSolution(4)->getAssemblyNumber() == survivorAsmNum);
+}
+
+TEST_CASE("problem: removeSolutions drops every addressed solution in one pass and keeps the rest in order",
+          "[model][problem][solution]") {
+  std::unique_ptr<puzzle_c> puzzle = loadFreshPuzzle("examples/SolidSixPieceBurrs.xmpuzzle");
+  problem_c * pr = puzzle->getProblem(0);
+  REQUIRE(pr != nullptr);
+  const unsigned int before = pr->getNumberOfSavedSolutions();
+  REQUIRE(before > 10);
+
+  std::vector<const solution_c *> expected;
+  for (unsigned int i = 0; i < before; i++)
+    if (i != 0 && i != 3 && i != 4 && i != before - 1)
+      expected.push_back(pr->getSavedSolution(i));
+  const uint64_t rev = pr->solutionsRevision();
+
+  // unsorted, one repeated, one past the end: all handled
+  REQUIRE(pr->removeSolutions({ 4, before - 1, 0, 3, 4, before + 7 }) == 4);
+
+  REQUIRE(pr->getNumberOfSavedSolutions() == before - 4);
+  for (unsigned int i = 0; i < expected.size(); i++)
+    REQUIRE(pr->getSavedSolution(i) == expected[i]);
+  REQUIRE(pr->solutionsRevision() != rev);
+
+  // nothing to remove: the list and its revision stay
+  const uint64_t rev2 = pr->solutionsRevision();
+  REQUIRE(pr->removeSolutions({ before + 1 }) == 0);
+  REQUIRE(pr->removeSolutions({}) == 0);
+  REQUIRE(pr->solutionsRevision() == rev2);
 }
 
 TEST_CASE("problem: removeAllSolutions clears the saved list and resets solving to SS_UNSOLVED",
@@ -1812,8 +1840,7 @@ namespace {
 
   std::unique_ptr<puzzle_c> read(const std::string & text) {
     std::istringstream in(text);
-    xmlParser_c pars(in);
-    return std::make_unique<puzzle_c>(pars);
+    return puzzle_c::load(in);
   }
 }
 
@@ -1867,4 +1894,30 @@ TEST_CASE("a hole limit out of range loads as no limit", "[puzzle][file]") {
   CHECK(read(replaced(solvedFile(), "<problem ", "<problem maxHoles=\"0\" "))->getProblem(0)->getMaxHoles() == 0);
   CHECK(read(replaced(solvedFile(), "<problem ", "<problem maxHoles=\"2147483647\" "))->getProblem(0)->getMaxHoles()
         == 2147483647u);
+}
+
+TEST_CASE("problem model: the solution list's revision and the solutions' change count",
+          "[problem][solution]") {
+  // what the Solver's list (btui::SolutionList) reads to know whether what it
+  // shows went stale
+  auto p = puzzle_c::load("examples/SolidSixPieceBurrs.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c * pr = p->getProblem(0);
+  REQUIRE(pr->getNumberOfSavedSolutions() > 2);
+
+  uint64_t rev = pr->solutionsRevision();
+  pr->sortSolutions(1);
+  CHECK(pr->solutionsRevision() != rev);
+
+  rev = pr->solutionsRevision();
+  pr->removeSolution(0);
+  CHECK(pr->solutionsRevision() != rev);
+
+  const uint64_t before = solution_c::changeCount();
+  pr->getSavedSolution(0)->removeDisassembly();
+  CHECK(solution_c::changeCount() > before);
+
+  rev = pr->solutionsRevision();
+  pr->removeAllSolutions();
+  CHECK(pr->solutionsRevision() != rev);
 }

@@ -23,6 +23,7 @@
 #include "tools/gzstream.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -406,8 +407,8 @@ const separation_c & cubeInCageSeparation() {
     std::unique_ptr<std::istream> str(openGzFile("examples/CubeInCage.xmpuzzle"));
     REQUIRE(str != nullptr);
 
-    xmlParser_c pars(*str);
-    puzzle_c p(pars);
+    auto p_ptr = puzzle_c::load(*str);
+    puzzle_c & p = *p_ptr;
 
     problem_c * problem = p.getProblem(0);
     REQUIRE(problem != nullptr);
@@ -973,8 +974,7 @@ problem_c & cubeInCageProblem() {
   static const std::unique_ptr<puzzle_c> puzzle = [] {
     std::unique_ptr<std::istream> str(openGzFile("examples/CubeInCage.xmpuzzle"));
     REQUIRE(str != nullptr);
-    xmlParser_c pars(*str);
-    return std::make_unique<puzzle_c>(pars);
+    return puzzle_c::load(*str);
   }();
   return *puzzle->getProblem(0);
 }
@@ -995,8 +995,7 @@ puzzle_c & prisgonPuzzle() {
   static const std::unique_ptr<puzzle_c> puzzle = [] {
     std::unique_ptr<std::istream> str(openGzFile("examples/Prisgon.xmpuzzle"));
     REQUIRE(str != nullptr);
-    xmlParser_c pars(*str);
-    return std::make_unique<puzzle_c>(pars);
+    return puzzle_c::load(*str);
   }();
   return *puzzle;
 }
@@ -1664,8 +1663,11 @@ std::unique_ptr<separation_c> makeSeparation(std::unique_ptr<separation_c> remov
                                              unsigned int moves) {
   std::unique_ptr<separation_c> node(new separation_c(removed.release(), left.release(), pieces));
   // getMoves() is states.size()-1, so a node of n moves needs n+1 states
+  std::vector<state_c> states;
+  states.reserve(moves + 1);
   for (unsigned int i = 0; i <= moves; i++)
-    node->addstate(new state_c(static_cast<unsigned int>(pieces.size())));
+    states.emplace_back(static_cast<unsigned int>(pieces.size()));
+  node->addstates(std::move(states));
   return node;
 }
 
@@ -1749,4 +1751,51 @@ TEST_CASE("separation tree: movesText stops at its internal buffer instead of ov
   // and the tree really is the deep one, so 399 characters is what the
   // formatter was asked for
   CHECK(tree->sumMoves() == 400u);
+}
+
+TEST_CASE("A disassembler told to stop gives up, says so, and then disassembles as before", "[disasm][stop]") {
+  auto p = puzzle_c::load("examples/CubeInCage.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c * problem = p->getProblem(0);
+  REQUIRE(problem != nullptr);
+
+  std::unique_ptr<assembler_c> assm(p->getGridType()->findAssembler(*problem, bttest::settings()));
+  REQUIRE(assm->createMatrix(false, false, false) == assembler_c::ERR_NONE);
+
+  // the assemblies, each kept to be disassembled three times
+  struct Collect : public assembler_cb {
+    std::vector<std::unique_ptr<assembly_c>> found;
+    bool assembly(std::unique_ptr<assembly_c> a) override {
+      found.push_back(std::move(a));
+      return true;
+    }
+  } cb;
+  assm->assemble(&cb);
+  REQUIRE_FALSE(cb.found.empty());
+
+  disassembler_0_c plain(*problem, bttest::settings());
+  disassembler_0_c dis(*problem, bttest::settings());
+  std::atomic<bool> stop{ true };
+  dis.setStop(&stop);
+
+  bool someComeApart = false;
+  for (const auto & a : cb.found) {
+    const std::unique_ptr<separation_c> expected = plain.disassemble(a.get());
+    CHECK_FALSE(plain.stopped());
+    someComeApart = someComeApart || expected != nullptr;
+
+    // stopped: nothing, whatever the assembly, and stopped() tells why
+    stop = true;
+    CHECK(dis.disassemble(a.get()) == nullptr);
+    CHECK(dis.stopped());
+
+    // the same disassembler, the flag down: the search a plain one makes
+    stop = false;
+    const std::unique_ptr<separation_c> again = dis.disassemble(a.get());
+    CHECK_FALSE(dis.stopped());
+    REQUIRE((again != nullptr) == (expected != nullptr));
+    if (expected)
+      CHECK(again->compare(expected.get()) == 0);
+  }
+  CHECK(someComeApart);
 }

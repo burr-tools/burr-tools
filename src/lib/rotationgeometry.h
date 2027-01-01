@@ -48,8 +48,9 @@
  * centred in its grid cell, whose edges parallel to the rotation axis are
  * beveled at 45° by chamfer. play = 0.081, chamfer = 0 is the model the
  * Fortran SimpleRot code and PR #50's rotationRules_c use implicitly. The
- * solver's default is the STL export's pieces, play 0.002 and bevel 0.03
- * (rotationSettings_t::model).
+ * solver's default is play 0.02 and bevel 0.05 (turnModel); a problem that
+ * never turns is made as the STL export always made it, play 0.002 and
+ * bevel 0.03 (slideModel).
  */
 namespace rotationGeometry {
 

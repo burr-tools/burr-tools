@@ -41,12 +41,18 @@ namespace {
   }
 
   // a writer that throws is a failed save, never an exception out of a slot
-  bool saveCatching(btui::DocumentSession & session) {
+  bool saveCatching(btui::DocumentSession & session, std::filesystem::path * keptCopy) {
     try {
-      return session.save();
+      return session.save(keptCopy);
     } catch (const std::exception &) {
       return false;
     }
+  }
+
+  QString saveFailureText(const QString & base, const std::filesystem::path & keptCopy) {
+    if (!keptCopy.empty())
+      return base + DocumentController::tr("\nA complete copy was kept at:\n%1").arg(fromPath(keptCopy));
+    return base;
   }
 }
 
@@ -116,6 +122,7 @@ void DocumentController::setPending(Pending p) {
   if (p == Pending::None) {
     m_pendingPath.clear();
     m_continueAfterSaveAs = false;
+    m_quitAfterStop = false;
   }
   emit stateChanged();
 }
@@ -127,13 +134,44 @@ void DocumentController::setPending(Pending p) {
  */
 void DocumentController::start(Pending p, const char * action) {
   guarded([&] {
-    if (m_pending != Pending::None)
+    if (m_pending != Pending::None) {
+      if (m_quitAfterStop)
+        emit flashRequested(tr("Stopping the solver before quitting…"));
+      return;
+    }
+    /* quitting stops the solver first; the other flows replace the puzzle
+     * it reads. Not waited for here: a disassembly in progress runs to its
+     * end, and the window must draw on meanwhile (continueQuit) */
+    if (p == Pending::Quit && m_busy && m_requestStop) {
+      setPending(p);
+      m_quitAfterStop = true;
+      emit flashRequested(tr("Stopping the solver before quitting…"));
+      m_requestStop();
+      return;
+    }
+    if (refuseWhileBusy())
       return;
     setPending(p);
     if (m_session.isModified())
       emit confirmDiscardRequested(QString::fromLatin1(action));
     else
       proceed();      // may open a file (requestOpenPath)
+  });
+}
+
+void DocumentController::continueQuit(void) {
+  guarded([&] {
+    if (!m_quitAfterStop || m_pending != Pending::Quit || m_busy)
+      return;
+    m_quitAfterStop = false;
+    if (refuseWhileBusy()) {
+      setPending(Pending::None);
+      return;
+    }
+    if (m_session.isModified())
+      emit confirmDiscardRequested(QStringLiteral("quit"));
+    else
+      proceed();
   });
 }
 
@@ -170,7 +208,7 @@ void DocumentController::requestImport(void) { start(Pending::Import, "import an
 void DocumentController::requestQuit(void) { start(Pending::Quit, "quit"); }
 
 void DocumentController::requestOpenPath(const QString & path) {
-  if (m_pending != Pending::None)
+  if (m_pending != Pending::None || refuseWhileBusy())
     return;
   m_pendingPath = path;
   start(Pending::OpenPath, "open that puzzle");
@@ -187,16 +225,24 @@ void DocumentController::resolveDiscard(int choice) {
         break;
 
       case Save:
+        // never while the solver writes the puzzle (Quit stopped it already)
+        if (refuseWhileBusy()) {
+          setPending(Pending::None);
+          break;
+        }
         if (m_session.fileName().empty()) {
           m_continueAfterSaveAs = true;
           emit saveAsRequested();
-        } else if (saveCatching(m_session)) {
-          emit stateChanged();
-          proceed();
         } else {
-          // the work must not be thrown away after a failed save
-          setPending(Pending::None);
-          emit messageRequested(tr("Save"), tr("The puzzle could not be saved."));
+          std::filesystem::path kept;
+          if (saveCatching(m_session, &kept)) {
+            emit stateChanged();
+            proceed();
+          } else {
+            // the work must not be thrown away after a failed save
+            setPending(Pending::None);
+            emit messageRequested(tr("Save"), saveFailureText(tr("The puzzle could not be saved."), kept));
+          }
         }
         break;
 
@@ -209,6 +255,10 @@ void DocumentController::resolveDiscard(int choice) {
 
 void DocumentController::newDocument(int type) {
   guarded([&] {
+    if (refuseWhileBusy()) {
+      setPending(Pending::None);
+      return;
+    }
     if (type < 0 || type >= gridType_c::GT_NUM_GRIDS)
       type = gridType_c::GT_BRICKS;
     m_session.newDocument(gridType_c::gridType(type));
@@ -279,6 +329,8 @@ void DocumentController::openFile(const QUrl & file) {
   guarded([&] {
     if (m_pending == Pending::Open)
       setPending(Pending::None);
+    if (refuseWhileBusy())
+      return;
     const QString path = localPath(file);
     if (path.isEmpty()) {
       emit messageRequested(tr("Open"), tr("Could not open %1").arg(file.toDisplayString()));
@@ -292,6 +344,8 @@ void DocumentController::importFile(const QUrl & file) {
   guarded([&] {
     if (m_pending == Pending::Import)
       setPending(Pending::None);
+    if (refuseWhileBusy())
+      return;
     const QString path = localPath(file);
     if (path.isEmpty()) {
       emit messageRequested(tr("Import"), tr("Could not open %1").arg(file.toDisplayString()));
@@ -316,26 +370,38 @@ void DocumentController::importFile(const QUrl & file) {
 
 void DocumentController::save(void) {
   guarded([&] {
+    // the solver changes the problem as it writes (legacy cb_Save)
+    if (refuseWhileBusy())
+      return;
     if (m_session.fileName().empty()) {
       emit saveAsRequested();
       return;
     }
-    if (!saveCatching(m_session))
-      emit messageRequested(tr("Save"), tr("The puzzle was NOT saved."));
+    std::filesystem::path kept;
+    if (!saveCatching(m_session, &kept))
+      emit messageRequested(tr("Save"), saveFailureText(tr("The puzzle was NOT saved."), kept));
     emit stateChanged();
   });
 }
 
 void DocumentController::requestSaveAs(void) {
+  if (refuseWhileBusy())
+    return;
   emit saveAsRequested();
 }
 
 void DocumentController::saveAsFile(const QUrl & file) {
   guarded([&] {
+    if (refuseWhileBusy()) {
+      if (m_continueAfterSaveAs)
+        setPending(Pending::None);
+      return;
+    }
     const QString path = localPath(file);
     bool ok = false;
+    std::filesystem::path kept;
     try {
-      ok = !path.isEmpty() && m_session.saveAs(toPath(path));
+      ok = !path.isEmpty() && m_session.saveAs(toPath(path), &kept);
     } catch (const std::exception &) {
       ok = false;
     }
@@ -343,7 +409,7 @@ void DocumentController::saveAsFile(const QUrl & file) {
     if (!ok) {
       if (m_continueAfterSaveAs)
         setPending(Pending::None);
-      emit messageRequested(tr("Save"), tr("The puzzle was NOT saved."));
+      emit messageRequested(tr("Save"), saveFailureText(tr("The puzzle was NOT saved."), kept));
       emit stateChanged();
       return;
     }
@@ -365,11 +431,20 @@ void DocumentController::cancelFlow(void) {
 
 void DocumentController::undo(void) {
   guarded([&] {
-    if (!m_session.canUndo())
+    if (!m_session.canUndo() || refuseWhileBusy())
+      return;
+    // the history keeps no solutions: the session's one warning first
+    if (!mayCostSolutions(m_session.undoCostsSolutions(), [this] { undo(); }))
+      return;
+    const puzzleHistory_c::modelLoss_t loss = m_session.lostByUndo();
+    if (!mayDropTurns(loss, false, [this] { undo(); }))
       return;
     emit aboutToApplyHistory();
     const bool wasStroke = m_session.inStroke();
     auto r = m_session.undo();
+    // what goes is not in the history: never back to saved
+    if (loss.any())
+      m_session.markModified();
     m_restored = r.selection;
     if (wasStroke)
       emit strokeInterrupted();
@@ -380,11 +455,18 @@ void DocumentController::undo(void) {
 
 void DocumentController::redo(void) {
   guarded([&] {
-    if (!m_session.canRedo())
+    if (!m_session.canRedo() || refuseWhileBusy())
+      return;
+    if (!mayCostSolutions(m_session.redoCostsSolutions(), [this] { redo(); }))
+      return;
+    const puzzleHistory_c::modelLoss_t loss = m_session.lostByRedo();
+    if (!mayDropTurns(loss, true, [this] { redo(); }))
       return;
     emit aboutToApplyHistory();
     const bool wasStroke = m_session.inStroke();
     auto r = m_session.redo();
+    if (loss.any())
+      m_session.markModified();
     m_restored = r.selection;
     if (wasStroke)
       emit strokeInterrupted();
@@ -402,6 +484,8 @@ void DocumentController::setComment(const QString & text) {
 
 bool DocumentController::convertTo(int type) {
   return guarded([&] {
+    if (refuseWhileBusy())
+      return false;
     if (type < 0 || type >= gridType_c::GT_NUM_GRIDS || !m_session.convert(gridType_c::gridType(type))) {
       emit messageRequested(tr("Convert"), tr("The puzzle could not be converted."));
       return false;
@@ -419,7 +503,29 @@ void DocumentController::setSolutionsWarned(bool warned) {
   emit solutionsWarnedChanged();
 }
 
+void DocumentController::setBusy(bool busy, const QString & why) {
+  m_busyText = busy ? why : QString();
+  if (busy == m_busy)
+    return;
+  m_busy = busy;
+  emit busyChanged();
+  /* the solver Quit waits for has stopped: on from the event loop, not
+   * from inside the solver's poll that said so */
+  if (!busy && m_quitAfterStop)
+    QMetaObject::invokeMethod(this, [this] { continueQuit(); }, Qt::QueuedConnection);
+}
+
+bool DocumentController::refuseWhileBusy(void) {
+  if (!m_busy)
+    return false;
+  emit busyRefused(m_busyText.isEmpty() ? tr("Stop the solver first") : m_busyText);
+  return true;
+}
+
 bool DocumentController::mayCostSolutions(bool costs, std::function<void()> retry) {
+  // no warning for an edit that is then refused
+  if (costs && refuseWhileBusy())
+    return false;
   if (!costs || m_solutionsWarned)
     return true;
   return holdForWarning(std::move(retry), false);
@@ -427,6 +533,9 @@ bool DocumentController::mayCostSolutions(bool costs, std::function<void()> retr
 
 bool DocumentController::mayDropSolutions(bool drops, const std::vector<unsigned int> & shapes,
                                           std::function<void()> retry) {
+  // no warning for an edit that is then refused
+  if (drops && refuseWhileBusy())
+    return false;
   if (!drops || m_dropAnswered || m_session.keepsSolutionsOf(shapes))
     return true;
   return holdForWarning(std::move(retry), true);
@@ -434,9 +543,61 @@ bool DocumentController::mayDropSolutions(bool drops, const std::vector<unsigned
 
 bool DocumentController::mayDropProblemSolutions(bool drops, const std::vector<unsigned int> & problems,
                                                  std::function<void()> retry) {
+  // no warning for an edit that is then refused
+  if (drops && refuseWhileBusy())
+    return false;
   if (!drops || m_dropAnswered || m_session.keepsSolutionsOfProblems(problems))
     return true;
   return holdForWarning(std::move(retry), true);
+}
+
+bool DocumentController::mayDropTurns(const puzzleHistory_c::modelLoss_t & loss, bool redo, std::function<void()> retry) {
+  if (!loss.any() || m_turnsDropAnswered)
+    return true;
+  // one question at a time: a second undo while it is up waits for nothing
+  if (m_heldHistory)
+    return false;
+  m_heldHistory = std::move(retry);
+  // what goes, as PuzzleController::setRotationModel asks it
+  QStringList lost;
+  if (loss.searches > 0)
+    lost << (redo ? tr("Redo brings back another play or bevel, so the problem's search starts over: it may have used turns, and other pieces turn differently.")
+                  : tr("Undo brings back another play or bevel, so the problem's search starts over: it may have used turns, and other pieces turn differently."));
+  if (loss.dropped > 0)
+    lost << (redo
+      ? (loss.dropped == 1 ? tr("Redo brings back less play or a smaller bevel, which can make a turn collide, so the disassembly that turns pieces is dropped.")
+                           : tr("Redo brings back less play or a smaller bevel, which can make a turn collide, so the %1 disassemblies that turn pieces are dropped.").arg(loss.dropped))
+      : (loss.dropped == 1 ? tr("Undo brings back less play or a smaller bevel, which can make a turn collide, so the disassembly that turns pieces is dropped.")
+                           : tr("Undo brings back less play or a smaller bevel, which can make a turn collide, so the %1 disassemblies that turn pieces are dropped.").arg(loss.dropped)))
+         << tr("Their solutions stay; Analyse finds the disassemblies again.");
+  lost << (redo ? tr("Undo does not bring back what goes.") : tr("Redo does not bring back what goes."));
+  emit turnsDropRequested(modelLossTitle(loss.dropped, loss.searches > 0), lost.join(QLatin1Char(' ')),
+                          modelLossConfirm(loss.dropped));
+  return false;
+}
+
+QString DocumentController::modelLossTitle(unsigned int dropped, bool resetsSearch) {
+  if (!resetsSearch)
+    return dropped == 1 ? tr("Drop 1 disassembly?") : tr("Drop %1 disassemblies?").arg(dropped);
+  if (dropped == 0)
+    return tr("Start the search over?");
+  return dropped == 1 ? tr("Start the search over and drop 1 disassembly?")
+                      : tr("Start the search over and drop %1 disassemblies?").arg(dropped);
+}
+
+QString DocumentController::modelLossConfirm(unsigned int dropped) {
+  return dropped > 0 ? tr("Drop") : tr("Change the pieces");
+}
+
+void DocumentController::resolveTurnsDrop(bool goOn) {
+  std::function<void()> held = std::move(m_heldHistory);
+  m_heldHistory = nullptr;
+  if (!goOn || !held)
+    return;
+  // the undo or redo the answer was for goes ahead, not asked again
+  m_turnsDropAnswered = true;
+  guarded([&] { held(); });
+  m_turnsDropAnswered = false;
 }
 
 bool DocumentController::holdForWarning(std::function<void()> retry, bool tooBigToKeep) {
@@ -506,6 +667,7 @@ void DocumentController::edited(int selectedShape, Change change, int shape) {
 }
 
 void DocumentController::beginStroke(puzzleHistory_c::actionKind_e kind, int shape) {
+  // its strokeEdit()s refuse each; the stroke itself changes nothing
   const bool ended = m_session.inStroke();
   m_session.beginStroke(kind, shape < 0 ? puzzleHistory_c::NO_SHAPE : unsigned(shape));
   if (ended)

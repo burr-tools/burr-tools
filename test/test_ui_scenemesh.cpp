@@ -39,8 +39,7 @@ namespace {
   std::unique_ptr<puzzle_c> loadPuzzle(const char * file) {
     auto str = openGzFile(file);
     if (!str) return nullptr;
-    xmlParser_c pars(*str);
-    return std::make_unique<puzzle_c>(pars);
+    return puzzle_c::load(*str);
   }
 
   bool inside(const ShapeMesh & m, const MeshVertex & v) {
@@ -144,6 +143,29 @@ TEST_CASE("classic style: variable voxels are opaque and carry the black marker"
   CHECK(marker);
 }
 
+TEST_CASE("classic style: a problem's play and bevel shape its pieces, the flat style keeps the voxels", "[ui][scenemesh]") {
+  // design/2026-12-13-qtgui-rotations.md, D5: the STL and legacy styles draw
+  // the pieces rotation moves are checked for; the flat style the voxels
+  gridType_c gt(gridType_c::GT_BRICKS);
+  auto v = bttest::makeVoxel(gt, 1, 1, 1);
+  v->setState(0, 0, 0, voxel_c::VX_FILLED);
+  auto lowest = [](const ShapeMesh & m) {
+    float lo = 1e9f;
+    for (const auto & vert : m.opaque)
+      lo = std::min(lo, vert.pos[0]);
+    return lo;
+  };
+  MeshOptions o = blue();
+  o.style = VoxelStyle::Legacy;
+  const float own = lowest(buildShapeMesh(*v, o));
+  o.stlModel = rotationGeometry::model_t{ 0.2, 0.05 };
+  const float model = lowest(buildShapeMesh(*v, o));
+  CHECK_THAT(own, Catch::Matchers::WithinAbs(0.005, 1e-5));
+  CHECK_THAT(model, Catch::Matchers::WithinAbs(0.1, 1e-5));
+
+  o.style = VoxelStyle::Flat;
+  CHECK_THAT(lowest(buildShapeMesh(*v, o)), Catch::Matchers::WithinAbs(0.0, 1e-5));
+}
 TEST_CASE("classic style: piece colour alternates the legacy light and dark shades", "[ui][scenemesh]") {
   // legacy's voxel style checker: neighbouring voxels take opposite shades
   gridType_c gt(gridType_c::GT_BRICKS);
@@ -1000,4 +1022,37 @@ TEST_CASE("flat style: a variable voxel's edges are dashed lines, each edge once
   v->setState(0, 0, 0, voxel_c::VX_VARIABLE);
   o.style = VoxelStyle::Legacy;
   CHECK(buildShapeMesh(*v, o).edges.empty());
+}
+
+TEST_CASE("classic style: voxel colour paints a coloured voxel in the palette's colour", "[ui][scenemesh]") {
+  // legacy drawShape(): the colour constraint's colour, not the shade checker
+  gridType_c gt(gridType_c::GT_BRICKS);
+  auto v = bttest::makeVoxel(gt, 2, 1, 1);
+  v->setState(0, 0, 0, voxel_c::VX_FILLED);
+  v->setState(1, 0, 0, voxel_c::VX_FILLED);
+  v->setColor(1, 0, 0, 1);
+  MeshOptions o = blue();
+  o.style = VoxelStyle::Legacy;
+  o.colors = ColorMode::Voxel;
+  o.palette = { { 1, 0, 0 } };
+  ShapeMesh m = buildShapeMesh(*v, o);
+  bool red = false, other = false;
+  for (const auto & vert : m.opaque) {
+    if (vert.cell[0] == 1.0f && vert.color.r == 255 && vert.color.g == 0 && vert.color.b == 0)
+      red = true;
+    if (vert.cell[0] == 0.0f && !(vert.color.r == 255 && vert.color.g == 0))
+      other = true;
+  }
+  CHECK(red);
+  CHECK(other);       // the uncoloured voxel keeps the piece's shades
+}
+
+TEST_CASE("a layer past the last cells is one layer step thick", "[ui][scenemesh]") {
+  // the slab of a layer with no cell of the grid in it: its step, mapped
+  gridType_c gt(gridType_c::GT_BRICKS);
+  auto v = bttest::makeVoxel(gt, 4, 3, 5);
+  const Box s = layerSlab(*v, Plane::XY, 5);
+  CHECK_THAT(s.min.z, WithinAbs(5, 1e-6));
+  CHECK_THAT(s.max.z, WithinAbs(6, 1e-6));
+  CHECK_THAT(s.max.x, WithinAbs(4, 1e-6));
 }

@@ -120,8 +120,9 @@ namespace btui {
 
   /* The right card's sections, in order (C17), and what each applies to. The
    * card and its collapsed rail both read this, so a new section is a row
-   * here and one QML file. */
-  enum class PuzzleSection { SelectedPiece, Groups, ColourRules };
+   * here and one QML file. Movement (rotation moves) is there on the cube
+   * grid only, the one grid where pieces can turn. */
+  enum class PuzzleSection { SelectedPiece, Groups, ColourRules, Movement };
   enum class SectionScope { Piece, Problem };
 
   struct SectionInfo {
@@ -263,6 +264,39 @@ namespace btui {
 
   /* Lift the file's limit on holes. Returns whether there was one. */
   bool clearHoleLimit(puzzle_c & p, int i);
+
+  // --- rotation moves (design/2026-12-13-qtgui-rotations.md, R3) -----------------
+
+  /* Whether pieces can turn at all: rotation moves exist on the cube grid
+   * only. */
+  bool rotationOffered(const puzzle_c & p);
+
+  /* Whether problem i's pieces may rotate (problem_c::getRotations). */
+  bool problemRotations(const puzzle_c & p, int i);
+
+  /* Problem i's play and bevel: its own, or the default it is solved with. */
+  struct RotationModel {
+    double play = 0;
+    double bevel = 0;
+  };
+  RotationModel problemRotationModel(const puzzle_c & p, int i);
+
+  /* What setting play and bevel would do to problem i, without doing it. */
+  struct RotationModelCheck {
+    bool valid = false;          ///< in the library's range (problem_c::validRotationModel)
+    bool changes = false;        ///< differs from the problem's model now
+    unsigned int dropped = 0;    ///< disassemblies with turns a tighter model removes
+    bool resetsSearch = false;   ///< the search state depends on the model and goes
+  };
+  RotationModelCheck checkRotationModel(const puzzle_c & p, int i, double play, double bevel);
+
+  /* Set play and bevel. False, changing nothing, when the values are out of
+   * range or the same as now. */
+  bool setRotationModel(puzzle_c & p, int i, double play, double bevel);
+
+  /* Switch "pieces may rotate". False when unchanged, or when switching it on
+   * off the cube grid. */
+  bool setRotations(puzzle_c & p, int i, bool on);
 }
 
 #endif

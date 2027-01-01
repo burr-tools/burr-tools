@@ -23,6 +23,7 @@
 
 #include "scenemesh.h"
 
+class assembly_c;
 class piecePositions_c;
 class problem_c;
 class puzzle_c;
@@ -34,6 +35,15 @@ class puzzle_c;
  * set up, for the image export now and the Puzzle and Solver views later.
  */
 namespace btui {
+
+  /* The play and bevel the STL voxel style draws a problem's pieces with
+   * (MeshOptions::stlModel): the problem's model while its pieces may
+   * rotate (problem_c::getRotations; rotationModelOf, its own or turnModel),
+   * else none, the view's own look. A
+   * shape alone has none: shapes are shared between problems, whose pieces
+   * may be made differently (the Entities view; user decision 2026-12-13,
+   * design/2026-12-13-qtgui-rotations.md D5). */
+  std::optional<rotationGeometry::model_t> drawnRotationModel(const problem_c * prob);
 
   struct SceneContent {
     ShapeMesh mesh;      ///< every piece, already in place
@@ -52,6 +62,14 @@ namespace btui {
    * not move in the step, as legacy dimStaticPieces() does. Empty when the
    * problem has no such solution or no valid result. */
   SceneContent buildAssemblyScene(const problem_c & prob, unsigned int solution, ColorMode colors,
+                                  piecePositions_c * positions = nullptr, bool dimStatic = false,
+                                  VoxelStyle style = VoxelStyle::Flat);
+
+  /* The same for an assembly of the problem held elsewhere: a copy taken
+   * from the list under its lock, so that nothing reads the list later
+   * while a solve changes it (Export > Images). Empty when it is not one
+   * of this problem's (another piece count) or there is no valid result. */
+  SceneContent buildAssemblyScene(const problem_c & prob, const assembly_c & assembly, ColorMode colors,
                                   piecePositions_c * positions = nullptr, bool dimStatic = false,
                                   VoxelStyle style = VoxelStyle::Flat);
 }

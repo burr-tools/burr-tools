@@ -3,14 +3,14 @@
 The user interface's logic without a toolkit: everything that decides *what*
 the GUI does, kept free of Qt and FLTK so it is tested in plain C++ and could
 serve another front end. `src/qtgui` (burrtools-qt) turns it into Qt objects
-and pixels; the legacy FLTK GUI shares two parts of it, the undo history
-and the piece colours.
+and pixels; the legacy FLTK GUI shares three parts of it, the undo history,
+the piece colours and the STL solution export's file names.
 Namespace `btui`, built as `libburr_uicore` (root `meson.build`).
 
 `src/qtgui` uses it together with the library's classes, not instead of
 them (see the architecture in [`../qtgui/README.md`](../qtgui/README.md)).
-The API here is in-tree only and changes with the later phases (the Puzzle
-and Solver workspaces, the voxel editor); do not treat it as stable.
+The API here is in-tree only and changes as the GUI does (P8's polish and
+cut-over are still to come); do not treat it as stable.
 
 Read with it: [`../qtgui/AGENTS.md`](../qtgui/AGENTS.md) (the layer above),
 [`../qtgui/README.md`](../qtgui/README.md) (architecture and status), and the
@@ -40,8 +40,8 @@ just bench-ui                          # the benchmarks, release build
    `llm_docs/uicore_map.md`.
 4. **The puzzle changes only through `DocumentSession::edit` /
    `editWithoutUndo` / `editVoxels`**; `puzzle()` is read-only.
-5. **`puzzlehistory` and `palette` are shared with the legacy GUI**: a
-   change there changes it too.
+5. **`puzzlehistory`, `palette` and `stlnames` are shared with the legacy
+   GUI**: a change there changes it too.
 
 ## Consult when the task touches...
 

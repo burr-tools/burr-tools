@@ -170,6 +170,12 @@ Rectangle {
                 inc.halted = true
         }
     }
-    BtToolTip { shown: hover.hovered && !input.activeFocus; text: root.tip }
+    /* on hover, and when the keyboard brings the focus in: not over a number
+     * being typed, nor for a click into the field */
+    BtToolTip {
+        objectName: root.objectName + ".tip"
+        shown: (hover.hovered && !input.activeFocus) || (input.activeFocus && App.keyboardCues.navigating && !root.entering)
+        text: root.tip
+    }
     HoverHandler { id: hover }
 }

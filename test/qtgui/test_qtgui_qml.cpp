@@ -14,6 +14,9 @@
 #include <QFontInfo>
 #include <QStyleHints>
 #include <QFile>
+#include <QKeyEvent>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QTemporaryDir>
 
 #include <cstring>
@@ -26,6 +29,21 @@
 #include "../../src/lib/bt_assert.h"
 
 #include <memory>
+
+/* What TestCase's key functions cannot send: a key held down, repeating
+ * (BurrTools.Test TestKeys). The press goes to the item's window, which hands
+ * it to its focus item. */
+class TestKeys : public QObject {
+  Q_OBJECT
+
+public:
+  Q_INVOKABLE void pressAutoRepeat(QQuickItem * item, int key) {
+    if (!item || !item->window())
+      return;
+    QKeyEvent e(QEvent::KeyPress, key, Qt::NoModifier, key == Qt::Key_Space ? QStringLiteral(" ") : QString(), true);
+    QCoreApplication::sendEvent(item->window(), &e);
+  }
+};
 
 class Setup : public QObject {
   Q_OBJECT
@@ -43,6 +61,7 @@ public slots:
      * failOnWarning would take for its own (macOS CI) */
     QFontInfo(QFont(QStringLiteral("Sans Serif"))).family();
     qmlRegisterSingletonInstance("BurrTools.Test", 1, 0, "Snapshots", &m_snapshots);
+    qmlRegisterSingletonInstance("BurrTools.Test", 1, 0, "TestKeys", &m_keys);
     m_app = std::make_unique<App>(m_dir.filePath(QStringLiteral("settings.rc")),
                                   m_dir.filePath(QStringLiteral("legacy.rc")));
   }
@@ -55,6 +74,7 @@ public slots:
 private:
   QTemporaryDir m_dir;
   Snapshots m_snapshots;
+  TestKeys m_keys;
   std::unique_ptr<App> m_app;
 };
 

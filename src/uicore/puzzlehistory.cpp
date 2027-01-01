@@ -20,6 +20,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <iterator>
+#include <set>
 
 namespace {
   /* every history's kept records together, and the budget for them; the
@@ -185,8 +187,6 @@ puzzleHistory_c::capture(const puzzle_c * puzzle,
     snap->colors.push_back((uint32_t)r | (uint32_t)g << 8 | (uint32_t)b << 16);
   }
 
-  snap->rotationModel = puzzle->getRotationModel();
-
   for (unsigned int p = 0; p < puzzle->getNumberOfProblems(); p++)
     snap->problems.push_back(snapProblem(puzzle->getProblem(p)));
 
@@ -217,13 +217,15 @@ puzzleHistory_c::problemSnap_t puzzleHistory_c::snapProblem(const problem_c * pr
   }
   if (pr->maxHolesDefined())
     ps.maxHoles = pr->getMaxHoles();
+  ps.rotations = pr->getRotations();
+  ps.rotationModel = pr->getRotationModel();
   return ps;
 }
 
 /* Whether the problem is what the snapshot holds, name aside. */
-bool puzzleHistory_c::sameStructure(const problem_c & pr, const problemSnap_t & ps) {
+bool puzzleHistory_c::sameStructure(const problem_c & pr, const problemSnap_t & ps, bool rules) {
   if (pr.resultValid() != ps.resultValid || (ps.resultValid && pr.getResultId() != ps.resultId) ||
-      pr.getColorConstraints() != ps.colorConstraints || pr.getNumberOfParts() != ps.parts.size() ||
+      (rules && pr.getColorConstraints() != ps.colorConstraints) || pr.getNumberOfParts() != ps.parts.size() ||
       (pr.maxHolesDefined() ? pr.getMaxHoles() : 0xFFFFFFFF) != ps.maxHoles)
     return false;
   for (unsigned int i = 0; i < ps.parts.size(); i++) {
@@ -242,7 +244,8 @@ bool puzzleHistory_c::sameStructure(const problem_c & pr, const problemSnap_t & 
  * problem that matches it, so that a problem's solutions -- which the
  * snapshot does not hold -- stay with it through a reorder or a delete. The
  * problems the snapshot does not have end up last. */
-void puzzleHistory_c::matchProblems(puzzle_c * puzzle, const snapshot_t * snap) const {
+void puzzleHistory_c::matchProblems(puzzle_c * puzzle, const snapshot_t * snap,
+                                    const std::vector<const void *> * identities) const {
   const unsigned int count = puzzle->getNumberOfProblems();
   const unsigned int wanted = (unsigned int)snap->problems.size();
   const unsigned int unset = (unsigned int)-1;
@@ -259,7 +262,8 @@ void puzzleHistory_c::matchProblems(puzzle_c * puzzle, const snapshot_t * snap) 
         continue;
       for (unsigned int j = inPlace ? p : 0; j < (inPlace ? p + 1 : count); j++) {
         const problem_c & pr = *puzzle->getProblem(j);
-        if (!taken[j] && (!sameObject || &pr == snap->problems[p].identity) && sameStructure(pr, snap->problems[p]) &&
+        const void * identity = identities && j < identities->size() ? (*identities)[j] : &pr;
+        if (!taken[j] && (!sameObject || identity == snap->problems[p].identity) && sameStructure(pr, snap->problems[p]) &&
             (!withName || pr.getName() == snap->problems[p].name)) {
           from[p] = j;
           taken[j] = true;
@@ -308,6 +312,32 @@ namespace {
         return false;
     return true;
   }
+
+  // the colours a shape's voxels have, colour 0 (none) left out
+  template <class Shapes>
+  void addColoursOf(const Shapes & shapes, unsigned int shape, std::set<unsigned int> & colours) {
+    if (shape >= shapes.size())
+      return;
+    const voxel_c & v = *shapes[shape];
+    for (unsigned int i = 0; i < v.getXYZ(); i++)
+      if (v.getState(i) != voxel_c::VX_EMPTY && v.getColor(i) != 0)
+        colours.insert(v.getColor(i));
+  }
+
+  /* A colour rule lets a piece voxel of one colour sit in a result cell of
+   * another (problem_c::allowPlacement stores it as (piece-1) << 16 |
+   * (result-1)). It can change what a search finds only when a piece of the
+   * problem has the one colour and its result the other: whether the two
+   * sets differ in such a rule. */
+  bool rulesThatMatterDiffer(const std::set<uint32_t> & a, const std::set<uint32_t> & b,
+                             const std::set<unsigned int> & pieceColours,
+                             const std::set<unsigned int> & resultColours) {
+    std::vector<uint32_t> differ;
+    std::set_symmetric_difference(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(differ));
+    return std::any_of(differ.begin(), differ.end(), [&](uint32_t rule) {
+      return pieceColours.count((rule >> 16) + 1) > 0 && resultColours.count((rule & 0xFFFF) + 1) > 0;
+    });
+  }
 }
 
 /* Bring the shapes into the snapshot's order, by the library's own exchange:
@@ -329,7 +359,9 @@ void puzzleHistory_c::matchShapes(puzzle_c * puzzle, const snapshot_t * snap) co
   }
 }
 
-puzzleHistory_c::restored_t puzzleHistory_c::restore(puzzle_c * puzzle, const snapshot_t * snap) const {
+puzzleHistory_c::restored_t puzzleHistory_c::restore(puzzle_c * puzzle, const snapshot_t * snap,
+                                                    std::vector<const problem_c *> * removed,
+                                                    const std::vector<const void *> * identities) const {
   matchShapes(puzzle, snap);
 
   // --- which shapes this restore changes: their problems' solutions no longer fit (settleSolutions) ---
@@ -343,9 +375,12 @@ puzzleHistory_c::restored_t puzzleHistory_c::restore(puzzle_c * puzzle, const sn
   // --- problems --- the right number, each where the snapshot has it ---
   while (puzzle->getNumberOfProblems() < snap->problems.size())
     puzzle->addProblem();
-  matchProblems(puzzle, snap);
-  while (puzzle->getNumberOfProblems() > snap->problems.size())
+  matchProblems(puzzle, snap, identities);
+  while (puzzle->getNumberOfProblems() > snap->problems.size()) {
+    if (removed)
+      removed->push_back(puzzle->getProblem(puzzle->getNumberOfProblems() - 1));
     puzzle->removeProblem(puzzle->getNumberOfProblems() - 1);
+  }
 
   /* The problems this restore changes give up their parts while the shapes
    * those name are still there: the library checks each id against them, and
@@ -365,8 +400,24 @@ puzzleHistory_c::restored_t puzzleHistory_c::restore(puzzle_c * puzzle, const sn
 
     pr->setName(ps.name);
 
-    if (sameStructure(*pr, ps))
-      continue;
+    if (sameStructure(*pr, ps, false)) {
+      if (pr->getColorConstraints() == ps.colorConstraints)
+        continue;
+      /* Rules no voxel of the problem falls under change none of its
+       * solutions -- an Add colour's own rule, the new colour in pieces of
+       * it: put them back and keep the solutions. The colours are those of
+       * the snapshot's shapes; a shape the restore changes drops the
+       * solutions anyway (settleSolutions). */
+      std::set<unsigned int> pieceColours, resultColours;
+      for (const partSnap_t & part : ps.parts)
+        addColoursOf(snap->shapes, part.shapeId, pieceColours);
+      if (ps.resultValid)
+        addColoursOf(snap->shapes, ps.resultId, resultColours);
+      if (!rulesThatMatterDiffer(pr->getColorConstraints(), ps.colorConstraints, pieceColours, resultColours)) {
+        pr->setColorConstraints(ps.colorConstraints);
+        continue;
+      }
+    }
     rebuild[p] = true;
     out.rebuiltProblems.push_back(p);
 
@@ -391,14 +442,6 @@ puzzleHistory_c::restored_t puzzleHistory_c::restore(puzzle_c * puzzle, const sn
 
   // --- colour palette ---
   puzzle->adoptColors(snap->colors);
-
-  // --- the pieces' play and bevel --- an edit like any other: what a
-  // tighter model drops stays dropped, as solutions are not snapshotted
-  // (front ends ask first, droppedByUndo / droppedByRedo)
-  if (snap->rotationModel)
-    puzzle->setRotationModel(*snap->rotationModel);
-  else
-    puzzle->clearRotationModel();
 
   for (unsigned int p = 0; p < snap->problems.size(); p++) {
     if (!rebuild[p])
@@ -429,6 +472,20 @@ puzzleHistory_c::restored_t puzzleHistory_c::restore(puzzle_c * puzzle, const sn
   }
   for (unsigned int p : out.rebuiltProblems)
     puzzle->getProblem(p)->swapSolveRecord(aside[p]);
+
+  /* the pieces: whether they turn, and their play and bevel -- an edit like
+   * any other, with the solve record back in place: what a tighter model
+   * drops stays dropped, as solutions are not snapshotted (front ends ask
+   * first, lostByUndo / lostByRedo) */
+  for (unsigned int p = 0; p < snap->problems.size(); p++) {
+    problem_c * pr = puzzle->getProblem(p);
+    const problemSnap_t & ps = snap->problems[p];
+    pr->setRotations(ps.rotations);
+    if (ps.rotationModel)
+      pr->setRotationModel(*ps.rotationModel);
+    else
+      pr->clearRotationModel();
+  }
   return out;
 }
 
@@ -569,6 +626,63 @@ puzzleHistory_c::undoResult_t puzzleHistory_c::undo(puzzle_c * puzzle) {
            snapshots[cursor + 1]->before };
 }
 
+/* The copy's problems stand in for the puzzle's by position, in the matching
+ * too: they carry the puzzle's names and objects, so that a problem and its
+ * twin pair as the puzzle's own would (PR 213's identities). */
+struct puzzleHistory_c::trial_t {
+  puzzle_c copy;
+  std::vector<const problem_c *> was;     // the copy's problems, at the puzzle's positions
+  std::vector<const void *> identities;   // the puzzle's problem each stands in for
+
+  explicit trial_t(const puzzle_c & puzzle) : copy(&puzzle) {
+    for (unsigned int i = 0; i < puzzle.getNumberOfProblems(); i++) {
+      was.push_back(copy.getProblem(i));
+      identities.push_back(puzzle.getProblem(i));
+      // a problem's copy is left unnamed (legacy's duplicate); the matching pairs by name
+      copy.getProblem(i)->setName(puzzle.getProblem(i)->getName());
+    }
+  }
+};
+
+/* The restore and the settling decide which problems lose what they hold
+ * (their matching of shapes and problems is not repeated here, so the
+ * answer cannot drift from what an undo does): run the restore on a copy,
+ * which leaves the solutions behind, and see whether a problem it removes,
+ * or one droppedBy() names, held any. One removed is collected before it
+ * goes, and no problem is made after that, so a pointer is never reused. */
+bool puzzleHistory_c::costsSolutions(const puzzle_c * puzzle, const snapshot_t * snap,
+                                     const snapshot_t & step) const {
+  std::vector<bool> holds(puzzle->getNumberOfProblems());
+  for (unsigned int i = 0; i < holds.size(); i++) {
+    const problem_c * pr = puzzle->getProblem(i);
+    // as btui::problemHasSolutions: an unknown state (an edit made the counts
+    // incomplete) with nothing saved holds nothing
+    const solveState_e st = pr->getSolveState();
+    holds[i] = pr->getNumberOfSavedSolutions() > 0 || st == SS_SOLVING || st == SS_SOLVED;
+  }
+  if (std::none_of(holds.begin(), holds.end(), [](bool h) { return h; }))
+    return false;
+
+  trial_t trial(*puzzle);
+  std::vector<const problem_c *> lost;
+  const restored_t restored = restore(&trial.copy, snap, &lost, &trial.identities);
+  for (unsigned int k : droppedBy(trial.copy, restored, step))
+    lost.push_back(trial.copy.getProblem(k));
+  for (unsigned int i = 0; i < trial.was.size(); i++)
+    if (holds[i] && std::find(lost.begin(), lost.end(), trial.was[i]) != lost.end())
+      return true;
+  return false;
+}
+
+bool puzzleHistory_c::undoCostsSolutions(const puzzle_c * puzzle) const {
+  // undo(): the snapshot before the step restored, the step settled
+  return canUndo() && costsSolutions(puzzle, snapshots[cursor - 1].get(), *snapshots[cursor]);
+}
+
+bool puzzleHistory_c::redoCostsSolutions(const puzzle_c * puzzle) const {
+  return canRedo() && costsSolutions(puzzle, snapshots[cursor + 1].get(), *snapshots[cursor + 1]);
+}
+
 puzzleHistory_c::undoResult_t puzzleHistory_c::redo(puzzle_c * puzzle) {
   if (!canRedo())
     return { NO_SHAPE, TAB_ENTITIES };
@@ -580,16 +694,42 @@ puzzleHistory_c::undoResult_t puzzleHistory_c::redo(puzzle_c * puzzle) {
            snapshots[cursor]->after };
 }
 
-unsigned int puzzleHistory_c::droppedByRestore(const puzzle_c & puzzle, const snapshot_t & snap) {
-  return puzzle.droppedByRotationModel(snap.rotationModel.value_or(rotationSettings_t{}.model));
+/* Which problem gets which snapshot entry is the restore's to say, so it runs
+ * on a copy, as in costsSolutions: paired by place, the undo of a delete
+ * would ask about a problem it leaves alone. */
+puzzleHistory_c::modelLoss_t puzzleHistory_c::lostByRestore(const puzzle_c & puzzle, const snapshot_t & snap) const {
+  modelLoss_t loss;
+  bool holds = false;
+  for (unsigned int i = 0; i < puzzle.getNumberOfProblems() && !holds; i++)
+    holds = puzzle.getProblem(i)->getNumberOfSavedSolutions() > 0 || puzzle.getProblem(i)->searchDependsOnRotationModel();
+  if (!holds)
+    return loss;
+
+  trial_t trial(puzzle);
+  restore(&trial.copy, &snap, nullptr, &trial.identities);
+  for (unsigned int p = 0; p < snap.problems.size(); p++) {
+    const auto it = std::find(trial.was.begin(), trial.was.end(), trial.copy.getProblem(p));
+    if (it == trial.was.end())
+      continue;                          // one the restore makes
+    const problem_c & pr = *puzzle.getProblem((unsigned int)(it - trial.was.begin()));
+    const problemSnap_t & ps = snap.problems[p];
+    /* no model before or after: only the default for turning or sliding
+     * pieces changes, and restore() leaves the solve record alone */
+    if (!ps.rotationModel && !pr.getRotationModel())
+      continue;
+    const rotationGeometry::model_t m = ps.rotationModel.value_or(defaultRotationModel(ps.rotations));
+    loss.dropped += pr.droppedByRotationModel(m);
+    loss.searches += pr.resetByRotationModel(m) ? 1 : 0;
+  }
+  return loss;
 }
 
-unsigned int puzzleHistory_c::droppedByUndo(const puzzle_c & puzzle) const {
-  return canUndo() ? droppedByRestore(puzzle, *snapshots[cursor - 1]) : 0;
+puzzleHistory_c::modelLoss_t puzzleHistory_c::lostByUndo(const puzzle_c & puzzle) const {
+  return canUndo() ? lostByRestore(puzzle, *snapshots[cursor - 1]) : modelLoss_t{};
 }
 
-unsigned int puzzleHistory_c::droppedByRedo(const puzzle_c & puzzle) const {
-  return canRedo() ? droppedByRestore(puzzle, *snapshots[cursor + 1]) : 0;
+puzzleHistory_c::modelLoss_t puzzleHistory_c::lostByRedo(const puzzle_c & puzzle) const {
+  return canRedo() ? lostByRestore(puzzle, *snapshots[cursor + 1]) : modelLoss_t{};
 }
 
 puzzleHistory_c::keep_e puzzleHistory_c::keepDiscarded(discarded_t && d) {
@@ -629,34 +769,41 @@ long puzzleHistory_c::solutionsKept(void) const {
   return held;
 }
 
+std::vector<unsigned int> puzzleHistory_c::droppedBy(const puzzle_c & puzzle, const restored_t & restored,
+                                                     const snapshot_t & step) {
+  const unsigned int count = puzzle.getNumberOfProblems();
+  // the step's records go back (undo) or out again (redo): those lose nothing
+  std::vector<bool> settled(count, false);
+  for (const auto & kept : step.discarded)
+    if (kept.first < count)
+      settled[kept.first] = true;
+  std::vector<unsigned int> dropped;
+  for (unsigned int k = 0; k < count; k++) {
+    if (settled[k])
+      continue;
+    const problem_c * pr = puzzle.getProblem(k);
+    const bool rebuilt = std::find(restored.rebuiltProblems.begin(), restored.rebuiltProblems.end(), k)
+                         != restored.rebuiltProblems.end();
+    if (rebuilt || std::any_of(restored.changedShapes.begin(), restored.changedShapes.end(),
+                               [pr](unsigned int s) { return pr->usesShape(s); }))
+      dropped.push_back(k);
+  }
+  return dropped;
+}
+
 void puzzleHistory_c::settleSolutions(puzzle_c * puzzle, const restored_t & restored, snapshot_t & step) {
+  /* the solutions the others held no longer fit them; found first, while
+   * the step's records still name the problems they settle */
+  const std::vector<unsigned int> dropped = droppedBy(*puzzle, restored, step);
   /* the solutions the step kept go back (undo) or out again (redo); the
    * step's problems are the restored state's, a voxel edit or a change to
    * what a problem asks for keeps them */
-  std::vector<bool> settled(puzzle->getNumberOfProblems(), false);
   for (auto & [problem, record] : step.discarded)
-    if (problem < puzzle->getNumberOfProblems()) {
+    if (problem < puzzle->getNumberOfProblems())
       puzzle->getProblem(problem)->swapSolveRecord(record);
-      settled[problem] = true;
-    }
   recount(step);   // it holds what the problems held
-  /* the others the restore rebuilt or that use a shape it changed: theirs
-   * no longer fit */
-  for (unsigned int k : restored.rebuiltProblems)
-    if (k < puzzle->getNumberOfProblems() && !settled[k])
-      puzzle->getProblem(k)->removeAllSolutions();
-  if (restored.changedShapes.empty())
-    return;
-  for (unsigned int k = 0; k < puzzle->getNumberOfProblems(); k++) {
-    if (settled[k])
-      continue;
-    problem_c * pr = puzzle->getProblem(k);
-    for (unsigned int s : restored.changedShapes)
-      if (pr->usesShape(s)) {
-        pr->removeAllSolutions();
-        break;
-      }
-  }
+  for (unsigned int k : dropped)
+    puzzle->getProblem(k)->removeAllSolutions();
 }
 
 void puzzleHistory_c::markSaved(void) {

@@ -104,6 +104,10 @@ public:
   btui::VoxelStyle voxelStyleValue(void) const;
   btui::ShapePalette shapeColoursValue(void) const;
   btui::Antialiasing antialiasingValue(void) const;
+  /* Display ▸ Voxel colour (C06), the Entities and Solver views': set by the
+   * Display menu (ViewportController::colourView), told by colourViewChanged */
+  btui::ColorMode colourViewValue(void) const;
+  void setColourViewValue(btui::ColorMode v);
 
   QString theme(void) const;
   void setTheme(const QString & v);
@@ -178,6 +182,7 @@ public:
 signals:
 
   void changed(void);
+  void colourViewChanged(void);
 
 private:
 

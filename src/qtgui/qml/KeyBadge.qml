@@ -3,7 +3,9 @@ import BurrTools.Ui
 
 // PR-15 KeyBadge: a key cap for hints and the shortcuts list.
 Rectangle {
+    id: root
     property alias text: label.text
+    property bool silent: false      // not read by assistive tech (a hint faded out)
     implicitWidth: label.implicitWidth + 8
     implicitHeight: label.implicitHeight + 3
     radius: 4
@@ -11,6 +13,7 @@ Rectangle {
     border.color: Theme.line2
     Text {
         id: label
+        Accessible.ignored: root.silent
         anchors.centerIn: parent
         anchors.verticalCenterOffset: -0.5
         color: Theme.text

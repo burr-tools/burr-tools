@@ -25,6 +25,8 @@ import BurrTools.Ui
 //   └────┴──────────────────────────────────────────────────────┘
 //   ⑦ until the first frame: this outline, no text
 //   ⑧ the dialogs, each made when first opened
+//   ⑨ the Solver's right card's left edge, while Movements is open: a line
+//     on hover, dragged it widens the card (the left card a rail meanwhile)
 ApplicationWindow {
     id: win
     objectName: "shell.window"
@@ -121,6 +123,7 @@ ApplicationWindow {
                                       || shown(vectorDialog) || shown(imageDialog)
                                       || shown(shortcutsDialog) || shown(updateDialog)
                                       || shown(solutionsDialog) || shown(setRangeDialog)
+                                      || shown(removeSolutionsDialog)
                                       || chooserShown()
                                       || messageShown(discardDialog) || messageShown(messageDialog)
                                       || messageShown(internalErrorDialog)
@@ -349,10 +352,14 @@ ApplicationWindow {
                          * every piece and shape). The queue makes them a second after the
                          * start (after the lists, App's first job), one card at a time, each over several frames (an
                          * asynchronous Loader: a few ms a frame); or at once, when Puzzle
-                         * shows first. Then they are kept. */
+                         * shows first. Then they are kept. The Solver's two follow, the
+                         * same way. */
                         readonly property bool puzzleShown: ws === LayoutController.Puzzle
+                        readonly property bool solverShown: ws === LayoutController.Solver
                         BuildJob { id: puzzleLeftJob; queue: App.builds; waits: true; needed: body.puzzleShown }
                         BuildJob { id: puzzleRightJob; queue: App.builds; waits: true; needed: body.puzzleShown }
+                        BuildJob { id: solverLeftJob; queue: App.builds; waits: true; needed: body.solverShown }
+                        BuildJob { id: solverRightJob; queue: App.builds; waits: true; needed: body.solverShown }
                         // the swap's bindings settle first, then the keyboard follows
                         readonly property bool leftRail: App.layout.leftShownAsRail
                         readonly property bool rightRail: App.layout.rightShownAsRail
@@ -383,15 +390,15 @@ ApplicationWindow {
                                     PuzzleLeftCard { onSetRangeRequested: win.showDialog(setRangeDialog) }
                                 }
                             }
-                            PlaceholderCard {
-                                objectName: "solver.left"
+                            Loader {
+                                objectName: "solver.left.loader"
                                 anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
                                 width: leftSlot.cardWidth
+                                active: solverLeftJob.granted
+                                asynchronous: !solverLeftJob.needed
+                                onStatusChanged: if (status !== Loader.Loading) solverLeftJob.finish()
                                 visible: body.ws === LayoutController.Solver && !App.layout.leftShownAsRail
-                                title: qsTr("Solver")
-                                collapseIcon: "panelL"
-                                onCollapseClicked: App.layout.leftCollapsed = true
-                                note: qsTr("Search set-up and the run controls arrive with the Solver phase.")
+                                sourceComponent: Component { SolverLeftCard {} }
                             }
                             CollapsedRail {
                                 objectName: "workspace.left.rail"
@@ -419,6 +426,12 @@ ApplicationWindow {
                             id: centre
                             anchors { left: leftSlot.right; leftMargin: Theme.cardGap; right: rightSlot.left; rightMargin: Theme.cardGap
                                       top: parent.top; bottom: parent.bottom }
+                            // the player's Analyse gave up the keyboard: to the list, or to Manage
+                            onSolverFocusAway: (hidden) => {
+                                const card = solverRightLoader.item as SolverRightCard
+                                if (card)
+                                    card.focusAfterAnalyse(hidden)
+                            }
                         }
 
                         CardSlot { // ⑤
@@ -442,15 +455,25 @@ ApplicationWindow {
                                 visible: body.ws === LayoutController.Puzzle && !App.layout.rightShownAsRail
                                 sourceComponent: Component { PuzzleRightCard {} }
                             }
-                            PlaceholderCard {
-                                objectName: "solver.right"
+                            Loader {
+                                id: solverRightLoader
+                                objectName: "solver.right.loader"
                                 anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
                                 width: rightSlot.cardWidth
+                                active: solverRightJob.granted
+                                asynchronous: !solverRightJob.needed
+                                onStatusChanged: if (status !== Loader.Loading) solverRightJob.finish()
                                 visible: body.ws === LayoutController.Solver && !App.layout.rightShownAsRail
-                                title: qsTr("Solutions")
-                                collapseIcon: "panelR"
-                                onCollapseClicked: App.layout.rightCollapsed = true
-                                note: qsTr("The solution list and the disassembly player arrive with the Solver phase.")
+                                sourceComponent: Component {
+                                    SolverRightCard {
+                                        onRemoveRequested: (kind) => win.askRemoveSolutions(kind)
+                                        onExportRequested: {
+                                            App.stl.solutionShapes = App.solver.selectedShapes()
+                                            App.stl.solutionProblem = App.solver.problem
+                                            win.showDialog(stlDialog)
+                                        }
+                                    }
+                                }
                             }
                             CollapsedRail {
                                 objectName: "workspace.right.rail"
@@ -485,6 +508,47 @@ ApplicationWindow {
                                 ]
                             }
                         }
+
+                        // the right card's edge, in the gap before it
+                        Item { // ⑨
+                            id: rightEdge
+                            objectName: "workspace.right.resize"
+                            visible: App.layout.rightResizable
+                            x: rightSlot.x - Theme.cardGap / 2 - width / 2
+                            width: Theme.cardEdgeHit
+                            anchors { top: parent.top; bottom: parent.bottom }
+                            z: 1
+                            Accessible.ignored: true    // the mouse's; the card's width is no setting
+                            property real startWidth: 0
+                            // the drag's way left, read through a binding (the handler's own
+                            // signal is not named after the property)
+                            readonly property real dragX: edgeDrag.activeTranslation.x
+                            // once the start is known (set as the drag becomes active)
+                            onDragXChanged: if (rightSlot.dragging) App.layout.dragRightWidth(rightEdge.startWidth - rightEdge.dragX)
+                            Rectangle {
+                                objectName: "workspace.right.resize.line"
+                                anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; bottom: parent.bottom }
+                                width: Theme.cardEdgeLine
+                                radius: width / 2
+                                color: Theme.accent
+                                opacity: edgeDrag.active ? 1 : edgeHover.hovered ? 0.6 : 0
+                                Behavior on opacity { NumberAnimation { duration: Theme.durSwitch } }
+                            }
+                            HoverHandler { id: edgeHover; cursorShape: Qt.SplitHCursor }
+                            DragHandler {
+                                id: edgeDrag
+                                target: null
+                                yAxis.enabled: false
+                                cursorShape: Qt.SplitHCursor
+                                onActiveChanged: {
+                                    rightSlot.dragging = edgeDrag.active
+                                    if (edgeDrag.active)
+                                        rightEdge.startWidth = App.layout.rightWidth
+                                    else
+                                        App.layout.keepRightWidth()
+                                }
+                            }
+                        }
                     }
 
                     StatusBar { // ⑥
@@ -510,6 +574,7 @@ ApplicationWindow {
     Loader { id: importAssembliesDialog; active: false; source: "ImportAssembliesDialog.qml" }
     Loader { id: statusDialog; active: false; source: "StatusDialog.qml" }
     Loader { id: stlDialog; active: false; source: "StlExportDialog.qml" }
+    Loader { id: optimizeDialog; active: false; source: "OptimizeTurnsDialog.qml" }
     Loader { id: vectorDialog; active: false; source: "VectorExportDialog.qml" }
     Loader { id: imageDialog; active: false; source: "ImageExportDialog.qml" }
     Loader { id: shortcutsDialog; active: false; source: "KeyboardShortcutsDialog.qml" }
@@ -531,8 +596,73 @@ ApplicationWindow {
         }
     }
 
+    // Puzzle ▸ Movement: less play or bevel drops the disassemblies that turn (PuzzleController::setRotationModel)
+    Loader {
+        id: rotationDropDialog
+        active: false
+        sourceComponent: Component {
+            ConfirmDialog {
+                objectName: "puzzle.rotationDropDialog"
+                onConfirmed: App.puzzle.confirmRotationModel()
+            }
+        }
+    }
+
+    // Undo or Redo back to less play or bevel drops the disassemblies that turn (DocumentController::mayDropTurns)
+    Loader {
+        id: turnsDropDialog
+        active: false
+        sourceComponent: Component {
+            ConfirmDialog {
+                objectName: "shell.turnsDropDialog"
+                property bool answered: false
+                onAboutToShow: answered = false
+                onConfirmed: { answered = true; App.document.resolveTurnsDrop(true) }
+                onClosed: if (!answered) App.document.resolveTurnsDrop(false)
+            }
+        }
+    }
+
+    // Manage ▸ Remove assemblies (C20, PR-32): solution deletion is not undoable
+    Loader {
+        id: removeSolutionsDialog
+        active: false
+        sourceComponent: Component {
+            ConfirmDialog {
+                objectName: "solver.removeDialog"
+                onConfirmed: App.solver.removeSolutions(win.removeKind)
+                onClosed: {
+                    App.solver.previewRemove = -1
+                    // the keyboard back where it was (the list), once the dialog has let go
+                    Qt.callLater(win.restoreRemoveFocus)
+                }
+            }
+        }
+    }
+    property int removeKind: -1
+    property Item removeReturnFocus: null
+    function restoreRemoveFocus(): void {
+        const it = win.removeReturnFocus
+        win.removeReturnFocus = null
+        if (it !== null && it.visible && it.enabled)
+            it.forceActiveFocus(App.keyboardCues.navigating ? Qt.TabFocusReason : Qt.OtherFocusReason)
+    }
+    function askRemoveSolutions(kind: int): void {
+        const n = App.solver.removeCount(kind)
+        if (n <= 0)
+            return
+        removeSolutionsDialog.active = true
+        const d = removeSolutionsDialog.item as ConfirmDialog
+        win.removeKind = kind
+        win.removeReturnFocus = win.activeFocusItem
+        App.solver.previewRemove = kind
+        d.ask(n === 1 ? qsTr("Delete 1 solution?") : qsTr("Delete %1 solutions?").arg(n),
+              qsTr("The selected solutions are removed from the problem. Deleted solutions cannot be restored; solving the problem again finds them."),
+              qsTr("Delete"))
+    }
+
     function closeConfirmations() {
-        for (const l of [solutionsDialog])
+        for (const l of [solutionsDialog, removeSolutionsDialog, rotationDropDialog, turnsDropDialog])
             if (shown(l))
                 (l.item as Dialog).close()
     }
@@ -742,6 +872,11 @@ ApplicationWindow {
         function onQuitApproved() { win.saveGeometry(); win.quitApproved = true; Qt.quit() }
         function onMessageRequested(title: string, text: string) { win.showMessage(title, text) }
     }
+    Connections {
+        target: App.solver
+        function onMessageRequested(title: string, text: string) { win.showMessage(title, text) }
+        function onOptimizeRequested() { win.showDialog(optimizeDialog) }
+    }
 
     Connections {
         target: App.commands
@@ -766,7 +901,20 @@ ApplicationWindow {
     }
 
     Connections {
+        target: App.puzzle
+        function onRotationDropRequested(title: string, text: string, confirm: string) {
+            // the semicolon: a line that starts with ( goes on from the one before
+            rotationDropDialog.active = true;
+            (rotationDropDialog.item as ConfirmDialog).ask(title, text, confirm)
+        }
+    }
+
+    Connections {
         target: App.document
+        function onTurnsDropRequested(title: string, text: string, confirm: string) {
+            turnsDropDialog.active = true;
+            (turnsDropDialog.item as ConfirmDialog).ask(title, text, confirm)
+        }
         function onSolutionsWarningRequested(tooBigToKeep: bool) {
             solutionsDialog.active = true
             const d = solutionsDialog.item as ConfirmDialog
@@ -775,8 +923,8 @@ ApplicationWindow {
                       qsTr("This edit removes the stored solutions of the problems it touches. Undo usually brings them back, but these are too large to keep in memory, so they are lost, and saving then removes them from the file. Solving the problem again finds them."),
                       qsTr("Continue"))
             else
-                d.ask(qsTr("Edits remove stored solutions"),
-                      qsTr("This edit removes the stored solutions of the problems it touches, and saving then removes them from the file. Solving the problem again finds them; Undo does not bring them back.\n\nThis warning appears once a session. Later edits like it remove solutions without asking."),
+                d.ask(qsTr("Changes remove stored solutions"),
+                      qsTr("This change removes the stored solutions of the problems it touches, and saving then removes them from the file. Solving the problem again finds them; Undo and Redo do not bring them back.\n\nThis warning appears once a session. Later edits, undos and redos like it remove solutions without asking."),
                       qsTr("Continue"))
         }
     }

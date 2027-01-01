@@ -33,7 +33,7 @@ endif
 # targets a later one, qt_macos_deployment_target (below, beside Qt).
 #
 # These are global rather than project arguments deliberately: meson subprojects
-# (catch2, libpng on macOS/Windows, and zlib on Windows) do not inherit add_project_arguments, so
+# (catch2, zlib-ng, libpng on macOS/Windows, and zlib on Windows) do not inherit add_project_arguments, so
 # with those their objects get built for the host's macOS version and linked into
 # a binary declaring an older minimum. The CMake subproject (fltk) inherits
 # neither and is handled separately, where it is configured below.
@@ -197,6 +197,8 @@ gui_src = [
   # the piece colours, which src/gui/piececolor.cpp wraps
   'src/uicore/palette.cpp',
   'src/uicore/okhsl.cpp',
+  # Export Solution to STL's file names (src/gui/stlexportsolution.cpp)
+  'src/uicore/stlnames.cpp',
 ]
 
 # Vendored third-party C sources, built separately so that their warnings can be
@@ -224,6 +226,30 @@ endif
 # Header-only; marked as a system include so its internals never trip
 # -Werror in the release jobs.
 json_dep = dependency('nlohmann_json', include_type: 'system')
+
+# XML parser (src/tools/xml.cpp and src/lib/ loaders). Static, so the
+# executables and the Python module need nothing at run time. Its own
+# sources trip GCC's -Wuninitialized on MSYS2, so the subproject build
+# is exempt from --werror.
+pugixml_dep = dependency('pugixml', include_type: 'system',
+  default_options: ['default_library=static', 'werror=false'])
+
+# SIMD-accelerated gzip I/O for .xmpuzzle files (src/tools/gzstream.cpp).
+# Always build the vendored subproject statically in native zng_* mode
+# (zlib-compat=false) so release binaries never pick up an unshipped system
+# shared libz-ng and symbols never collide with system zlib, libpng, Qt6, or
+# FLTK's bundled zlib. b_lto=false: its meson.build refuses LTO (it picks SIMD
+# code at run time), which would fail the whole configure under -Db_lto=true.
+zlib_ng_dep = subproject('zlib-ng',
+  default_options: [
+    'default_library=static',
+    'zlib-compat=false',
+    'gzfileop=true',
+    'tests=disabled',
+    'b_lto=false',
+    'werror=false',
+    'warning_level=0',
+  ]).get_variable('zlib_ng_dep').as_system()
 
 # The update check's HTTPS backend; see src/tools/httpget.h.
 if host_machine.system() == 'darwin'
@@ -354,12 +380,12 @@ endif
 
 # Manifold (https://github.com/elalish/manifold): the boolean / Minkowski
 # engine behind the chamfered STL export of the non-cube grids. Built from
-# the wrap as a static library, without its 2D cross-section part (which
-# would pull in Clipper2), its tests or its parallel backend.
+# the wrap as a static library, without its tests, its C bindings or its
+# parallel backend.
 cmake_mf = import('cmake')
 manifold_opts = cmake_mf.subproject_options()
 manifold_opts.add_cmake_defines({
-  'MANIFOLD_CROSS_SECTION': 'OFF',
+  'MANIFOLD_CBIND': 'OFF',
   'MANIFOLD_TEST': 'OFF',
   'MANIFOLD_PAR': 'OFF',
   'MANIFOLD_PYBIND': 'OFF',
@@ -384,20 +410,20 @@ version_h = configure_file(output: 'version.h', configuration: version_conf)
 libburr_core = static_library('burr_core',
   tools_src + halfedge_src + libburr_src,
   include_directories: inc,
-  dependencies: [thread_dep, zlib_dep, manifold_dep],
+  dependencies: [thread_dep, zlib_ng_dep, manifold_dep, pugixml_dep],
 )
 
 burrtxt_exe = executable('burrTxt', ['src/burrTxt.cpp'],
   include_directories: inc,
   link_with: libburr_core,
   link_args: legacy_link_args,
-  dependencies: [thread_dep, zlib_dep, manifold_dep])
+  dependencies: [thread_dep, manifold_dep])
 
 burrtxt2_exe = executable('burrTxt2', ['src/burrTxt2.cpp'],
   include_directories: inc,
   link_with: libburr_core,
   link_args: legacy_link_args,
-  dependencies: [thread_dep, zlib_dep, manifold_dep])
+  dependencies: [thread_dep, manifold_dep])
 
 # get_supported_arguments so these stay a no-op on compilers without the flag
 vendored_gui_lib = static_library('vendored_gui', vendored_gui_src,
@@ -411,7 +437,7 @@ vendored_gui_lib = static_library('vendored_gui', vendored_gui_src,
             '-Wno-implicit-fallthrough',
             '-Wno-maybe-uninitialized',
           ),
-          dependencies: [zlib_dep, gl_dep, glu_dep, libpng_dep],
+          dependencies: [gl_dep, glu_dep, libpng_dep],
 	  )
 
 vendored_lua_lib = static_library('vendored_lua', lua_src,
@@ -445,6 +471,8 @@ libburr_uicore = static_library('burr_uicore', [
     'src/uicore/gridcells.cpp',
     'src/uicore/imagepages.cpp',
     'src/uicore/layoutmodel.cpp',
+    'src/uicore/movementtree.cpp',
+    'src/uicore/turnoptimizer.cpp',
     'src/uicore/palette.cpp',
     'src/uicore/okhsl.cpp',
     'src/uicore/shapecolours.cpp',
@@ -456,6 +484,9 @@ libburr_uicore = static_library('burr_uicore', [
     'src/uicore/settingsstore.cpp',
     'src/uicore/shapelist.cpp',
     'src/uicore/shapeops.cpp',
+    'src/uicore/solutionscene.cpp',
+    'src/uicore/solver.cpp',
+    'src/uicore/stlnames.cpp',
     'src/uicore/vecmath.cpp',
     'src/uicore/vectorexport.cpp',
     'src/uicore/viewcube.cpp',
@@ -465,7 +496,7 @@ libburr_uicore = static_library('burr_uicore', [
   ],
   include_directories: inc,
   link_with: libburr_core,
-  dependencies: [thread_dep, zlib_dep],
+  dependencies: [thread_dep],
 )
 
 uicore_test_src = [
@@ -477,6 +508,8 @@ uicore_test_src = [
   'test/test_ui_drawcolours.cpp',
   'test/test_ui_gridcells.cpp',
   'test/test_ui_layoutmodel.cpp',
+  'test/test_ui_movementtree.cpp',
+  'test/test_ui_turnoptimizer.cpp',
   'test/test_ui_palette.cpp',
   'test/test_ui_shapecolours.cpp',
   'test/test_ui_problemlist.cpp',
@@ -486,6 +519,9 @@ uicore_test_src = [
   'test/test_ui_settingsstore.cpp',
   'test/test_ui_shapelist.cpp',
   'test/test_ui_shapeops.cpp',
+  'test/test_ui_solutionscene.cpp',
+  'test/test_ui_solver.cpp',
+  'test/test_ui_stlnames.cpp',
   'test/test_ui_vectorexport.cpp',
   'test/test_ui_viewcube.cpp',
   'test/test_ui_vocabulary.cpp',
@@ -516,7 +552,7 @@ test_burrtools = executable('test_burrtools',
   include_directories: inc,
   link_with: [libburr_core, libburr_uicore],
   link_args: legacy_link_args,
-  dependencies: [thread_dep, zlib_dep, catch2_dep, manifold_dep, json_dep],
+  dependencies: [thread_dep, catch2_dep, manifold_dep, json_dep, pugixml_dep],
 )
 
 # The suite is split so the everyday loop stays quick. Everything except the
@@ -575,7 +611,7 @@ if not python_opt.disabled()
         include_directories: inc,
         link_with: libburr_core,
         link_args: legacy_link_args,
-        dependencies: [pybind11_dep, thread_dep, zlib_dep],
+        dependencies: [pybind11_dep, thread_dep],
       )
 
       # in the fast suite: it runs in a fraction of a second, and leaving it
@@ -764,7 +800,7 @@ if qt6_dep.found()
     link_args: qtgui_static_link_args + qt_macos_args + qtgui_plist_args,
     link_depends: qtgui_plist,
     build_rpath: qt_build_rpath,
-    dependencies: [qt6_dep, thread_dep, zlib_dep, manifold_dep, qtgui_platform_deps, json_dep, httpget_dep],
+    dependencies: [qt6_dep, thread_dep, manifold_dep, qtgui_platform_deps, json_dep, httpget_dep],
     win_subsystem: 'windows',
   )
 

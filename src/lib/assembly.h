@@ -33,7 +33,7 @@
 class problem_c;
 class voxel_c;
 class xmlWriter_c;
-class xmlParser_c;
+namespace pugi { class xml_node; }
 
 /**
  * this class contains the information for the placement of
@@ -215,7 +215,7 @@ public:
   /**
    * load the assembly from xml file
    */
-  assembly_c(xmlParser_c & pars, unsigned int pieces, const gridType_c * gt);
+  assembly_c(const pugi::xml_node & node, unsigned int pieces, const gridType_c * gt);
 
   /** used to save to XML */
   void save(xmlWriter_c & xml) const;

@@ -53,6 +53,11 @@ struct SceneFrame {
    * strength where they are in front, faint where voxels hide them */
   std::vector<btui::MeshVertex> ghostFaces;
   std::vector<btui::LineSeg> ghostLines;
+  /* the Solver's wireframe outlines over the solids (Show through solid
+   * pieces): drawn as the ghosts' lines are, but in the strength of the
+   * mesh's own edges, so where nothing hides them they look as the same
+   * outlines depth-tested (ShapeMesh::edges) do */
+  std::vector<btui::LineSeg> wireLines;
   /* a Transform button's hint (C04; legacy previewTransform): over
    * everything at full strength, voxels in front or not */
   std::vector<btui::LineSeg> hintLines;
