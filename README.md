@@ -136,7 +136,7 @@ Have fun.
 ---
 
 * [Build Instructions](BUILD.md)
-* [User Guide](https://burrtools.sourceforge.net/gui-doc/toc.html) (its
+* [User Guide](https://burr-tools.github.io/guide/) (its
   pictures show the legacy program)
 * [Library documentation](https://burr-tools.github.io/burr-tools/) — the
   Doxygen API reference, regenerated from `master` on every push. Run

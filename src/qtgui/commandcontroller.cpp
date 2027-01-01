@@ -44,8 +44,8 @@ using btui::Command;
 
 namespace {
 
-  // the user guide legacy opens (src/gui/platform.cpp)
-  const char * const userGuideUrl = "https://burrtools.sourceforge.net/gui-doc/toc.html";
+  // the user guide on the project's site (legacy opens the old one, on SourceForge)
+  const char * const userGuideUrl = "https://burr-tools.github.io/guide/";
 
   QString str(std::string_view s) {
     return QString::fromUtf8(s.data(), qsizetype(s.size()));

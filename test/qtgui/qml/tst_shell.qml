@@ -1163,11 +1163,61 @@ The puzzle was saved as X.")
         App.commands.trigger("about")
         const d = dialog("shell.about.dialog")
         tryCompare(d, "opened", true)
-        const text = findChild(d.contentItem, "shell.about.text")
+        const text = findChild(d.contentItem, "shell.about.version")
         compare(findChild(d.contentItem, "shell.about.icon").status, Image.Ready)
         verify(App.version.length > 0)
         verify(text.text.indexOf("BurrTools " + App.version) >= 0, text.text)
         mouseClick(findChild(d.footer, "shell.about.close"))
+        tryCompare(d, "visible", false)
+    }
+
+    // what the GPL asks a program with windows to say (its section 5d)
+    function test_aboutHasTheLicencesNotice() {
+        App.commands.trigger("about")
+        const d = dialog("shell.about.dialog")
+        tryCompare(d, "opened", true)
+        const notice = findChild(d.contentItem, "shell.about.licence").text
+        for (const words of ["© 2003", "the BurrTools contributors", "share", "General Public License", "no warranty"])
+            verify(notice.indexOf(words) >= 0, words + ": " + notice)
+        d.close()
+        tryCompare(d, "visible", false)
+    }
+
+    function test_aboutsLinksOpenTheirPages() {
+        const pages = [["shell.about.download", "https://burr-tools.github.io/download/"],
+                       ["shell.about.licence.link", "https://www.gnu.org/licenses/gpl-3.0.html"],
+                       ["shell.about.people.link", "https://github.com/burr-tools/burr-tools/blob/master/COPYRIGHT"],
+                       ["shell.about.software.link", "https://github.com/burr-tools/burr-tools/blob/master/THIRD-PARTY.md"]]
+        win.requestActivate()
+        tryCompare(win, "active", true)
+        // a low window: what Tab reaches scrolls into view
+        win.minimumHeight = 432
+        win.height = 432
+        App.commands.trigger("about")
+        const d = dialog("shell.about.dialog")
+        tryCompare(d, "opened", true)
+        tryVerify(() => findChild(d.footer, "shell.about.close").activeFocus, 1000)
+        const view = findChild(d, "shell.about.view")
+        tryVerify(() => view.contentHeight > view.height, 2000)
+        TestLinks.clear()
+        for (const [name, page] of pages) {
+            const link = findChild(d.contentItem, name)
+            compare(link.Accessible.role, Accessible.Link, name)
+            for (let i = 0; i < pages.length + 1 && !link.activeFocus; i++)
+                keyClick(Qt.Key_Tab)
+            verify(link.activeFocus, name)
+            tryVerify(() => {
+                const y = link.mapToItem(view, 0, 0).y
+                return y >= 0 && y + link.height <= view.height + 1
+            }, 1000, name)
+            keyClick(Qt.Key_Return)         // opens the page, and the dialog stays
+            compare(TestLinks.opened[TestLinks.opened.length - 1], page)
+            verify(d.opened)
+            mouseClick(link)
+            compare(TestLinks.opened[TestLinks.opened.length - 1], page)
+        }
+        compare(TestLinks.opened.length, 2 * pages.length)
+        d.close()
         tryCompare(d, "visible", false)
     }
 

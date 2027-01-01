@@ -17,7 +17,9 @@
 #include <QKeyEvent>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QDesktopServices>
 #include <QTemporaryDir>
+#include <QUrl>
 
 #include <cstring>
 #include <vector>
@@ -45,6 +47,31 @@ public:
   }
 };
 
+/* Web pages the tests ask for (BurrTools.Test TestLinks): kept here, never
+ * opened in a browser. */
+class TestLinks : public QObject {
+  Q_OBJECT
+  Q_PROPERTY(QStringList opened MEMBER m_opened NOTIFY changed FINAL)
+
+public:
+  Q_INVOKABLE void clear(void) {
+    m_opened.clear();
+    emit changed();
+  }
+
+public slots:
+  void open(const QUrl & url) {
+    m_opened << url.toString();
+    emit changed();
+  }
+
+signals:
+  void changed(void);
+
+private:
+  QStringList m_opened;
+};
+
 class Setup : public QObject {
   Q_OBJECT
 
@@ -62,6 +89,9 @@ public slots:
     QFontInfo(QFont(QStringLiteral("Sans Serif"))).family();
     qmlRegisterSingletonInstance("BurrTools.Test", 1, 0, "Snapshots", &m_snapshots);
     qmlRegisterSingletonInstance("BurrTools.Test", 1, 0, "TestKeys", &m_keys);
+    qmlRegisterSingletonInstance("BurrTools.Test", 1, 0, "TestLinks", &m_links);
+    for (const char * scheme : {"https", "http"})
+      QDesktopServices::setUrlHandler(QString::fromLatin1(scheme), &m_links, "open");
     m_app = std::make_unique<App>(m_dir.filePath(QStringLiteral("settings.rc")),
                                   m_dir.filePath(QStringLiteral("legacy.rc")));
   }
@@ -75,6 +105,7 @@ private:
   QTemporaryDir m_dir;
   Snapshots m_snapshots;
   TestKeys m_keys;
+  TestLinks m_links;
   std::unique_ptr<App> m_app;
 };
 

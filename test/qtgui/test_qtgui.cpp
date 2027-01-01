@@ -2293,7 +2293,7 @@ private slots:
     // the help link is the user guide's
     c->trigger(QStringLiteral("help.guide"));
     QCOMPARE(links.urls.size(), 1);
-    QCOMPARE(links.urls.first().host(), QStringLiteral("burrtools.sourceforge.net"));
+    QCOMPARE(links.urls.first(), QUrl(QStringLiteral("https://burr-tools.github.io/guide/")));
   }
 
   void aDisabledOrUnknownCommandDoesNothing() {

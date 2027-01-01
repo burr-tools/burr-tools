@@ -26,7 +26,7 @@ BEGIN
       VALUE "FileDescription", "BurrTools"
       VALUE "FileVersion", BT_VERSION_TEXT
       VALUE "InternalName", "burrtools"
-      VALUE "LegalCopyright", "GNU General Public License, version 2 or later"
+      VALUE "LegalCopyright", "Copyright (C) 2003-2027 the BurrTools contributors. GNU General Public License, version 3"
       VALUE "OriginalFilename", "burrtools.exe"
       VALUE "ProductName", "BurrTools"
       VALUE "ProductVersion", BT_VERSION_TEXT

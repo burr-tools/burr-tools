@@ -19,6 +19,9 @@ A new program:
   colours are in the 3D view's Display menu.
 - A puzzle file dropped anywhere on the window opens there, or in a new window.
 - A new icon, for the program, its windows and its puzzle files.
+- Help > About says who made BurrTools and what it is built with, and its links
+  open the download page, the licence and the full lists. Help > User guide opens
+  the guide on burr-tools.github.io.
 - File > Settings > Open puzzle files with BurrTools (Windows and Linux): puzzle
   files open with a double click and have BurrTools's icon. On Linux it also
   adds BurrTools to the desktop's menu. On macOS the app does this by itself.
