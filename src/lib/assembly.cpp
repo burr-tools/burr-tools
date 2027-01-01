@@ -27,6 +27,9 @@
 
 #include "../tools/xml.h"
 
+#include <pugixml.hpp>
+#include <algorithm>
+
 void mirrorInfo_c::addPieces(unsigned int p1, unsigned int p2, unsigned char trans) {
   entry e;
   e.pc1 = p1;
@@ -48,30 +51,30 @@ bool mirrorInfo_c::getPieceInfo(unsigned int p, unsigned int * p_out, unsigned c
 }
 
 
-assembly_c::assembly_c(xmlParser_c & pars, unsigned int pieces, const gridType_c * gt) : sym(gt->getSymmetries())
+assembly_c::assembly_c(const pugi::xml_node & node, unsigned int pieces, const gridType_c * gt) : sym(gt->getSymmetries())
 {
-  pars.require(xmlParser_c::START_TAG, "assembly");
+  xmlRequireNode(node, "assembly");
 
-  pars.next();
-  pars.require(xmlParser_c::TEXT, "");
-  std::string str = pars.getText();
-  pars.next();
-  pars.require(xmlParser_c::END_TAG, "assembly");
+  const std::string str = xmlRequireText(node, "assembly requires text content");
 
   int x, y, z, trans, state, sign;
 
   x = y = z = trans = state = 0;
   sign = 1;
 
-  for (unsigned int pos = 0; pos < str.length(); pos++)
+  /* the count comes from the file: no more than the text can hold, where the
+   * shortest placement is "x" and a space */
+  placements.reserve(std::min<size_t>(pieces, str.size() / 2 + 1));
+
+  for (const char * p = str.c_str(); *p; ++p)
   {
-    char c = str[pos];
+    char c = *p;
 
     if (c == ' ') {
       if (state == 3) {
 
         if ((trans != UNPLACED_TRANS) && ((trans < 0) || ((unsigned int)trans >= sym->getNumTransformations())))
-          pars.exception("transformations need to be between 0 and NUM_TRANSFORMATIONS");
+          xmlError(node, "transformations need to be between 0 and NUM_TRANSFORMATIONS");
 
         placements.push_back(placement_c(trans, x, y, z));
         x = y = z = trans = state = 0;
@@ -89,12 +92,12 @@ assembly_c::assembly_c(xmlParser_c & pars, unsigned int pieces, const gridType_c
     } else {
 
       if ((c != '-') && ((c < '0') || (c > '9')))
-        pars.exception("non number character found where number is expected");
+        xmlError(node, "non number character found where number is expected");
 
       switch(state) {
       case 0:
         if (c == '-') {
-          if (x) pars.exception("assembly placements minus in number");
+          if (x) xmlError(node, "assembly placements minus in number");
           sign = -1;
         } else {
           x *= 10;
@@ -103,7 +106,7 @@ assembly_c::assembly_c(xmlParser_c & pars, unsigned int pieces, const gridType_c
         break;
       case 1:
         if (c == '-') {
-          if (y) pars.exception("assembly placements minus in number");
+          if (y) xmlError(node, "assembly placements minus in number");
           sign = -1;
         } else {
           y *= 10;
@@ -112,7 +115,7 @@ assembly_c::assembly_c(xmlParser_c & pars, unsigned int pieces, const gridType_c
         break;
       case 2:
         if (c == '-') {
-          if (z) pars.exception("assembly placements minus in number");
+          if (z) xmlError(node, "assembly placements minus in number");
           sign = -1;
         } else {
           z *= 10;
@@ -121,7 +124,7 @@ assembly_c::assembly_c(xmlParser_c & pars, unsigned int pieces, const gridType_c
         break;
       case 3:
         if (c == '-') {
-          if (trans) pars.exception("assembly placements minus in number");
+          if (trans) xmlError(node, "assembly placements minus in number");
           sign = -1;
         } else {
           trans *= 10;
@@ -133,15 +136,15 @@ assembly_c::assembly_c(xmlParser_c & pars, unsigned int pieces, const gridType_c
   }
 
   if (state != 3)
-    pars.exception("not the right number of numbers in assembly");
+    xmlError(node, "not the right number of numbers in assembly");
 
   if ((trans != UNPLACED_TRANS) && ((trans < 0) || ((unsigned int)trans >= sym->getNumTransformations())))
-    pars.exception("transformations need to be between 0 and NUM_TRANSFORMATIONS");
+    xmlError(node, "transformations need to be between 0 and NUM_TRANSFORMATIONS");
 
   placements.push_back(placement_c(trans, x, y, z));
 
   if (placements.size() != pieces)
-    pars.exception("not the right number of placements in assembly");
+    xmlError(node, "not the right number of placements in assembly");
 }
 
 assembly_c::assembly_c(const assembly_c * orig) : placements(orig->placements), sym(orig->sym) {
@@ -788,16 +791,12 @@ int assembly_c::comparePieces(const assembly_c * b) const {
   return 0;
 }
 
-std::unique_ptr<voxel_c> assembly_c::createSpace(const problem_c & puz) const {
+assembly_c::placedPieces_c assembly_c::placedPieces(const problem_c & puz) const {
 
-  std::vector<std::unique_ptr<voxel_c>> pieces(placements.size());
+  placedPieces_c res;
 
-  int maxX = 1;
-  int maxY = 1;
-  int maxZ = 1;
-
-  // now iterate over all shapes in the assembly and find out their placement
-  // to create the proper sized result voxel space
+  // iterate over all shapes in the assembly and find out their placement
+  // to find the size of the voxel space holding the whole assembly
   for (unsigned int i = 0; i < placements.size(); i++)
     if (placements[i].transformation != UNPLACED_TRANS) {
 
@@ -814,37 +813,62 @@ std::unique_ptr<voxel_c> assembly_c::createSpace(const problem_c & puz) const {
       int dy = (int)placements[i].ypos - (int)pc->getHy();
       int dz = (int)placements[i].zpos - (int)pc->getHz();
 
-      if ((int)pc->getX()+dx > maxX) maxX = (int)pc->getX()+dx;
-      if ((int)pc->getY()+dy > maxY) maxY = (int)pc->getY()+dy;
-      if ((int)pc->getZ()+dz > maxZ) maxZ = (int)pc->getZ()+dz;
+      if ((int)pc->getX()+dx > res.sizeX) res.sizeX = (int)pc->getX()+dx;
+      if ((int)pc->getY()+dy > res.sizeY) res.sizeY = (int)pc->getY()+dy;
+      if ((int)pc->getZ()+dz > res.sizeZ) res.sizeZ = (int)pc->getZ()+dz;
 
-      pieces[i] = std::move(pc);
+      res.pieces.push_back(placedPiece_c{std::move(pc), dx, dy, dz});
     }
 
+  return res;
+}
+
+/* copy the filled voxels of a placed piece into a space, at its position */
+static void placeInto(voxel_c & space, const voxel_c & pc, int dx, int dy, int dz) {
+  for (unsigned int x = 0; x < pc.getX(); x++)
+    for (unsigned int y = 0; y < pc.getY(); y++)
+      for (unsigned int z = 0; z < pc.getZ(); z++) {
+        if (pc.getState(x, y, z) != voxel_c::VX_EMPTY)
+          space.set(x+dx, y+dy, z+dz, pc.get(x, y, z));
+      }
+}
+
+std::unique_ptr<voxel_c> assembly_c::createSpace(const problem_c & puz) const {
+
+  placedPieces_c placed = placedPieces(puz);
+
   // create a shape identical in size with the result shape of the problem
-  std::unique_ptr<voxel_c> res(puz.getPuzzle().getGridType()->getVoxel(maxX, maxY, maxZ, 0));
+  std::unique_ptr<voxel_c> res(puz.getPuzzle().getGridType()->getVoxel(placed.sizeX, placed.sizeY, placed.sizeZ, 0));
   res->skipRecalcBoundingBox(true);
 
   // now iterate over all shapes in the assembly and place them into the result
-  for (unsigned int i = 0; i < placements.size(); i++)
-    if (placements[i].transformation != UNPLACED_TRANS) {
-
-      const voxel_c * pc = pieces[i].get();
-
-      int dx = (int)placements[i].xpos - (int)pc->getHx();
-      int dy = (int)placements[i].ypos - (int)pc->getHy();
-      int dz = (int)placements[i].zpos - (int)pc->getHz();
-
-      for (unsigned int x = 0; x < pc->getX(); x++)
-        for (unsigned int y = 0; y < pc->getY(); y++)
-          for (unsigned int z = 0; z < pc->getZ(); z++) {
-            if (pc->getState(x, y, z) != voxel_c::VX_EMPTY)
-              res->set(x+dx, y+dy, z+dz, pc->get(x, y, z));
-          }
-    }
+  for (const placedPiece_c & p : placed.pieces)
+    placeInto(*res, *p.shape, p.dx, p.dy, p.dz);
 
   res->skipRecalcBoundingBox(false);
   res->initHotspot();
+  return res;
+}
+
+std::vector<std::unique_ptr<voxel_c>> assembly_c::createPieceSpaces(const problem_c & puz) const {
+
+  placedPieces_c placed = placedPieces(puz);
+
+  std::vector<std::unique_ptr<voxel_c>> res;
+
+  // each piece into its own space of the size of the whole assembly
+  for (const placedPiece_c & p : placed.pieces) {
+
+    std::unique_ptr<voxel_c> space(puz.getPuzzle().getGridType()->getVoxel(placed.sizeX, placed.sizeY, placed.sizeZ, 0));
+    space->skipRecalcBoundingBox(true);
+
+    placeInto(*space, *p.shape, p.dx, p.dy, p.dz);
+
+    space->skipRecalcBoundingBox(false);
+    space->initHotspot();
+    res.push_back(std::move(space));
+  }
+
   return res;
 }
 

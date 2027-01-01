@@ -1,6 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "test_helpers.h"
 #include "lib/disassemblernode.h"
 #include "lib/disassemblerhashes.h"
 
@@ -22,6 +23,7 @@
 #include "tools/gzstream.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -405,8 +407,8 @@ const separation_c & cubeInCageSeparation() {
     std::unique_ptr<std::istream> str(openGzFile("examples/CubeInCage.xmpuzzle"));
     REQUIRE(str != nullptr);
 
-    xmlParser_c pars(*str);
-    puzzle_c p(pars);
+    auto p_ptr = puzzle_c::load(*str);
+    puzzle_c & p = *p_ptr;
 
     problem_c * problem = p.getProblem(0);
     REQUIRE(problem != nullptr);
@@ -415,11 +417,11 @@ const separation_c & cubeInCageSeparation() {
     REQUIRE(gt != nullptr);
     REQUIRE((gt->getCapabilities() & gridType_c::CAP_DISASSEMBLE));
 
-    std::unique_ptr<assembler_c> assm(gt->findAssembler(*problem));
+    std::unique_ptr<assembler_c> assm(gt->findAssembler(*problem, bttest::settings()));
     REQUIRE(assm != nullptr);
     REQUIRE(assm->createMatrix(false, false, false) == assembler_c::ERR_NONE);
 
-    disassembler_0_c disasm(*problem);
+    disassembler_0_c disasm(*problem, bttest::settings());
 
     struct StopAtFirstSolution : public assembler_cb {
       disassembler_0_c * disasm;
@@ -972,8 +974,7 @@ problem_c & cubeInCageProblem() {
   static const std::unique_ptr<puzzle_c> puzzle = [] {
     std::unique_ptr<std::istream> str(openGzFile("examples/CubeInCage.xmpuzzle"));
     REQUIRE(str != nullptr);
-    xmlParser_c pars(*str);
-    return std::make_unique<puzzle_c>(pars);
+    return puzzle_c::load(*str);
   }();
   return *puzzle->getProblem(0);
 }
@@ -994,8 +995,7 @@ puzzle_c & prisgonPuzzle() {
   static const std::unique_ptr<puzzle_c> puzzle = [] {
     std::unique_ptr<std::istream> str(openGzFile("examples/Prisgon.xmpuzzle"));
     REQUIRE(str != nullptr);
-    xmlParser_c pars(*str);
-    return std::make_unique<puzzle_c>(pars);
+    return puzzle_c::load(*str);
   }();
   return *puzzle;
 }
@@ -1063,40 +1063,7 @@ MoQuery queryFromSolution(const problem_c & problem, unsigned int p1, unsigned i
   };
 }
 
-#ifdef _WIN32
-#include <stdlib.h>
-void set_env_var(const char * name, const char * value) {
-  if (value) _putenv_s(name, value);
-  else _putenv_s(name, "");
-}
-#else
-#include <cstdlib>
-void set_env_var(const char * name, const char * value) {
-  if (value) setenv(name, value, 1);
-  else unsetenv(name);
-}
-#endif
-
-struct ScopedEnv {
-  std::string name;
-  bool hadValue;
-  std::string oldValue;
-
-  ScopedEnv(const char * var, const char * val) : name(var) {
-    const char * existing = std::getenv(var);
-    if (existing) {
-      hadValue = true;
-      oldValue = existing;
-    } else {
-      hadValue = false;
-    }
-    set_env_var(var, val);
-  }
-
-  ~ScopedEnv() {
-    set_env_var(name.c_str(), hadValue ? oldValue.c_str() : nullptr);
-  }
-};
+using bttest::ScopedSettings;
 
 } // namespace
 
@@ -1402,7 +1369,7 @@ TEST_CASE("movement analysator: stats count the move search", "[disasm][movement
       pieces.push_back(j);
   REQUIRE(pieces.size() > 1);
 
-  movementAnalysator_c analys(problem);
+  movementAnalysator_c analys(problem, bttest::settings());
 
   CHECK(analys.getStats().checkCalls == 0);
   CHECK(analys.getStats().checkSuccess == 0);
@@ -1451,7 +1418,7 @@ TEST_CASE("movement analysator: incremental prepare matches full prepare", "[dis
       pieces.push_back(j);
   REQUIRE(pieces.size() > 1);
 
-  movementAnalysator_c analysA(problem);
+  movementAnalysator_c analysA(problem, bttest::settings());
   analysA.init_find(&root, pieces);
 
   disassemblerNode_c * child = nullptr;
@@ -1474,7 +1441,7 @@ TEST_CASE("movement analysator: incremental prepare matches full prepare", "[dis
   }
 
   // Now run child on fresh analysB (full path from scratch)
-  movementAnalysator_c analysB(problem);
+  movementAnalysator_c analysB(problem, bttest::settings());
   analysB.init_find(child, pieces);
   std::vector<disassemblerNode_c *> successorsB;
   while (disassemblerNode_c * n = analysB.find()) {
@@ -1507,10 +1474,10 @@ TEST_CASE("movement analysator: incremental prepare matches full prepare", "[dis
     delete child;
 }
 
-TEST_CASE("movement analysator: differential comparison with and without BURRTOOLS_NO_DISASM_SIMD on 9-piece Prisgon", "[disasm][movement][simd]") {
+TEST_CASE("movement analysator: differential comparison with and without BURRTOOLS_DISASM_VECTOR on 9-piece Prisgon", "[disasm][movement][simd]") {
   /* Prisgon problem 0 has 9 pieces. With n = 9, the Roy-Floyd-Warshall
      closure in movementanalysator.cpp exercises the AVX2 vector loop (x + 8 <= n).
-     Verify that running with SIMD enabled and with BURRTOOLS_NO_DISASM_SIMD=1
+     Verify that running with SIMD enabled and with BURRTOOLS_DISASM_VECTOR=0
      produces identical successor node sets. */
   problem_c & problem = prisgonProblem();
   REQUIRE(problem.getNumberOfSavedSolutions() > 0);
@@ -1527,8 +1494,9 @@ TEST_CASE("movement analysator: differential comparison with and without BURRTOO
 
   std::vector<disassemblerNode_c *> simdNodes;
   {
-    ScopedEnv env("BURRTOOLS_NO_DISASM_SIMD", nullptr);
-    movementAnalysator_c analysSimd(problem);
+    ScopedSettings env;
+    env->disassemblerVector = true;
+    movementAnalysator_c analysSimd(problem, bttest::settings());
     analysSimd.init_find(&root, pieces);
     while (disassemblerNode_c * n = analysSimd.find()) {
       simdNodes.push_back(n);
@@ -1537,8 +1505,9 @@ TEST_CASE("movement analysator: differential comparison with and without BURRTOO
 
   std::vector<disassemblerNode_c *> scalarNodes;
   {
-    ScopedEnv env("BURRTOOLS_NO_DISASM_SIMD", "1");
-    movementAnalysator_c analysScalar(problem);
+    ScopedSettings env;
+    env->disassemblerVector = false;
+    movementAnalysator_c analysScalar(problem, bttest::settings());
     analysScalar.init_find(&root, pieces);
     while (disassemblerNode_c * n = analysScalar.find()) {
       scalarNodes.push_back(n);
@@ -1694,8 +1663,11 @@ std::unique_ptr<separation_c> makeSeparation(std::unique_ptr<separation_c> remov
                                              unsigned int moves) {
   std::unique_ptr<separation_c> node(new separation_c(removed.release(), left.release(), pieces));
   // getMoves() is states.size()-1, so a node of n moves needs n+1 states
+  std::vector<state_c> states;
+  states.reserve(moves + 1);
   for (unsigned int i = 0; i <= moves; i++)
-    node->addstate(new state_c(static_cast<unsigned int>(pieces.size())));
+    states.emplace_back(static_cast<unsigned int>(pieces.size()));
+  node->addstates(std::move(states));
   return node;
 }
 
@@ -1779,4 +1751,51 @@ TEST_CASE("separation tree: movesText stops at its internal buffer instead of ov
   // and the tree really is the deep one, so 399 characters is what the
   // formatter was asked for
   CHECK(tree->sumMoves() == 400u);
+}
+
+TEST_CASE("A disassembler told to stop gives up, says so, and then disassembles as before", "[disasm][stop]") {
+  auto p = puzzle_c::load("examples/CubeInCage.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c * problem = p->getProblem(0);
+  REQUIRE(problem != nullptr);
+
+  std::unique_ptr<assembler_c> assm(p->getGridType()->findAssembler(*problem, bttest::settings()));
+  REQUIRE(assm->createMatrix(false, false, false) == assembler_c::ERR_NONE);
+
+  // the assemblies, each kept to be disassembled three times
+  struct Collect : public assembler_cb {
+    std::vector<std::unique_ptr<assembly_c>> found;
+    bool assembly(std::unique_ptr<assembly_c> a) override {
+      found.push_back(std::move(a));
+      return true;
+    }
+  } cb;
+  assm->assemble(&cb);
+  REQUIRE_FALSE(cb.found.empty());
+
+  disassembler_0_c plain(*problem, bttest::settings());
+  disassembler_0_c dis(*problem, bttest::settings());
+  std::atomic<bool> stop{ true };
+  dis.setStop(&stop);
+
+  bool someComeApart = false;
+  for (const auto & a : cb.found) {
+    const std::unique_ptr<separation_c> expected = plain.disassemble(a.get());
+    CHECK_FALSE(plain.stopped());
+    someComeApart = someComeApart || expected != nullptr;
+
+    // stopped: nothing, whatever the assembly, and stopped() tells why
+    stop = true;
+    CHECK(dis.disassemble(a.get()) == nullptr);
+    CHECK(dis.stopped());
+
+    // the same disassembler, the flag down: the search a plain one makes
+    stop = false;
+    const std::unique_ptr<separation_c> again = dis.disassemble(a.get());
+    CHECK_FALSE(dis.stopped());
+    REQUIRE((again != nullptr) == (expected != nullptr));
+    if (expected)
+      CHECK(again->compare(expected.get()) == 0);
+  }
+  CHECK(someComeApart);
 }

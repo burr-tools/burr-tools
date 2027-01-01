@@ -4,6 +4,7 @@
 #include "py_shape.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 

@@ -24,12 +24,18 @@
 #include <vector>
 #include <memory>
 #include <cstdint>
+#include <unordered_map>
 
 class problem_c;
 class disassemblerNode_c;
 class movementCache_c;
 class assembly_c;
 class countingNodeHash;
+class voxel_c;
+
+#include "rotationgeometry.h"
+#include "rotationtables.h"
+#include "solver_config.h"
 
 /**
  * this class is can do analysis of movements within a puzzle.
@@ -63,13 +69,9 @@ class movementAnalysator_c {
     unsigned int piecenumber;
     std::vector<unsigned int> planar_block;
 
-    /* RFW kernel selection, resolved once per disassembly run via
-     * selectKernels() (called from disassemble()/completeFind entry points)
-     * rather than per closureFull() call: closureFull() runs once per
-     * search node, and the getenv()s behind the SimdConfig predicates are
-     * pure overhead in that loop. Per-run evaluation keeps full runtime
-     * toggleability (env changes take effect on the next run), which the
-     * ScopedEnv-based tests and the A/B benchmarking protocol rely on.
+    /* RFW kernel selection, from the settings at construction: CPU
+     * detection and the vector toggles never run in closureFull(), which
+     * runs once per search node.
      */
     bool use_avx512_kernel = false;
     bool use_avx2_kernel = false;
@@ -106,6 +108,13 @@ class movementAnalysator_c {
      * the moved pieces, and propagate relaxations via dirty worklist */
     void prepareIncremental(const std::vector<unsigned int> & moved);
     bool checkmovement(unsigned int maxPieces, unsigned int nextstep);
+    /* the slide checkmovement just admitted moves the very group that can
+     * leave that way (skipPartialRemovals); movement[] is kept as it was */
+    bool slideIsPartOfRemoval(void);
+    /* a removal find() returns: its group, for skipPartialRemovals' turns */
+    void noteRemoval(const disassemblerNode_c * n);
+    bool skipPartialRemovals = false;
+    std::vector<unsigned int> slidScratch;
     disassemblerNode_c * newNode(unsigned int amount);
     disassemblerNode_c * newNodeMerge(const disassemblerNode_c *n0, const disassemblerNode_c *n1);
 
@@ -128,14 +137,80 @@ class movementAnalysator_c {
 
     stats_s stats;
 
+    /**
+     * Rotation moves: tables and caches shared with all other disassemblers
+     * of the solve. Empty when rotation moves are off, in which case no
+     * rotation code runs at all.
+     */
+    std::shared_ptr<rotationContext_c> rotation;
+
+    /* Rotation phase of find() (state 3), only entered with tables: all
+     * rotation moves of the search node are generated at once on entry and
+     * then handed out one per call. */
+    const problem_c * rotationProblem = nullptr;
+    std::vector<const voxel_c *> partVoxels;      ///< shape of every part
+    std::vector<unsigned int> piecePart;          ///< part of every piece
+    /* cells of part p in orientation t relative to its hotspot, built lazily */
+    std::vector<std::vector<std::vector<rotationGeometry::cell_t>>> hotspotCells;
+    std::vector<disassemblerNode_c *> rotationNodes;
+    size_t nextRotation = 0;
+    bool rotationsListed = false;
+    /* the groups (bits by piece index) the removals found so far in this
+     * search take out, for skipPartialRemovals' turns */
+    std::vector<uint32_t> removedGroups;
+
+    /* Pieces of a (sub)problem are bitmask bits; beyond this many no
+     * rotation moves are generated. */
+    static constexpr unsigned int MAX_ROTATION_PIECES = 32;
+
+    /* The pivots at which piece j blocks piece i on every path (see
+     * blockingPivots) live in the context's cache, shared by all workers;
+     * this is the worker's own lock-free first level in front of it, with
+     * the sets the full shared cache refused. Cleared by byte budget so a
+     * worker cannot accumulate unbounded local copies. */
+    static constexpr size_t MAX_LOCAL_BYTES = size_t(8) << 20;
+    static constexpr size_t LOCAL_NODE_BYTES = 48;
+    std::unordered_map<rotationPairKey_t, const rotationPivotSet_t *, rotationPairKeyHash_t> localPairs;
+    std::vector<std::unique_ptr<rotationPivotSet_t>> ownPairs;
+    size_t localPairBytes = 0;
+    std::vector<std::pair<int, int>> pivotScratch;
+
+    /* the cubes of a part in an orientation in the in-plane frame of an
+     * axis, relative to the hotspot and sorted by layer, with their
+     * footprint: what blockingPivots pairs up on a cache miss */
+    struct planeCells_t {
+      struct cube_t {
+        int layer, u, v;
+        bool operator<(const cube_t & o) const { return layer < o.layer; }
+      };
+      std::vector<cube_t> cubes;
+      int umin = 0, umax = 0, vmin = 0, vmax = 0;
+    };
+    /* [part][trans * 3 + axis], built lazily */
+    std::vector<std::vector<planeCells_t>> planeCellCache;
+
+    const std::vector<rotationGeometry::cell_t> & cellsAroundHotspot(unsigned int part, unsigned int trans);
+    const planeCells_t & planeCells(unsigned int part, unsigned int trans, unsigned int axis);
+    std::unique_ptr<rotationPivotSet_t> computeBlockingPivots(unsigned int i, unsigned int j, unsigned int axis, unsigned int sense);
+    const rotationPivotSet_t * blockingPivots(unsigned int i, unsigned int j, unsigned int axis, unsigned int sense);
+    void listRotations(void);
+    void addRotationNode(uint32_t group, unsigned int axis, unsigned int sense, int pu, int pv, int path, bool inverse);
+    void clearRotations(void);
+
   public:
 
     /**
      * construct the analyser for this concrete problem.
      * This can not be changed, once you done that but you can analyse
-     * many positions
+     * many positions. Rotation moves are considered iff rotationTables is
+     * given (see rotationContextFor). The settings choose the closure
+     * kernels (disassemblerVector and the vector instructions).
      */
-    movementAnalysator_c(const problem_c & puz);
+    movementAnalysator_c(const problem_c & puz, const solverSettings_t & settings,
+                         std::shared_ptr<rotationContext_c> rotationContext = nullptr);
+
+    /** The rotation tables in use, nullptr when rotation moves are off. */
+    rotationContext_c * getRotationContext(void) const { return rotation.get(); }
     ~movementAnalysator_c(void);
 
     /* you use either the 2 functions below, or completeFind
@@ -148,12 +223,19 @@ class movementAnalysator_c {
     void init_find(disassemblerNode_c * nd, const std::vector<unsigned int> & pieces);
     disassemblerNode_c * find(void);
 
-    /* Resolve which RFW closure kernel to use for the upcoming run from CPU
-     * detection and the SimdConfig toggles (see simd_config.h). Called once
-     * per run by disassemble() and completeFind(); closureFull() only reads
-     * the cached members.
+    /**
+     * Leave out the slides that are only a removal partway: a group of
+     * pieces that find() removes in a direction is not also returned slid
+     * 1, 2, ... units that way (for a free piece that was thousands of
+     * moves, one per unit, up to the "infinite" distance). A slide of a
+     * smaller group, before the group grows into the one that comes out,
+     * is still returned. Nor are the turns of a group that can come out,
+     * or of the rest against it (the same motion): a removable piece turns
+     * about every pivot it reaches. Off by default: the disassembler stops
+     * at the first removal and never meets those slides or turns; the
+     * movement tree of the redesigned GUI turns it on.
      */
-    void selectKernels(void);
+    void setSkipPartialRemovals(bool skip) { skipPartialRemovals = skip; }
 
     void completeFind(disassemblerNode_c * searchnode, const std::vector<unsigned int> & pieces, std::vector<disassemblerNode_c*> * result);
 

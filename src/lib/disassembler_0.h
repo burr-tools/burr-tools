@@ -53,7 +53,9 @@ private:
 
 public:
 
-  disassembler_0_c(const problem_c & puz) : disassembler_a_c(puz) { }
+  disassembler_0_c(const problem_c & puz, const solverSettings_t & settings,
+                   std::shared_ptr<rotationContext_c> rotationContext = nullptr) :
+    disassembler_a_c(puz, settings, std::move(rotationContext)) { }
   ~disassembler_0_c() { }
 
 private:

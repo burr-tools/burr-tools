@@ -26,6 +26,8 @@
 #include <stdlib.h>
 #include <stdint.h>
 
+#include <atomic>
+
 class assembly_c;
 
 /**
@@ -71,6 +73,14 @@ private:
   unsigned int piecenumber;
 
   /**
+   * In-plane pivot of the rotation move that led to this node, in doubled
+   * cell units and the frames of rotationGeometry::planarScene_c; only
+   * meaningful when isRotation(). Fills what was alignment padding after
+   * piecenumber, so the node does not grow.
+   */
+  int16_t rotPivotU = 0, rotPivotV = 0;
+
+  /**
    * The position and orientation of all involved pieces.
    *
    * For more memory performance I will try to limit the
@@ -90,9 +100,13 @@ private:
    * A reference counter for automatic deletion of the node.
    * Contains the number of pointers that point to this node
    * most of there pointers are comefrom pointers from other nodes
-   * but one increment results from the pointer inside the node lists
+   * but one increment results from the pointer inside the node lists.
+   *
+   * Atomic: the Qt explorer's search adds nodes under a state on a worker
+   * thread while the player adds the stored disassembly's next one under
+   * the same state on the GUI thread (MovementTree::nodeForStep).
    */
-  unsigned int refcount;
+  std::atomic<unsigned int> refcount;
 
   /**
    * The direction pieces are moved.
@@ -131,6 +145,14 @@ private:
    * step size.
    */
   unsigned int waylength;
+
+  /**
+   * The pieces (bits by index) that turn in the rotation move leading to
+   * this node; only meaningful when isRotation(). Fills what was alignment
+   * padding at the end, so the node does not grow; groups are limited to 32
+   * pieces anyway.
+   */
+  uint32_t rotGroup = 0;
 
 public:
 
@@ -173,16 +195,16 @@ public:
    * if the function returns true, delete the node
    */
   bool decRefCount(void) {
-    bt_assert(refcount > 0);
-    refcount--;
-    return refcount == 0;
+    const unsigned int was = refcount.fetch_sub(1, std::memory_order_acq_rel);
+    bt_assert(was > 0);
+    return was == 1;
   }
 
   /**
    * Tell this node that you now have a pointer to it
    */
   void incRefCount(void) {
-    refcount++;
+    refcount.fetch_add(1, std::memory_order_relaxed);
   }
 
   /**
@@ -313,6 +335,39 @@ public:
   /** get the waylength from root node to this node */
   unsigned int getWaylength(void) const {
     return waylength;
+  }
+
+  /**
+   * Rotation moves reuse dir and amount: dir = ROTATION_DIR_BASE + 4·axis +
+   * 2·inverse + path sense (no translation direction gets anywhere near
+   * it) and amount is the index of the path in the
+   * rotationGeometry::rotationTables_c family of that sense.
+   *
+   * The turning group (getRotationGroup) turns by a quarter in
+   * getRotationSense. Normally it follows the path. When inverse, the other
+   * pieces follow the path relative to it: the move turned a group with
+   * piece 0, and the node keeps piece 0 in place by turning the rest the
+   * other way instead.
+   */
+  static const unsigned int ROTATION_DIR_BASE = 0x100;
+
+  bool isRotation(void) const { return dir >= ROTATION_DIR_BASE; }
+  unsigned int getRotationAxis(void) const { return (dir - ROTATION_DIR_BASE) >> 2; }
+  unsigned int getRotationPathSense(void) const { return (dir - ROTATION_DIR_BASE) & 1; }
+  bool isRotationInverse(void) const { return ((dir - ROTATION_DIR_BASE) >> 1) & 1; }
+  unsigned int getRotationSense(void) const { return getRotationPathSense() ^ (isRotationInverse() ? 1 : 0); }
+  unsigned int getRotationPath(void) const { return (unsigned int)amount; }
+  int getRotationPivotU(void) const { return rotPivotU; }
+  int getRotationPivotV(void) const { return rotPivotV; }
+
+  uint32_t getRotationGroup(void) const { return rotGroup; }
+
+  /** the in-plane pivot and the turning pieces of the rotation move */
+  void setRotation(int u, int v, uint32_t group) {
+    bt_assert(abs(u) <= maxMove && abs(v) <= maxMove);
+    rotPivotU = (int16_t)u;
+    rotPivotV = (int16_t)v;
+    rotGroup = group;
   }
 
  private:

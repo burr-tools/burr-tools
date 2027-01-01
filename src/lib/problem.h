@@ -26,13 +26,17 @@
  */
 #include "assembler.h"
 #include "bt_assert.h"
+#include "rotationgeometry.h"
 
 #include <stdint.h>
 #include <vector>
+#include <map>
 #include <set>
+#include <utility>
 #include <string>
 #include <mutex>
 #include <atomic>
+#include <optional>
 
 #include <stdint.h>
 
@@ -45,7 +49,8 @@ class puzzle_c;
 class part_c;
 class solution_c;
 class xmlWriter_c;
-class xmlParser_c;
+namespace pugi { class xml_node; }
+enum rotationMode_e : unsigned char;   // rotationtables.h
 
 /**
  * this state reflects how far we are with solving this problem
@@ -104,6 +109,9 @@ private:
    * call the locking mutators below without deadlocking.
    */
   mutable std::recursive_mutex solutionMutex;
+
+  /* solutionsRevision(): one more for every change to the list itself */
+  uint64_t solutionsRev = 0;
 
   /**
    * Assemblies salvaged by disassemblerPool_c::requestStop(): found, never
@@ -181,6 +189,34 @@ private:
   std::atomic<unsigned long> usedTime{0};
 
   /**
+   * the rotation mode the solve state was found with (noteSolveRotationMode),
+   * unset when unknown; mixed: runs with different modes. In memory only,
+   * like the GUI's choice it comes from; saved with the search state
+   * (the problem's rotationMode attribute). runRotationMode: the
+   * mode of the latest run, which is what a solve state that run starts
+   * over (removeAllSolutions) is found with. Guarded by solutionMutex: the
+   * solver thread starts over too
+   */
+  std::optional<rotationMode_e> solveRotationMode;
+  std::optional<rotationMode_e> runRotationMode;
+  bool solveRotationModeMixed = false;
+
+  /**
+   * Whether the pieces of this problem may turn (getRotations), and the
+   * play and bevel the turns are checked for (getRotationModel). Both the
+   * problem's and saved with it: problems that share shapes may be made
+   * differently.
+   */
+  bool rotations = false;
+  std::optional<rotationGeometry::model_t> rotationModel;
+  /* the file said whether they may turn (load): nothing is inferred then
+   * (adoptPuzzleRotationModel) */
+  bool rotationsStated = false;
+  /* a solve turned the pieces: a disassembly or a measured play, or a
+   * search state found with turns */
+  bool turnedBefore(void) const;
+
+  /**
    * number of holes maximally allowed
    * this value *may* be used to limit the number of holes, if you have piece ranges
    * in your puzzle. As soon as there are no piece ranges, this value can be calculated
@@ -192,6 +228,14 @@ private:
   /** called, when the problem gets changed */
   void editProblem(void);
 
+  friend class puzzle_c;
+
+  using preloadedSolutions_t = std::map<std::pair<size_t, size_t>, std::vector<std::unique_ptr<solution_c>>>;
+
+  /** internal constructor used by streaming-chunked puzzle_c::load() */
+  problem_c(puzzle_c & puz, const pugi::xml_node & node,
+            size_t problemIdx, preloadedSolutions_t * preloadedSolutions);
+
 public:
 
   /**
@@ -201,7 +245,7 @@ public:
   /**
    * constructor: load a problem from the given XML node for the given puzzle
    */
-  problem_c(puzzle_c & puz, xmlParser_c & pars);
+  problem_c(puzzle_c & puz, const pugi::xml_node & node);
   /**
    * constructor: copy the given problem, except for label and solutions
    */
@@ -390,6 +434,60 @@ public:
   void setMaxHoles(unsigned int value) { bt_assert(value < 0xFFFFFFFF); maxHoles = value; }
   /** invalidate the value */
   void setMaxHolesInvalid(void) { maxHoles = 0xFFFFFFFF; }
+
+  /** The problem's pieces changed (setRotationModel): the
+   *  solutions become unknown (searchDependsOnRotationModel: unless the
+   *  search was made without turns), and when the pieces got tighter (less play
+   *  or a smaller bevel, which adds material) the disassemblies that turn
+   *  are dropped (their assemblies stay): their turns were only proven for
+   *  the old pieces. A disassembly kept only as information cannot tell
+   *  whether it turns and stays. */
+  void piecesChanged(bool tighter);
+  /** whether piecesChanged drops this problem's search state: it has one
+   *  (solving or solved) and it was not found with rotation moves off, or
+   *  which mode found it is unknown (a file without the problem's
+   *  rotationMode, mixed runs) */
+  bool searchDependsOnRotationModel(void) const;
+
+  /** Whether the pieces may turn as well as slide: what a front end offers
+   *  the turn search for (the Qt GUI); the library solves with turns
+   *  whenever it is asked to (rotationContextFor), as burrTxt -R and
+   *  Python's solve(rotations=...) do. Cube grids only. */
+  bool getRotations(void) const { return rotations; }
+  void setRotations(bool on) { rotations = on; }
+
+  /** The pieces' play and bevel (rotationGeometry::model_t) the turns are
+   *  checked for, unset for the default (rotationSettings_t::model, see
+   *  rotationModelOf); the STL export makes them and the views' STL style
+   *  draws them. */
+  const std::optional<rotationGeometry::model_t> & getRotationModel(void) const { return rotationModel; }
+  /** Store the model; throws when it is not a valid one (validRotationModel).
+   *  Other pieces are an edit of the problem: piecesChanged, when the model
+   *  differs from the one in force (tighter when the play or the bevel
+   *  shrinks). A front end drops what points into a disassembly first. */
+  void setRotationModel(const rotationGeometry::model_t & model);
+  /** back to the default model, an edit like setRotationModel */
+  void clearRotationModel(void);
+  /** the model as loaded or restored, without piecesChanged: for the file
+   *  loader and the undo history's snapshots */
+  void adoptRotationModel(const std::optional<rotationGeometry::model_t> & model) { rotationModel = model; }
+  /** how many disassemblies setRotationModel(model) drops: those that turn,
+   *  when the model is tighter */
+  unsigned int droppedByRotationModel(const rotationGeometry::model_t & model) const;
+  /** whether setRotationModel(model) resets the search
+   *  (searchDependsOnRotationModel), when the model differs */
+  bool resetByRotationModel(const rotationGeometry::model_t & model) const;
+  /** rotationGeometry::minPlay (0.001) <= play < 1 and 0 <= bevel < half the cube */
+  static bool validRotationModel(const rotationGeometry::model_t & model);
+  /** A file from before the model was the problem's (2026-12) stored one
+   *  for the whole puzzle: it becomes this problem's, and the pieces may
+   *  rotate when a solve already turned them (a disassembly or a measured
+   *  play) or a search state was found with turns, unless the file says
+   *  whether they may (rotations="0", which save writes for that case).
+   *  Without a model anywhere such a file's turns were checked for
+   *  slideModel, which is stored; a file that says whether the pieces may
+   *  rotate is newer, and its problem keeps the default. */
+  void adoptPuzzleRotationModel(const std::optional<rotationGeometry::model_t> & model);
   //@}
 
   /**
@@ -422,6 +520,51 @@ public:
    */
   void removeAllSolutions(void);                                             // resetToUnsolved
 
+  /**
+   * Everything removeAllSolutions() discards, held whole outside the
+   * problem: the kept solutions, the search's resume state (the assembler
+   * or its saved position, the stashed assemblies), the counters and the
+   * time. An edit that invalidates a problem's solutions can keep this
+   * record instead of losing it, so that an undo puts it back (the redesigned
+   * GUI's undo history). An empty record is a problem as removeAllSolutions()
+   * leaves it.
+   */
+  struct solveRecord_t {
+    std::vector<std::unique_ptr<solution_c>> solutions;
+    std::vector<std::unique_ptr<assembly_c>> stashedAssemblies;
+    std::unique_ptr<assembler_c> assm;
+    std::string assemblerState;
+    std::string assemblerVersion;
+    solveState_e solveState = SS_UNSOLVED;
+    unsigned long numAssemblies = 0;
+    unsigned long numSolutions = 0;
+    unsigned long usedTime = 0;
+
+    solveRecord_t(void);
+    ~solveRecord_t(void);
+    solveRecord_t(solveRecord_t &&) noexcept;
+    solveRecord_t & operator=(solveRecord_t &&) noexcept;
+
+    /** nothing to put back: no solution, no search state, no counts */
+    bool empty(void) const;
+
+    /** about how many bytes the record holds: the solutions with their
+     *  disassemblies, the stash, the search state */
+    size_t memoryBytes(void) const;
+  };
+
+  /**
+   * Swap this problem's solve record with r: r takes what the problem held,
+   * the problem what r held. With an empty r this is removeAllSolutions()
+   * that keeps what it removed; swapping the same record back restores it.
+   * As removeAllSolutions(), not while a solver works on the problem.
+   */
+  void swapSolveRecord(solveRecord_t & r);
+
+  /** What the record swapSolveRecord() would take out holds, in bytes
+   *  (solveRecord_t::memoryBytes), measured where it is. */
+  size_t solveRecordBytes(void) const;
+
   /** \name  functions used while solving the puzzle.
    * the assembler engine can be put into the problem to save it together
    * with the problem and later on resume, or even to just pause solving
@@ -433,6 +576,10 @@ public:
    *
    * The set assembler will be reset to a saved state, when that information is
    * available. If not simply set the assembler
+   *
+   * Lifecycle misuse (saved state without SS_SOLVING, or a fresh assembler
+   * without SS_UNSOLVED / with nonzero counters) throws assert_exception.
+   * Undecodable saved state stays a recoverable error return.
    */
   assembler_c::errState setAssembler(std::unique_ptr<assembler_c> assm);
   /** get the assembler */
@@ -457,8 +604,19 @@ public:
   void addSolution(assembly_c * assm, separation_c * disasm, unsigned int pos = 0xFFFFFFFF);
   /** once finished analysing call finishedSolving for finish off all actions.
    * After that call no more modifications are possible, no more addSOlution, incNumAssemblies and so on.
+   *
+   * Idempotent on SS_SOLVED (the GUI debug stepper re-marks a stepped
+   * search); any other non-SOLVING state throws assert_exception in all
+   * build modes, so a SOLVING -> SOLVED flip can never be skipped or
+   * duplicated by mistake.
    * */
-  void finishedSolving(void) { solveState = SS_SOLVED; }
+  void finishedSolving(void) {
+    if (solveState == SS_SOLVED)
+      return;
+    if (solveState != SS_SOLVING)
+      bt_te("problem_c::finishedSolving: requires SS_SOLVING");
+    solveState = SS_SOLVED;
+  }
 
   /** transfer the problem into the unknown state */
   void makeUnknown(void);
@@ -500,6 +658,18 @@ public:
   /** get number of solutions that were stored */
   unsigned int getNumberOfSavedSolutions(void) const { return solutions.size(); }
 
+  /** A front end starts a solver run that disassembles, with this rotation
+   *  mode (ROTATION_OFF without rotation moves). The first run of a fresh
+   *  solve (SS_UNSOLVED) records it, a later run with another mode makes
+   *  the record mixed. In memory only. */
+  void noteSolveRotationMode(rotationMode_e mode);
+  /** False if the solve state was found, in whole or in part, with another
+   *  rotation mode than this one (the front end can then suggest solving
+   *  again); true if it was found with this one or nothing is known (a
+   *  solve loaded from a file, or one that did not disassemble). Every mode
+   *  accepts only certified turns, so the results stay valid either way. */
+  bool solvedWithRotationMode(rotationMode_e mode) const;
+
   /**
    * Acquire the lock guarding the solution list. A caller that reads a saved
    * solution while the solver thread might be running must hold this across
@@ -511,6 +681,11 @@ public:
     return std::unique_lock<std::recursive_mutex>(solutionMutex);
   }
 
+  /** Grows with every change to the list of saved solutions: one added,
+   *  removed, the list sorted, cleared, loaded or swapped. Changes inside a
+   *  solution are solution_c::changeCount(). Read it under lockSolutions(). */
+  uint64_t solutionsRevision(void) const { return solutionsRev; }
+
   const solution_c * getSavedSolution(unsigned int sol) const { bt_assert(sol < solutions.size()); return solutions[sol].get(); }
   solution_c * getSavedSolution(unsigned int sol) { bt_assert(sol < solutions.size()); return solutions[sol].get(); }
   //@}
@@ -521,8 +696,15 @@ public:
   /** remove the i-th solution from the solution list */
   void removeSolution(unsigned int sol);
 
+  /** remove the saved solutions at these indices, in one pass: linear in
+   *  the list where one removeSolution() per index is quadratic. Indices
+   *  past the end, and repeated ones, are ignored; the order does not matter.
+   *  Returns how many were removed. */
+  unsigned int removeSolutions(const std::vector<unsigned int> & indices);
+
   /** sort solutions by 0=assembly, 1=level, 2=sumMoves, 3=pieces */
   void sortSolutions(int by);
+
   //@}
 
   /** \name stashed assemblies (stop/continue support) */
@@ -530,9 +712,9 @@ public:
   /**
    * Assemblies found but never disassembled because a run stopped with a
    * full disassembly queue (see disassemblerPool_c::requestStop). They must
-   * be re-submitted on the next run: the assembler's emitted-signatures
-   * dedup persists across runs, so without this they would be suppressed
-   * forever on pause/continue. Guarded by solutionMutex, like solutions.
+   * be re-submitted on the next run: the assembler's resume holds only
+   * territory it had not searched yet, so without this they would be lost
+   * on pause/continue. Guarded by solutionMutex, like solutions.
    */
   void stashAssemblies(std::vector<std::unique_ptr<assembly_c>> v);
   /** Move all stashed assemblies out (submit order preserved). */

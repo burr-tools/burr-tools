@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "test_helpers.h"
 #include "lib/disassemblerpool.h"
 #include "lib/solvethread.h"
 #include "lib/puzzle.h"
@@ -22,49 +23,17 @@
 #include <sstream>
 #include <cstdlib>
 #include <atomic>
+#include <mutex>
+#include <stdexcept>
 
 namespace {
 
-#ifdef _WIN32
-#include <stdlib.h>
-void set_env_var(const char * name, const char * value) {
-  if (value) _putenv_s(name, value);
-  else _putenv_s(name, "");
-}
-#else
-#include <cstdlib>
-void set_env_var(const char * name, const char * value) {
-  if (value) setenv(name, value, 1);
-  else unsetenv(name);
-}
-#endif
-
-struct ScopedEnv {
-  std::string name;
-  bool hadValue;
-  std::string oldValue;
-
-  ScopedEnv(const char * var, const char * val) : name(var) {
-    const char * existing = std::getenv(var);
-    if (existing) {
-      hadValue = true;
-      oldValue = existing;
-    } else {
-      hadValue = false;
-    }
-    set_env_var(var, val);
-  }
-
-  ~ScopedEnv() {
-    set_env_var(name.c_str(), hadValue ? oldValue.c_str() : nullptr);
-  }
-};
+using bttest::ScopedSettings;
 
 std::unique_ptr<puzzle_c> loadPuzzle(const char * path) {
   auto str = openGzFile(path);
   if (!str) return nullptr;
-  xmlParser_c pars(*str);
-  return std::make_unique<puzzle_c>(pars);
+  return puzzle_c::load(*str);
 }
 
 /* Collects a handful of real assemblies from a solved problem to feed a
@@ -89,7 +58,7 @@ std::vector<std::unique_ptr<assembly_c>> collectSomeAssemblies(const problem_c &
   cb.out = &found;
   cb.limit = limit;
 
-  assembler_0_c assm(problem);
+  assembler_0_c assm(problem, bttest::settings());
   assm.setNumThreads(1);
   REQUIRE(assm.createMatrix(false, false, false) == assembler_c::ERR_NONE);
   assm.assemble(&cb);
@@ -101,7 +70,7 @@ std::vector<std::unique_ptr<assembly_c>> collectSomeAssemblies(const problem_c &
 
 TEST_CASE("disassembler pool: equivalence with sequential disassembly", "[disasm][pool][equivalence]") {
   /* Solve Pelikan Burr twice through solveThread_c:
-   * 1. Once with BURRTOOLS_NO_DISASM_POOL=1 (sequential fallback)
+   * 1. Once with BURRTOOLS_DISASM_POOL=0 (sequential fallback)
    * 2. Once with multi-threaded disassembler pool (4 threads)
    * Assert identical assembly count, solution count, and solution movesText.
    */
@@ -112,8 +81,10 @@ TEST_CASE("disassembler pool: equivalence with sequential disassembly", "[disasm
   };
 
   auto runSolve = [](bool noPool) -> SolveData {
-    ScopedEnv envPool("BURRTOOLS_NO_DISASM_POOL", noPool ? "1" : nullptr);
-    ScopedEnv envThreads("BURRTOOLS_THREADS", "4");
+    ScopedSettings envPool;
+    envPool->disassemblerPool = !noPool;
+    ScopedSettings envThreads;
+    envThreads->threads = 4;
 
     auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
     REQUIRE(p != nullptr);
@@ -125,7 +96,7 @@ TEST_CASE("disassembler pool: equivalence with sequential disassembly", "[disasm
               solveThread_c::PAR_KEEP_ROTATIONS |
               solveThread_c::PAR_KEEP_MIRROR;
 
-    solveThread_c st(*problem, par);
+    solveThread_c st(*problem, par, bttest::settings());
     REQUIRE(st.start());
 
     while (st.isRunning()) {
@@ -182,7 +153,7 @@ TEST_CASE("disassembler pool: unit test with backpressure and sequence ordering"
   {
     disassemblerPool_c pool(
       *problem,
-      4,
+      bttest::withThreads(4),
       [&](uint64_t seqNo, std::unique_ptr<assembly_c> a, std::unique_ptr<separation_c> s) {
         (void)a;
         (void)s;
@@ -227,7 +198,7 @@ TEST_CASE("disassembler pool: requestStop salvages the backlog without loss", "[
 
   disassemblerPool_c pool(
     *problem,
-    2,
+    bttest::withThreads(2),
     [&](uint64_t seqNo, std::unique_ptr<assembly_c> a, std::unique_ptr<separation_c> s) {
       (void)a;
       (void)s;
@@ -306,8 +277,8 @@ TEST_CASE("problem: stashed assemblies survive save and reload", "[stash][roundt
   REQUIRE(saved.str().size() > 0);
 
   std::istringstream reloaded(saved.str());
-  xmlParser_c pars(reloaded);
-  puzzle_c restored(pars);
+  auto restored_ptr = puzzle_c::load(reloaded);
+  puzzle_c & restored = *restored_ptr;
 
   problem_c * restoredProblem = restored.getProblem(0);
   REQUIRE(restoredProblem != nullptr);
@@ -328,7 +299,7 @@ TEST_CASE("disassembler pool: lifecycle abort without hang or leaks", "[disasm][
   SECTION("abort without finish") {
     disassemblerPool_c pool(
       *problem,
-      4,
+      bttest::withThreads(4),
       [](uint64_t, std::unique_ptr<assembly_c>, std::unique_ptr<separation_c>) {}
     );
 
@@ -343,7 +314,7 @@ TEST_CASE("disassembler pool: lifecycle abort without hang or leaks", "[disasm][
   SECTION("double abort") {
     disassemblerPool_c pool(
       *problem,
-      4,
+      bttest::withThreads(4),
       [](uint64_t, std::unique_ptr<assembly_c>, std::unique_ptr<separation_c>) {}
     );
 
@@ -355,7 +326,7 @@ TEST_CASE("disassembler pool: lifecycle abort without hang or leaks", "[disasm][
   SECTION("finish then abort") {
     disassemblerPool_c pool(
       *problem,
-      2,
+      bttest::withThreads(2),
       [](uint64_t, std::unique_ptr<assembly_c>, std::unique_ptr<separation_c>) {}
     );
 
@@ -367,7 +338,7 @@ TEST_CASE("disassembler pool: lifecycle abort without hang or leaks", "[disasm][
     {
       disassemblerPool_c pool(
         *problem,
-        4,
+        bttest::withThreads(4),
         [](uint64_t, std::unique_ptr<assembly_c>, std::unique_ptr<separation_c>) {}
       );
 
@@ -388,7 +359,7 @@ TEST_CASE("disassembler pool: exception in callback propagates cleanly to finish
 
   disassemblerPool_c pool(
     *problem,
-    2,
+    bttest::withThreads(2),
     [](uint64_t seqNo, std::unique_ptr<assembly_c>, std::unique_ptr<separation_c>) {
       if (seqNo == 2) {
         throw std::runtime_error("simulated callback error");
@@ -418,7 +389,7 @@ TEST_CASE("disassembler pool: interactive solve thread lifecycle with pause, pro
     unsigned long first_phase_assemblies = 0;
     unsigned int final_act1 = solveThread_c::ACT_PAUSING;
     {
-      solveThread_c st1(*problem, par);
+      solveThread_c st1(*problem, par, bttest::settings());
       REQUIRE(st1.start(false));
 
       // Poll metrics during execution and pause as soon as work has begun
@@ -460,7 +431,7 @@ TEST_CASE("disassembler pool: interactive solve thread lifecycle with pause, pro
     if (final_act1 != solveThread_c::ACT_FINISHED) {
       CHECK(problem->getSolveState() == SS_SOLVING);
 
-      solveThread_c st2(*problem, par);
+      solveThread_c st2(*problem, par, bttest::settings());
       REQUIRE(st2.start(false));
 
       while (st2.isRunning()) {
@@ -495,7 +466,7 @@ TEST_CASE("disassembler pool: interactive solve thread lifecycle with pause, pro
     unsigned long first_phase_assemblies = 0;
     unsigned int final_act1 = solveThread_c::ACT_PAUSING;
     {
-      solveThread_c st1(*problem, par);
+      solveThread_c st1(*problem, par, bttest::settings());
       REQUIRE(st1.start(false));
 
       while (st1.isRunning()) {
@@ -531,7 +502,7 @@ TEST_CASE("disassembler pool: interactive solve thread lifecycle with pause, pro
     if (final_act1 != solveThread_c::ACT_FINISHED) {
       CHECK(problem->getSolveState() == SS_SOLVING);
 
-      solveThread_c st2(*problem, par);
+      solveThread_c st2(*problem, par, bttest::settings());
       REQUIRE(st2.start(false));
 
       while (st2.isRunning()) {
@@ -552,6 +523,227 @@ TEST_CASE("disassembler pool: interactive solve thread lifecycle with pause, pro
   }
 }
 
+namespace {
+
+/* Stops the solve between the assembler completing its search and the
+ * disassembly pool draining. The first assembly found is held back and only
+ * handed to the pool after stop(), so the pool salvages it instead of
+ * disassembling it: the run ends with the search complete but an assembly
+ * still undisassembled, which is the state a GUI Stop lands in when it
+ * arrives just as a fast search finishes.
+ */
+class stopAfterSearchSolveThread_c : public solveThread_c {
+  std::mutex heldMutex;
+  std::unique_ptr<assembly_c> held;
+
+public:
+  using solveThread_c::solveThread_c;
+
+  // assemblyPhaseEnded() is called on the worker: join it while this
+  // subclass is still intact
+  ~stopAfterSearchSolveThread_c() override { joinThread(); }
+
+protected:
+  bool assembly(std::unique_ptr<assembly_c> a) override {
+    {
+      std::lock_guard<std::mutex> lock(heldMutex);
+      if (!held) {
+        held = std::move(a);
+        return true;
+      }
+    }
+    return solveThread_c::assembly(std::move(a));
+  }
+
+  void assemblyPhaseEnded(void) override {
+    stop();
+    std::lock_guard<std::mutex> lock(heldMutex);
+    if (held)
+      solveThread_c::assembly(std::move(held));
+  }
+};
+
+}
+
+TEST_CASE("solveThread_c: a stop after the search completes stays resumable until every assembly is disassembled", "[disasm][pool][solvethread]") {
+  auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c * problem = p->getProblem(0);
+  REQUIRE(problem != nullptr);
+  problem->removeAllSolutions();
+
+  const int par = solveThread_c::PAR_DISASSM |
+                  solveThread_c::PAR_KEEP_ROTATIONS |
+                  solveThread_c::PAR_KEEP_MIRROR;
+
+  {
+    stopAfterSearchSolveThread_c st1(*problem, par, bttest::settings());
+    REQUIRE(st1.start(false));
+    while (st1.isRunning())
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+    // The search is complete, but the held-back assembly was salvaged
+    // rather than disassembled, so the solve is paused, not finished.
+    REQUIRE(problem->getAssembler() != nullptr);
+    CHECK(problem->getAssembler()->getFinished() >= 1);
+    CHECK(st1.currentAction() == solveThread_c::ACT_PAUSING);
+    CHECK(problem->getSolveState() == SS_SOLVING);
+  }
+
+  // Continue disassembles the stashed assembly and only then finishes.
+  solveThread_c st2(*problem, par, bttest::settings());
+  REQUIRE(st2.start(false));
+  while (st2.isRunning())
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+  CHECK(st2.currentAction() == solveThread_c::ACT_FINISHED);
+  CHECK(problem->getSolveState() == SS_SOLVED);
+  CHECK(problem->getNumAssemblies() == 12);
+  CHECK(problem->getNumSolutions() == 1);
+}
+
+namespace {
+/* Throws on the worker thread when the search ends, as an allocation
+ * failing there would */
+class throwingSolveThread_c : public solveThread_c {
+public:
+  using solveThread_c::solveThread_c;
+  ~throwingSolveThread_c() override { joinThread(); }
+
+protected:
+  void assemblyPhaseEnded(void) override { throw std::runtime_error("out of something"); }
+};
+}
+
+TEST_CASE("solveThread_c: an exception other than a failed check ends the run as an internal error", "[solvethread][lifecycle]") {
+  auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c * problem = p->getProblem(0);
+  REQUIRE(problem != nullptr);
+  problem->removeAllSolutions();
+
+  // escaping the thread, it would have ended the program here
+  throwingSolveThread_c run(*problem, solveThread_c::PAR_DISASSM, bttest::withThreads(1));
+  REQUIRE(run.start(false));
+  run.joinThread();
+  CHECK(run.currentAction() == solveThread_c::ACT_ASSERT);
+  CHECK(std::string(run.getAssertException().what()) == "out of something");
+  // as after a failed check: the results are reset
+  CHECK(problem->getSolveState() == SS_UNSOLVED);
+}
+
+namespace {
+// Bounded join-poll for the lifecycle tests below: a wedged worker must fail
+// the test, not hang the suite. Polls stopped() (true the moment the worker
+// publishes its terminal action), not isRunning().
+inline bool waitForStop(const solveThread_c & st, int seconds = 60) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+  while (!st.stopped() && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  return st.stopped();
+}
+}
+
+TEST_CASE("solveThread_c: lifecycle guard invariants", "[solvethread][lifecycle]") {
+  // LIFECYCLE-1..4 from design/2026-10-13-solver-lifecycle.md, asserted as
+  // post-mortem checks on real runs. Deterministic by construction: only
+  // terminal states are inspected, no timing windows.
+  auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c * problem = p->getProblem(0);
+  REQUIRE(problem != nullptr);
+  problem->removeAllSolutions();
+
+  // LIFECYCLE-4: a fresh problem is startable.
+  CHECK(problem->getSolveState() == SS_UNSOLVED);
+  CHECK(problem->canStartSolving());
+
+  const int par = solveThread_c::PAR_DISASSM |
+                  solveThread_c::PAR_KEEP_ROTATIONS |
+                  solveThread_c::PAR_KEEP_MIRROR;
+
+  solveThread_c st(*problem, par, bttest::settings());
+  REQUIRE(st.start(false));
+  REQUIRE(waitForStop(st));
+  REQUIRE(st.currentAction() == solveThread_c::ACT_FINISHED);
+
+  // LIFECYCLE-1: FINISHED implies solved, search complete, nothing stashed.
+  CHECK(problem->getSolveState() == SS_SOLVED);
+  REQUIRE(problem->getAssembler() != nullptr);
+  CHECK(problem->getAssembler()->getFinished() >= 1);
+  auto stashed = problem->takeStashedAssemblies();
+  CHECK(stashed.empty());
+
+  // LIFECYCLE-4: a solved problem must be reset before restarting.
+  CHECK(!problem->canStartSolving());
+
+  // LIFECYCLE-3: stop() is a no-op on terminal states.
+  st.stop();
+  CHECK(st.currentAction() == solveThread_c::ACT_FINISHED);
+  CHECK(st.stopped());
+
+  // LIFECYCLE-4: reset restores startability; LIFECYCLE-2 is covered by the
+  // pause-branch checks in the lifecycle tests above (PAUSING implies
+  // SS_SOLVING with the assembler present).
+  problem->removeAllSolutions();
+  CHECK(problem->getSolveState() == SS_UNSOLVED);
+  CHECK(problem->canStartSolving());
+}
+
+TEST_CASE("solveThread_c: lifecycle misuse is rejected loudly in all build modes", "[solvethread][lifecycle]") {
+  // LIFECYCLE-4 enforcement: misuse fails loud unconditionally. Double-start
+  // and reuse throw on the caller; an unstartable problem fails the run to
+  // ACT_ERROR worker-side, where every polling frontend already handles it --
+  // and the problem is left exactly as it was.
+  auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c * problem = p->getProblem(0);
+  REQUIRE(problem != nullptr);
+  problem->removeAllSolutions();
+
+  const int par = solveThread_c::PAR_DISASSM |
+                  solveThread_c::PAR_KEEP_ROTATIONS |
+                  solveThread_c::PAR_KEEP_MIRROR;
+
+  solveThread_c st(*problem, par, bttest::settings());
+  REQUIRE(st.start(false));
+
+  // Double-start while running throws instead of clobbering the worker.
+  CHECK_THROWS_AS(st.start(false), assert_exception);
+
+  REQUIRE(waitForStop(st));
+  REQUIRE(st.currentAction() == solveThread_c::ACT_FINISHED);
+
+  // Reuse after finish throws: one object per run, the monotone progress
+  // guard and pool state must not leak across runs.
+  CHECK_THROWS_AS(st.start(false), assert_exception);
+
+  // Starting a solved problem without reset is rejected worker-side: the run
+  // ends in ACT_ERROR with ERR_CAN_NOT_START in all build modes, so polling
+  // frontends observe a stopped thread instead of a
+  // wedged or silently-clobbered solve -- and the solved problem is left
+  // exactly as it was.
+  solveThread_c fresh(*problem, par, bttest::settings());
+  REQUIRE(fresh.start(false));
+  REQUIRE(waitForStop(fresh, 20));
+  REQUIRE(fresh.currentAction() == solveThread_c::ACT_ERROR);
+  CHECK(fresh.getErrorState() == assembler_c::ERR_CAN_NOT_START);
+  CHECK(problem->getSolveState() == SS_SOLVED);
+  CHECK(problem->getAssembler() != nullptr);
+  CHECK(problem->getNumAssemblies() == 12);
+  CHECK(problem->getNumSolutions() == 1);
+
+  // After the reset the problem solves cleanly with a new object (one
+  // object per run: `fresh` is spent).
+  problem->removeAllSolutions();
+  solveThread_c resumed(*problem, par, bttest::settings());
+  REQUIRE(resumed.start(false));
+  REQUIRE(waitForStop(resumed));
+  CHECK(resumed.currentAction() == solveThread_c::ACT_FINISHED);
+  CHECK(problem->getSolveState() == SS_SOLVED);
+  CHECK(problem->getNumAssemblies() == 12);
+}
+
 TEST_CASE("solveThread_c: explicit thread count reaches the assembler", "[solvethread][threads]") {
   auto p = loadPuzzle("examples/PelikanBurr.xmpuzzle");
   REQUIRE(p != nullptr);
@@ -561,7 +753,7 @@ TEST_CASE("solveThread_c: explicit thread count reaches the assembler", "[solvet
 
   int par = solveThread_c::PAR_KEEP_ROTATIONS | solveThread_c::PAR_KEEP_MIRROR;
 
-  solveThread_c st(*problem, par, 2);
+  solveThread_c st(*problem, par, bttest::withThreads(2));
   REQUIRE(st.start());
 
   while (st.isRunning()) {
@@ -580,7 +772,7 @@ TEST_CASE("solveThread_c: explicit thread count reaches the assembler", "[solvet
  * so the pool has to report how much it has done and what it cost -- on both
  * of its internal code paths: the multi-threaded worker/merger pipeline, and
  * the single-threaded "inline" path submit() takes when the pool collapses to
- * one thread (num_threads <= 1, or BURRTOOLS_NO_DISASM_POOL is set). Both
+ * one thread (num_threads <= 1, or BURRTOOLS_DISASM_POOL=0). Both
  * paths run real disassemble() work, so both must advance the counters and
  * the cost identically as far as a consumer of completedCount()/
  * submittedCount() is concerned.
@@ -596,7 +788,7 @@ TEST_CASE("disassembler pool reports counts and accumulated cost",
     auto found = collectSomeAssemblies(*problem, 5);
     REQUIRE_FALSE(found.empty());
 
-    disassemblerPool_c pool(*problem, 2, nullptr);
+    disassemblerPool_c pool(*problem, bttest::withThreads(2), nullptr);
     const unsigned long n = found.size();
     for (auto & a : found) pool.submit(std::move(a));
     pool.finish();
@@ -614,7 +806,7 @@ TEST_CASE("disassembler pool reports counts and accumulated cost",
     auto found = collectSomeAssemblies(*problem, 5);
     REQUIRE_FALSE(found.empty());
 
-    disassemblerPool_c pool(*problem, 1, nullptr);
+    disassemblerPool_c pool(*problem, bttest::withThreads(1), nullptr);
     const unsigned long n = found.size();
     for (auto & a : found) pool.submit(std::move(a));
     pool.finish();

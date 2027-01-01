@@ -19,7 +19,8 @@
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 #include "updatechecker.h"
-#include "httpget.h"
+#include "../tools/httpget.h"
+#include "../tools/updatecli.h"
 
 #include "version.h"
 #include "configuration.h"
@@ -39,8 +40,6 @@
 #include <variant>
 
 using namespace updatecheck;
-
-static constexpr int TIMEOUT_SECONDS = 10;
 
 /* Workers that have not yet returned from httpGet; see workerRunning(). */
 static std::atomic<int> liveWorkers{0};
@@ -62,57 +61,6 @@ namespace updatechecker {
 
   bool workerRunning(void) {
     return liveWorkers.load(std::memory_order_acquire) > 0;
-  }
-
-  std::string describeFailure(const HttpResult & r) {
-    switch (r.kind) {
-      case HttpResult::Kind::Transport:
-        return "Couldn't reach GitHub: " + r.error;
-      case HttpResult::Kind::Status:
-        if (r.status == 403 || r.status == 429)
-          return "GitHub returned HTTP " + std::to_string(r.status) +
-                 " (rate limited - try again later).";
-        return "GitHub returned HTTP " + std::to_string(r.status) + ".";
-      case HttpResult::Kind::TooLarge:
-        return "Unexpected response from GitHub.";
-      case HttpResult::Kind::Unsupported:
-        return "Update checking isn't available: " + r.error + ".";
-      case HttpResult::Kind::Ok:
-        break;
-    }
-    return "";
-  }
-
-  int runCli(void) {
-    std::string installedStr = installedVersionString();
-    std::optional<Version> installed = installedVersion();
-    printf("installed: %s\n", installedStr.c_str());
-
-    HttpResult http = httpGet(LATEST_RELEASE_API, userAgent(), TIMEOUT_SECONDS);
-    if (http.kind != HttpResult::Kind::Ok) {
-      printf("error: %s\n", describeFailure(http).c_str());
-      return 1;
-    }
-
-    auto parsed = parseLatestRelease(http.body);
-    if (auto err = std::get_if<std::string>(&parsed)) {
-      printf("error: unexpected response from GitHub: %s\n", err->c_str());
-      return 1;
-    }
-    const Release & rel = std::get<Release>(parsed);
-    printf("latest: %s (%s)\n", rel.tag.c_str(), rel.htmlUrl.c_str());
-
-    if (!installed) {
-      printf("result: installed version cannot be compared\n");
-      return 0;
-    }
-
-    switch (evaluate(Mode::Manual, *installed, rel, Settings())) {
-      case Outcome::UpdateAvailable: printf("result: update available\n"); break;
-      case Outcome::UpToDate:        printf("result: up to date\n"); break;
-      case Outcome::SkippedByUser:   printf("result: skipped\n"); break;
-    }
-    return 0;
   }
 }
 
@@ -179,7 +127,7 @@ void updateChecker_c::start(Mode mode) {
   liveWorkers.fetch_add(1, std::memory_order_relaxed);
   std::thread([shared, ua] {
     try {
-      shared->http = httpGet(LATEST_RELEASE_API, ua, TIMEOUT_SECONDS);
+      shared->http = httpGet(LATEST_RELEASE_API, ua, updatecheck::FETCH_TIMEOUT_SECONDS);
       if (shared->http.kind == HttpResult::Kind::Ok)
         shared->parsed = parseLatestRelease(shared->http.body);
     } catch (const std::exception & e) {
@@ -224,7 +172,7 @@ void updateChecker_c::finish(const Shared & result, Mode mode) {
 
   if (result.http.kind != HttpResult::Kind::Ok) {
     if (manual)
-      fl_alert("%s", updatechecker::describeFailure(result.http).c_str());
+      fl_alert("%s", updatecheck::describeFailure(result.http).c_str());
     return;
   }
 

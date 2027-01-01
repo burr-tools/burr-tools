@@ -24,12 +24,14 @@
 #include "assembler.h"
 #include "disassembler.h"
 #include "disassemblerpool.h"
+#include "rotationtables.h"
 #include "thread_budget.h"
 #include "bt_assert.h"
 
 #include <time.h>
 #include <atomic>
 #include <memory>
+#include <string>
 #include <thread>
 
 class problem_c;
@@ -43,22 +45,24 @@ class problem_c;
  *
  * Pause (stop() -> stopInternal()): assembler->stop() fires the run token
  * and wakes parked pool workers; disasm_pool->requestStop() salvages queued
- * (never-started) assemblies while in-flight disassemblies run to
- * completion. The worker unwinds at task boundaries: assemble() returns,
+ * (never-started) assemblies, and the in-flight disassemblies give up at
+ * their next node and are salvaged too (the rotation context's planner
+ * runs cut short with them: one job can take minutes with turns). The
+ * worker unwinds at task boundaries: assemble() returns,
  * disasm_pool->finish() drains filed results, and takeSalvaged() moves the
  * salvage into the problem's stashed assemblies. On the assembly side the
  * pool is drained after the workers join: never-started plus re-queued
  * in-flight tasks land back in parallelTasks (both assemblers re-queue
- * via push_tasks, which stays accepted while stopping), with
- * emittedSignatures suppressing repeats and parallelInterrupted marking
- * the position resumable.
+ * via push_tasks, which stays accepted while stopping) as their
+ * unexplored remainder only, with parallelInterrupted marking the
+ * position resumable.
  *
  * Continue (start() again): stashed assemblies are re-submitted FIRST, so
  * solution order stays stable; then assemble() continues over the drained
  * remainder (generation is skipped while tasks remain) or regenerates
- * fully when the stop landed during generation. Re-searched overlap is
- * suppressed by the emittedSignatures dedup, so nothing is reported twice
- * and nothing is lost. Across sessions, stashed assemblies are serialized
+ * fully when the stop landed during generation. The remainder holds only
+ * territory the stopped run had not searched, so nothing is reported
+ * twice and nothing is lost. Across sessions, stashed assemblies are serialized
  * with the problem; an interrupted parallel search reloads resumable when
  * task data was persisted, and is refused on load
  * (ERR_CAN_NOT_RESTORE_INTERRUPTED, restarting cleanly) only when the
@@ -71,6 +75,26 @@ class problem_c;
  * - No pool-level stop flag may refuse push_tasks: the resume depends on
  *   requeue pushes staying accepted, which is why AssemblyTaskPool has no
  *   requestStop()/abort() -- stop arrives via the run and jthread tokens.
+ *
+ * Lifecycle invariants (LIFECYCLE-n). These are the canonical definitions;
+ * tests and comments cite the IDs, the design doc repeats them with
+ * enforcement pointers.
+ *
+ * - LIFECYCLE-1: ACT_FINISHED implies SS_SOLVED with a complete search
+ *   (getFinished() >= 1) and an empty stash. A complete search with salvaged
+ *   assemblies outstanding ends ACT_PAUSING instead, so the next start()
+ *   re-submits them first.
+ * - LIFECYCLE-2: ACT_PAUSING implies SS_SOLVING with the assembler present;
+ *   the run is resumable.
+ * - LIFECYCLE-3: stop() is total and idempotent: accepted in every action,
+ *   effective only while preparing, reducing, assembling or disassembling.
+ * - LIFECYCLE-4: start() requires a fresh object (one object per run); a
+ *   problem that canStartSolving() denies fails the run with
+ *   ACT_ERROR/ERR_CAN_NOT_START, leaving the problem untouched.
+ * - LIFECYCLE-5: every found assembly is enqueued, salvaged or delivered,
+ *   never lost; the stash is re-submitted first on the next run.
+ * - LIFECYCLE-6: takeSalvaged() runs only after finish(); pool drain only
+ *   after the workers have joined (see the ordering rules above).
  */
 class solveThread_c : public assembler_cb {
 
@@ -132,7 +156,9 @@ class solveThread_c : public assembler_cb {
 
     problem_c & puzzle;
     int parameters;
-    unsigned int numThreads;
+    /* threads, engines and toggles of the assembler and the disassembly
+     * pool, rotation settings for PAR_ROTATION_MOVES */
+    const solverSettings_t settings;
 
   public:
 
@@ -143,12 +169,30 @@ class solveThread_c : public assembler_cb {
     static const int PAR_DISASSM =            0x10;  // do the disassembly analysis
     static const int PAR_JUST_COUNT =         0x20;  // just count the solutions, don't save them
     static const int PAR_COMPLETE_ROTATIONS = 0x40;  // do a thorough rotation check
+    // with PAR_DISASSM: also allow pieces to turn by 90° while disassembling
+    // (cube grids only), in the mode settings.rotation.mode says (fast,
+    // balanced, slow; off is the same as leaving the flag out); builds or
+    // reuses the rotation tables in the constructor, without it no
+    // rotation code runs at all
+    static const int PAR_ROTATION_MOVES =     0x80;
 
     // create all the necessary data structures to start the thread later on;
-    // threads is the worker count shared by the assembler and the
-    // disassembler pool, 0 = auto (BURRTOOLS_THREADS, else hardware_concurrency)
-    solveThread_c(problem_c & puz, int par, unsigned int threads = 0);
+    // settings.threads is the worker count of the assembler and of the
+    // disassembler pool, each, 0 = hardware_concurrency; settings.rotation
+    // is only used with PAR_ROTATION_MOVES
+    solveThread_c(problem_c & puz, int par, const solverSettings_t & settings);
     const problem_c & getProblem(void) const { return puzzle; }
+
+    /** True if the disassembly considers rotation moves: PAR_ROTATION_MOVES
+     *  was given and the problem has rotation tables (cube grids). */
+    bool rotationMoves(void) const;
+
+    /** Limits that made the disassembly skip rotation moves, a bit set of
+     *  rotationContext_c::skip_e; 0 without rotation moves. */
+    unsigned int rotationsSkipped(void) const;
+    /** how far from a pivot the rotation tables reach, in cells: the radius
+     *  SKIP_RADIUS names; 0 without rotation moves */
+    unsigned int rotationRadius(void) const;
 
   private:
 
@@ -196,9 +240,13 @@ class solveThread_c : public assembler_cb {
   private:
 
     assert_exception ae;
+    /* what another exception said (ae.expr points into it) */
+    std::string failure;
 
   public:
 
+    /* after ACT_ASSERT: the failed check, or what another exception that
+     * ended the run (std::bad_alloc, one a disassembler worker threw) said */
     const assert_exception & getAssertException(void) {
       return ae;
     }
@@ -280,8 +328,23 @@ private:
   // helper to stop without virtual dispatch in destructor
   void stopInternal(void);
 
-  // the call-back
+  // the run ended in an exception (ae says which): ACT_ASSERT, the results reset
+  void runFailed(void);
+
+protected:
+
+  // the call-back; may be called from several assembler threads at once
   bool assembly(std::unique_ptr<assembly_c> a) override;
+
+  /* Called on the worker thread once assemble() has returned and before the
+   * disassembly pool is drained. The default does nothing. It exists so a
+   * test can act in that window, which no poll from outside the worker can
+   * hit reliably: a subclass overriding it must join the worker in its own
+   * destructor, before its part of the object is torn down.
+   */
+  virtual void assemblyPhaseEnded(void) {}
+
+private:
 
   // Shared thread budget for the search (null when uncapped).
   ThreadBudget *threadBudget() override { return threadBudget_.get(); }
@@ -291,7 +354,12 @@ private:
 public:
 
   // let the thread start
-  // returns true, if everything went well, false otherwise
+  // returns true, if everything went well, false on thread-creation failure.
+  // Throws assert_exception (all build modes) when started on an
+  // already-started object: one object per run. An unstartable problem is
+  // rejected worker-side at run() entry instead (run ends in ACT_ERROR with
+  // ERR_CAN_NOT_START, leaving the problem untouched), so polling frontends
+  // keep working.
   bool start(bool stop_after_prep = false);
 
   /* Whole-solve progress in [0,1] for the GUI's bar and its time estimate.
@@ -365,6 +433,30 @@ public:
    */
   float getAssemblyBaseFraction(void) const {
     return assemblyBaseFraction.load(std::memory_order_relaxed);
+  }
+
+  /* true while work the solve has counted is still to be done: assembly has
+   * not returned, or the pool holds a submitted disassembly it has not
+   * completed. Once false, the inputs getProgress() blends are final, so its
+   * value stops moving until the thread stops, however long the worker then
+   * spends joining the pool and delivering results; that span is scheduling,
+   * not solve progress. After a complete search the value it holds is
+   * runningCap. A stop can still end the run in ACT_PAUSING instead of
+   * ACT_FINISHED, and a stop before assemble() runs leaves this true for a
+   * thread that will do no more work.
+   *
+   * Never true again once it has gone false within a run, so a caller that
+   * reads it after getProgress() and sees true knows the work was outstanding
+   * when that value was reported. The acquire pairs with the release store
+   * run() makes when assemble() returns, so the submitted count read here is
+   * final. Exposed so tests can tell a bar that reached the cap because the
+   * work is done from one that is pinned there.
+   */
+  bool workOutstanding(void) const {
+    if (!assemblyEndNs.load(std::memory_order_acquire))
+      return true;
+    return disasm_pool &&
+           disasm_pool->completedCount() < disasm_pool->submittedCount();
   }
 
   // try to stop the thread at the next possible position

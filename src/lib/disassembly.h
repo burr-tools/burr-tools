@@ -26,14 +26,15 @@
  */
 
 #include "bt_assert.h"
+#include "rotationgeometry.h"
 
-#include <deque>
+#include <algorithm>
 #include <memory>
 #include <vector>
 #include <string>
 
 class xmlWriter_c;
-class xmlParser_c;
+namespace pugi { class xml_node; }
 
 
 /** the disassembly is a common base class for the
@@ -87,17 +88,56 @@ class disassembly_c
 
 
 /**
+ * The rotation move that leads into a state (see
+ * design/2026-10-19-rotation-moves.md): the pieces whose orientation
+ * differs from the previous state turn about the axis through the pivot
+ * along the path. Everything needed to replay the exact checked motion.
+ */
+struct stateRotation_t {
+  unsigned int axis = 0;            ///< 0 = X, 1 = Y, 2 = Z
+  int pivotU = 0, pivotV = 0;       ///< in-plane pivot, doubled cell units, rotationGeometry frames
+  rotationGeometry::pathSpec_t path = {};
+  /** the turning pieces, as indices into the separation's pieces; a
+   *  turn need not change a piece's orientation id (symmetric pieces) */
+  std::vector<unsigned int> pieces;
+  /** the other pieces of the separation follow the path, relative to the
+   *  turning ones (a move that turned a group with the separation's first
+   *  piece, which stays in place) */
+  bool inverse = false;
+
+  bool turns(unsigned int piece) const {
+    return std::find(pieces.begin(), pieces.end(), piece) != pieces.end();
+  }
+
+  /** the quarter turn the turning pieces make, sense as in quarterTurn */
+  unsigned int turnSense(void) const { return path.sense ^ (inverse ? 1 : 0); }
+
+  /** the pose of the turning pieces at time t of the move */
+  rotationGeometry::pose_t poseAt(double t) const {
+    rotationGeometry::pose_t p = rotationGeometry::poseAt(rotationGeometry::makePath(path), t);
+    return inverse ? rotationGeometry::inversePose(p) : p;
+  }
+};
+
+/**
  * defines one step in the separation process.
  * one state of relative piece positions on your way
  */
 class state_c {
 
-  /** contains the x positions of all the pieces that are handled */
-  std::vector<int> dx;
-  /** contains the y positions of all the pieces that are handled */
-  std::vector<int> dy;
-  /** contains the z positions of all the pieces that are handled */
-  std::vector<int> dz;
+  struct rotData_t {
+    /** orientations of all pieces, only in disassemblies made with rotation
+     *  moves; empty means every piece keeps its orientation from the assembly */
+    std::vector<unsigned char> dt;
+    /** the rotation move leading into this state, if it is one */
+    std::unique_ptr<stateRotation_t> rotation;
+  };
+
+  /** the x, y, and z positions of all handled pieces interleaved in one
+   *  contiguous block (x0, y0, z0, x1, y1, z1, ...) */
+  std::vector<int> pos;
+  /** orientations and rotation move; null for translation-only states */
+  std::unique_ptr<rotData_t> rot;
 
 public:
 
@@ -111,37 +151,74 @@ public:
   state_c(const state_c * cpy, unsigned int pn);
 
   /** load from an xml node */
-  state_c(xmlParser_c & pars, unsigned int pn);
+  state_c(const pugi::xml_node & node, unsigned int pn);
 
   ~state_c();
 
+  state_c(state_c &&) noexcept = default;
+  state_c & operator=(state_c &&) noexcept = default;
+
   /** save into an xml node */
   void save(xmlWriter_c & xml, unsigned int piecenumber) const;
+
+  /** about how many bytes this state takes in memory */
+  size_t memoryBytes(void) const {
+    size_t bytes = sizeof(*this) + pos.capacity() * sizeof(int);
+    if (rot) {
+      bytes += sizeof(rotData_t) + rot->dt.capacity();
+      if (rot->rotation)
+        bytes += sizeof(stateRotation_t) +
+                 rot->rotation->path.waypoints.capacity() * sizeof(rotationGeometry::pose_t);
+    }
+    return bytes;
+  }
 
   /** set the position of a piece */
   void set(unsigned int piece, int x, int y, int z);
 
   /** get the x position of a piece */
   int getX(unsigned int i) const {
-    bt_assert(i < dx.size());
-    return dx[i];
+    bt_assert(3 * size_t(i) < pos.size());
+    return pos[3 * size_t(i)];
   }
   /** get the y position of a piece */
   int getY(unsigned int i) const {
-    bt_assert(i < dy.size());
-    return dy[i];
+    bt_assert(3 * size_t(i) < pos.size());
+    return pos[3 * size_t(i) + 1];
   }
   /** get the z position of a piece */
   int getZ(unsigned int i) const {
-    bt_assert(i < dz.size());
-    return dz[i];
+    bt_assert(3 * size_t(i) < pos.size());
+    return pos[3 * size_t(i) + 2];
   }
+
+  /** true if the state records piece orientations (rotation moves) */
+  bool hasTrans(void) const { return rot && !rot->dt.empty(); }
+  /** the orientation of piece i, only valid when hasTrans() */
+  unsigned int getTrans(unsigned int i) const {
+    bt_assert(rot && i < rot->dt.size());
+    return rot->dt[i];
+  }
+  /** record the orientation of piece i; the first call sizes the table */
+  void setTrans(unsigned int piece, unsigned int trans);
+  /** forget the orientations: every piece keeps the one from the assembly */
+  void clearTrans(void) {
+    if (rot) {
+      rot->dt.clear();
+      if (!rot->rotation)
+        rot.reset();
+    }
+  }
+
+  /** the rotation move leading into this state, nullptr for translations */
+  const stateRotation_t * getRotation(void) const { return (rot && rot->rotation) ? rot->rotation.get() : nullptr; }
+  void setRotation(const stateRotation_t & r);
 
   /** check, if the piece is removed in this state */
   bool pieceRemoved(unsigned int i) const;
 
   /** return the piece count */
-  unsigned int getPiecenumber(void) const { return dx.size(); }
+  unsigned int getPiecenumber(void) const { return static_cast<unsigned int>(pos.size() / 3); }
 
   // no copying and assigning
   state_c(const state_c&) = delete;
@@ -179,7 +256,7 @@ class separation_c : public disassembly_c
    * for the root node the first state represents the assembles puzzle
    * with all values 0
    */
-  std::deque <std::unique_ptr<state_c>> states;
+  std::vector<state_c> states;
 
   /* the 2 parts the puzzle gets divided with the
    * last move. If one of this parts consists of only
@@ -208,7 +285,7 @@ public:
   separation_c(std::unique_ptr<separation_c> r, std::unique_ptr<separation_c> l, const std::vector<unsigned int> & pcs);
 
   /** load a separation from an xml node */
-  separation_c(xmlParser_c & pars, unsigned int pieces);
+  separation_c(const pugi::xml_node & node, unsigned int pieces);
 
   /** copy constructor */
   separation_c(const separation_c * cpy);
@@ -224,10 +301,12 @@ public:
    */
   unsigned int getMoves(void) const { return states.size() - 1; }
 
-  /** get one state from the separation process */
+  /** get one state from the separation process.
+   *  The returned pointer points into the internal vector and is invalidated
+   *  by addstates(). */
   const state_c * getState(unsigned int num) const {
     bt_assert(num < states.size());
-    return states[num].get();
+    return &states[num];
   }
 
   /** get the separation for the pieces that were removed */
@@ -236,16 +315,20 @@ public:
   /** get the separation for the pieces that were left over */
   const separation_c * getRemoved(void) const { return removed.get(); }
 
+  /** the same, for changing the recorded rotation paths (see optimizeTurns).
+   *  Invalidated by addstates(). */
+  state_c * editState(unsigned int num) {
+    bt_assert(num < states.size());
+    return &states[num];
+  }
+  separation_c * editLeft(void) { return left.get(); }
+  separation_c * editRemoved(void) { return removed.get(); }
+
   /**
-   * add a new state to the FRONT of the current state list.
-   * this is necessary because the list is generated when back
-   * tracking from the graph search, so we visit the states in
-   * the wrong order
-   * keep in mind that the new state must have the same number
-   * of pieces as all the other states
+   * prepend a complete sequence of states in forward order in O(n).
+   * every state must have the same number of pieces as this separation
    */
-  void addstate(std::unique_ptr<state_c> st);
-  void addstate(state_c *st);
+  void addstates(std::vector<state_c> && sts);
 
   /** return the number of pieces that are in this separation */
   unsigned int getPieceNumber(void) const { return pieces.size(); }
@@ -267,6 +350,19 @@ public:
   virtual unsigned int getNumSequences(void) const override;
   virtual unsigned int sumMoves(void) const override;
   virtual std::string movesText(void) const override;
+
+  /** number of rotation moves in the whole tree, part of sumMoves */
+  unsigned int sumRotations(void) const;
+
+  /** drop the orientations of all states of the tree; only valid when it
+   *  contains no rotation, so every piece keeps its assembly orientation */
+  void clearTrans(void);
+
+  /** move the piece with this name by (dx, dy, dz) in every state of the tree */
+  void shiftPiece(unsigned int name, int dx, int dy, int dz);
+
+  /** about how many bytes this tree, its states and its subtrees take in memory */
+  size_t memoryBytes(void) const;
 
   void removePieces(unsigned int from, unsigned int cnt);
   void addNonPlacedPieces(unsigned int from, unsigned int cnt);
@@ -313,7 +409,7 @@ class separationInfo_c : public disassembly_c {
   public:
 
     /** load separationInfo from parser */
-    separationInfo_c(xmlParser_c & pars);
+    separationInfo_c(const pugi::xml_node & node);
 
     /** create a separation info from a normal separation */
     separationInfo_c(const separation_c * sep);
@@ -326,6 +422,9 @@ class separationInfo_c : public disassembly_c {
     virtual std::string movesText(void) const override;
     virtual unsigned int getSequenceLength(unsigned int x) const override;
     virtual unsigned int getNumSequences(void) const override;
+
+    /** about how many bytes this takes in memory */
+    size_t memoryBytes(void) const { return sizeof(*this) + values.capacity() * sizeof(unsigned int); }
 
     // no copying and assigning
     separationInfo_c(const separationInfo_c&) = delete;

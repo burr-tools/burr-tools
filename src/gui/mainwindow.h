@@ -25,8 +25,12 @@
 
 #include "Layouter.h"
 #include "solveprogresscache.h"
+#include "../lib/solver_config.h"
 
+#include <iosfwd>
 #include <memory>
+
+class rotationContext_c;
 #include <string>
 
 class VoxelEditGroup_c;
@@ -160,6 +164,25 @@ class mainWindow_c : public LFl_Double_Window {
 
   layouter_c *TabSolve;
   Fl_Check_Button *SolveDisasm, *JustCount, *DropDisassemblies, *KeepMirrors, *KeepRotations, *CompleteRotations;
+  /* Rotation moves: Off, Fast, Balanced, Slow (rotationMode()); per solve,
+   * never saved */
+  Fl_Choice *RotationMoves;
+  /* the mode RotationMoves chooses, ROTATION_OFF for off */
+  rotationMode_e rotationMode(void) const;
+  /* the play and bevel a solve of the problem with this mode checks turns
+   * for: its own, else the default of pieces that turn or do not */
+  rotationGeometry::model_t rotationModelInUse(const problem_c & problem) const;
+  /* the selected problem's model for rotation moves: play and bevel of its pieces */
+  Fl_Value_Input *RotationPlay, *RotationBevel;
+
+  /* the solver settings for this GUI: its preferences, the rest from the
+   * environment and the defaults (solverConfig_t); false, after telling the
+   * user, when a BURRTOOLS_ variable is malformed */
+  bool solverSettings(solverSettings_t & out);
+
+  /* the rotation context for disassembling the given problem right here
+   * with the mode RotationMoves chooses, nullptr when it is off */
+  std::shared_ptr<rotationContext_c> rotationContextForGui(const problem_c & pr, const solverSettings_t & settings);
 
   FlatButton *BtnPrepare, *BtnStart, *BtnCont, *BtnStop, *BtnPlacement, *BtnStep, *BtnMovement;
   FlatButton *BtnNewShape, *BtnDelShape, *BtnCpyShape, *BtnRenShape, *BtnShapeLeft, *BtnShapeRight, *BtnWeightInc, *BtnWeightDec;
@@ -199,6 +222,7 @@ class mainWindow_c : public LFl_Double_Window {
   FlatButton *BtnDelAll, *BtnDelBefore, *BtnDelAt, *BtnDelAfter, *BtnDelDisasm;
   FlatButton *BtnDisasmDel, *BtnDisasmDelAll, *BtnDisasmAdd, *BtnDisasmAddAll, *BtnDisasmAddMissing;
   FlatButton *BtnExportSolutionSTL;
+  FlatButton *BtnOptimizeTurns;
 
   // the zoom levels for all 3 tabs independent, so that the problem
   // tab can have a wider view
@@ -224,6 +248,17 @@ class mainWindow_c : public LFl_Double_Window {
    * comes back false, or the user sees two dialogs stacked for one failure.
    */
   bool tryToLoad(const char *fname, bool * reportedError = 0);
+
+  /* Load the puzzle on standard input: the file name "-" on the command line.
+   * It says why when there is none, as asking for it was no accident.
+   */
+  bool tryToLoadStdin(void);
+
+  /* What the two above share. Without a name no file stands behind the puzzle:
+   * it stays unnamed and counts as unsaved, so that the first Save asks where
+   * and closing the window does not silently lose it.
+   */
+  bool loadPuzzle(std::istream & str, const char * name, bool * reportedError);
 
   /* Ask about unsaved changes before an operation that would discard them.
    * Returns false if the caller should abort. 'action' is the verb shown to
@@ -264,6 +299,7 @@ class mainWindow_c : public LFl_Double_Window {
   void updateUndoRedoMenu(void);
   // restores tab (0=Entities, 1=Puzzle, 2=Solver) and shape selection after undo/redo
   void applyHistoryRestore(unsigned int tab, unsigned int selectedShape);
+  bool confirmHistoryDrop(bool redo);
 
   updateChecker_c * updateChecker;
 
@@ -381,6 +417,8 @@ public:
   void cb_Load_Ps3d(void);
   void cb_Save(void);
   void cb_SaveAs(void);
+  /* write the puzzle to a file; false, after telling the user why, when that failed */
+  bool savePuzzle(const std::string & file);
   void cb_Convert(void);
   void cb_AssembliesToShapes(void);
   void cb_Quit(void);
@@ -391,6 +429,8 @@ public:
   void cb_Coment(void);
   void cb_Toggle3D(void);
   void cb_SolProbSel(LBlockListGroup_c* reason);
+  void cb_RotationModel(void);
+  void cb_RotationMode(void);
 
   void cb_ShapeGroup(void);
   void cb_ImageExport(void);
@@ -406,6 +446,7 @@ public:
   void cb_AddDisasm(void);
   void cb_AddAllDisasm(bool all);
   void cb_ExportSolutionSTL(void);
+  void cb_OptimizeTurns(void);
 
   void activateConfigOptions(void);
 };

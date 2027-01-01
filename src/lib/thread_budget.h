@@ -23,22 +23,16 @@
 
 #include <atomic>
 #include <condition_variable>
-#include <cstdlib>
 #include <functional>
 #include <mutex>
 #include <stop_token>
 
 #include "bt_assert.h"
 
-/**
- * Kill switch (benchmarking only): with BURRTOOLS_NO_BUDGET=1 every budget
- * pointer is treated as null and both pools behave exactly as without any
- * cap, so capped vs uncapped can be A/B measured from the same build.
- */
-inline bool threadBudgetEnabled() {
-  static const bool enabled = std::getenv("BURRTOOLS_NO_BUDGET") == nullptr;
-  return enabled;
-}
+/* Kill switch (benchmarking only): with solverSettings_t::threadBudget
+ * false (BURRTOOLS_THREAD_BUDGET=0) solveThread_c creates no budget, the
+ * pointer stays null and both pools behave exactly as without any cap, so
+ * capped vs uncapped can be A/B measured from the same build. */
 
 /**
  * Concurrency architecture note (the one place that states the whole
@@ -52,8 +46,8 @@ inline bool threadBudgetEnabled() {
  *   out of tasks wait instead of dying, and only all-idle + empty-queue
  *   (global quiescence) ends the search. A popping worker splits its task
  *   one level deeper when the prefix is shallow or siblings starve.
- *   Interrupted runs are resumable in-session (requeued tasks +
- *   emittedSignatures dedup) but never across save files.
+ *   Interrupted runs are resumable in-session and across save files
+ *   (the requeued remainder holds only unexplored work).
  * - Tier 2 (disassembly) pulls found assemblies off a bounded queue with
  *   dedicated workers and a merger thread that re-emits results strictly
  *   in submit order. finish() drains and joins; abort() discards.

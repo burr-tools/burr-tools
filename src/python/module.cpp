@@ -6,6 +6,7 @@
 #include "py_shape.h"
 #include "py_problem.h"
 #include "py_puzzle.h"
+#include "lib/rotationtables.h"
 #include "lib/voxel.h"
 
 namespace py = pybind11;
@@ -111,13 +112,27 @@ PYBIND11_MODULE(burrtools, m) {
     .def("set_piece_range", py::overload_cast<const PyShape &, unsigned int, unsigned int>(&PyProblem::set_piece_range_shape), py::arg("shape"), py::arg("min_count"), py::arg("max_count"), "Set min and max piece count for a shape")
     .def("get_piece_min", &PyProblem::get_piece_min, py::arg("shape_index"), "Get minimum piece count for a shape index")
     .def("get_piece_max", &PyProblem::get_piece_max, py::arg("shape_index"), "Get maximum piece count for a shape index")
+    .def_property("rotations", &PyProblem::get_rotations, &PyProblem::set_rotations,
+                  "Whether the pieces may turn as well as slide, saved with the problem: what a GUI offers "
+                  "the turn search for. solve(rotations=...) turns them whatever this says. Cube grids only")
+    .def_property("rotation_model", &PyProblem::get_rotation_model, &PyProblem::set_rotation_model,
+                  "(play, bevel) of the pieces as printed, in cube sizes, saved with the problem: the gap "
+                  "between cubes and the length a 45 degree bevel cuts off each face. Rotation moves are "
+                  "checked against it. Reads the default while none is set, (0.02, 0.05) while the pieces may "
+                  "turn and (0.002, 0.03) when they never do; set None to go back to it. solve(rotations=...) lets them "
+                  "turn: it checks for (0.02, 0.05) while none is set, and stores that. Cube grids only")
     .def("solve", &PyProblem::solve,
          py::arg("disassemble") = true,
          py::arg("reduce") = false,
          py::arg("keep_rotations") = false,
          py::arg("keep_mirror") = false,
          py::arg("threads") = 0,
-         "Start solving the problem and return an iterator yielding Solution objects (threads: 0 = all cores)")
+         py::arg("rotations") = "off",
+         "Start solving the problem and return an iterator yielding Solution objects (threads: 0 = all cores; "
+         "rotations: also allow quarter turns of piece groups when disassembling, cube grids only: "
+         "\"fast\" (the fixed turn paths only), \"balanced\" (also plans turns those paths make with more "
+         "play), \"slow\" (also plans every other turn that ends in a free place) or \"off\" (the "
+         "default). Every mode takes only turns proven at the problem's rotation_model)")
     .def("__repr__", [](const PyProblem & p) {
       return "<Problem index=" + std::to_string(p.get_index()) +
              " name='" + p.get_name() +
@@ -149,4 +164,7 @@ PYBIND11_MODULE(burrtools, m) {
     });
 
   m.def("load", &PyPuzzle::load, py::arg("filename"), "Load a puzzle from an .xmpuzzle file");
+  m.def("release_rotation_tables", &releaseRotationTables,
+        "Free the rotation tables kept from earlier solves (the two most recently used sets stay alive "
+        "between solves, so designs of one size solved in sequence build them once)");
 }

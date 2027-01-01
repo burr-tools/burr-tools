@@ -6,14 +6,34 @@ on:
       - master
     tags:
       - 'v*.*.*'
+  # No gate depends on a PR's base, so a retarget needs no run of its own.
   pull_request:
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# A newer run cancels the older runs of its pull request or branch, queued or
+# running. Restacking pushes every PR of a stack at once, and without this
+# the superseded runs keep their places in the queue ahead of the current
+# ones. The group is the PR, not the commit, so the duplicate run GitHub
+# sometimes starts for one push is cancelled too.
+#
+# This includes master, deliberately: a push to master cancels the master run
+# still going, docs deployment and ccache save included. The newer run tests
+# a commit that contains the older one and deploys and saves in its place;
+# merging a stack pushes to master once per PR, and only the last push's
+# result matters. What is lost is which of those merges broke master, if one
+# did. A manual run of master is in the same group. Tags have a group each
+# (the ref), so a release run is never cancelled by a push.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-linux:
+    needs: changes
     runs-on: ubuntu-latest
     steps:
     - name: Checkout code
@@ -26,10 +46,23 @@ jobs:
       run: sudo apt-get update
     
     - name: Install dependencies
-      run: sudo apt-get install -y libboost-all-dev meson ninja-build build-essential freeglut3-dev libgl-dev libglu1-mesa-dev libpng-dev mesa-common-dev zlib1g-dev libcurl4-openssl-dev cppcheck
+      run: sudo apt-get install -y meson ninja-build build-essential libgl-dev libglu1-mesa-dev libpng-dev mesa-common-dev zlib1g-dev libcurl4-openssl-dev cppcheck
     
     - name: Install just
       uses: extractions/setup-just@v2
+
+    # Meson compiles through ccache when it finds it. One cache per job,
+    # saved by every run, pull requests included: a pull request restores
+    # its own latest cache, else its base branch's, else master's. A PR deep
+    # in a stack shares only about 70% of its objects with master, but
+    # 95% with its own previous push. The repository's caches are capped
+    # at 10 GB and evicted least recently used first, so ccache-prune keeps
+    # one entry per pull request and job, and cache-cleanup.yml deletes a
+    # pull request's entries when it is closed.
+    - name: Set up ccache
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ${{ github.job }}
     
     - name: Setup build directory
       # -Db_ndebug=true is load-bearing, not cosmetic: without it Meson
@@ -55,32 +88,31 @@ jobs:
         name: burrtools-testlog-linux
         path: build/meson-logs/testlog.txt
     
+    # The redesigned GUI's hot paths in src/uicore (test/bench_ui.cpp),
+    # measured on this release build. A report, not a gate: shared runners
+    # vary too much to fail on time.
+    - name: Micro-benchmarks (report)
+      continue-on-error: true
+      shell: bash
+      run: |
+        ./build/test_burrtools "[bench]" --benchmark-samples 20 --benchmark-no-analysis | tee bench.txt
+        { echo "## Micro-benchmarks (src/uicore, release)"; echo '```'; cat bench.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
     - name: Run static analysis
       run: just check
     
     - name: Strip binaries
-      run: strip build/burrtools build/burrTxt build/burrTxt2
-    
-    - name: Extract version
-      id: version
-      run: |
-        VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "dev")
-        echo "version=$VERSION" >> $GITHUB_OUTPUT
-        echo "Detected version: $VERSION"
-    
-    - name: Package Linux binaries
-      run: |
-        mkdir -p artifacts/linux
-        cp build/burrtools build/burrTxt build/burrTxt2 artifacts/linux/
-        cp -r examples artifacts/linux/
-        cd artifacts/linux
-        tar czf ../burrtools-${{ steps.version.outputs.version }}-linux-x86_64.tar.gz *
-    
-    - name: Upload Linux artifacts
+      run: strip build/burrtools-legacy build/burrTxt build/burrTxt2
+
+    # for package-linux, which adds burrtools (the Qt GUI) to them
+    - name: Upload the binaries
       uses: actions/upload-artifact@v4
       with:
-        name: burrtools-linux
-        path: artifacts/burrtools-${{ steps.version.outputs.version }}-linux-x86_64.tar.gz
+        name: legacy-linux
+        path: |
+          build/burrtools-legacy
+          build/burrTxt
+          build/burrTxt2
 
   # Builds the project with Clang on x86-64. GCC-only constructs — most notably
   # `#pragma GCC target(...)`, which Clang parses as an unknown pragma and
@@ -93,6 +125,7 @@ jobs:
   # subprojects, and the ignored-pragma warnings are themselves the early signal.
   clang-x86-64:
     name: Clang x86-64 build
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -106,12 +139,18 @@ jobs:
       run: sudo apt-get update
 
     - name: Install dependencies
-      run: sudo apt-get install -y clang libboost-all-dev meson ninja-build build-essential freeglut3-dev libgl-dev libglu1-mesa-dev libpng-dev mesa-common-dev zlib1g-dev libcurl4-openssl-dev
+      run: sudo apt-get install -y clang meson ninja-build build-essential libgl-dev libglu1-mesa-dev libpng-dev mesa-common-dev zlib1g-dev libcurl4-openssl-dev
 
+    - name: Set up ccache   # see build-linux
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ${{ github.job }}
+
+    # ccache named here: meson adds it only to compilers it finds itself
     - name: Setup build directory
       env:
-        CC: clang
-        CXX: clang++
+        CC: ccache clang
+        CXX: ccache clang++
       run: meson setup build-clang --buildtype=release --werror
 
     - name: Build
@@ -133,6 +172,8 @@ jobs:
   # pool hanging the runner rather than failing it.
   tsan-parallel:
     name: ThreadSanitizer (parallel solver)
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -146,10 +187,15 @@ jobs:
       run: sudo apt-get update
 
     - name: Install dependencies
-      run: sudo apt-get install -y libboost-all-dev meson ninja-build build-essential freeglut3-dev libgl-dev libglu1-mesa-dev libpng-dev mesa-common-dev zlib1g-dev libcurl4-openssl-dev
+      run: sudo apt-get install -y meson ninja-build build-essential libgl-dev libglu1-mesa-dev libpng-dev mesa-common-dev zlib1g-dev libcurl4-openssl-dev
 
     - name: Install just
       uses: extractions/setup-just@v2
+
+    - name: Set up ccache   # see build-linux
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ${{ github.job }}
 
     - name: Build with ThreadSanitizer
       run: just build-tsan
@@ -159,6 +205,76 @@ jobs:
         TSAN_OPTIONS: "halt_on_error=0 exitcode=1 second_deadlock_stack=1 history_size=7"
       run: ./build-tsan/test_burrtools "[parallel]" --reporter compact
 
+  # AddressSanitizer and UndefinedBehaviorSanitizer over the unit tests and
+  # the Qt GUI's suites (renders included, on lavapipe as in qt-linux). Qt
+  # and the Mesa driver are not instrumented and keep memory to the end, so
+  # leaks are checked in test_burrtools only.
+  #
+  # Not for pull requests: 15-33 minutes on every PR of a stack, for memory
+  # errors that are rare. Master, tags and manual runs run it (a manual run
+  # of a PR's branch checks it before merging); for a pull request the
+  # author runs `just test-asan` when the change calls for it -- see
+  # llm_docs/verification.md.
+  sanitizers:
+    name: Sanitizers (ASan + UBSan)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        submodules: recursive
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build build-essential cmake libgl-dev \
+          libglu1-mesa-dev libpng-dev mesa-common-dev zlib1g-dev libcurl4-openssl-dev \
+          libxkbcommon-dev libxkbcommon-x11-0 libegl1 libfontconfig1 libvulkan-dev libvulkan1 mesa-vulkan-drivers vulkan-tools \
+          xvfb libxcb1-dev libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+          libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+        pip install --user "meson>=1.7"
+
+    - name: Install just
+      uses: extractions/setup-just@v2
+
+    - name: Install Qt
+      uses: jurplel/install-qt-action@v4
+      with:
+        version: '6.8.*'
+        modules: 'qtshadertools'
+        cache: true
+
+    - name: Find lavapipe
+      run: |
+        icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+        echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+
+    - name: Set up ccache   # see build-linux
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ${{ github.job }}
+        max-size: 1G   # debug objects with the Qt GUI
+
+    # The same recipes as a local check (justfile)
+    - name: Unit tests, leaks included
+      run: just test-asan
+
+    - name: Qt GUI suites
+      env:
+        BURRTOOLS_TEST_QPA: xcb
+        BURRTOOLS_OFFSCREEN_RHI: vulkan
+        BURRTOOLS_REQUIRE_GPU_TESTS: '1'
+      run: xvfb-run -a just test-asan-qt
+
+    - name: Upload the test log
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: sanitizers-testlog
+        path: build-asan/meson-logs/testlog.txt
+        if-no-files-found: ignore
   # The TLA+ check is deterministic in its inputs (pinned tools, hermetic
   # models): unchanged inputs reproduce the previous result bit-for-bit.
   # spec/** carries the models, but the justfile defines the recipes
@@ -166,18 +282,54 @@ jobs:
   # can break this job with spec/** untouched -- and the justfile is
   # touched far more often than the specs. Gate the expensive job on all
   # paths that can change its outcome.
-  spec-changes:
-    name: Detect spec changes
+  #
+  # The Qt GUI's jobs are gated too. qt-macos is the Qt GUI's default
+  # platform: it runs for every pull request, whatever it touches, and the
+  # Qt suites it runs notice a library change that breaks the Qt GUI.
+  # macOS is the one Clang build of the Qt GUI, with its own frameworks and
+  # arm64, where a library change can break what Linux and Windows (both
+  # GCC, x86-64) do not see. The rest -- qt-linux, qt-windows and
+  # coverage-qt -- run for pushes, tags and manual runs,
+  # and for a pull request only when it touches the Qt GUI or what it is
+  # built from besides the library (src/qtgui, src/uicore, test/qtgui, the
+  # build files). A Linux- or Windows-only break from anything else (the
+  # lavapipe renders, say, which macOS may skip without Metal) is thus
+  # caught on master itself.
+  #
+  # The jobs that only run test_burrtools -- tsan-parallel, coverage -- run
+  # when a pull request touches what that binary is built from or loads
+  # (core): unlike the Qt GUI's, those inputs can be listed exactly.
+  # (test_envvars also scans src/gui, src/qtgui, scripts and bench; the
+  # build jobs, which always run, run it too.)
+  #
+  # The release packages (package-*) are built for pushes, tags and manual
+  # runs, and for a pull request only when it changes how they are made.
+  #
+  # No gate reads the PR's base: a PR's checks are the same wherever it
+  # sits in a stack.
+  changes:
+    name: Detect changed areas
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read   # dorny/paths-filter lists the PR's files
     outputs:
       spec: ${{ steps.filter.outputs.spec }}
+      qt: ${{ steps.qt.outputs.build }}
+      core: ${{ steps.core.outputs.test }}
+      package: ${{ steps.package.outputs.build }}
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
       with:
         fetch-depth: 0
+    # Every job needs this one, so outside pull requests a failing filter
+    # (a tag has no previous commit to compare with) must not hold up the
+    # build and the release. There the Qt and test gates are open anyway;
+    # only spec reads the filter on a master push, and skips without it.
     - name: Check changed paths
       id: filter
+      continue-on-error: ${{ github.event_name != 'pull_request' }}
       uses: dorny/paths-filter@v3
       with:
         filters: |
@@ -185,16 +337,89 @@ jobs:
             - 'spec/**'
             - 'justfile'
             - '.github/workflows/build-and-release.yml'
+          core:
+            - 'src/lib/**'
+            - 'src/tools/**'
+            - 'src/halfedge/**'
+            - 'src/uicore/**'
+            - 'src/gui/solveprogresscache.*'
+            - 'test/*'
+            - 'test/data/**'
+            - 'test/known_good/**'
+            - 'test/malformed/**'
+            - 'examples/**'
+            - 'subprojects/**'
+            - 'meson.build'
+            - 'meson.options'
+            - 'justfile'
+            - 'scripts/test-cases-pinned.sh'
+            - '.github/workflows/build-and-release.yml'
+          package:
+            - 'src/qtgui/meson.build'
+            - 'src/qtgui/Info.plist'
+            - 'scripts/build-qt-static.sh'
+            - 'scripts/qt_static_link.py'
+            - 'scripts/linux-release.Dockerfile'
+            - 'scripts/package-qt.sh'
+            - 'scripts/make-macos-app.sh'
+            - 'scripts/package-release.sh'
+            - 'scripts/create-macos-bundle.sh'
+            - '.github/workflows/build-and-release.yml'
+          qt:
+            - 'src/qtgui/**'
+            - 'src/uicore/**'
+            - 'test/qtgui/**'
+            - 'meson.build'
+            - 'meson.options'
+            - 'justfile'
+            - '.github/workflows/build-and-release.yml'
+    - name: Decide whether the Qt GUI's other jobs run
+      id: qt
+      env:
+        EVENT: ${{ github.event_name }}
+        CHANGED: ${{ steps.filter.outputs.qt }}
+      run: |
+        if [ "$EVENT" != pull_request ] || [ "$CHANGED" = true ]; then
+          echo "build=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "build=false" >> "$GITHUB_OUTPUT"
+        fi
+        if [ "$EVENT" = pull_request ] && [ "$CHANGED" != true ]; then
+          echo "::notice::Qt GUI built on macOS only: this PR touches no Qt GUI paths (qt-macos runs anyway)"
+        fi
+    - name: Decide whether the release packages are built
+      id: package
+      env:
+        EVENT: ${{ github.event_name }}
+        CHANGED: ${{ steps.filter.outputs.package }}
+      run: |
+        if [ "$EVENT" != pull_request ] || [ "$CHANGED" = true ]; then
+          echo "build=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "build=false" >> "$GITHUB_OUTPUT"
+        fi
+    - name: Decide whether test_burrtools's own jobs run
+      id: core
+      env:
+        EVENT: ${{ github.event_name }}
+        CHANGED: ${{ steps.filter.outputs.core }}
+      run: |
+        if [ "$EVENT" != pull_request ] || [ "$CHANGED" = true ]; then
+          echo "test=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::notice::tsan-parallel and coverage skipped: no library, test or build input changed"
+          echo "test=false" >> "$GITHUB_OUTPUT"
+        fi
 
   # Model-checks the PlusCal protocol specs in spec/ with TLC. It guards
   # the defect class TSan cannot see — lost wakeups, hangs, token leaks —
   # at the protocol level, before those shapes reach the C++ implementation.
   spec:
     name: TLA+ protocol specs
-    needs: spec-changes
+    needs: changes
     # Tags and manual dispatches have no diff base for the filter, so they
     # run unconditionally; PRs and pushes run only on spec/** changes.
-    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || needs.spec-changes.outputs.spec == 'true'
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.spec == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -228,13 +453,19 @@ jobs:
         # translation could drift from the PlusCal while CI stays green.
         git diff --exit-code -- spec/ || { echo "::error::committed PlusCal translation is stale; run just spec-check and commit spec/"; exit 1; }
 
+  # Coverage in two jobs, so that the library's figure -- the one compared
+  # across pull requests -- never depends on installing Qt: `coverage`
+  # builds without the Qt GUI and measures the library and src/uicore (its
+  # [ui] cases); `coverage-qt` builds the Qt GUI and measures src/qtgui's
+  # C++. `coverage-report` puts both in one comment, the Qt GUI's part only
+  # when its job got that far.
   coverage:
+    needs: changes
     runs-on: ubuntu-latest
     continue-on-error: true
-    permissions:
-      contents: read
-      pull-requests: write
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
+    if: (github.event_name == 'pull_request' || github.ref == 'refs/heads/master') && needs.changes.outputs.core == 'true'
+    outputs:
+      html-url: ${{ steps.coverage_artifact.outputs.artifact-url }}
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
@@ -246,19 +477,38 @@ jobs:
       run: sudo apt-get update
 
     - name: Install dependencies
-      run: sudo apt-get install -y libboost-all-dev meson ninja-build build-essential freeglut3-dev libgl-dev libglu1-mesa-dev libpng-dev mesa-common-dev zlib1g-dev libcurl4-openssl-dev gcovr
+      run: sudo apt-get install -y meson ninja-build build-essential libgl-dev libglu1-mesa-dev libpng-dev mesa-common-dev zlib1g-dev libcurl4-openssl-dev gcovr
 
     - name: Install just
       uses: extractions/setup-just@v2
 
-    # `shell: bash` sets pipefail, so a gcovr failure is not masked by tee's
-    # exit status.
+    - name: Set up ccache   # see build-linux
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ${{ github.job }}
+
+    # Configured without the Qt GUI, even where a Qt is found. `shell: bash`
+    # sets pipefail, so a gcovr failure is not masked by tee's exit status.
     - name: Report coverage and generate HTML report
       shell: bash
-      run: just coverage-html | tee coverage-summary.txt
+      run: |
+        meson setup build-cov -Db_coverage=true -Dqt_gui=disabled
+        just coverage-html | tee coverage-summary.txt
 
-    # Uploaded before the report body is built, so the body can link to it:
-    # the artifact-url output does not exist until the upload has run.
+    - name: Upload the coverage summary
+      uses: actions/upload-artifact@v4
+      with:
+        name: coverage-summary
+        path: coverage-summary.txt
+
+    - name: Upload the coverage test log
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: coverage-testlog
+        path: build-cov/meson-logs/testlog.txt
+        if-no-files-found: ignore
+
     - name: Upload HTML coverage report
       id: coverage_artifact
       uses: actions/upload-artifact@v4
@@ -266,31 +516,169 @@ jobs:
         name: coverage-html
         path: coverage-html/
 
+  coverage-qt:
+    needs: changes
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    if: (github.event_name == 'pull_request' || github.ref == 'refs/heads/master') && needs.changes.outputs.qt == 'true'
+    outputs:
+      html-url: ${{ steps.coverage_artifact.outputs.artifact-url }}
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        submodules: recursive
+
+    - name: Update package list
+      run: sudo apt-get update
+
+    # The Qt GUI's packages as in qt-linux; meson >= 1.7 from pip, which
+    # that GUI needs (Ubuntu's is older).
+    - name: Install dependencies
+      run: |
+        sudo apt-get install -y ninja-build build-essential cmake libgl-dev \
+          libglu1-mesa-dev libpng-dev mesa-common-dev zlib1g-dev libcurl4-openssl-dev gcovr \
+          libxkbcommon-dev libxkbcommon-x11-0 libegl1 libfontconfig1 libvulkan-dev libvulkan1 mesa-vulkan-drivers vulkan-tools \
+          xvfb libxcb1-dev libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+          libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+        pip install --user "meson>=1.7"
+
+    - name: Install Qt
+      uses: jurplel/install-qt-action@v4
+      with:
+        version: '6.8.*'
+        modules: 'qtshadertools'
+        cache: true
+
+    # Mesa's software Vulkan driver (lavapipe), found rather than named: its
+    # manifest's file name has changed between Mesa releases. The summary
+    # shows in the log which Vulkan device the render tests will get.
+    - name: Find lavapipe
+      run: |
+        ls /usr/share/vulkan/icd.d/
+        icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+        echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+        VK_DRIVER_FILES="$icd" vulkaninfo --summary
+
+    - name: Install just
+      uses: extractions/setup-just@v2
+
+    - name: Set up ccache   # see build-linux
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ${{ github.job }}
+        max-size: 1G   # debug objects with the Qt GUI
+
+    # The Qt suites' render tests run as in qt-linux: Vulkan on Mesa's
+    # lavapipe, test_qtgui as "xcb" on Xvfb. Only the Qt suites run (areas
+    # qtgui): the report takes this job's Qt GUI figure alone, the coverage
+    # job measures the library and src/uicore.
+    - name: Report coverage and generate HTML report
+      shell: bash
+      env:
+        BURRTOOLS_TEST_QPA: xcb
+        BURRTOOLS_OFFSCREEN_RHI: vulkan
+        BURRTOOLS_REQUIRE_GPU_TESTS: '1'
+        VK_LOADER_DEBUG: error
+      run: |
+        meson setup build-cov -Db_coverage=true -Dqt_gui=enabled
+        xvfb-run -a just coverage-html qtgui | tee coverage-summary.txt
+
+    - name: Upload the coverage summary
+      uses: actions/upload-artifact@v4
+      with:
+        name: coverage-summary-qt
+        path: coverage-summary.txt
+
+    - name: Upload the coverage test log
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: coverage-testlog-qt
+        path: build-cov/meson-logs/testlog*.txt   # test_qtgui's is its own (justfile)
+        if-no-files-found: ignore
+
+    - name: Upload HTML coverage report
+      id: coverage_artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: coverage-html-qt
+        path: coverage-html/
+
+  coverage-report:
+    runs-on: ubuntu-latest
+    needs: [changes, coverage, coverage-qt]
+    if: always() && needs.changes.result == 'success' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/master')
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+    # each summary in its own folder; one is missing when its job failed
+    - name: Download the coverage summaries
+      continue-on-error: true
+      uses: actions/download-artifact@v4
+      with:
+        pattern: coverage-summary*
+        path: summaries
+
+    # No report without the library's figure, unless the coverage job was
+    # skipped as unaffected (changes). The Qt GUI's is the block from its
+    # "== Qt GUI" line on, in the Qt job's summary.
     - name: Build the coverage report body
       env:
-        ARTIFACT_URL: ${{ steps.coverage_artifact.outputs.artifact-url }}
+        HTML_URL: ${{ needs.coverage.outputs.html-url }}
+        HTML_QT_URL: ${{ needs.coverage-qt.outputs.html-url }}
+        QT_BUILT: ${{ needs.changes.outputs.qt }}
+        CORE_TESTED: ${{ needs.changes.outputs.core }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
+        lib=summaries/coverage-summary/coverage-summary.txt
+        qt=summaries/coverage-summary-qt/coverage-summary.txt
+        if [ "$CORE_TESTED" != true ] && [ ! -f "$qt" ]; then
+          echo "No coverage measured: this PR touches neither the library's nor the Qt GUI's inputs." >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+        fi
+        if [ "$CORE_TESTED" = true ] && [ ! -f "$lib" ]; then
+          echo "::warning::no coverage summary: the coverage job failed"
+          exit 0
+        fi
+        link() {   # artifact-url is empty when the upload was skipped or failed
+          if [ -n "$2" ]; then echo "[$1]($2)"; else echo "$1 on [this run]($RUN_URL)"; fi
+        }
         {
           echo "## Test coverage"
           echo
           echo '```'
-          grep -E '^(lines|functions|branches):' coverage-summary.txt
+          if [ -f "$lib" ]; then
+            grep -E '^(== |lines:|functions:|branches:)' "$lib"
+          fi
+          if [ -f "$qt" ]; then
+            sed -n '/^== Qt GUI/,$p' "$qt" | grep -E '^(== |lines:|functions:|branches:)'
+          fi
           echo '```'
           echo
+          if [ "$CORE_TESTED" != true ]; then
+            echo "The library's and src/uicore's figures are not measured: this PR touches no library, test or build input."
+            echo
+          fi
+          if [ "$QT_BUILT" != true ]; then
+            echo "The Qt GUI's figure is not measured: this PR touches no Qt GUI paths."
+            echo
+          elif [ ! -f "$qt" ]; then
+            echo "The Qt GUI's figure is missing: the coverage-qt job did not finish ([run]($RUN_URL))."
+            echo
+          fi
           echo "Measured on ubuntu-latest with gcc. Coverage numbers are"
           echo "toolchain-specific, so this Linux figure is the canonical one for"
-          echo "comparing across pull requests."
+          echo "comparing across pull requests -- the library's, the first block,"
+          echo "from a build without Qt. src/uicore is measured by its own [ui]"
+          echo "cases; src/qtgui's C++ (not its QML) by the Qt suites, in a job of"
+          echo "its own."
           echo
-          # artifact-url is empty if the upload was skipped or failed; fall
-          # back to the run, which lists whatever artifacts do exist.
-          if [ -n "$ARTIFACT_URL" ]; then
-            echo "Per-file breakdown: [coverage-html artifact]($ARTIFACT_URL)."
-          else
-            echo "Per-file breakdown: the coverage-html artifact on [this run]($RUN_URL)."
-          fi
-          echo "It is a zip -- GitHub does not serve artifact HTML directly, so"
-          echo "download it and open index.html."
+          echo "Per-file breakdown: $(link coverage-html "$HTML_URL"), and for the Qt GUI"
+          echo "$(link coverage-html-qt "$HTML_QT_URL"). Each is a zip -- GitHub does not"
+          echo "serve artifact HTML directly, so download it and open index.html."
         } > coverage-report.md
         cat coverage-report.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -298,11 +686,11 @@ jobs:
     # comment is not possible there. Those runs still get the same report in
     # the run summary written above.
     - name: Comment the coverage report on the pull request
-      if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+      if: hashFiles('coverage-report.md') != '' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        gh pr comment "${{ github.event.pull_request.number }}" \
+        gh pr comment "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" \
            --body-file coverage-report.md --edit-last --create-if-none
 
 
@@ -314,6 +702,7 @@ jobs:
   # master, so the master run stamps the site `vX.Y.Z-N-g<sha>`; only the tag
   # run can stamp it with the release version.
   docs:
+    needs: changes
     runs-on: ubuntu-latest
     if: >-
       github.event_name == 'pull_request' ||
@@ -397,6 +786,7 @@ jobs:
 
 
   build-windows:
+    needs: changes
     runs-on: ubuntu-latest
     steps:
     - name: Checkout code
@@ -410,12 +800,21 @@ jobs:
     
     - name: Install dependencies
       run: sudo apt-get install -y meson ninja-build mingw-w64 wine
-    
+
+    - name: Set up ccache   # see build-linux
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ${{ github.job }}
+
+    # ccache through a second cross file, which overrides the first's
+    # compilers: meson adds ccache only to compilers it finds itself.
     - name: Setup build directory
       # -Db_ndebug=true: shipped binaries must not carry _GLIBCXX_ASSERTIONS
       # / live bt_assert checks (~15-30% solver overhead, see the Linux job
       # comment and design/2026-09-24-benchmark-speedup-analysis.md §7).
-      run: meson setup build-win --cross-file cross-mingw64.txt --buildtype=release --werror -Db_ndebug=true -Dpython=disabled
+      run: |
+        printf "[binaries]\nc = ['ccache', 'x86_64-w64-mingw32-gcc']\ncpp = ['ccache', 'x86_64-w64-mingw32-g++']\n" > ccache-mingw64.txt
+        meson setup build-win --cross-file cross-mingw64.txt --cross-file ccache-mingw64.txt --buildtype=release --werror -Db_ndebug=true -Dpython=disabled
     
     - name: Build
       run: ninja -C build-win
@@ -429,32 +828,32 @@ jobs:
         WINEDEBUG: -all
       run: meson test -C build-win --suite fast --suite slow --print-errorlogs
 
-    - name: Strip binaries
-      run: x86_64-w64-mingw32-strip build-win/burrtools.exe build-win/burrTxt.exe build-win/burrTxt2.exe
-    
-    - name: Extract version
-      id: version
-      run: |
-        VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "dev")
-        echo "version=$VERSION" >> $GITHUB_OUTPUT
-        echo "Detected version: $VERSION"
-    
-    - name: Package Windows binaries
-      run: |
-        mkdir -p artifacts/windows
-        cp build-win/burrtools.exe build-win/burrTxt.exe build-win/burrTxt2.exe artifacts/windows/
-        cp -r examples artifacts/windows/
-        cp README.md COPYING artifacts/windows/
-        cd artifacts/windows
-        zip -r ../burrtools-${{ steps.version.outputs.version }}-windows-x86_64.zip *
-    
-    - name: Upload Windows artifacts
+    # Full meson test log on failure (see Linux job comment): meson cuts a
+    # failing test's output to its last 100 lines in the job log, which
+    # hides the Catch2 assertion -- and this job runs under Wine on a small
+    # runner, where timing-dependent failures are hardest to reproduce.
+    - name: Upload test log on failure
+      if: failure()
       uses: actions/upload-artifact@v4
       with:
-        name: burrtools-windows
-        path: artifacts/burrtools-${{ steps.version.outputs.version }}-windows-x86_64.zip
+        name: burrtools-testlog-windows
+        path: build-win/meson-logs/testlog.txt
+
+    - name: Strip binaries
+      run: x86_64-w64-mingw32-strip build-win/burrtools-legacy.exe build-win/burrTxt.exe build-win/burrTxt2.exe
+
+    # for package-windows, which adds burrtools.exe (the Qt GUI) to them
+    - name: Upload the binaries
+      uses: actions/upload-artifact@v4
+      with:
+        name: legacy-windows
+        path: |
+          build-win/burrtools-legacy.exe
+          build-win/burrTxt.exe
+          build-win/burrTxt2.exe
 
   build-macos:
+    needs: changes
     runs-on: macos-latest
     steps:
     - name: Checkout code
@@ -464,10 +863,15 @@ jobs:
         submodules: recursive
     
     - name: Install dependencies
-      run: brew install meson ninja boost
+      run: brew install meson ninja
     
     - name: Install just
       uses: extractions/setup-just@v2
+
+    - name: Set up ccache   # see build-linux
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ${{ github.job }}
     
     - name: Setup build directory
       # -Db_ndebug=true: shipped binaries must not carry _GLIBCXX_ASSERTIONS
@@ -498,55 +902,520 @@ jobs:
       run: just check-gui
 
     - name: Strip binaries
-      run: strip -x build/burrtools build/burrTxt build/burrTxt2
-    
-    - name: Extract version
-      id: version
+      run: strip -x build/burrtools-legacy build/burrTxt build/burrTxt2
+
+    # for package-macos, which adds BurrTools.app (the Qt GUI) to them
+    - name: Upload the binaries
+      uses: actions/upload-artifact@v4
+      with:
+        name: legacy-macos
+        path: |
+          build/burrtools-legacy
+          build/burrTxt
+          build/burrTxt2
+
+  # burrtools, the Qt 6 Quick GUI (src/qtgui, design-spec/).
+  # Three jobs, one per platform, because each gets Qt differently. They build
+  # the whole project with -Dqt_gui=enabled -- so a missing Qt fails loudly
+  # instead of being skipped -- and run the fast suite, which includes the
+  # Qt controller and QML tests (headless: QT_QPA_PLATFORM=offscreen, and on
+  # Linux the render tests on Xvfb with software Vulkan, see qt-linux).
+  #
+  # meson comes from pip: qt.qml_module() needs meson >= 1.7 and the apt
+  # meson is older.
+  #
+  # What can be downloaded to try a pull request is what a release would ship:
+  # the package-* jobs' burrtools-<os>, and from qt-macos preview-macos, the
+  # BurrTools.app that package-macos puts into the disk image.
+  qt-linux:
+    name: Qt GUI (Linux)
+    needs: changes
+    if: needs.changes.outputs.qt == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        submodules: recursive
+
+    - name: Install dependencies
       run: |
-        VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "dev")
-        echo "version=$VERSION" >> $GITHUB_OUTPUT
-        echo "Detected version: $VERSION"
-    
-    - name: Create macOS App Bundle and DMG
+        sudo apt-get update
+        sudo apt-get install -y ninja-build build-essential cmake libgl-dev libglu1-mesa-dev libpng-dev zlib1g-dev libcurl4-openssl-dev \
+          libxkbcommon-dev libxkbcommon-x11-0 libegl1 libfontconfig1 libvulkan-dev libvulkan1 mesa-vulkan-drivers vulkan-tools \
+          xvfb libxcb1-dev libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+          libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+        pip install --user "meson>=1.7"
+
+    - name: Install Qt
+      uses: jurplel/install-qt-action@v4
+      with:
+        version: '6.8.*'
+        modules: 'qtshadertools'
+        cache: true
+
+    - name: Set up ccache   # see build-linux
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ${{ github.job }}
+
+    - name: Build
       run: |
-        chmod +x scripts/create-macos-bundle.sh
-        ./scripts/create-macos-bundle.sh
-    
-    - name: Package macOS binaries
+        meson setup build-qt --buildtype=release --werror -Db_ndebug=true -Dqt_gui=enabled -Dpython=disabled
+        ninja -C build-qt
+
+    # Mesa's software Vulkan driver (lavapipe), found rather than named: its
+    # manifest's file name has changed between Mesa releases. The summary
+    # shows in the log which Vulkan device the render tests will get.
+    - name: Find lavapipe
+      run: |
+        ls /usr/share/vulkan/icd.d/
+        icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+        echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+        VK_DRIVER_FILES="$icd" vulkaninfo --summary
+
+    - name: Self-check
+      run: ./build-qt/burrtools --self-check
+
+    # The render tests draw through Vulkan on Mesa's software lavapipe, the
+    # only driver offered (VK_DRIVER_FILES), and must not skip. Vulkan needs
+    # an instance from a windowing platform plugin, which the headless
+    # "offscreen" one cannot provide, so test_qtgui runs as "xcb" on Xvfb's
+    # in-memory screen (BURRTOOLS_TEST_QPA); the QML tests stay offscreen.
+    - name: Test
       env:
-        VERSION: ${{ steps.version.outputs.version }}
+        BURRTOOLS_TEST_QPA: xcb
+        BURRTOOLS_OFFSCREEN_RHI: vulkan
+        BURRTOOLS_REQUIRE_GPU_TESTS: '1'
+        VK_LOADER_DEBUG: error
+      run: xvfb-run -a meson test -C build-qt --suite fast --print-errorlogs
+
+    - name: Upload the test log
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: qt-testlog-linux
+        path: build-qt/meson-logs/testlog.txt
+        if-no-files-found: ignore
+
+    # The gallery's grabs: there are no Linux reference images yet, so the
+    # snapshot checks skip and these are what to commit as
+    # test/qtgui/snapshots/linux (and, after a failure, the diffs).
+    - name: Upload gallery grabs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: gallery-snapshots-linux
+        path: build-qt/test/qtgui/snapshots
+        if-no-files-found: ignore
+
+  qt-windows:
+    name: Qt GUI (Windows, MSYS2 UCRT64)
+    needs: changes
+    if: needs.changes.outputs.qt == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: msys2 {0}
+    # MSYS2's own ccache (see build-linux for why), its directory cached by
+    # hand: hendrikmuhs/ccache-action does not know MSYS2.
+    env:
+      CCACHE_DIR: ${{ github.workspace }}\.ccache
+      CCACHE_MAXSIZE: 500M
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        submodules: recursive
+
+    # No package cache: its key hashes the downloaded packages, which
+    # update: true refreshes, so nearly every PR saved its own 262 MB copy
+    # (12 of them at once, crowding master's ccache out of the 10 GB), and
+    # setup took 72-120 s with it all the same.
+    - uses: msys2/setup-msys2@v2
+      with:
+        msystem: UCRT64
+        update: true
+        cache: false
+        install: >-
+          git
+          mingw-w64-ucrt-x86_64-gcc
+          mingw-w64-ucrt-x86_64-ccache
+          mingw-w64-ucrt-x86_64-meson
+          mingw-w64-ucrt-x86_64-ninja
+          mingw-w64-ucrt-x86_64-cmake
+          mingw-w64-ucrt-x86_64-pkgconf
+          mingw-w64-ucrt-x86_64-python
+          mingw-w64-ucrt-x86_64-qt6-base
+          mingw-w64-ucrt-x86_64-qt6-declarative
+          mingw-w64-ucrt-x86_64-qt6-shadertools
+          mingw-w64-ucrt-x86_64-qt6-svg
+          mingw-w64-ucrt-x86_64-qt6-tools
+
+    # restored and saved as in build-linux
+    - name: Restore the ccache directory
+      uses: actions/cache/restore@v4
+      with:
+        path: .ccache
+        key: ccache-${{ github.job }}-${{ github.sha }}
+        restore-keys: ccache-${{ github.job }}-
+
+    # -Ddxbc=enabled: the Direct3D shaders compiled by the runner's Windows
+    # SDK fxc, so no start-up compiles HLSL; the build fails rather than
+    # quietly shipping source if fxc is not found
+    - name: Build
       run: |
-        mkdir -p artifacts/macos
-        # Tag every artifact with the architecture it was built for. The macOS
-        # runner is arm64, so these must not be published under bare or x86_64
-        # names that Intel and Linux users would reasonably download.
-        ARCH="$(uname -m)"
-        # Copy DMG if it exists
-        if [ -f "BurrTools-${VERSION}-macos-${ARCH}.dmg" ]; then
-          cp "BurrTools-${VERSION}-macos-${ARCH}.dmg" artifacts/macos/
-        fi
-        # Copy command-line tools
-        cp build/burrTxt "artifacts/macos/burrTxt-${VERSION}-macos-${ARCH}"
-        cp build/burrTxt2 "artifacts/macos/burrTxt2-${VERSION}-macos-${ARCH}"
-        # Copy app bundle if it exists
-        if [ -d "BurrTools.app" ]; then
-          zip -r "artifacts/macos/BurrTools-${VERSION}-macos-${ARCH}-app.zip" BurrTools.app
-        else
-          # Fallback: create tar.gz with binaries and examples
-          mkdir -p temp-macos
-          cp build/burrtools build/burrTxt build/burrTxt2 temp-macos/
-          cp -r examples temp-macos/
-          tar czf "artifacts/macos/burrtools-${VERSION}-macos-${ARCH}.tar.gz" -C temp-macos .
-        fi
-    
-    - name: Upload macOS artifacts
+        meson setup build-qt --buildtype=release --werror -Db_ndebug=true -Dqt_gui=enabled -Dpython=disabled -Ddxbc=enabled
+        ninja -C build-qt
+        ccache --show-stats
+
+    - name: Save the ccache directory
+      uses: actions/cache/save@v4
+      with:
+        path: .ccache
+        key: ccache-${{ github.job }}-${{ github.sha }}
+
+    - name: Self-check
+      run: ./build-qt/burrtools.exe --self-check
+
+    # The tests by name rather than the whole fast suite: burrtxt2_cli_smoke
+    # has only ever run on Linux and macOS (the cross-compiled Windows job
+    # skips it) and its solver runs do not finish within its limits on a
+    # native Windows build. That is unrelated to the GUI and tracked apart.
+    # The render tests use Direct3D 11's WARP software rasteriser, which every
+    # Windows has, so they must run rather than skip. The gallery's reference
+    # images exist for Windows (test/qtgui/snapshots/windows), so a missing
+    # one fails too.
+    - name: Test
+      env:
+        BURRTOOLS_REQUIRE_GPU_TESTS: '1'
+        BURRTOOLS_REQUIRE_SNAPSHOTS: '1'
+      run: meson test -C build-qt --print-errorlogs fast qtgui qtgui_qml qtgui_gallery_150 qtgui_gallery_200 qtgui_smoke
+
+    # grabs that did not match their reference, with the reference and a diff
+    - name: Upload the test log
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: qt-testlog-windows
+        path: build-qt/meson-logs/testlog.txt
+        if-no-files-found: ignore
+
+    - name: Upload gallery differences
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: gallery-snapshots-windows
+        path: build-qt/test/qtgui/snapshots
+        if-no-files-found: ignore
+
+  qt-macos:
+    name: Qt GUI (macOS)
+    # every pull request, whatever it touches (the changes job says why)
+    needs: changes
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        submodules: recursive
+
+    - name: Install dependencies
+      run: brew install meson ninja
+
+    # The official Qt binaries, built for macOS 13 and later, so the program
+    # and the preview app run on its minimum (qt_macos_deployment_target,
+    # macOS 14). Homebrew's Qt would target the runner's own macOS instead.
+    - name: Install Qt
+      uses: jurplel/install-qt-action@v4
+      with:
+        version: '6.11.*'
+        modules: 'qtshadertools'
+        cache: true
+
+    - name: Set up ccache   # see build-linux
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ${{ github.job }}
+
+    - name: Build
+      run: |
+        meson setup build-qt --buildtype=release --werror -Db_ndebug=true -Dqt_gui=enabled -Dpython=disabled
+        ninja -C build-qt
+
+    - name: Self-check
+      run: ./build-qt/burrtools --self-check
+
+    # The render tests try Metal and skip where the runner offers none (not
+    # yet known for these VMs; the test log says which backend was used).
+    # The gallery's reference images exist for macOS
+    # (test/qtgui/snapshots/macos), so a missing one fails too.
+    - name: Test
+      env:
+        BURRTOOLS_REQUIRE_SNAPSHOTS: '1'
+      run: meson test -C build-qt --suite fast --print-errorlogs
+
+    # The suites run offscreen, where AppKit draws no NSCursor image and the
+    # system-arrow test skips: run it once on the window server, so
+    # systempointer_mac.mm is exercised, not only compiled. The other test
+    # classes report the function as not found, so the exit status says
+    # nothing: TestEditor's own line does.
+    - name: The system's arrow (cocoa)
+      run: |
+        ./build-qt/test/qtgui/test_qtgui -platform cocoa theCursorsDrawOnTheSystemsArrow > "$RUNNER_TEMP/arrow.txt" 2>&1 || true
+        grep 'TestEditor::' "$RUNNER_TEMP/arrow.txt"
+        grep -q 'PASS   : TestEditor::theCursorsDrawOnTheSystemsArrow()' "$RUNNER_TEMP/arrow.txt"
+
+    - name: Upload the test log
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: qt-testlog-macos
+        path: build-qt/meson-logs/testlog.txt
+        if-no-files-found: ignore
+
+    # grabs that did not match their reference, with the reference and a diff
+    - name: Upload gallery differences
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: gallery-snapshots-macos
+        path: build-qt/test/qtgui/snapshots
+        if-no-files-found: ignore
+
+    # BurrTools.app with its Qt inside, as tested above and as released
+    # (package-macos); unsigned, so macOS asks before it opens one
+    - name: Package the app
+      run: bash scripts/package-qt.sh build-qt artifacts/qt
+
+    - name: Upload the app
+      uses: actions/upload-artifact@v4
+      with:
+        name: preview-macos
+        path: artifacts/qt/*.zip
+
+  # The release packages: burrtools, the Qt GUI, as one file to start,
+  # together with burrtools-legacy, burrTxt and burrTxt2 as the build-* jobs
+  # built and tested them (scripts/package-release.sh).
+  #
+  #   Windows  burrtools.exe with a static Qt linked in, MSYS2's
+  #   macOS    BurrTools.app with the shared Qt inside, from qt-macos
+  #   Linux    an AppImage with the shared Qt inside, built in a container
+  #            with an older Ubuntu than the runner's, so that it starts on
+  #            the distributions people have
+  #
+  # The Qt suites run in the qt-* jobs; here the program's self-check does,
+  # and its window is drawn once.
+  package-linux:
+    name: Release package (Linux)
+    needs: [changes, build-linux]
+    if: needs.changes.outputs.qt == 'true' || needs.changes.outputs.package == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        submodules: recursive
+
+    - name: Make the build container
+      run: docker build -t burrtools-linux -f scripts/linux-release.Dockerfile scripts
+
+    - name: Restore the ccache directory
+      uses: actions/cache/restore@v4
+      with:
+        path: .ccache
+        key: ccache-${{ github.job }}-${{ github.sha }}
+        restore-keys: ccache-${{ github.job }}-
+
+    - name: Build and pack burrtools
+      run: |
+        docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e CCACHE_DIR=/src/.ccache -e CCACHE_MAXSIZE=500M \
+          -v "$PWD:/src" -w /src burrtools-linux bash -ec '
+          meson setup build-linux --buildtype=release -Db_ndebug=true -Dqt_gui=enabled -Dpython=disabled
+          ninja -C build-linux burrtools
+          ccache --show-stats
+          ./build-linux/burrtools --self-check
+          scripts/package-qt.sh build-linux artifacts/qt'
+
+    - name: Save the ccache directory
+      uses: actions/cache/save@v4
+      with:
+        path: .ccache
+        key: ccache-${{ github.job }}-${{ github.sha }}
+
+    - name: Download the other programs
+      uses: actions/download-artifact@v4
+      with:
+        name: legacy-linux
+        path: legacy
+
+    - name: Package
+      run: bash scripts/package-release.sh artifacts/qt legacy artifacts/release
+
+    - name: Upload the package
+      uses: actions/upload-artifact@v4
+      with:
+        name: burrtools-linux
+        path: artifacts/release/*
+
+  package-windows:
+    name: Release package (Windows)
+    needs: [changes, build-windows]
+    if: needs.changes.outputs.qt == 'true' || needs.changes.outputs.package == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      CCACHE_DIR: ${{ github.workspace }}\.ccache
+      CCACHE_MAXSIZE: 500M
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        submodules: recursive
+
+    # The shared Qt provides the build tools (moc, rcc, qmlcachegen, qsb);
+    # qt6-static is what gets linked: ready-made, so no Qt is compiled or
+    # cached here. It needs libatomic, which gcc no longer brings (16.2.0-9).
+    # No package cache, see qt-windows.
+    - uses: msys2/setup-msys2@v2
+      with:
+        msystem: UCRT64
+        update: true
+        cache: false
+        install: >-
+          git
+          zip
+          mingw-w64-ucrt-x86_64-gcc
+          mingw-w64-ucrt-x86_64-ccache
+          mingw-w64-ucrt-x86_64-meson
+          mingw-w64-ucrt-x86_64-ninja
+          mingw-w64-ucrt-x86_64-cmake
+          mingw-w64-ucrt-x86_64-pkgconf
+          mingw-w64-ucrt-x86_64-python
+          mingw-w64-ucrt-x86_64-qt6-base
+          mingw-w64-ucrt-x86_64-qt6-declarative
+          mingw-w64-ucrt-x86_64-qt6-shadertools
+          mingw-w64-ucrt-x86_64-qt6-svg
+          mingw-w64-ucrt-x86_64-qt6-tools
+          mingw-w64-ucrt-x86_64-qt6-static
+          mingw-w64-ucrt-x86_64-libatomic
+
+    # for our own code only
+    - name: Restore the ccache directory
+      uses: actions/cache/restore@v4
+      with:
+        path: .ccache
+        key: ccache-${{ github.job }}-${{ github.sha }}
+        restore-keys: ccache-${{ github.job }}-
+
+    - name: Build burrtools
+      run: |
+        bash scripts/build-qt-static.sh build-static artifacts/qt
+        ccache --show-stats
+        BURRTOOLS_QT_SETTINGS=smoke.rc artifacts/qt/burrtools.exe --screenshot=smoke.png examples/PelikanBurr.xmpuzzle
+        test -s smoke.png
+
+    - name: Save the ccache directory
+      uses: actions/cache/save@v4
+      with:
+        path: .ccache
+        key: ccache-${{ github.job }}-${{ github.sha }}
+
+    - name: Download the other programs
+      uses: actions/download-artifact@v4
+      with:
+        name: legacy-windows
+        path: legacy
+
+    - name: Package
+      run: bash scripts/package-release.sh artifacts/qt legacy artifacts/release
+
+    - name: Upload the package
+      uses: actions/upload-artifact@v4
+      with:
+        name: burrtools-windows
+        path: artifacts/release/*
+
+  package-macos:
+    name: Release package (macOS)
+    needs: [changes, build-macos, qt-macos]
+    if: needs.changes.outputs.package == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Download the app
+      uses: actions/download-artifact@v4
+      with:
+        name: preview-macos
+        path: artifacts/qt
+
+    - name: Download the other programs
+      uses: actions/download-artifact@v4
+      with:
+        name: legacy-macos
+        path: legacy
+
+    # two apps in one disk image; it starts BurrTools.app once
+    - name: Package
+      run: bash scripts/package-release.sh artifacts/qt legacy artifacts/release
+
+    - name: Upload the package
       uses: actions/upload-artifact@v4
       with:
         name: burrtools-macos
-        path: artifacts/macos/*
+        path: artifacts/release/*
+
+  # Deletes this pull request's older ccache entries, keeping the newest per
+  # job: every run saves a new entry (keys cannot be overwritten), and a
+  # restack would otherwise leave one more full set per PR in the 10 GB.
+  # Runs once every job that saves a cache is done, whether it passed or
+  # not. A pull request from a fork gets a read-only token, so the job
+  # does not run for one (the DELETE would be refused with 403 and show
+  # the job as failed); its entries are left to GitHub's own eviction.
+  ccache-prune:
+    needs: [changes, build-linux, clang-x86-64, tsan-parallel, coverage, coverage-qt, build-windows, build-macos, qt-linux, qt-windows, qt-macos, package-linux, package-windows]
+    if: always() && needs.changes.result == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+    - name: Delete all but the newest ccache entry per job
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        REF: refs/pull/${{ github.event.pull_request.number }}/merge
+      run: |
+        # newest first, listed in full before deleting (deleting while paging
+        # would shift the pages); a key is ccache-<job>-<timestamp>
+        # (ccache-action) or ccache-<job>-<sha> (the jobs that save it themselves)
+        caches=$(gh api --paginate "repos/$REPO/actions/caches?ref=$REF&key=ccache-&sort=created_at&direction=desc&per_page=100" \
+            --jq '.actions_caches[] | "\(.id) \(.key)"')
+        seen=
+        printf '%s\n' "$caches" | while read -r id key; do
+          [ -n "$id" ] || continue
+          job=$(printf '%s' "$key" | sed -E 's/-([0-9]{4}-[0-9]{2}-[0-9]{2}T.*|[0-9a-f]{40})$//')
+          case " $seen " in
+          *" $job "*)
+            echo "deleting $key"
+            gh api -X DELETE "repos/$REPO/actions/caches/$id" ;;
+          *) seen="$seen $job" ;;
+          esac
+        done
 
   release:
-    needs: [build-linux, build-windows, build-macos]
+    needs: [package-linux, package-windows, package-macos]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -564,8 +1433,9 @@ jobs:
         echo "Version: $VERSION"
     
     # Everything under `artifacts/` becomes a release asset, so only the
-    # platform builds are downloaded: a tag run also uploads the docs' Pages
-    # artifact, and test logs on failure.
+    # package-* jobs' packages are downloaded: a tag run also uploads the
+    # docs' Pages artifact, test logs on failure, coverage, gallery grabs, the
+    # binaries that go into the packages (legacy-<os>, preview-macos).
     - name: Download platform artifacts
       uses: actions/download-artifact@v4
       with:

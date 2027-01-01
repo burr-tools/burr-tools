@@ -8,6 +8,7 @@
 #include "lib/disassembler_0.h"
 #include "lib/disassembly.h"
 #include "lib/gridtype.h"
+#include "lib/rotationtables.h"
 #include "lib/voxel.h"
 
 #include <pybind11/pybind11.h>
@@ -22,14 +23,14 @@ SolutionIterator::SolutionIterator(std::shared_ptr<puzzle_c> puz,
                                    bool reduce,
                                    bool keep_rotations,
                                    bool keep_mirror,
-                                   unsigned int threads)
+                                   unsigned int threads,
+                                   rotationMode_e rotation_mode)
   : puzzle(std::move(puz)),
     problem_idx(problem_idx),
     disassemble(disassemble),
     reduce(reduce),
     keep_rotations(keep_rotations),
-    keep_mirror(keep_mirror),
-    threads(threads)
+    keep_mirror(keep_mirror)
 {
   if (!puzzle) {
     throw std::invalid_argument("Puzzle pointer is null");
@@ -37,6 +38,17 @@ SolutionIterator::SolutionIterator(std::shared_ptr<puzzle_c> puz,
   if (problem_idx >= puzzle->getNumberOfProblems()) {
     throw std::out_of_range("Problem index out of range");
   }
+
+  // Resolve on the calling thread before spawning the worker so invalid or
+  // renamed BURRTOOLS_* variables and out-of-range threads raise ValueError
+  // immediately from solve() and std::getenv runs under the GIL.
+  // threads=0 (the default) leaves the count to BURRTOOLS_THREADS, else every core.
+  solverConfig_t config;
+  if (threads > 0) {
+    config.threads = threads;
+  }
+  config.rotation.mode = rotation_mode;
+  settings = config.resolve();
 
   worker_thread = std::jthread([this](std::stop_token st) { worker_run(st); });
 }
@@ -136,7 +148,7 @@ void SolutionIterator::worker_run(std::stop_token st) {
     const gridType_c * gt = problem->getPuzzle().getGridType();
 
     // Every front end normalises shape hotspots before solving (burrTxt,
-    // burrTxt2, the GUI and lib_interface all call initHotspot() on every
+    // burrTxt2 and the GUI all call initHotspot() on every
     // shape): hotspot coordinates feed placement output, and a stored
     // non-canonical hotspot would make this path disagree with the rest.
     // This must stay a normalisation, not a cache prewarm -- the assemblers
@@ -145,7 +157,7 @@ void SolutionIterator::worker_run(std::stop_token st) {
       puzzle->getShape(i)->initHotspot();
     }
 
-    assm = gt->findAssembler(*problem);
+    assm = gt->findAssembler(*problem, settings);
     if (!assm) {
       push_item(QueueItem{QueueItem::ITEM_ERROR, {}, "Failed to create assembler for problem"}, st);
       return;
@@ -180,16 +192,24 @@ void SolutionIterator::worker_run(std::stop_token st) {
       return;
     }
 
+    std::shared_ptr<rotationContext_c> rotation;
     if (disassemble && (gt->getCapabilities() & gridType_c::CAP_DISASSEMBLE)) {
-      disasm = std::make_unique<disassembler_0_c>(*problem);
+      // Rotation tables are shared and kept between solves (see
+      // sharedRotationTables), so solving designs of one size in sequence
+      // builds them once.
+      // ROTATION_OFF gives no context
+      rotation = rotationContextFor(*problem, settings.rotation);
+      disasm = std::make_unique<disassembler_0_c>(*problem, settings, rotation);
     }
+    // A stopped iterator yields nothing more (push_item drops it), so the
+    // planner runs of the disassembly in progress are cut short.
+    std::stop_callback stopPlanner(st, [rotation]() {
+      if (rotation)
+        rotation->stop();
+    });
 
     unsigned int asm_count{0};
     unsigned int sol_count{0};
-
-    if (threads > 0) {
-      assm->setNumThreads(threads);
-    }
 
     assm->assemble([&](std::unique_ptr<assembly_c> a) -> bool {
       if (st.stop_requested()) {

@@ -1,5 +1,6 @@
 import unittest
 import os
+import tempfile
 import burrtools
 
 class TestBurrTools(unittest.TestCase):
@@ -35,6 +36,87 @@ class TestBurrTools(unittest.TestCase):
         self.assertEqual(sol.level, 98)
         self.assertGreater(sol.total_moves, 0)
         self.assertEqual(len(sol.placements), 7)
+
+    # The solver and its turns are tested in C++ (test_rotation_*.cpp);
+    # these only check that the bindings hand the mode and the model over.
+    # A large play keeps the solves cheap.
+    rotations_path = os.path.join(os.path.dirname(__file__), "..", "..", "examples", "AAA_most_rotations.xmpuzzle")
+
+    def test_rotation_moves(self):
+        puzzle = burrtools.load(self.rotations_path)
+        prob = puzzle.problems[0]
+        prob.rotation_model = (0.3, 0.0)
+
+        # without turns (off, the default) the single assembly does not
+        # come apart; with them it does
+        self.assertEqual(list(prob.solve(disassemble=True)), [])
+        self.assertEqual(list(prob.solve(disassemble=True, rotations="off")), [])
+        solutions = list(prob.solve(disassemble=True, rotations="fast"))
+        self.assertEqual([s.moves_text for s in solutions], ["2.3"])
+
+        with self.assertRaises(ValueError):
+            prob.solve(disassemble=True, rotations="quick")
+        with self.assertRaises(TypeError):
+            prob.solve(disassemble=True, rotations=True)
+
+        burrtools.release_rotation_tables()
+
+    def test_rotation_model(self):
+        puzzle = burrtools.load(self.rotations_path)
+        prob = puzzle.problems[0]
+
+        # the default until one is set: the STL export's play and bevel while
+        # the pieces never turn, room for turns while they may
+        self.assertEqual(prob.rotation_model, (0.002, 0.03))
+        self.assertFalse(prob.rotations)
+        prob.rotations = True
+        self.assertEqual(prob.rotation_model, (0.02, 0.05))
+        prob.rotations = False
+
+        # the stored model reaches the solver: at a tighter play the pieces
+        # come apart differently than at 0.3 (2.3, test_rotation_moves)
+        prob.rotation_model = (0.05, 0.0)
+        self.assertEqual(prob.rotation_model, (0.05, 0.0))
+        solutions = list(prob.solve(disassemble=True, rotations="fast"))
+        self.assertEqual(len(solutions), 1)
+        self.assertNotEqual(solutions[0].moves_text, "2.3")
+
+        # saved with the problem, as is whether its pieces may turn
+        prob.rotations = True
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = os.path.join(tmp, "model.xmpuzzle")
+            puzzle.save(saved)
+            loaded = burrtools.load(saved).problems[0]
+            self.assertEqual(loaded.rotation_model, (0.05, 0.0))
+            self.assertTrue(loaded.rotations)
+
+        with self.assertRaises(ValueError):
+            prob.rotation_model = (0.1, 0.5)
+        prob.rotation_model = None
+        self.assertEqual(prob.rotation_model, (0.02, 0.05))   # its pieces may turn
+
+        # still the default in the file, though solved with turns: not taken
+        # for one from before a model was stored
+        turned = burrtools.load(os.path.join(os.path.dirname(__file__), "..", "data", "turning-disassembly.xmpuzzle"))
+        turned.problems[0].rotation_model = None
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = os.path.join(tmp, "none.xmpuzzle")
+            turned.save(saved)
+            loaded = burrtools.load(saved).problems[0]
+            self.assertTrue(loaded.rotations)
+            self.assertEqual(loaded.rotation_model, (0.02, 0.05))
+
+    def test_rotations_need_the_cube_grid(self):
+        # a file with turns on another grid does not load: the setters refuse
+        prisgon = os.path.join(os.path.dirname(__file__), "..", "..", "examples", "Prisgon.xmpuzzle")
+        prob = burrtools.load(prisgon).problems[0]
+        with self.assertRaises(ValueError):
+            prob.rotations = True
+        with self.assertRaises(ValueError):
+            prob.rotation_model = (0.05, 0.03)
+        prob.rotations = False
+        prob.rotation_model = None
+        self.assertFalse(prob.rotations)
 
     def test_solve_assemblies_only(self):
         puzzle = burrtools.load(self.puzzle_path)
@@ -184,6 +266,22 @@ class TestBurrTools(unittest.TestCase):
         # 4 threads
         asms_multi = list(prob.solve(disassemble=False, threads=4))
         self.assertEqual(len(asms_multi), 12)
+
+    def test_solve_invalid_config_raises_value_error(self):
+        from unittest import mock
+        puzzle = burrtools.load(self.puzzle_path)
+        prob = puzzle.problems[0]
+
+        with self.assertRaises(ValueError):
+            prob.solve(disassemble=False, threads=5000)
+
+        with mock.patch.dict(os.environ, {"BURRTOOLS_THREADS": "not_a_number"}):
+            with self.assertRaises(ValueError):
+                prob.solve(disassemble=False)
+
+        with mock.patch.dict(os.environ, {"BURRTOOLS_NO_SIMD": "1"}):
+            with self.assertRaises(ValueError):
+                prob.solve(disassemble=False)
 
 if __name__ == "__main__":
     unittest.main()

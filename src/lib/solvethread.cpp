@@ -44,6 +44,32 @@ void solveThread_c::run(void){
 
   try {
 
+    /* Lifecycle enforcement (LIFECYCLE-4): reject unstartable problems here,
+     * at worker entry, so every outcome stays a terminal action for polling
+     * frontends. This sits above both the assembler-reuse branch and the
+     * fresh setAssembler() path.
+     *
+     * Rejection reports ACT_ERROR with ERR_CAN_NOT_START and leaves the
+     * problem untouched for the next attempt; every frontend already
+     * handles the ERROR state.
+     *
+     * TOCTOU note: this check and setAssembler()'s own preconditions below
+     * overlap deliberately, with different failure modes. This gate is the
+     * usage-error path (solved/invalidated problem, no reset yet): it is
+     * non-destructive. setAssembler()'s bt_te() throws are unreachable
+     * defense-in-depth against programming errors -- a state change between
+     * this check and that call -- and end in ACT_ASSERT with a full reset,
+     * which is only acceptable because that interleaving cannot happen
+     * through the GUI (buttons are disabled mid-run) or burrTxt2 (gated on
+     * canStartSolving() before start()). Do not "simplify" one away.
+     */
+    if (!puzzle.canStartSolving()) {
+      errState = assembler_c::ERR_CAN_NOT_START;
+      errParam = static_cast<int>(puzzle.getSolveState());
+      action = solveThread_c::ACT_ERROR;
+      return;
+    }
+
     /* local pointer for this thread's own use; the shared member `assm` is
      * only written (published) here and read by the GUI thread
      */
@@ -62,7 +88,7 @@ void solveThread_c::run(void){
       /* otherwise we have to create a new one
        */
       action = solveThread_c::ACT_PREPARATION;
-      std::unique_ptr<assembler_c> new_assm = puzzle.getPuzzle().getGridType()->findAssembler(puzzle);
+      std::unique_ptr<assembler_c> new_assm = puzzle.getPuzzle().getGridType()->findAssembler(puzzle, settings);
       a = new_assm.get();
       assm.store(a, std::memory_order_release);
 
@@ -107,8 +133,8 @@ void solveThread_c::run(void){
 
     // Re-submit assemblies salvaged by an earlier stop (see
     // disassemblerPool_c::requestStop): found but never disassembled, and
-    // suppressed by the assembler's dedup on re-search, so without this
-    // they would be lost on pause/continue. First in, so order stays stable.
+    // never found again (a resume holds only unexplored territory), so
+    // without this they would be lost on pause/continue. First in, so order stays stable.
     if (disasm_pool && !stopPressed) {
       for (auto &stashed : puzzle.takeStashedAssemblies())
         disasm_pool->submit(std::move(stashed));
@@ -127,9 +153,10 @@ void solveThread_c::run(void){
        *
        * The count is applied first because getRunThreads() answers from the
        * configured count; a resume can carry a different setting than the
-       * run the assembler was prepared or paused under.
+       * run the assembler was prepared or paused under. Only the count: a
+       * continued search keeps the engines it was created with.
        */
-      a->setNumThreads(numThreads);
+      a->setNumThreads(settings.threads);
       const unsigned int threads = a->getRunThreads();
       assemblyThreads.store(threads ? threads : 1, std::memory_order_relaxed);
 
@@ -158,12 +185,19 @@ void solveThread_c::run(void){
 
       action = solveThread_c::ACT_ASSEMBLING;
       a->assemble(this);
+      assemblyPhaseEnded();
 
       /* freeze the assembly cost: from here on the machine is draining the
        * disassembly queue, and charging that time to assembly too would make
-       * the blend approach 1 without any of the remaining work being done
+       * the blend approach 1 without any of the remaining work being done.
+       *
+       * release: assemble() has returned, so every submit() it made is
+       * complete; getProgress() and workOutstanding() acquire this store and
+       * so read the pool's final submitted count.
        */
-      assemblyEndNs.store(steadyNowNs(), std::memory_order_relaxed);
+      assemblyEndNs.store(steadyNowNs(), std::memory_order_release);
+
+      bool assembliesStashed = false;
 
       if (disasm_pool) {
         if (!stopPressed)
@@ -172,12 +206,21 @@ void solveThread_c::run(void){
         // Move anything the pool salvaged (stop with a full queue, or
         // submits rejected after stop) to the problem for the next run.
         // Normally empty; finish() already delivered everything filed.
-        puzzle.stashAssemblies(disasm_pool->takeSalvaged());
+        auto salvaged = disasm_pool->takeSalvaged();
+        assembliesStashed = !salvaged.empty();
+        puzzle.stashAssemblies(std::move(salvaged));
       }
 
       puzzle.addTime(time(0)-startTime);
 
-      if (a->getFinished() >= 1) {
+      /* A complete search is not a complete solve while stashed assemblies
+       * are still waiting for disassembly: a stop that lands after the
+       * search ends but before the pool drains leaves exactly that. Such a
+       * run pauses, so the next start() re-submits the stash; finishing it
+       * would mark the problem solved with those assemblies uncounted, and
+       * a solved problem is never continued.
+       */
+      if (a->getFinished() >= 1 && !assembliesStashed) {
         action = solveThread_c::ACT_FINISHED;
         puzzle.finishedSolving();
       } else
@@ -191,21 +234,37 @@ void solveThread_c::run(void){
   }
 
   catch (assert_exception & a) {
-
     ae = a;
-    action = solveThread_c::ACT_ASSERT;
-    if (disasm_pool)
-      disasm_pool->abort();
-    if (puzzle.getAssembler())
-      puzzle.removeAllSolutions();
+    runFailed();
+  }
+  /* any other exception ends the run the same way: escaping this thread it
+   * would terminate the program. Pool workers' exceptions arrive here too,
+   * rethrown by finish() */
+  catch (std::exception & e) {
+    failure = e.what();
+    ae = assert_exception(failure.c_str(), __FILE__, __LINE__, __func__);
+    runFailed();
+  }
+  catch (...) {
+    failure = "an unknown exception";
+    ae = assert_exception(failure.c_str(), __FILE__, __LINE__, __func__);
+    runFailed();
   }
 }
 
-solveThread_c::solveThread_c(problem_c & puz, int par, unsigned int threads) :
+void solveThread_c::runFailed(void) {
+  action = solveThread_c::ACT_ASSERT;
+  if (disasm_pool)
+    disasm_pool->abort();
+  if (puzzle.getAssembler())
+    puzzle.removeAllSolutions();
+}
+
+solveThread_c::solveThread_c(problem_c & puz, int par, const solverSettings_t & s) :
 action(ACT_PREPARATION),
 puzzle(puz),
 parameters(par),
-numThreads(threads),
+settings(s),
 sortMethod(SRT_COMPLETE_MOVES),
 liveSort(-1),
 solutionLimit(10),
@@ -223,25 +282,53 @@ assm(0)
      * (non-inline) pools with budgeting enabled -- otherwise null and all
      * budget call sites behave exactly as without any cap.
      */
+    /* The rotation context is shared by all disassemblers; its tables are
+     * built in the background, so the caller (the GUI) does not wait, and
+     * the first worker that needs them does. Without the flag there is no
+     * context and the disassemblers skip rotation moves entirely. */
+    std::shared_ptr<rotationContext_c> rotationContext;
+    if (par & PAR_ROTATION_MOVES)
+      rotationContext = rotationContextFor(puz, settings.rotation, true);
+
     disasm_pool = std::make_unique<disassemblerPool_c>(
       puz,
-      numThreads,
+      settings,
       [this](uint64_t seqNo, std::unique_ptr<assembly_c> a, std::unique_ptr<separation_c> s) {
         onDisassemblyResult(seqNo, std::move(a), std::move(s));
-      }
+      },
+      std::move(rotationContext)
     );
-    if (threadBudgetEnabled() && !disasm_pool->isInline()) {
+    if (settings.threadBudget && !disasm_pool->isInline()) {
       threadBudget_ = std::make_unique<ThreadBudget>(disasm_pool->threadCount());
       disasm_pool->setBudget(threadBudget_.get());
     }
   }
 }
 
+bool solveThread_c::rotationMoves(void) const {
+  return disasm_pool && disasm_pool->getRotationContext();
+}
+
+unsigned int solveThread_c::rotationsSkipped(void) const {
+  return (disasm_pool && disasm_pool->getRotationContext()) ? disasm_pool->getRotationContext()->getSkipped() : 0;
+}
+
+unsigned int solveThread_c::rotationRadius(void) const {
+  return (disasm_pool && disasm_pool->getRotationContext()) ? disasm_pool->getRotationContext()->radius() : 0;
+}
+
 solveThread_c::~solveThread_c(void) {
 
   /* signal the worker to stop and wait for it to actually finish before we
    * free anything it might still be using.
+   *
+   * A pause lets the disassemblies in progress finish, which with the
+   * planner (balanced, slow) can take tens of seconds. Torn down while it
+   * runs (a front end closing), the solve's results go nowhere, so its
+   * planner runs are cut short too: what they leave undecided is skipped.
    */
+  if (disasm_pool && disasm_pool->getRotationContext())
+    disasm_pool->getRotationContext()->stop();
   stopInternal();
   joinThread();
 
@@ -423,6 +510,10 @@ void solveThread_c::stopInternal(void) {
 
   if (disasm_pool)
     disasm_pool->requestStop();
+  /* the jobs in flight are given up and salvaged (requestStop()): their
+   * planner runs, which can take minutes with turns, may end now */
+  if (disasm_pool && disasm_pool->getRotationContext())
+    disasm_pool->getRotationContext()->stop();
 
   stopPressed = true;
 }
@@ -432,6 +523,14 @@ void solveThread_c::stop(void) {
 }
 
 bool solveThread_c::start(bool stop_after_prep) {
+
+  /* Lifecycle enforcement (LIFECYCLE-4): restarting an already-started
+   * object is a programming error, so it throws via bt_te(). The bool return
+   * stays reserved for thread-creation failure, which the GUI already reports.
+   * Unstartable problems are rejected worker-side at run() entry; see there.
+   */
+  if (running.load(std::memory_order_acquire) || worker_thread.joinable())
+    bt_te("solveThread_c::start: thread already started, use one object per run");
 
   stopPressed = false;
   return_after_prep = stop_after_prep;
@@ -520,7 +619,12 @@ float solveThread_c::getProgress(void) const {
     if (!a)
       return reportedProgress.load(std::memory_order_relaxed);
 
-    const long long end = assemblyEndNs.load(std::memory_order_relaxed);
+    /* acquire, pairing with the release store run() makes when assemble()
+     * returns: once assembly reads as ended, the pool's submitted count read
+     * below is final, so a drained pool cannot be mistaken for a finished
+     * solve with a late submit still unseen
+     */
+    const long long end = assemblyEndNs.load(std::memory_order_acquire);
 
     progressModel_c::Input in;
     in.assemblyFraction = a->getFinished();

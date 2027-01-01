@@ -7,6 +7,8 @@
 #include "tools/gzstream.h"
 #include "tools/xml.h"
 
+#include <pugixml.hpp>
+
 #include <memory>
 #include <sstream>
 #include <string>
@@ -35,8 +37,7 @@ const puzzle_c & pelikan() {
   static const std::unique_ptr<puzzle_c> puz = [] {
     std::unique_ptr<std::istream> str(openGzFile("examples/PelikanBurr.xmpuzzle"));
     REQUIRE(str != nullptr);
-    xmlParser_c pars(*str);
-    return std::make_unique<puzzle_c>(pars);
+    return puzzle_c::load(*str);
   }();
   return *puz;
 }
@@ -65,9 +66,10 @@ std::string writeSeparation(const separation_c & sep) {
 /** parse a document written by writeSeparation back into a tree */
 std::unique_ptr<separation_c> readSeparation(const std::string & doc, unsigned int pieces) {
   std::istringstream in(doc);
-  xmlParser_c pars(in);
-  pars.nextTag();
-  return std::make_unique<separation_c>(pars, pieces);
+  pugi::xml_document xdoc;
+  std::vector<char> buf;
+  xmlLoadStream(in, xdoc, buf);
+  return std::make_unique<separation_c>(xdoc.document_element(), pieces);
 }
 
 /* Structural equality of two separation trees, over everything the save
@@ -269,9 +271,10 @@ TEST_CASE("separationInfo save: the summary survives a write and read unchanged"
   }
 
   std::istringstream in(out.str());
-  xmlParser_c pars(in);
-  pars.nextTag();
-  separationInfo_c back(pars);
+  pugi::xml_document doc;
+  std::vector<char> buf;
+  xmlLoadStream(in, doc, buf);
+  separationInfo_c back(doc.document_element());
 
   REQUIRE(back.getNumSequences() == info.getNumSequences());
   REQUIRE(back.sumMoves() == info.sumMoves());

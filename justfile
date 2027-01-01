@@ -69,16 +69,25 @@ test-regression: build
 # cppcheck while macOS developers get Homebrew's newer one, and a newer release
 # can flag code an older one passes. The version is printed first so a local
 # failure that CI doesn't reproduce can be traced to the checker.
+#
+# Where Qt is found the build has the Qt GUI: --library=qt teaches cppcheck
+# Qt's macros (Q_PROPERTY, QT_CONFIG, ...), `-i build` skips what moc and
+# qmlcachegen generate, and the framework glob covers macOS Qt's headers
+# (Homebrew's and the official), which /usr/include does not.
 check-cppcheck: setup
     @cppcheck --version
     cppcheck --project=build/compile_commands.json \
              -i subprojects \
              -i src/lua \
              -i test \
+             -i build \
+             --library=qt \
              --suppress="*:*subprojects*" \
              --suppress="*:*src/lua*" \
              --suppress="*:*/usr/include/*" \
+             --suppress="*:*/Qt*.framework/*" \
              --suppress="preprocessorErrorDirective:*python*" \
+             --suppress="preprocessorErrorDirective:*qt6*" \
              --enable=warning,performance,portability \
              --inline-suppr \
              --error-exitcode=1 \
@@ -177,28 +186,118 @@ spec-check: spec-tools
 setup-cov:
     @if [ ! -d "build-cov" ]; then meson setup build-cov -Db_coverage=true; fi
 
-# Shared gcovr filters, used by both `coverage` and `coverage-html` so the two
+# Shared gcovr options, used by both `coverage` and `coverage-html` so the two
 # recipes can never silently drift and report different numbers. Excluding
 # build-cov/subprojects skips walking vendored coverage data the filters would
 # discard anyway (~44s saved); it must not change the reported TOTAL.
-gcovr_flags := "--root . " + \
-    "--filter 'src/lib/' --filter 'src/tools/' --filter 'src/halfedge/' " + \
+# The assembler's worker threads race on gcov's counters, which newer gcc
+# (15) can report as negative hits (gcc bug 68080); gcovr counts those lines
+# as not run and warns, rather than failing the whole report.
+gcovr_base := "--root . " + \
     "--exclude 'src/lua/' " + \
+    "--gcov-ignore-parse-errors=negative_hits.warn_once_per_file " + \
     "--exclude-directories 'build-cov/subprojects' " + \
     ( if os() == "macos" { '--gcov-executable "xcrun llvm-cov gcov"' } else { "" } )
 
-# Report test coverage for BurrTools sources (excludes subprojects and lua)
-coverage: setup-cov
-    ninja -C build-cov
-    ./build-cov/test_burrtools
-    gcovr {{ gcovr_flags }} --print-summary build-cov
+# What is measured, reported as one figure per area. The library is the
+# canonical figure compared across pull requests; the redesigned GUI's two
+# layers stand beside it. The GUI suites run library code too, so the
+# library's figure is taken from the library's own tests alone, before they
+# run (_coverage-tests) -- adding them never shifts the library's number.
+# src/qtgui counts its C++ only: QML is not compiled code gcov sees.
+gcovr_lib := "--filter 'src/lib/' --filter 'src/tools/' --filter 'src/halfedge/'"
+gcovr_uicore := "--filter 'src/uicore/'"
+gcovr_qtgui := "--filter 'src/qtgui/'"
 
-# Write an HTML coverage report to coverage-html/index.html
-coverage-html: setup-cov
+# Build the coverage build and run the suites that feed it: test_burrtools
+# (the library and, as its [ui] cases, src/uicore), then the Qt GUI's suites
+# when the coverage build has the Qt GUI (Qt >= 6.8 found). Headless Linux
+# needs the render tests' platform set up as the qt-linux CI job does.
+# areas="qtgui" runs the Qt GUI's suites alone: CI's coverage-qt job reports
+# only that figure, the coverage job measures the other two.
+# The library's cases run one process each, each pinned to a CPU
+# (scripts/test-cases-pinned.sh): the coverage build's atomic counters are
+# slow when a case's threads run on different CPUs. Cases tagged
+# [nocoverage] are too slow instrumented for what they add.
+_coverage-tests areas="all": setup-cov
+    #!/usr/bin/env bash
+    set -euo pipefail
     ninja -C build-cov
-    ./build-cov/test_burrtools
-    mkdir -p coverage-html
-    gcovr {{ gcovr_flags }} --print-summary --html-details coverage-html/index.html
+    # counters add up across runs: start from zero, so the library's figure
+    # below holds the library's tests only, not an earlier run's GUI suites
+    find build-cov -name '*.gcda' -delete
+    if [ "{{ areas }}" = qtgui ]; then
+        if [ ! -d build-cov/test/qtgui ]; then
+            echo "error: build-cov has no Qt GUI (Qt >= 6.8 not found)" >&2
+            exit 1
+        fi
+    else
+        ./scripts/test-cases-pinned.sh ./build-cov/test_burrtools '~[ui]~[nocoverage]' --reporter compact
+        gcovr {{ gcovr_base }} {{ gcovr_lib }} --json build-cov/coverage-lib.json build-cov
+        ./build-cov/test_burrtools '[ui]'
+    fi
+    if [ -d build-cov/test/qtgui ]; then
+        # test_qtgui on one CPU, as the library's cases: it builds rotation tables
+        # with a thread per CPU, which fight over the counters (a turning solve
+        # took 118 s of CPU time on 4 CPUs, 18 s on one). The others beside it;
+        # meson names a wrapped run's log after the wrapper (testlog-taskset.txt).
+        pin=()
+        if command -v taskset >/dev/null; then
+            cpu=$(sed -n 's/^Cpus_allowed_list:[[:space:]]*\([0-9]*\).*/\1/p' /proc/self/status)
+            pin=(--wrapper "taskset -c $cpu")
+        fi
+        if [ ${#pin[@]} -gt 0 ]; then
+            meson test -C build-cov --no-rebuild --print-errorlogs "${pin[@]}" qtgui &
+            pinned=$!
+            status=0
+            meson test -C build-cov --no-rebuild --print-errorlogs qtgui_qml qtgui_gallery_150 qtgui_gallery_200 qtgui_smoke || status=$?
+            wait "$pinned" || status=$?
+            exit "$status"
+        fi
+        meson test -C build-cov --print-errorlogs qtgui qtgui_qml qtgui_gallery_150 qtgui_gallery_200 qtgui_smoke
+    fi
+
+# One gcov pass into a JSON tracefile (and an HTML report of every area when
+# html names its index file), then a summary per area read back from it --
+# the library's from the tracefile _coverage-tests took after its own tests.
+# (The HTML report shows every suite's hits, the library's files included.)
+# areas="qtgui" reports, and puts in the HTML, the Qt GUI's area only.
+_coverage-summary html="" areas="all":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    html_args=()
+    if [ -n "{{ html }}" ]; then
+        mkdir -p "$(dirname "{{ html }}")"
+        html_args=(--html-details "{{ html }}")
+    fi
+    if [ "{{ areas }}" = qtgui ]; then
+        filters=({{ gcovr_qtgui }})
+    else
+        filters=({{ gcovr_lib }} {{ gcovr_uicore }} {{ gcovr_qtgui }})
+    fi
+    gcovr {{ gcovr_base }} "${filters[@]}" \
+        --json build-cov/coverage.json ${html_args[@]+"${html_args[@]}"} build-cov
+    area() {
+        echo "== $1"     # the CI report picks these lines out of the build's output
+        local tracefile="$2"
+        shift 2
+        # the summary is what is wanted; the full text report goes to a file
+        # (gcovr refuses /dev/null as an output)
+        gcovr --root . --add-tracefile "$tracefile" "$@" --print-summary --output build-cov/coverage-area.txt
+    }
+    if [ "{{ areas }}" != qtgui ]; then
+        area "library: src/lib, src/tools, src/halfedge -- compared across pull requests" build-cov/coverage-lib.json {{ gcovr_lib }}
+        area "UI core: src/uicore" build-cov/coverage.json {{ gcovr_uicore }}
+    fi
+    if [ -d build-cov/test/qtgui ]; then
+        area "Qt GUI: src/qtgui, C++ only" build-cov/coverage.json {{ gcovr_qtgui }}
+    fi
+
+# Report test coverage per area (library, UI core, Qt GUI)
+coverage: _coverage-tests _coverage-summary
+
+# Per-area coverage summary plus an HTML report in coverage-html/ (areas="qtgui": the Qt GUI's alone)
+coverage-html areas="all": (_coverage-tests areas) (_coverage-summary "coverage-html/index.html" areas)
 
 # Run the single-commit snapshot benchmark over the fixed puzzle corpus
 # (bench/run_snapshot.sh); extra args are forwarded, e.g. `just bench --runs 5`
@@ -208,10 +307,54 @@ coverage-html: setup-cov
 bench *args: build-release
     ./bench/run_snapshot.sh --binary build-rel/burrTxt {{args}}
 
-# Build with AddressSanitizer and UndefinedBehaviorSanitizer
+# QML bindings qmlcachegen leaves to the JS engine, per file, against the baseline (--update writes it)
+qml-aot *args: build-qt
+    python3 scripts/qml_aot_report.py --qrc build/src/qtgui/qml/BurrTools_Ui_qml.qrc --sources src/qtgui/qml --import build/src/qtgui/qml/import --baseline test/qtgui/qml_aot_baseline.json {{args}}
+
+# burrtools cold and warm start-up times (scripts/profile-qt.sh) into artifacts/profile
+startup-time: build-qt
+    bash scripts/profile-qt.sh build artifacts/profile startup
+
+# A qmlprofiler trace of burrtools in artifacts/profile/qml.qtd (a -Dqml_debug=true build of its own)
+profile-qml:
+    @if [ ! -d "build-prof" ]; then meson setup build-prof --buildtype=debugoptimized -Dqt_gui=enabled -Dqml_debug=true; fi
+    meson compile -C build-prof burrtools:executable
+    bash scripts/profile-qt.sh build-prof artifacts/profile qml
+
+# A heaptrack profile of burrtools in artifacts/profile (Linux, heaptrack installed)
+heap-qt: build-qt
+    bash scripts/profile-qt.sh build artifacts/profile heap
+
+# Micro-benchmarks of the Qt GUI's hot paths in src/uicore (release build); extra args go to Catch2
+bench-ui *args: build-release
+    ./build-rel/test_burrtools "[bench]" {{args}}
+
+# Build with AddressSanitizer and UndefinedBehaviorSanitizer (test-asan-qt adds the Qt GUI)
 build-asan:
-    @if [ ! -d "build-asan" ]; then meson setup build-asan -Db_sanitize=address,undefined; fi
+    @if [ ! -d "build-asan" ]; then meson setup build-asan -Db_sanitize=address,undefined -Db_lundef=false -Dqt_gui=disabled -Dpython=disabled; fi
     ninja -C build-asan
+
+# The unit tests under ASan + UBSan, leaks included (CI: master only, so a PR's author runs it; llm_docs/verification.md)
+# MINK_STRESS=1: one random shape per grid and setting in "Minkowski mesher:
+# random shapes", not three -- a memory error shows on any of them, and under
+# ASan the case took over 3 minutes.
+test-asan: build-asan
+    MINK_STRESS=1 \
+    ASAN_OPTIONS="halt_on_error=1:detect_leaks=1:strict_string_checks=1" \
+    UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" \
+    ./build-asan/test_burrtools --reporter compact
+
+# The Qt GUI's suites under ASan + UBSan (needs Qt >= 6.8). Leaks are not
+# checked: Qt and the Mesa driver are not instrumented and keep memory to the end.
+# Instrumented, the suites run several times slower, and the runners vary by a
+# third: qtgui_qml took 137-146 s of its 180 and timed out on a slow one (2026-11-15).
+test-asan-qt:
+    @if [ ! -d "build-asan" ]; then meson setup build-asan -Db_sanitize=address,undefined -Db_lundef=false -Dpython=disabled; fi
+    meson configure build-asan -Dqt_gui=enabled
+    ninja -C build-asan
+    ASAN_OPTIONS="halt_on_error=1:detect_leaks=0" \
+    UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" \
+    meson test -C build-asan --print-errorlogs --timeout-multiplier 2 qtgui qtgui_qml qtgui_gallery_150 qtgui_gallery_200 qtgui_smoke
 
 # Build with ThreadSanitizer (detect concurrency data races)
 build-tsan:
@@ -241,15 +384,54 @@ build-release:
     ninja -C build-rel
 
 # Run the test suites against the release binary (the configuration CI
-# ships and gates on). Required before pushing: the dev build neither
-# treats warnings as errors nor disables assertions, so `just test-all`
-# alone cannot catch what CI will fail on.
+# ships and gates on): the dev build neither treats warnings as errors nor
+# disables assertions. CI's build-linux job runs the same, so this is for
+# reproducing a failure there, not a step before every push
+# (llm_docs/verification.md, "Leave the rest to CI").
 test-release:
     meson test -C build-rel --suite fast --suite slow --print-errorlogs
 
-# Headless GUI invariant check (menu table consistency)
+# Headless invariant check of the legacy GUI (menu table consistency)
 check-gui: build
+    ./build/burrtools-legacy --self-check
+
+# --- burrtools, the Qt GUI (src/qtgui) --------------------------------------
+# Built by `just build` whenever Qt >= 6.8 and meson >= 1.7 are installed
+# (-Dqt_gui=auto); these recipes insist on it and fail when it is not.
+
+# Configure the build directory with the Qt GUI required, then build
+build-qt: setup
+    meson configure build -Dqt_gui=enabled
+    ninja -C build
+
+# Run burrtools, optionally with a puzzle file: just run-qt examples/PelikanBurr.xmpuzzle
+run-qt *args: build-qt
+    ./build/burrtools {{args}}
+
+# Open the component gallery: every primitive in every state (light/dark toggle)
+run-gallery: build-qt
+    ./build/burrtools --gallery
+
+# Run only the Qt GUI tests (controllers, QML shell, gallery at each dp ratio)
+# plus its self-check
+test-qt: build-qt
     ./build/burrtools --self-check
+    meson test -C build --print-errorlogs qtgui qtgui_qml qtgui_gallery_150 qtgui_gallery_200 qtgui_smoke
+
+# Rewrite changed gallery references (test/qtgui/snapshots/<os>), all rows or e.g. `button,switch`
+update-snapshots rows="": build-qt
+    BURRTOOLS_UPDATE_SNAPSHOTS=1 BURRTOOLS_SNAPSHOTS_ONLY="{{rows}}" meson test -C build --print-errorlogs qtgui_qml qtgui_gallery_150 qtgui_gallery_200
+
+# burrtools as releases ship it, in artifacts/qt: .exe with a static Qt (Windows), .app (macOS), AppImage (Linux); BUILD.md, "The release build"
+[windows]
+deploy-qt:
+    bash scripts/build-qt-static.sh build-static artifacts/qt
+
+[unix]
+deploy-qt:
+    @if [ ! -d "build-rel" ]; then meson setup build-rel --buildtype=release -Db_ndebug=true -Dqt_gui=enabled; else meson configure build-rel -Dqt_gui=enabled; fi
+    meson compile -C build-rel burrtools:executable
+    bash scripts/package-qt.sh build-rel artifacts/qt
 
 # Generate the Doxygen API reference into gendoc/html
 #

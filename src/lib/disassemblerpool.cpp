@@ -28,16 +28,18 @@
 #include "gridtype.h"
 
 #include <chrono>
-#include <cstdlib>
 #include <algorithm>
 
 disassemblerPool_c::disassemblerPool_c(
   const problem_c & puz,
-  unsigned int requested_threads,
-  ResultCallback cb
+  const solverSettings_t & s,
+  ResultCallback cb,
+  std::shared_ptr<rotationContext_c> rotations
 ) : puzzle(puz),
-    num_threads(requested_threads),
-    on_result(std::move(cb))
+    settings(s),
+    num_threads(s.threads),
+    on_result(std::move(cb)),
+    rotationContext(std::move(rotations))
 {
   // Pre-warm lazy caches on the constructor thread before any worker threads start.
   // gridType_c::getSymmetries() lazily initializes a mutable pointer without internal locks.
@@ -45,21 +47,16 @@ disassemblerPool_c::disassemblerPool_c(
     puzzle.getPuzzle().getGridType()->getSymmetries();
   }
 
-  if (std::getenv("BURRTOOLS_NO_DISASM_POOL") != nullptr) {
+  if (!settings.disassemblerPool) {
     is_inline = true;
-    inline_dis = std::make_unique<disassembler_0_c>(puzzle);
+    inline_dis = std::make_unique<disassembler_0_c>(puzzle, settings, rotationContext);
+    inline_dis->setStop(&stop_requested);
     return;
   }
 
   if (num_threads == 0) {
-    if (const char * env = std::getenv("BURRTOOLS_THREADS")) {
-      int t = std::atoi(env);
-      if (t > 0) num_threads = static_cast<unsigned int>(t);
-    }
-    if (num_threads == 0) {
-      num_threads = std::thread::hardware_concurrency();
-      if (num_threads == 0) num_threads = 1;
-    }
+    num_threads = std::thread::hardware_concurrency();
+    if (num_threads == 0) num_threads = 1;
   }
 
   // Sanity cap on worker threads to avoid resource exhaustion
@@ -72,7 +69,8 @@ disassemblerPool_c::disassemblerPool_c(
 
   if (num_threads == 1) {
     is_inline = true;
-    inline_dis = std::make_unique<disassembler_0_c>(puzzle);
+    inline_dis = std::make_unique<disassembler_0_c>(puzzle, settings, rotationContext);
+    inline_dis->setStop(&stop_requested);
     return;
   }
 
@@ -126,6 +124,13 @@ bool disassemblerPool_c::submit(std::unique_ptr<assembly_c> a) {
       double secs = std::chrono::duration<double>(
           std::chrono::steady_clock::now() - t0).count();
       cost_seconds.fetch_add(secs, std::memory_order_relaxed);
+    }
+    // the stop reached it: given up, or perhaps wrong (requestStop()); no
+    // merger waits for an inline sequence number
+    if (stop_requested.load(std::memory_order_acquire) || (rotationContext && rotationContext->stopping())) {
+      std::lock_guard<std::mutex> qlock(queue_mutex);
+      salvageAssembly(salvaged_, std::move(a));
+      return false;
     }
     completed_count.fetch_add(1, std::memory_order_relaxed);
     if (on_result) {
@@ -195,7 +200,9 @@ bool disassemblerPool_c::submit(std::unique_ptr<assembly_c> a) {
 
 void disassemblerPool_c::worker_loop(std::stop_token st) {
   try {
-    disassembler_0_c dis(puzzle);
+    disassembler_0_c dis(puzzle, settings, rotationContext);
+    // a pause gives up the job in hand too (requestStop())
+    dis.setStop(&stop_requested);
 
     while (!st.stop_requested()) {
       Task task;
@@ -248,6 +255,26 @@ void disassemblerPool_c::worker_loop(std::stop_token st) {
         double secs = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - t0).count();
         cost_seconds.fetch_add(secs, std::memory_order_relaxed);
+      }
+
+      /* the stop reached this job: given up, or perhaps wrong, its planner
+       * runs cut short. Salvaged for the next run, and its sequence number
+       * dropped so the merger does not wait for it (requestStop()) */
+      if ((stop_requested.load(std::memory_order_acquire) || (rotationContext && rotationContext->stopping()))
+          && !aborted.load(std::memory_order_relaxed)) {
+        if (budget_ != nullptr)
+          budget_->release();
+        {
+          std::lock_guard<std::mutex> qlock(queue_mutex);
+          if (task.assembly)
+            salvagedInFlight_.emplace(task.seqNo, std::move(task.assembly));
+        }
+        {
+          std::lock_guard<std::mutex> rlock(result_mutex);
+          dropped_.insert(task.seqNo);
+          cv_merger.notify_all();
+        }
+        continue;
       }
       completed_count.fetch_add(1, std::memory_order_relaxed);
 
@@ -423,11 +450,15 @@ void disassemblerPool_c::requestStop() {
 
   // Stop means stop: queued (never-started) assemblies are moved to the
   // salvage store instead of being disassembled, so stop returns promptly
-  // instead of draining the backlog. In-flight jobs run to completion and
-  // already-filed results are still delivered by the merger. The caller
+  // instead of draining the backlog. In-flight jobs see stop_requested,
+  // give up and are salvaged by their workers (worker_loop); the drain
+  // below holds queue_mutex throughout, so every job in flight comes before
+  // every queued one (takeSalvaged(), SPEC-DIS-6). Already-filed results
+  // are still delivered by the merger. The caller
   // moves the salvage to the problem after finish(), which re-submits it on
-  // the next run -- without that, the assembler's emitted-signatures dedup
-  // would suppress the dropped assemblies forever on pause/continue.
+  // the next run -- without that the dropped assemblies would be lost on
+  // pause/continue: the assembler's resume never re-walks the territory
+  // they were found in.
   // Collect the discarded sequence numbers first: they were assigned at
   // submit time, so the merger would wait for their results forever unless
   // told to skip them (see dropped_).
@@ -457,8 +488,15 @@ void disassemblerPool_c::requestStop() {
 
 std::vector<std::unique_ptr<assembly_c>> disassemblerPool_c::takeSalvaged() {
   std::lock_guard<std::mutex> qlock(queue_mutex);
+  // in submit order: the jobs in flight came before every queued one
   std::vector<std::unique_ptr<assembly_c>> out;
-  out.swap(salvaged_);
+  out.reserve(salvagedInFlight_.size() + salvaged_.size());
+  for (auto & [seq, a] : salvagedInFlight_)
+    out.push_back(std::move(a));
+  salvagedInFlight_.clear();
+  for (auto & a : salvaged_)
+    out.push_back(std::move(a));
+  salvaged_.clear();
   return out;
 }
 
@@ -478,6 +516,7 @@ void disassemblerPool_c::abort() {
     std::lock_guard<std::mutex> qlock(queue_mutex);
     while (!work_queue.empty()) work_queue.pop();
     salvaged_.clear();
+    salvagedInFlight_.clear();
     cv_worker.notify_all();
     cv_producer.notify_all();
   }

@@ -21,6 +21,9 @@
 
 #include "lib/puzzle.h"
 #include "lib/problem.h"
+#include <cstdlib>
+#include <string>
+#include <optional>
 #include "lib/assembler.h"
 #include "lib/assembly.h"
 #include "lib/disassembler.h"
@@ -28,11 +31,16 @@
 #include "lib/disassemblerpool.h"
 #include "lib/disassembly.h"
 #include "lib/print.h"
+#include "lib/rotationtables.h"
 #include "lib/voxel.h"
 #include "lib/solution.h"
+#include <stdexcept>
 #include "tools/xml.h"
 #include "tools/gzstream.h"
+#include "tools/envvars.h"
+#include "tools/cliargs.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 
 #include <fstream>
@@ -46,8 +54,101 @@ bool allProblems;
 bool printDisassemble;
 bool printSolutions;
 bool quiet;
+bool rotationMoves;
+bool reportPlay;
+/* what the command line chooses; resolved against the environment and the
+ * defaults once the arguments are read */
+solverConfig_t solverConfig;
+/* -m: the model of the pieces, in place of what the puzzle file stores */
+std::optional<rotationGeometry::model_t> cliModel;
+/* -w: the file the solved puzzle is written to, nullptr without it */
+const char * writeFile = nullptr;
+solverSettings_t settings;
 
 std::unique_ptr<disassembler_c> d;
+
+/* with -P, the play a disassembly with turns needs; this also replaces
+ * the turns' paths by those with the most room (see optimizeTurns). Slow:
+ * only when the play is printed or stored (used) */
+static std::optional<turnPlay_t> measurePlay(separation_c * da, const assembly_c * a, const problem_c & problem, bool used) {
+  if (!reportPlay || !used || !da->sumRotations())
+    return std::nullopt;
+  return optimizeTurns(da, a, problem, settings.rotation);
+}
+
+/* the level line, with the number of rotation moves when there are any,
+ * and the play measurePlay found */
+static void printLevel(const std::string & level, const separation_c * da, const std::optional<turnPlay_t> & play) {
+  unsigned int rotations = da->sumRotations();
+  if (!rotations) {
+    printf("level: %s\n", level.c_str());
+    return;
+  }
+  printf("level: %s, %u rotation%s", level.c_str(), rotations, rotations == 1 ? "" : "s");
+  if (play) {
+    if (play->failed)
+      printf(", a turn needs more play than the planner tries");
+    else
+      printf(", works at play %.4f, not below %.4f", play->upper, play->lower);
+    if (play->bevelFailed)
+      printf("; at this play no bevel makes every turn");
+    else
+      printf("; at this play it works with bevel %.4f, not below %.4f", play->bevelUpper, play->bevelLower);
+  }
+  printf("\n");
+}
+
+/* -w: keep the measured play with the solution, at the problem's bevel,
+ * and the bevel at its play */
+static void keepPlay(solution_c * s, const std::optional<turnPlay_t> & play, const problem_c & problem) {
+  if (play && !play->failed) {
+    const rotationGeometry::model_t model = rotationSettingsFor(problem, settings.rotation).model;
+    solutionPlay_t p{ play->upper, play->lower, model.chamfer };
+    if (!play->bevelFailed) {
+      p.hasBevel = true;
+      p.bevelUpper = play->bevelUpper;
+      p.bevelLower = play->bevelLower;
+      p.bevelPlay = model.play;
+    }
+    s->setPlay(p);
+  }
+}
+
+/* the rotation context for -R, nullptr without it: then no rotation code runs */
+static std::shared_ptr<rotationContext_c> rotationContext(const problem_c & problem) {
+  if (!rotationMoves)
+    return nullptr;
+  auto context = rotationContextFor(problem, settings.rotation);
+  if (!context && settings.rotation.mode != ROTATION_OFF)
+    cerr << "rotation moves are only available for cube grids, ignoring -R\n";
+  return context;
+}
+
+/* say so when limits made the search skip rotation moves */
+static void reportSkippedRotations(const rotationContext_c * context) {
+  if (!context)
+    return;
+  if (context->getSkipped() & rotationContext_c::SKIP_RADIUS)
+    cerr << "note: turns about pivots more than " << context->radius()
+         << " cells from a turning cube were not checked (the reach of the rotation tables),\n"
+            "      so turns of pieces that have slid far out may have been missed\n";
+  if (context->getSkipped() & rotationContext_c::SKIP_PLANNER)
+    cerr << "note: the planner left some turns undecided, which may have been missed\n";
+  if (context->getSkipped() & rotationContext_c::SKIP_PIECES)
+    cerr << "note: rotation moves were not considered in (sub)problems of more than 32 pieces\n";
+  if (context->getSkipped() & rotationContext_c::SKIP_GROUPS)
+    cerr << "note: with very many loosely blocked pieces, turns of several groups together were not tried\n";
+
+  /* BURRTOOLS_ROT_STATS=1: how the turns were decided (benchmarking) */
+  if (settings.rotation.stats) {
+    const rotationContext_c::stats_t st = context->getStats();
+    fprintf(stderr, "rotation stats: candidates %llu family %llu gate %llu planned %llu possible %llu impossible %llu "
+            "undecided %llu planner %.3f s impossible %.3f s worst %.3f s\n",
+            (unsigned long long)st.candidates, (unsigned long long)st.family, (unsigned long long)st.gate,
+            (unsigned long long)st.planned, (unsigned long long)st.possible, (unsigned long long)st.impossible,
+            (unsigned long long)st.undecided, st.plannerSeconds, st.impossibleSeconds, st.worstSeconds);
+  }
+}
 
 class asm_cb : public assembler_cb {
 
@@ -59,27 +160,39 @@ public:
   problem_c * puzzle;
   std::unique_ptr<disassemblerPool_c> pool;
 
-  asm_cb(problem_c * p, unsigned int threads) : pn(p->getNumberOfPieces()), puzzle(p) {
+  explicit asm_cb(problem_c * p) : pn(p->getNumberOfPieces()), puzzle(p) {
     if (disassemble) {
       pool = std::make_unique<disassemblerPool_c>(
         *p,
-        threads,
+        settings,
         [this](uint64_t /*seqNo*/, std::unique_ptr<assembly_c> a, std::unique_ptr<separation_c> da) {
           if (da) {
             Solutions++;
+            const std::optional<turnPlay_t> play = measurePlay(da.get(), a.get(), *puzzle, !quiet || allProblems || writeFile);
 
             if (printSolutions)
               print(a.get(), puzzle);
 
             if (!quiet || allProblems)
             {
-              printf("level: %s\n", da->movesText().c_str());
+              printLevel(da->movesText(), da.get(), play);
             }
 
             if (printDisassemble)
               print(da.get(), a.get(), puzzle);
+
+            if (writeFile) {
+              /* added, then counted, as the GUI's solve thread does */
+              auto guard = puzzle->lockSolutions();
+              puzzle->addSolution(a.release(), da.release());
+              keepPlay(puzzle->getSavedSolution(puzzle->getNumberOfSavedSolutions() - 1), play, *puzzle);
+              puzzle->incNumSolutions();
+            }
           }
-        }
+          if (writeFile)
+            puzzle->incNumAssemblies();
+        },
+        rotationContext(*p)
       );
     }
   }
@@ -90,8 +203,14 @@ public:
 
     if (disassemble) {
       pool->submit(std::move(a));
-    } else if (printSolutions)
-      print(a.get(), puzzle);
+    } else {
+      if (printSolutions)
+        print(a.get(), puzzle);
+      if (writeFile) {
+        puzzle->addSolution(a.release());
+        puzzle->incNumAssemblies();
+      }
+    }
 
     return true;
   }
@@ -102,24 +221,49 @@ public:
   }
 };
 
-void usage(void) {
+/* The usage; with full (-h, --help) the environment variables too, which
+ * a wrong command line would only scroll the usage away with. */
+void usage(bool full = false) {
 
-  cout << "burrTxt [options] file [options]\n\n";
-  cout << "  file: puzzle file with the puzzle definition to solve\n\n";
+  cout << "burrTxt [options] [file] [options]\n\n";
+  cout << "  file: puzzle file with the puzzle definition to solve, compressed or\n";
+  cout << "        not; \"-\" or no file at all reads it from standard input\n\n";
+  cout << "  -h, --help  this help, with the environment variables\n";
   cout << "  -d    try to disassemble and only print solutions that do disassemble\n";
   cout << "  -p    print the disassembly plan\n";
   cout << "  -r    reduce the placements bevore starting to solve the puzzle\n";
+  cout << "  -R [fast|balanced|slow]  with -d or -x: also allow pieces to turn by 90 degrees\n";
+  cout << "        (cube grids). Every mode takes only turns proven at the model's play:\n";
+  cout << "          fast      the fixed paths only\n";
+  cout << "          balanced  (without a mode, unless BURRTOOLS_ROT_MODE says otherwise) also\n";
+  cout << "                    plans turns the fixed paths make with more play\n";
+  cout << "          slow      also plans every other turn whose end pose is free; can take\n";
+  cout << "                    long, and up to about 1 GB of memory\n";
+  cout << "  -m play,bevel  physical model for -R, in cube sizes, for every problem, in place of\n";
+  cout << "        the one it stores (else 0.02,0.05; -P measures what a disassembly needs):\n";
+  cout << "        gap between cubes, length a 45 degree bevel cuts\n";
+  cout << "        off each face; from puzzlecad's $burr_inset i, $burr_bevel b, $burr_scale s:\n";
+  cout << "        play 2 i / s, bevel b / (1.414 s). Every cube is checked as a body of its own:\n";
+  cout << "        a print that fuses a piece's cubes can miss a certified turn by up to about\n";
+  cout << "        play / 2 at its joints, unless the joints are beveled too\n";
+  cout << "  -P    with -R: print the play each disassembly needs, and the bevel at the model's play,\n";
+  cout << "        with optimized turn paths: it works at the upper value, no motion the planner\n";
+  cout << "        tries works below the lower\n";
+  cout << "  -w file  write the puzzle to file: the solutions found (or with -x, those\n";
+  cout << "        disassembled again), the model they are for and with -P the measured play\n";
   cout << "  -s    print the assemby\n";
   cout << "  -q    be quiet and only print statistics\n";
   cout << "  -n    don't print a newline at the end of the line\n";
   cout << "  -o n  select the problem to solve\n";
   cout << "  -o all solves all problems in file\n";
-  cout << "  -t n  set number of worker threads for solver (0 = auto)\n";
+  cout << "  -t n  set number of worker threads for solver (without -t or with 0: BURRTOOLS_THREADS, else all cores)\n";
   cout << "  -x    only redisassemble the given solutions\n";
   cout << "  -a    ask for information about the current puzzle, the next letters must be:\n";
   cout << "     s0 print solutions with the only the used pieces\n";
   cout << "     s1 print solutions including the assemblies\n";
   cout << "     c  print comment\n";
+  if (full)
+    btenv::print(cout, { btenv::Scope::Solver });
 }
 
 int main(int argv, char* args[]) {
@@ -129,12 +273,20 @@ int main(int argv, char* args[]) {
     return 2;
   }
 
+  if (btcli::wantsHelp(argv, args)) {
+    usage(true);
+    return 0;
+  }
+
   int state = 0;
   disassemble = false;
   allProblems = false;
   printDisassemble = false;
   printSolutions = false;
   quiet = false;
+  rotationMoves = false;
+  reportPlay = false;
+  bool turnOptions = false;   // -m or -P, which act on rotation moves
   bool assemble = true;
   unsigned int problem = 0;
   unsigned int firstProblem = 0;
@@ -143,7 +295,6 @@ int main(int argv, char* args[]) {
   bool reduce = false;
   bool newline = true;
   bool ask = false;
-  unsigned int threads = 0;
   enum {
     W_NUM_SOLUTIONS,
     W_SOLUTION_PIECES,
@@ -165,8 +316,40 @@ int main(int argv, char* args[]) {
         printSolutions = true;
       else if (strcmp(args[i], "-r") == 0)
         reduce = true;
+      else if (strcmp(args[i], "-R") == 0) {
+        rotationMoves = true;
+        /* an optional mode; without one BURRTOOLS_ROT_MODE, else balanced */
+        if (i+1 < argv) {
+          const std::optional<rotationMode_e> mode = rotationModeFromName(args[i+1]);
+          if (mode) {
+            solverConfig.rotation.mode = *mode;
+            i++;
+          }
+        }
+      }
+      else if (strcmp(args[i], "-P") == 0)
+        reportPlay = turnOptions = true;
+      else if (strcmp(args[i], "-m") == 0) {
+        double play, chamfer;
+        char rest;
+        if (i+1 >= argv || sscanf(args[i+1], "%lf,%lf%c", &play, &chamfer, &rest) != 2 ||
+            !problem_c::validRotationModel({ play, chamfer })) {
+          cout << "-m requires play,bevel with 0.001 <= play < 1 and the bevel below half a cube\n";
+          return 1;
+        }
+        cliModel = rotationGeometry::model_t{ play, chamfer };
+        turnOptions = true;
+        i++;
+      }
       else if (strcmp(args[i], "-n") == 0)
         newline = false;
+      else if (strcmp(args[i], "-w") == 0) {
+        if (i+1 >= argv) {
+          cout << "-w requires a file name\n";
+          return 1;
+        }
+        writeFile = args[++i];
+      }
       else if (strcmp(args[i], "-x") == 0)
         assemble = false;
       else if (strcmp(args[i], "-t") == 0) {
@@ -181,11 +364,13 @@ int main(int argv, char* args[]) {
         }
         char * end = 0;
         long t = strtol(args[i+1], &end, 10);
-        if ((end == args[i+1]) || (*end != '\0') || (t < 0)) {
-          cout << "-t requires a non-negative number\n";
+        if ((end == args[i+1]) || (*end != '\0') || (t < 0) || (t > (long)solverConfig_t::maxThreads)) {
+          cout << "-t requires a number from 0 to 4096\n";
           return 1;
         }
-        threads = (unsigned int)t;
+        /* 0 chooses nothing, as threads=0 in Python and the GUI */
+        if (t > 0)
+          solverConfig.threads = (unsigned int)t;
         i++;
       } else if (strcmp(args[i], "-o") == 0) {
         if (strcmp(args[i+1],"all")==0)
@@ -223,18 +408,60 @@ int main(int argv, char* args[]) {
     }
   }
 
-  if (filenumber == 0) {
+  const char * file = filenumber ? args[filenumber] : nullptr;
+  const bool fromStdin = btcli::solverReadsStdin(file);
+
+  if (!file && !fromStdin) {
     usage();
     return 1;
   }
 
-  auto str = openGzFile(args[filenumber]);
+  if (turnOptions && !(rotationMoves && (disassemble || !assemble)))
+    cerr << "note: -m and -P only act with -R and -d or -x, ignoring them\n";
+
+  try {
+    settings = solverConfig.resolve();
+  } catch (const std::invalid_argument & e) {
+    cerr << e.what() << "\n";
+    return 1;
+  }
+
+  std::string stdinError;
+  bool damaged = false;
+  auto str = fromStdin ? btcli::openStdin(stdinError, damaged) : openGzFile(file);
   if (!str) {
-    printf("could not open input file \"%s\"\n", args[filenumber]);
+    if (damaged) {
+      cout << "could not load the puzzle: " << stdinError << "\n";
+      return 2;
+    }
+    if (fromStdin) {
+      cout << stdinError << "\n\n";
+      usage();
+      return 1;
+    }
+    printf("could not open input file \"%s\"\n", file);
     return 2;
   }
-  xmlParser_c pars(*str);
-  puzzle_c p(pars);
+  std::unique_ptr<puzzle_c> loaded;
+
+  try {
+    loaded = puzzle_c::load(*str);
+  }
+  catch (const xmlParserException_c & e) {
+    cout << "could not load the puzzle: " << e.what() << "\n";
+    return 2;
+  }
+
+  puzzle_c & p = *loaded;
+  /* -m: the pieces as they are, every problem's model, replacing the file's.
+   * Only cubes turn, and no file keeps a model on another grid */
+  if (cliModel && p.getGridType()->getType() != gridType_c::GT_BRICKS) {
+    cerr << "-m: the pieces' play and bevel exist only on the cube grid\n";
+    return 1;
+  }
+  if (cliModel)
+    for (unsigned int i = 0; i < p.getNumberOfProblems(); i++)
+      p.getProblem(i)->setRotationModel(*cliModel);
 
   if (ask) {
 
@@ -280,6 +507,23 @@ int main(int argv, char* args[]) {
     return 0;
   }
 
+  /* not every space grid has a solver, and fewer still have a disassembler:
+   * building one for such a grid fails on the missing movement cache inside
+   * a worker, where nothing catches it */
+  const unsigned int caps = p.getGridType()->getCapabilities();
+
+  if (assemble && !(caps & gridType_c::CAP_ASSEMBLE)) {
+    cout << "Sorry, this space grid doesn't have an assembler (yet)\n";
+    return 2;
+  }
+
+  if ((disassemble || !assemble) && !(caps & gridType_c::CAP_DISASSEMBLE)) {
+    cout << "Sorry, this space grid doesn't have a disassembler (yet)\n";
+    if (assemble)
+      cout << "drop -d to just assemble the puzzle\n";
+    return 2;
+  }
+
   if (allProblems)
     {
       firstProblem = 0;
@@ -290,6 +534,14 @@ int main(int argv, char* args[]) {
       firstProblem = problem;
       lastProblem = problem+1;
     }
+
+  /* once, for every problem that checks turns (-d or -x) */
+  bool defaultModel = false;
+  for (unsigned int pr = firstProblem; pr < lastProblem && pr < p.getNumberOfProblems(); pr++)
+    defaultModel = defaultModel || !p.getProblem(pr)->getRotationModel();
+  if (rotationMoves && settings.rotation.mode != ROTATION_OFF && (disassemble || !assemble) && defaultModel)
+    cerr << "note: turns are checked for the default play 0.02 and bevel 0.05: set the pieces' with -m\n";
+
   if (assemble) {
 
     for (unsigned int i = 0; i < p.getNumberOfShapes(); i++)
@@ -307,7 +559,18 @@ int main(int argv, char* args[]) {
 
       problem_c * problem = p.getProblem(pr);
 
-      auto assm = p.getGridType()->findAssembler(*problem);
+      if (writeFile) {
+        /* the file says which pieces its disassemblies are for */
+        const bool turns = rotationMoves && disassemble && settings.rotation.mode != ROTATION_OFF &&
+            p.getGridType()->getType() == gridType_c::GT_BRICKS;
+        if (turns)
+          storeSolveRotationModel(*problem, settings.rotation);
+        problem->removeAllSolutions();
+        /* the file says whether other pieces can change what was found */
+        problem->noteSolveRotationMode(turns ? settings.rotation.mode : ROTATION_OFF);
+      }
+
+      auto assm = p.getGridType()->findAssembler(*problem, settings);
 
       switch (assm->createMatrix(false, false, false)) {
       case assembler_c::ERR_TOO_MANY_UNITS:
@@ -328,7 +591,9 @@ int main(int argv, char* args[]) {
       case assembler_c::ERR_CAN_NOT_RESTORE_VERSION:
       case assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX:
       case assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED:
-        /* all other errors should not occur */
+      case assembler_c::ERR_CAN_NOT_START:
+        /* all other errors should not occur (CAN_NOT_START is rejected at
+         * run/setAssembler level, never by matrix creation) */
         printf("Oops internal error\n");
         return 0;
       }
@@ -344,15 +609,24 @@ int main(int argv, char* args[]) {
       if (allProblems)
         cout << "problem: " << problem->getName() << endl;
 
-      asm_cb a(problem, threads);
+      /* with -w the problem runs the assembler, so it is solving while the
+       * solutions come in, and solved after */
+      assembler_c * run = assm.get();
+      if (writeFile) {
+        problem->setAssembler(std::move(assm));
+        run = problem->getAssembler();
+      }
 
-      if (threads > 0)
-        assm->setNumThreads(threads);
+      asm_cb a(problem);
 
-      assm->assemble(&a);
+      run->assemble(&a);
       a.finish();
+      if (a.pool)
+        reportSkippedRotations(a.pool->getRotationContext());
 
-      cout << a.Assemblies.load() << " assemblies and " << a.Solutions.load() << " solutions found with " << assm->getIterations() << " iterations ";
+      cout << a.Assemblies.load() << " assemblies and " << a.Solutions.load() << " solutions found with " << run->getIterations() << " iterations ";
+      if (writeFile)
+        problem->finishedSolving();
 
       if (newline)
         cout << endl;
@@ -362,29 +636,57 @@ int main(int argv, char* args[]) {
     for (unsigned int pr = firstProblem ; pr < lastProblem; pr ++) {
 
       problem_c * problem = p.getProblem(pr);
+      auto context = rotationContext(*problem);
+      /* as when assembling: with -w the file says which pieces its
+       * disassemblies are for */
+      if (context && writeFile)
+        storeSolveRotationModel(*problem, settings.rotation);
 
-      d = std::make_unique<disassembler_0_c>(*problem);
+      d = std::make_unique<disassembler_0_c>(*problem, settings, context);
 
       for (unsigned int sol = 0; sol < problem->getNumberOfSavedSolutions(); sol++) {
 
-        if (problem->getSavedSolution(sol)->getAssembly()) {
+        solution_c * solution = problem->getSavedSolution(sol);
+        if (solution->getAssembly()) {
 
-          auto da = d->disassemble(problem->getSavedSolution(sol)->getAssembly());
+          auto da = d->disassemble(solution->getAssembly());
+
+          /* no longer comes apart: the old disassembly was for other pieces
+           * or other moves, and goes */
+          if (!da && writeFile)
+            solution->setDisassembly(std::unique_ptr<separation_c>());
 
           if (da) {
+            const std::optional<turnPlay_t> play = measurePlay(da.get(), solution->getAssembly(), *problem, !quiet || writeFile);
+
             if (printSolutions)
-              print(problem->getSavedSolution(sol)->getAssembly(), problem);
+              print(solution->getAssembly(), problem);
 
             if (!quiet)
-              printf("level: %u\n", da->getMoves());
+              printLevel(std::to_string(da->getMoves()), da.get(), play);
 
             if (printDisassemble)
-              print(da.get(), problem->getSavedSolution(sol)->getAssembly(),problem);
+              print(da.get(), solution->getAssembly(), problem);
+
+            if (writeFile) {
+              solution->setDisassembly(std::move(da));
+              keepPlay(solution, play, *problem);
+            }
           }
         }
       }
 
       d.reset();
+      reportSkippedRotations(context.get());
+    }
+  }
+
+  if (writeFile) {
+    try {
+      p.save(writeFile);
+    } catch (const std::runtime_error & e) {
+      cerr << e.what() << "\n";
+      return 2;
     }
   }
 

@@ -32,12 +32,19 @@
 #include <string>
 #include <memory>
 #include <filesystem>
+#include <map>
+#include <optional>
+#include <utility>
+
+#include "rotationgeometry.h"
 
 class voxel_c;
 class gridType_c;
 class problem_c;
+class solution_c;
 class xmlWriter_c;
-class xmlParser_c;
+#include <iosfwd>
+namespace pugi { class xml_node; }
 
 /**
  * This class defines the puzzle.
@@ -105,7 +112,14 @@ public:
   /**
    * load the puzzle from the XML file
    */
-  puzzle_c(xmlParser_c & pars);
+  puzzle_c(const pugi::xml_node & node);
+
+  /** load the puzzle from an XML stream (already decompressed) */
+  static std::unique_ptr<puzzle_c> load(std::istream & in);
+
+  /** load the puzzle from an XML stream, streaming `<solutions>` in chunks when
+   *  the uncompressed stream exceeds chunkThreshold bytes (0 disables chunking) */
+  static std::unique_ptr<puzzle_c> load(std::istream & in, size_t chunkThreshold);
 
   /** load the puzzle from a file (handles gzip and uncompressed) */
   static std::unique_ptr<puzzle_c> load(const std::filesystem::path & filename);
@@ -115,8 +129,15 @@ public:
    */
   void save(xmlWriter_c & xml) const;
 
-  /** save the puzzle to a gzip-compressed XML file */
-  void save(const std::filesystem::path & filename) const;
+  /** Save the puzzle to a gzip-compressed XML file. It is written to a copy
+   *  first, beside the file or, for a file in a folder that takes no new
+   *  one, in the system's temporary folder, and then copied over the file,
+   *  so that a save that fails leaves the previous file as it was. Throws
+   *  std::runtime_error when the file could not be written (and passes on
+   *  what the writer throws). Only when copying over the file fails part
+   *  way is the file damaged: then the complete copy is kept, the message
+   *  names it, and so does *keptCopy (if given; else it is cleared). */
+  void save(const std::filesystem::path & filename, std::filesystem::path * keptCopy = nullptr) const;
 
   /**
    * Destructor.
@@ -242,6 +263,15 @@ public:
   //@}
 
 public:
+
+private:
+
+  using preloadedSolutions_t = std::map<std::pair<size_t, size_t>, std::vector<std::unique_ptr<solution_c>>>;
+
+  /** internal helper used by streaming-chunked puzzle_c::load() */
+  puzzle_c(const pugi::xml_node & node,
+           std::unique_ptr<gridType_c> preloadedGt,
+           preloadedSolutions_t * preloadedSolutions);
 
   // no copying and assigning
   puzzle_c(const puzzle_c&) = delete;

@@ -313,14 +313,14 @@ TEST_CASE("SimdExactCover extended solve up to 32768", "[simd][exact_cover]") {
   };
 
   const std::vector<TierSpec> tiers = {
-    {256, [](unsigned int c, unsigned int p) { return std::make_unique<SimdExactCover256>(c, p); }},
-    {512, [](unsigned int c, unsigned int p) { return std::make_unique<SimdExactCover512>(c, p); }},
-    {1024, [](unsigned int c, unsigned int p) { return std::make_unique<SimdExactCover1024>(c, p); }},
-    {2048, [](unsigned int c, unsigned int p) { return std::make_unique<SimdExactCover2048>(c, p); }},
-    {4096, [](unsigned int c, unsigned int p) { return std::make_unique<SimdExactCover4096>(c, p); }},
-    {8192, [](unsigned int c, unsigned int p) { return std::make_unique<SimdExactCover8192>(c, p); }},
-    {16384, [](unsigned int c, unsigned int p) { return std::make_unique<SimdExactCover16384>(c, p); }},
-    {32768, [](unsigned int c, unsigned int p) { return std::make_unique<SimdExactCover32768>(c, p); }},
+    {256, [](unsigned int c, unsigned int p) { return std::make_unique<SimdExactCover256>(c, p, solverSettings_t{}); }},
+    {512, [](unsigned int c, unsigned int p) { return std::make_unique<SimdExactCover512>(c, p, solverSettings_t{}); }},
+    {1024, [](unsigned int c, unsigned int p) { return std::make_unique<SimdExactCover1024>(c, p, solverSettings_t{}); }},
+    {2048, [](unsigned int c, unsigned int p) { return std::make_unique<SimdExactCover2048>(c, p, solverSettings_t{}); }},
+    {4096, [](unsigned int c, unsigned int p) { return std::make_unique<SimdExactCover4096>(c, p, solverSettings_t{}); }},
+    {8192, [](unsigned int c, unsigned int p) { return std::make_unique<SimdExactCover8192>(c, p, solverSettings_t{}); }},
+    {16384, [](unsigned int c, unsigned int p) { return std::make_unique<SimdExactCover16384>(c, p, solverSettings_t{}); }},
+    {32768, [](unsigned int c, unsigned int p) { return std::make_unique<SimdExactCover32768>(c, p, solverSettings_t{}); }},
   };
 
   for (const auto & tier : tiers) {
@@ -375,7 +375,7 @@ TEST_CASE("SimdExactCover256 Knuth textbook example", "[simd][exact_cover]") {
   //
   // Unique solution: Row 1, 4, 5 ({C, E}, {A, D}, {B, G})
 
-  SimdExactCover256 solver(7, 3);
+  SimdExactCover256 solver(7, 3, solverSettings_t{});
 
   SimdBitset256 req;
   for (unsigned int i = 0; i < 7; i++) req.set(i);
@@ -405,7 +405,7 @@ TEST_CASE("SimdExactCover256 Knuth textbook example", "[simd][exact_cover]") {
 }
 
 TEST_CASE("SimdExactCover256 unsolvable problem", "[simd][exact_cover]") {
-  SimdExactCover256 solver(4, 2);
+  SimdExactCover256 solver(4, 2, solverSettings_t{});
 
   SimdBitset256 req;
   for (unsigned int i = 0; i < 4; i++) req.set(i);
@@ -428,7 +428,7 @@ TEST_CASE("SimdExactCover256 unsolvable problem", "[simd][exact_cover]") {
 }
 
 TEST_CASE("SimdExactCover256 stop token", "[simd][exact_cover]") {
-  SimdExactCover256 solver(3, 3);
+  SimdExactCover256 solver(3, 3, solverSettings_t{});
 
   SimdBitset256 req;
   for (unsigned int i = 0; i < 3; i++) req.set(i);
@@ -459,7 +459,7 @@ TEST_CASE("SimdExactCover512 large column cover", "[simd][exact_cover]") {
   // Row 3: piece 2 -> {350, 400}
   // Row 4: piece 0 -> {50, 150} (conflict with row 2)
 
-  SimdExactCover512 solver(401, 3);
+  SimdExactCover512 solver(401, 3, solverSettings_t{});
   SimdBitset512 req;
   req.set(50);
   req.set(150);
@@ -490,7 +490,7 @@ TEST_CASE("SimdExactCover512 large column cover", "[simd][exact_cover]") {
 }
 
 TEST_CASE("SimdExactCover256 solveSubtree", "[simd][exact_cover]") {
-  SimdExactCover256 solver(7, 3);
+  SimdExactCover256 solver(7, 3, solverSettings_t{});
 
   SimdBitset256 req;
   for (unsigned int i = 0; i < 7; i++) req.set(i);
@@ -529,7 +529,7 @@ TEST_CASE("SimdExactCover256 solveSubtree", "[simd][exact_cover]") {
 }
 
 TEST_CASE("SimdExactCover256 concurrent solveSubtree", "[simd][exact_cover][threads]") {
-  SimdExactCover256 solver(7, 3);
+  SimdExactCover256 solver(7, 3, solverSettings_t{});
 
   SimdBitset256 req;
   for (unsigned int i = 0; i < 7; i++) req.set(i);
@@ -578,9 +578,9 @@ TEST_CASE("SimdExactCover256 bounds check assertions", "[simd][exact_cover]") {
   // Guarded: these assert via bt_assert, which compiles to ((void)0) under
   // NDEBUG so nothing is thrown there.
 #ifndef NDEBUG
-  CHECK_THROWS_AS(SimdExactCover256(257, 1), assert_exception);
+  CHECK_THROWS_AS(SimdExactCover256(257, 1, solverSettings_t{}), assert_exception);
 
-  SimdExactCover256 solver(10, 2);
+  SimdExactCover256 solver(10, 2, solverSettings_t{});
   CHECK_THROWS_AS(solver.addRow(1, 0, {10}), assert_exception);
   CHECK_THROWS_AS(solver.addRow(2, 0, {256}), assert_exception);
 
@@ -597,7 +597,7 @@ TEST_CASE("SimdHuangCover256 duplicate pieces exact cover", "[simd][huang]") {
   // Shape 1 (col 1): 2 pieces required
   // Shape 2 (col 2): 1 piece required
   // Voxels (cols 3..7): 5 voxels, 1 required each
-  SimdHuangCover256 solver(7, 2);
+  SimdHuangCover256 solver(7, 2, solverSettings_t{});
 
   // Column bounds
   solver.setColumnBounds(1, 2, 2, false, true, false, false); // Shape 1
@@ -642,7 +642,7 @@ TEST_CASE("SimdHuangCover256 duplicate pieces exact cover", "[simd][huang]") {
 TEMPLATE_TEST_CASE("SimdHuangCover extended sizes duplicate pieces exact cover", "[simd][huang]",
                    SimdHuangCover512, SimdHuangCover1024, SimdHuangCover4096, SimdHuangCover32768) {
   unsigned int base_v = 280;
-  TestType solver(base_v + 5, 2);
+  TestType solver(base_v + 5, 2, solverSettings_t{});
 
   solver.setColumnBounds(1, 2, 2, false, true, false, false); // Shape 1
   solver.setColumnBounds(2, 1, 1, false, true, false, false); // Shape 2
@@ -708,68 +708,35 @@ TEMPLATE_TEST_CASE("SimdHuangCover extended sizes duplicate pieces exact cover",
 }
 
 
-namespace {
-
-#ifdef _WIN32
-void hc_set_env_var(const char * name, const char * value) {
-  if (value) _putenv_s(name, value);
-  else _putenv_s(name, "");
-}
-#else
-void hc_set_env_var(const char * name, const char * value) {
-  if (value) setenv(name, value, 1);
-  else unsetenv(name);
-}
-#endif
-
-struct HcScopedEnv {
-  std::string name;
-  bool hadValue;
-  std::string oldValue;
-
-  HcScopedEnv(const char * var, const char * val) : name(var) {
-    const char * existing = std::getenv(var);
-    hadValue = existing != nullptr;
-    if (hadValue) oldValue = existing;
-    hc_set_env_var(var, val);
-  }
-
-  ~HcScopedEnv() {
-    hc_set_env_var(name.c_str(), hadValue ? oldValue.c_str() : nullptr);
-  }
-};
-
-}  // namespace
-
-/* The SIMD kill switches must actually reach the kernel that runs.
+/* The vector setting must actually reach the kernel that runs.
  *
- * filterRows() tries AVX-512 before AVX2, so gating only use_avx2 on
- * BURRTOOLS_NO_AVX2 made that variable select *wider* SIMD on an AVX-512
- * host instead of falling back, leaving the scalar loop unreachable from
- * tier 512 up. Every kernel returns the same solutions, so this cannot be
- * caught by comparing results -- it needs the dispatch decision itself.
+ * filterRows() tries AVX-512 before AVX2, so gating only use_avx2 on the
+ * old BURRTOOLS_NO_AVX2 made that variable select *wider* SIMD on an
+ * AVX-512 host instead of falling back, leaving the scalar loop unreachable
+ * from tier 512 up. Every kernel returns the same solutions, so this cannot
+ * be caught by comparing results -- it needs the dispatch decision itself.
  */
-TEMPLATE_TEST_CASE("SimdHuangCover: the SIMD kill switches disable every kernel",
+TEMPLATE_TEST_CASE("SimdHuangCover: the vector setting caps every kernel",
                    "[simd][huang][dispatch]",
                    SimdHuangCover256, SimdHuangCover512, SimdHuangCover1024,
                    SimdHuangCover4096, SimdHuangCover32768) {
-  SECTION("BURRTOOLS_NO_SIMD falls all the way back to scalar") {
-    HcScopedEnv env("BURRTOOLS_NO_SIMD", "1");
-    TestType solver(7, 2);
+  solverSettings_t settings;
+  SECTION("scalar falls all the way back to scalar") {
+    settings.vector = VECTOR_SCALAR;
+    TestType solver(7, 2, settings);
     CHECK(std::string(solver.activeKernel()) == "scalar");
   }
 
-  SECTION("BURRTOOLS_NO_AVX2 does not leave AVX-512 enabled") {
-    HcScopedEnv env("BURRTOOLS_NO_AVX2", "1");
-    TestType solver(7, 2);
+  SECTION("avx2 does not leave AVX-512 enabled") {
+    settings.vector = VECTOR_AVX2;
+    TestType solver(7, 2, settings);
     CHECK(std::string(solver.activeKernel()) != "avx512");
-    CHECK(std::string(solver.activeKernel()) != "avx2");
   }
 
-  SECTION("BURRTOOLS_NO_AVX512 leaves the narrower kernels alone") {
-    HcScopedEnv env("BURRTOOLS_NO_AVX512", "1");
-    TestType solver(7, 2);
-    CHECK(std::string(solver.activeKernel()) != "avx512");
+  SECTION("auto uses vectors where the CPU has them") {
+    TestType solver(7, 2, settings);
+    if (settings.avx2() || settings.neon())
+      CHECK(std::string(solver.activeKernel()) != "scalar");
   }
 }
 
@@ -784,7 +751,7 @@ TEMPLATE_TEST_CASE("SimdHuangCover: the SIMD kill switches disable every kernel"
 TEMPLATE_TEST_CASE("SimdHuangCover range pivot reports each assembly once", "[simd][huang][range]",
                    SimdHuangCover256, SimdHuangCover512) {
   // col 1: shape, exactly 2 pieces. cols 2-5: voxels, required. col 6: range.
-  TestType solver(6, 1);
+  TestType solver(6, 1, solverSettings_t{});
   solver.setColumnBounds(1, 2, 2, false, true, false, false);
   for (unsigned int v = 2; v <= 5; v++)
     solver.setColumnBounds(v, 1, 1, true, false, false, false);
@@ -829,7 +796,7 @@ TEMPLATE_TEST_CASE("SimdHuangCover applies the hole budget", "[simd][huang][hole
   // col 1: the shape, exactly one piece. cols 2,3: voxels that must be filled.
   // col 4: a variable voxel - it may stay empty, budget permitting.
   auto build = [](unsigned int budget) {
-    auto solver = std::make_unique<TestType>(4, 1);
+    auto solver = std::make_unique<TestType>(4, 1, solverSettings_t{});
     solver->setHoles(budget);
     solver->setColumnBounds(1, 1, 1, false, true, false, false);
     solver->setColumnBounds(2, 1, 1, true, false, false, false);
@@ -879,7 +846,7 @@ TEMPLATE_TEST_CASE("SimdExactCover applies the hole budget", "[simd][exact_cover
   // col 0: the piece, exactly once. cols 1,2: voxels that must be filled.
   // col 3: a variable voxel - it may stay empty, budget permitting.
   auto build = [](unsigned int budget) {
-    auto solver = std::make_unique<TestType>(4, 1);
+    auto solver = std::make_unique<TestType>(4, 1, solverSettings_t{});
     solver->setHoleBudget(budget);
     solver->setRequiredColumn(0);
     solver->setRequiredColumn(1);
@@ -929,7 +896,7 @@ TEMPLATE_TEST_CASE("SimdExactCover applies the hole budget", "[simd][exact_cover
     // root, so a budget of 0 prunes immediately and a budget of 1 admits
     // the placement with its hole.
     auto buildUncoverable = [](unsigned int budget) {
-      auto solver = std::make_unique<TestType>(4, 1);
+      auto solver = std::make_unique<TestType>(4, 1, solverSettings_t{});
       solver->setHoleBudget(budget);
       solver->setRequiredColumn(0);
       solver->setRequiredColumn(1);
@@ -964,18 +931,18 @@ TEST_CASE("SimdHuangCover: memory budget predicate follows the tier ladder", "[s
   // The motivating case from issue #92: 1e6 rows x 8 nodes at the 2048
   // tier costs ~1e6 x 384 + 8e6 x 48 = ~768 MB of rows plus alias payload,
   // where the mask-only estimate (256 MB exactly) would still fit.
-  CHECK_FALSE(huang_memory::fitsMemoryBudget(2048, 1000000, 8000000));
+  CHECK_FALSE(huang_memory::fitsMemoryBudget(2048, 1000000, 8000000, solverSettings_t{}.huangMemoryBytes));
   // ~1e5 rows at the top tier must refuse.
-  CHECK_FALSE(huang_memory::fitsMemoryBudget(32768, 100000, 800000));
+  CHECK_FALSE(huang_memory::fitsMemoryBudget(32768, 100000, 800000, solverSettings_t{}.huangMemoryBytes));
   // Small problems always fit, with margin for struct layout differences
   // across compilers (no exact-boundary asserts here).
-  CHECK(huang_memory::fitsMemoryBudget(131, 10000, 80000));
-  CHECK(huang_memory::fitsMemoryBudget(256, 100000, 500000));
-  CHECK(huang_memory::fitsMemoryBudget(2048, 100000, 500000));
+  CHECK(huang_memory::fitsMemoryBudget(131, 10000, 80000, solverSettings_t{}.huangMemoryBytes));
+  CHECK(huang_memory::fitsMemoryBudget(256, 100000, 500000, solverSettings_t{}.huangMemoryBytes));
+  CHECK(huang_memory::fitsMemoryBudget(2048, 100000, 500000, solverSettings_t{}.huangMemoryBytes));
 }
 
 TEST_CASE("SimdHuangCover: parallelSolve does not count aborted tasks as completed", "[simd][huang][abort]") {
-  SimdHuangCover256 solver(4, 2);
+  SimdHuangCover256 solver(4, 2, solverSettings_t{});
   solver.setColumnBounds(1, 1, 1, false, true, false, false);
   solver.setColumnBounds(2, 1, 1, false, true, false, false);
   solver.setColumnBounds(3, 1, 1, true, false, false, false);
@@ -991,9 +958,19 @@ TEST_CASE("SimdHuangCover: parallelSolve does not count aborted tasks as complet
   std::atomic<size_t> total_tasks{0};
   std::atomic<size_t> completed_tasks{0};
 
+  // The matrix has two solutions, one per task, and each worker may reach
+  // its task's solution before the other's stop lands. A consumer that took
+  // both would have searched everything, and both tasks would rightly count
+  // as completed. So this one consumes as the assemblers' do: delivery is
+  // serialised, the first solution stops the run, and any later one is
+  // declined -- its task then holds unexplored territory, whatever the
+  // interleaving.
+  std::mutex deliver;
   solver.parallelSolve(
     2,
-    [&](const std::vector<unsigned int> &) {
+    [&](const std::vector<unsigned int> &, bool & consumed) {
+      std::lock_guard<std::mutex> lock(deliver);
+      consumed = !stopSrc.stop_requested();
       stopSrc.request_stop();
       return false;
     },
@@ -1004,8 +981,12 @@ TEST_CASE("SimdHuangCover: parallelSolve does not count aborted tasks as complet
   );
 
   CHECK(stopSrc.stop_requested());
+  // A stopped run never reads as finished. Completion is decided by the
+  // stop trace, not the token: the task that delivered the stopping
+  // solution may have had nothing else left (its root is that leaf) and
+  // then counts as completed -- but never the one the stop cut short.
   CHECK(completed_tasks.load() < total_tasks.load());
-  CHECK(completed_tasks.load() == 0);
+  CHECK(completed_tasks.load() <= TaskUnits::kWhole);  // counters are in units
 }
 
 /* Stopped Huang parallel runs salvage resumable prefixes (issue #111).
@@ -1022,7 +1003,7 @@ TEST_CASE("SimdHuangCover: stopped parallelSolve salvages seeds for resume", "[s
   auto makeSolver = [] {
     // Shapes 1,2 (exactly 1 each), voxels 3,4 (required). Solutions:
     // {1, 3} and {2, 4}; {1, 4} and {2, 3} conflict on voxels.
-    auto solver = std::make_unique<SimdHuangCover256>(4, 2);
+    auto solver = std::make_unique<SimdHuangCover256>(4, 2, solverSettings_t{});
     solver->setColumnBounds(1, 1, 1, false, true, false, false);
     solver->setColumnBounds(2, 1, 1, false, true, false, false);
     solver->setColumnBounds(3, 1, 1, true, false, false, false);
@@ -1035,8 +1016,8 @@ TEST_CASE("SimdHuangCover: stopped parallelSolve salvages seeds for resume", "[s
   };
 
   auto runCollect = [](SimdHuangCover256 & solver, std::stop_source & stopSrc,
-                       const std::vector<std::vector<unsigned int>> * seeds,
-                       std::vector<std::vector<unsigned int>> * salvaged) {
+                       const std::vector<HuangSeed> * seeds,
+                       std::vector<HuangSeed> * salvaged) {
     std::vector<std::vector<unsigned int>> sols;
     std::atomic<unsigned long> iterations{0};
     std::atomic<size_t> total_tasks{0};
@@ -1067,7 +1048,7 @@ TEST_CASE("SimdHuangCover: stopped parallelSolve salvages seeds for resume", "[s
   // Stop after the first solution: salvage must be non-empty...
   auto solver = makeSolver();
   std::vector<std::vector<unsigned int>> first;
-  std::vector<std::vector<unsigned int>> salvaged;
+  std::vector<HuangSeed> salvaged;
   {
     std::stop_source stopSrc;
     std::atomic<unsigned long> iterations{0};
@@ -1075,11 +1056,12 @@ TEST_CASE("SimdHuangCover: stopped parallelSolve salvages seeds for resume", "[s
     std::atomic<size_t> completed_tasks{0};
     solver->parallelSolve(
       1,
-      [&](const std::vector<unsigned int> & s) {
+      [&](const std::vector<unsigned int> & s, bool & consumed) {
         std::vector<unsigned int> sorted = s;
         std::sort(sorted.begin(), sorted.end());
         first.push_back(sorted);
         stopSrc.request_stop();
+        consumed = true;
         return false;
       },
       stopSrc, iterations, total_tasks, completed_tasks,
@@ -1088,46 +1070,18 @@ TEST_CASE("SimdHuangCover: stopped parallelSolve salvages seeds for resume", "[s
   REQUIRE(first.size() == 1);
   CHECK(!salvaged.empty());
 
-  // Resume from only the salvaged prefixes whose subtree does NOT contain
-  // the reported solution (drop any prefix fully contained in first[0]):
-  // the rest must then equal the full set minus first. Without seeding the
-  // resume regenerates everything and re-reports first, failing the check;
-  // with it, remaining subtrees are searched exactly once.
-  const std::vector<unsigned int> &firstSol = first[0];
-  std::vector<std::vector<unsigned int>> seeds;
-  for (const auto &prefix : salvaged) {
-    bool containsFirst = true;
-    for (unsigned int node : prefix) {
-      if (std::find(firstSol.begin(), firstSol.end(), node) == firstSol.end()) {
-        containsFirst = false;
-        break;
-      }
-    }
-    if (!containsFirst)
-      seeds.push_back(prefix);
-  }
-  INFO("at least one salvaged subtree must lie outside the first solution");
-  CHECK(!seeds.empty());
-
-  // ...and resuming from the seeds reproduces the full multiset.
+  // Resume directly from all salvaged seeds: they hold only unexplored
+  // territory, so first[0] is not reported again (no dedup needed).
   std::vector<std::vector<unsigned int>> rest;
   {
     std::stop_source stopSrc2;
-    rest = runCollect(*solver, stopSrc2, &seeds, nullptr);
+    rest = runCollect(*solver, stopSrc2, &salvaged, nullptr);
   }
-  // Union as a SET: the salvaged in-flight task re-searches its whole
-  // subtree, so the already-reported first solution may appear again --
-  // that overlap is inherent to prefix granularity and dedups upstairs
-  // (emittedSignatures). What must hold is completeness: every solution
-  // appears at least once, i.e. nothing was lost to the salvage.
-  std::vector<std::vector<unsigned int>> resumed = first;
-  resumed.insert(resumed.end(), rest.begin(), rest.end());
-  std::sort(resumed.begin(), resumed.end());
-  resumed.erase(std::unique(resumed.begin(), resumed.end()), resumed.end());
-  CHECK(resumed == full);
-  // Seeding pinned: the remaining subtrees exclude the first solution, so
-  // a resume that regenerates instead of seeding would re-report it.
-  CHECK(std::find(rest.begin(), rest.end(), firstSol) == rest.end());
+  REQUIRE(rest.size() == 1);
+  CHECK(rest[0] != first[0]);
+  std::vector<std::vector<unsigned int>> combined = {first[0], rest[0]};
+  std::sort(combined.begin(), combined.end());
+  CHECK(combined == full);
 }
 
 /* Stop before the first pop salvages the seeds verbatim (issue #111).
@@ -1140,7 +1094,7 @@ TEST_CASE("SimdHuangCover: stopped parallelSolve salvages seeds for resume", "[s
  * continue falls back to full regeneration.
  */
 TEST_CASE("SimdHuangCover: pre-stopped seeded parallelSolve salvages seeds", "[simd][huang][resume]") {
-  auto solver = std::make_unique<SimdHuangCover256>(4, 2);
+  auto solver = std::make_unique<SimdHuangCover256>(4, 2, solverSettings_t{});
   solver->setColumnBounds(1, 1, 1, false, true, false, false);
   solver->setColumnBounds(2, 1, 1, false, true, false, false);
   solver->setColumnBounds(3, 1, 1, true, false, false, false);
@@ -1150,8 +1104,9 @@ TEST_CASE("SimdHuangCover: pre-stopped seeded parallelSolve salvages seeds", "[s
   solver->addRow(3, 1, 2, 0, 0, {2, 4}, {1, 1});
   solver->addRow(4, 1, 2, 1, 0, {2, 3}, {1, 1});
 
-  const std::vector<std::vector<unsigned int>> seeds = {{1}, {2}};
-  std::vector<std::vector<unsigned int>> salvaged;
+  const std::vector<HuangSeed> seeds = {HuangSeed{.prefix = {1}, .pivotShape = {0}},
+                                        HuangSeed{.prefix = {2}, .pivotShape = {0}}};
+  std::vector<HuangSeed> salvaged;
   std::stop_source stopSrc;
   stopSrc.request_stop();          // stop before anything is popped
   std::atomic<unsigned long> iterations{0};
@@ -1167,3 +1122,163 @@ TEST_CASE("SimdHuangCover: pre-stopped seeded parallelSolve salvages seeds", "[s
   CHECK(salvaged == seeds);
 }
 
+
+/* A salvaged seed must replay to exactly the subtree its task covered.
+ *
+ * search() and generateTasks() apply the monotonic filter when they branch
+ * on a shape column: after placing row r of a shape that still needs more
+ * copies, later copies are restricted to higher shape_row_idx, so the
+ * identical pieces {a, b} are enumerated once, not as (a, b) and (b, a).
+ * A seed holds only the placed node ids; replaying it without that filter
+ * reopens the lower-indexed rows and enumerates the permutations again in
+ * a sibling seed's territory.
+ *
+ * Setup: one shape needed twice, 20 single-voxel placements into optional
+ * voxels -- the shape column is the only pivot, so every branch is a shape
+ * branch. 20 depth-1 tasks reach the generation target (16) without a
+ * second level, so a pre-stopped run salvages exactly those 20 seeds. A
+ * resume from them must report each 2-subset once: C(20, 2) = 190.
+ */
+TEST_CASE("SimdHuangCover: salvaged seeds replay the monotonic shape filter",
+          "[simd][huang][resume]") {
+  constexpr unsigned int N = 20;
+  SimdHuangCover256 solver(N + 1, 1, solverSettings_t{});
+  solver.setColumnBounds(1, 2, 2, false, true, false, false);
+  for (unsigned int v = 2; v <= N + 1; v++)
+    solver.setColumnBounds(v, 0, 1, true, false, false, false);
+  for (unsigned int i = 0; i < N; i++)
+    solver.addRow(i + 1, 0, 1, i, 0, {1, i + 2}, {1, 1});
+
+  auto run = [&](std::stop_source & stopSrc, const std::vector<HuangSeed> * seeds,
+                 std::vector<HuangSeed> * salvaged) {
+    std::vector<std::vector<unsigned int>> sols;
+    std::atomic<unsigned long> iterations{0};
+    std::atomic<size_t> total_tasks{0};
+    std::atomic<size_t> completed_tasks{0};
+    solver.parallelSolve(
+      1,
+      [&](const std::vector<unsigned int> & s) {
+        std::vector<unsigned int> sorted = s;
+        std::sort(sorted.begin(), sorted.end());
+        sols.push_back(sorted);
+        return true;
+      },
+      stopSrc, iterations, total_tasks, completed_tasks,
+      nullptr, seeds, salvaged);
+    return sols;
+  };
+
+  {
+    std::stop_source stopSrc;
+    auto full = run(stopSrc, nullptr, nullptr);
+    REQUIRE(full.size() == N * (N - 1) / 2);
+  }
+
+  std::vector<HuangSeed> salvaged;
+  {
+    std::stop_source stopSrc;
+    stopSrc.request_stop();
+    auto none = run(stopSrc, nullptr, &salvaged);
+    REQUIRE(none.empty());
+  }
+  REQUIRE(salvaged.size() == N);
+
+  std::stop_source stopSrc;
+  auto resumed = run(stopSrc, &salvaged, nullptr);
+  std::set<std::vector<unsigned int>> distinct(resumed.begin(), resumed.end());
+  CHECK(distinct.size() == N * (N - 1) / 2);
+  CHECK(resumed.size() == N * (N - 1) / 2);
+}
+
+/* Donated Huang rests replay the monotonic shape filter.
+ *
+ * The donation counterpart of the salvage test above: one shape needed six
+ * times, ten single-voxel placements, so every branch is a shape branch
+ * and each 6-subset must be reported once: C(10, 6) = 210. Generation
+ * stops at depth 2 (45 tasks), and with a donation forced every node the
+ * frames at depths 2 and 3 hand rests to the pool. A rest from depth 3
+ * holds a step chosen by a live frame, whose pivot bit the donor has to
+ * supply; with a wrong bit the replay drops the filter and the rest
+ * re-enumerates permutations, reporting subsets twice.
+ */
+TEST_CASE("SimdHuangCover: donated rests replay the monotonic shape filter",
+          "[simd][huang][parallel]") {
+  constexpr unsigned int N = 10, K = 6;
+  solverSettings_t settings;
+  settings.donateEvery = 1;
+  SimdHuangCover256 solver(N + 1, 1, settings);
+  solver.setColumnBounds(1, K, K, false, true, false, false);
+  for (unsigned int v = 2; v <= N + 1; v++)
+    solver.setColumnBounds(v, 0, 1, true, false, false, false);
+  for (unsigned int i = 0; i < N; i++)
+    solver.addRow(i + 1, 0, 1, i, 0, {1, i + 2}, {1, 1});
+
+  std::vector<std::vector<unsigned int>> sols;
+  std::stop_source stopSrc;
+  std::atomic<unsigned long> iterations{0}, donations{0};
+  std::atomic<size_t> total_tasks{0}, completed_tasks{0};
+  solver.parallelSolve(
+    1,
+    [&](const std::vector<unsigned int> & s) {
+      std::vector<unsigned int> sorted = s;
+      std::sort(sorted.begin(), sorted.end());
+      sols.push_back(sorted);
+      return true;
+    },
+    stopSrc, iterations, total_tasks, completed_tasks,
+    nullptr, nullptr, nullptr, &donations);
+  CHECK(donations.load() > 0);
+  std::set<std::vector<unsigned int>> distinct(sols.begin(), sols.end());
+  CHECK(distinct.size() == 210);
+  CHECK(sols.size() == 210);
+  CHECK(completed_tasks.load() == total_tasks.load());
+}
+
+/* SimdExactCover's stop remainder partitions the unexplored subtree,
+ * rests included.
+ *
+ * One required column (0) and 40 rows {0, i}: every row alone is a
+ * solution, all 40 branch from the root frame -- wider than the default
+ * fan-out cap (SplitFanout::kDefault),
+ * so a stop there emits 16 singletons plus one rest. Driving every piece
+ * through solveSubtree with a callback that stops after each delivered
+ * solution chains stops through rests of rests; the delivered solutions
+ * must be exactly the 40 rows, each once, with nothing left over.
+ */
+TEST_CASE("SimdExactCover: stop remainders with rests resume exact-once",
+          "[simd][exact_cover][resume]") {
+  constexpr unsigned int N = 40;
+  SimdExactCover256 solver(N + 1, 1, solverSettings_t{});
+  SimdBitset256 req;
+  req.set(0);
+  solver.setRequiredColumns(req);
+  for (unsigned int i = 1; i <= N; i++)
+    solver.addRow(i, 0, {0, i});
+
+  using Remainder = ISimdExactCover::SubtreeRemainder;
+  std::vector<Remainder::Piece> queue{Remainder::Piece{}};  // the whole search
+  std::multiset<unsigned int> delivered;
+  unsigned int runs = 0, rests = 0;
+  while (!queue.empty()) {
+    REQUIRE(++runs < 10 * N);  // must terminate
+    Remainder::Piece piece = std::move(queue.back());
+    queue.pop_back();
+    std::stop_source stopSrc;
+    std::atomic<uint64_t> iterations{0};
+    Remainder rem;
+    solver.solveSubtree(piece.nodes, [&](const std::vector<unsigned int> &sol) {
+      REQUIRE(sol.size() == 1);
+      delivered.insert(sol[0]);
+      stopSrc.request_stop();
+      return false;
+    }, stopSrc.get_token(), iterations, &rem, piece.restSkip);
+    for (auto &p : rem.pieces) {
+      if (p.restSkip != 0)
+        rests++;
+      queue.push_back(std::move(p));
+    }
+  }
+  CHECK(rests > 0);
+  CHECK(delivered.size() == N);
+  CHECK(std::set<unsigned int>(delivered.begin(), delivered.end()).size() == N);
+}

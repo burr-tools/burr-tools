@@ -23,7 +23,7 @@
 
 #include "mainmenu.h"
 #include "updatechecker.h"
-#include "puzzlehistory.h"
+#include "../uicore/puzzlehistory.h"
 #include "platform.h"
 
 #include "filechooser.h"
@@ -59,6 +59,7 @@
 #include "assmimportwindow.h"
 #include "bulkrangewindow.h"
 #include "stlexportsolution.h"
+#include "optimizeturns.h"
 
 #include "LFl_Tile.h"
 
@@ -72,12 +73,15 @@
 #include "../lib/disassembler_0.h"
 #include "../lib/gridtype.h"
 #include "../lib/disasmtomoves.h"
+#include "../lib/rotationtables.h"
 #include "../lib/assembly.h"
 #include "../lib/converter.h"
 #include "../lib/millable.h"
 #include "../lib/voxeltable.h"
 #include "../lib/solution.h"
 
+#include "../tools/cliargs.h"
+#include "../tools/fileexists.h"
 #include "../tools/gzstream.h"
 #include "../tools/xml.h"
 
@@ -109,24 +113,9 @@
 #include <algorithm>
 
 #include <climits>
+#include <filesystem>
 #include <fstream>
 #include <string>
-
-/* returns true, if file exists, this is not the
- optimal way to do this. It would be better to open
- the directory the file is supposed to be in and look there
- but this is not really portable so this
- */
-bool fileExists(const char *n) {
-
-  FILE *f = fopen(n, "r");
-
-  if (f) {
-    fclose(f);
-    return true;
-  } else
-    return false;
-}
 
 static void cb_AddColor_stub(Fl_Widget* /*o*/, void* v) { ((mainWindow_c*)v)->cb_AddColor(); }
 void mainWindow_c::cb_AddColor(void) {
@@ -444,6 +433,69 @@ void mainWindow_c::cb_PcSel(LBlockListGroup_c* grp) {
 }
 
 static void cb_SolProbSel_stub(Fl_Widget* o, void* v) { static_cast<mainWindow_c*>(v)->cb_SolProbSel(static_cast<LBlockListGroup_c*>(o)); }
+
+static void cb_RotationModel_stub(Fl_Widget* /*o*/, void* v) { static_cast<mainWindow_c*>(v)->cb_RotationModel(); }
+void mainWindow_c::cb_RotationModel(void) {
+
+  if (assmThread || problemSelector->getSelection() >= puzzle->getNumberOfProblems())
+    return;
+  /* the selected problem's pieces: problems sharing shapes may be made
+   * differently */
+  problem_c * pr = puzzle->getProblem(problemSelector->getSelection());
+
+  const rotationGeometry::model_t model = { RotationPlay->value(), RotationBevel->value() };
+  const rotationGeometry::model_t now = rotationModelInUse(*pr);
+  if (model.play == now.play && model.chamfer == now.chamfer)
+    return;
+
+  const bool valid = problem_c::validRotationModel(model);
+  const unsigned int dropped = valid ? pr->droppedByRotationModel(model) : 0;
+  const bool reset = valid && pr->resetByRotationModel(model);
+  std::string lost;
+  if (reset)
+    lost += "The problem's search starts over: it may have used turns, and other pieces turn differently.\n";
+  if (dropped)
+    lost += "With less play or bevel, the " + std::to_string(dropped) +
+            (dropped == 1 ? " disassembly that turns pieces is" : " disassemblies that turn pieces are") +
+            " dropped: they may no longer work.\n";
+  if (!valid)
+    fl_message("The play must be at least 0.001 and below 1, the bevel at least 0 and below half a cube.");
+  else if (lost.empty() ||
+           fl_choice("%sUndo does not bring this back.", "Cancel", "Change the pieces", 0, lost.c_str())) {
+    /* other pieces are an edit of the problem: its solutions become
+     * unknown, and tighter ones drop the disassemblies that turn, which
+     * the animation may still point into */
+    disassemble.reset();
+    pr->setRotationModel(model);
+    puzzleHistory->record(puzzle.get(), puzzleHistory_c::AK_PROBLEM_STRUCTURAL);
+    /* undo restores the model, not what it dropped: never back to saved */
+    if (!lost.empty())
+      puzzleHistory->markModified();
+    /* the views' STL style draws the pieces of this model */
+    activateProblem(problemSelector->getSelection());
+  }
+  updateInterface();
+}
+
+/* the menu's order, see the RotationMoves choice */
+static const rotationMode_e rotationModes[] = { ROTATION_OFF, ROTATION_FAST, ROTATION_BALANCED, ROTATION_SLOW };
+
+rotationMode_e mainWindow_c::rotationMode(void) const {
+  const int v = RotationMoves->value();
+  return (v >= 0 && v < (int)std::size(rotationModes)) ? rotationModes[v] : ROTATION_OFF;
+}
+
+rotationGeometry::model_t mainWindow_c::rotationModelInUse(const problem_c & problem) const {
+  return problem.getRotationModel().value_or(
+    defaultRotationModel(problem.getRotations() || rotationMode() != ROTATION_OFF));
+}
+
+static void cb_RotationMode_stub(Fl_Widget* /*o*/, void* v) { static_cast<mainWindow_c*>(v)->cb_RotationMode(); }
+void mainWindow_c::cb_RotationMode(void) {
+  /* the solver tab says whether the results were found with this mode */
+  updateInterface();
+}
+
 void mainWindow_c::cb_SolProbSel(LBlockListGroup_c* grp) {
   int reason = grp->getReason();
 
@@ -930,10 +982,60 @@ void mainWindow_c::cb_ExportSolutionSTL(void) {
   if (sol >= puzzle->getProblem(prob)->getNumberOfSavedSolutions())
     return;
 
-  stlExportSolution_c w(puzzle.get(), prob, sol);
+  stlExportSolution_c w(puzzle.get(), fname, prob, sol);
   w.show();
   while (w.visible())
     Fl::wait();
+}
+
+/* the selected solution's disassembly, if it turns pieces: what Optimize
+ * Turns works on */
+static const separation_c * turningDisassembly(const problem_c * pr, int sol) {
+  if (sol < 0 || unsigned(sol) >= pr->getNumberOfSavedSolutions())
+    return nullptr;
+  const separation_c * da = pr->getSavedSolution(sol)->getDisassembly();
+  return (da && da->sumRotations() > 0) ? da : nullptr;
+}
+
+static void cb_OptimizeTurns_stub(Fl_Widget* /*o*/, void* v) { ((mainWindow_c*)v)->cb_OptimizeTurns(); }
+void mainWindow_c::cb_OptimizeTurns(void) {
+
+  unsigned int prob = solutionProblem->getSelection();
+  if (prob >= puzzle->getNumberOfProblems() || assmThread)
+    return;
+  problem_c * pr = puzzle->getProblem(prob);
+  const int sol = (int)SolutionSel->value() - 1;
+  if (!turningDisassembly(pr, sol))
+    return;
+
+  solverSettings_t settings;
+  if (!solverSettings(settings))
+    return;
+
+  std::unique_ptr<separation_c> optimized;
+  solutionPlay_t play;
+  {
+    optimizeTurnsWindow_c w(pr, pr->getSavedSolution(sol), settings.rotation);
+    w.show();
+    while (w.visible())
+      Fl::wait();
+    optimized = w.takeDisassembly();
+    play = w.play();
+  }
+
+  /* the window worked on a copy and only reports; Keep stores what it
+   * measured with the solution, and the paths with the most room. The
+   * animation must not point into the old disassembly then
+   * (activateSolution below rebuilds it) */
+  if (optimized) {
+    disassemble.reset();
+    solution_c * s = pr->getSavedSolution(sol);
+    s->setDisassembly(std::move(optimized));
+    s->setPlay(play);
+    puzzleHistory->markModified();
+  }
+  activateSolution(prob, sol);
+  updateInterface();
 }
 
 static void cb_BtnPlacementBrowser_stub(Fl_Widget* /*o*/, void* v) { ((mainWindow_c*)v)->cb_BtnPlacementBrowser(); }
@@ -970,7 +1072,10 @@ void mainWindow_c::cb_BtnMovementBrowser(void) {
   if (sol >= puzzle->getProblem(prob)->getNumberOfSavedSolutions())
     return;
 
-  auto mvbr = std::make_unique<movementBrowser_c>(puzzle->getProblem(prob), sol);
+  solverSettings_t settings;
+  if (!solverSettings(settings))
+    return;
+  auto mvbr = std::make_unique<movementBrowser_c>(puzzle->getProblem(prob), sol, settings);
 
   mvbr->show();
 
@@ -1065,6 +1170,12 @@ void mainWindow_c::cb_BtnPrepare(void) {
 static void cb_BtnStart_stub(Fl_Widget* /*o*/, void* v) { ((mainWindow_c*)v)->cb_BtnStart(false); }
 void mainWindow_c::cb_BtnStart(bool prep_only) {
 
+  /* a malformed BURRTOOLS_ variable stops here, before the solutions are
+   * gone; cb_BtnCont resolves the same settings again */
+  solverSettings_t settings;
+  if (!solverSettings(settings))
+    return;
+
   puzzle->getProblem(solutionProblem->getSelection())->removeAllSolutions();
   SolutionEmpty = true;
 
@@ -1111,8 +1222,27 @@ void mainWindow_c::cb_BtnCont(bool prep_only) {
   if (SolveDisasm->value() != 0) par |= solveThread_c::PAR_DISASSM;
   if (JustCount->value() != 0) par |= solveThread_c::PAR_JUST_COUNT;
   if (CompleteRotations->value() != 0) par |= solveThread_c::PAR_COMPLETE_ROTATIONS;
+  if (rotationMode() != ROTATION_OFF) par |= solveThread_c::PAR_ROTATION_MOVES;
 
-  assmThread = std::make_unique<solveThread_c>(*puzzle->getProblem(prob), par, config.numThreads());
+  /* with rotation moves the solver builds its tables in the background;
+   * a thread count of 0 in the preferences leaves it to the environment */
+  solverSettings_t settings;
+  if (!solverSettings(settings))
+    return;
+
+  /* a fresh solve with turns stores the model it uses, so the file says
+   * which pieces its disassemblies are for */
+  problem_c * solved = puzzle->getProblem(prob);
+  if (!prep_only && (par & solveThread_c::PAR_DISASSM) && (par & solveThread_c::PAR_ROTATION_MOVES) &&
+      ggt->getGridType()->getType() == gridType_c::GT_BRICKS)
+    storeSolveRotationModel(*solved, settings.rotation);
+  /* which mode the results come from, so that the tab can say when the
+   * choice differs (in memory only, like the choice); Prepare disassembles
+   * nothing, the Continue after it records its own */
+  if (!prep_only && (par & solveThread_c::PAR_DISASSM))
+    solved->noteSolveRotationMode(rotationMode());
+
+  assmThread = std::make_unique<solveThread_c>(*solved, par, settings);
 
   assmThread->setSortMethod(sortMethod->value());
   assmThread->setSolutionLimits((int)solLimit->value(), (int)solDrop->value());
@@ -1356,6 +1486,35 @@ void mainWindow_c::cb_DeleteAllDisasm(void) {
   updateInterface();
 }
 
+bool mainWindow_c::solverSettings(solverSettings_t & out) {
+  /* a thread count of 0 in the preferences leaves it to the environment */
+  solverConfig_t solver;
+  if (config.numThreads() > 0)
+    solver.threads = config.numThreads();
+  /* the solver tab chooses the mode; without rotation moves it is not used */
+  solver.rotation.mode = rotationMode();
+  try {
+    out = solver.resolve();
+  } catch (const std::invalid_argument & e) {
+    /* a malformed BURRTOOLS_ variable: say which, rather than guess */
+    fl_alert("%s", e.what());
+    return false;
+  }
+  return true;
+}
+
+std::shared_ptr<rotationContext_c> mainWindow_c::rotationContextForGui(const problem_c & pr, const solverSettings_t & settings) {
+  if (rotationMode() == ROTATION_OFF)
+    return nullptr;
+  /* the add-disassembly actions run here on the UI thread anyway; building
+   * the tables takes a moment the first time */
+  fl_cursor(FL_CURSOR_WAIT);
+  Fl::flush();
+  auto context = rotationContextFor(pr, settings.rotation);
+  fl_cursor(FL_CURSOR_DEFAULT);
+  return context;
+}
+
 static void cb_AddDisasm_stub(Fl_Widget* /*o*/, void* v) { ((mainWindow_c*)v)->cb_AddDisasm(); }
 void mainWindow_c::cb_AddDisasm(void) {
   unsigned int prob = solutionProblem->getSelection();
@@ -1375,14 +1534,22 @@ void mainWindow_c::cb_AddDisasm(void) {
     return;
   }
 
-  auto dis = std::make_unique<disassembler_0_c>(*pr);
+  solverSettings_t settings;
+  if (!solverSettings(settings))
+    return;
+  auto ctx = rotationContextForGui(*pr, settings);
+  if (ctx)
+    storeSolveRotationModel(*pr, settings.rotation);
+  auto dis = std::make_unique<disassembler_0_c>(*pr, settings, std::move(ctx));
 
   auto d = dis->disassemble(pr->getSavedSolution(sol)->getAssembly());
 
   puzzleHistory->markModified();
 
-  if (d)
+  if (d) {
+    disassemble.reset();
     pr->getSavedSolution(sol)->setDisassembly(std::move(d));
+  }
 
   activateSolution(prob, (int)SolutionSel->value()-1);
   updateInterface();
@@ -1405,7 +1572,14 @@ void mainWindow_c::cb_AddAllDisasm(bool all) {
 
   puzzleHistory->markModified();
 
-  auto dis = std::make_unique<disassembler_0_c>(*pr);
+  solverSettings_t settings;
+  if (!solverSettings(settings))
+    return;
+  auto ctx = rotationContextForGui(*pr, settings);
+  if (ctx)
+    storeSolveRotationModel(*pr, settings.rotation);
+  auto dis = std::make_unique<disassembler_0_c>(*pr, settings, std::move(ctx));
+  disassemble.reset();
 
   auto w = std::make_unique<Fl_Double_Window>(20, 20, 300, 30);
   Fl_Box * b = new Fl_Box(0, 0, 300, 30);
@@ -1566,6 +1740,10 @@ void mainWindow_c::cb_3dClick(void) {
 void cb_Undo_stub(Fl_Widget* /*o*/, void* v) { static_cast<mainWindow_c*>(v)->cb_Undo(); }
 void mainWindow_c::cb_Undo(void) {
   if (!puzzleHistory->canUndo() || assmThread) return;
+  if (!confirmHistoryDrop(false)) return;
+  /* restoring a tighter rotation model drops turning disassemblies that the
+   * animation may still point into */
+  disassemble.reset();
   auto res = puzzleHistory->undo(puzzle.get());
   applyHistoryRestore((unsigned int)res.tab, res.selectedShape);
 }
@@ -1573,8 +1751,31 @@ void mainWindow_c::cb_Undo(void) {
 void cb_Redo_stub(Fl_Widget* /*o*/, void* v) { static_cast<mainWindow_c*>(v)->cb_Redo(); }
 void mainWindow_c::cb_Redo(void) {
   if (!puzzleHistory->canRedo() || assmThread) return;
+  if (!confirmHistoryDrop(true)) return;
+  disassemble.reset();
   auto res = puzzleHistory->redo(puzzle.get());
   applyHistoryRestore((unsigned int)res.tab, res.selectedShape);
+}
+
+/* an undo or redo back to another play or bevel can start the search over,
+ * and with less of either drops the disassemblies that turn pieces, as the
+ * direct edit does (cb_RotationModel): ask as it asks */
+bool mainWindow_c::confirmHistoryDrop(bool redo) {
+  const puzzleHistory_c::modelLoss_t loss = redo ? puzzleHistory->lostByRedo(*puzzle) : puzzleHistory->lostByUndo(*puzzle);
+  if (!loss.any())
+    return true;
+  std::string lost = std::string(redo ? "Redo" : "Undo") + " brings back another play or bevel.\n";
+  if (loss.searches)
+    lost += "The problem's search starts over: it may have used turns, and other pieces turn differently.\n";
+  if (loss.dropped)
+    lost += "With less play or bevel, the " + std::to_string(loss.dropped) +
+            (loss.dropped == 1 ? " disassembly that turns pieces is" : " disassemblies that turn pieces are") +
+            " dropped: they may no longer work.\n";
+  if (!fl_choice("%s%s does not bring this back.", "Cancel", "Change the pieces", 0, lost.c_str(), redo ? "Undo" : "Redo"))
+    return false;
+  /* what goes is not snapshotted: never back to saved */
+  puzzleHistory->markModified();
+  return true;
 }
 
 void mainWindow_c::applyHistoryRestore(unsigned int tab, unsigned int selectedShape) {
@@ -1774,19 +1975,8 @@ void mainWindow_c::cb_Save(void) {
     if (fname.empty())
       cb_SaveAs();
 
-    else {
-      ogzstream ostr(fname.c_str());
-
-      if (ostr) {
-        xmlWriter_c xml(ostr);
-        puzzle->save(xml);
-      }
-
-      if (!ostr)
-        fl_alert("puzzle NOT saved!!");
-      else
-        puzzleHistory->markSaved();
-    }
+    else if (savePuzzle(fname))
+      puzzleHistory->markSaved();
   }
 }
 
@@ -1917,6 +2107,18 @@ void mainWindow_c::cb_AssembliesToShapes(void) {
   }
 }
 
+/* the puzzle written to a copy first (puzzle_c::save), so a failed save
+ * leaves the old file as it was; says why it failed */
+bool mainWindow_c::savePuzzle(const std::string & file) {
+  try {
+    puzzle->save(std::filesystem::path(file));
+    return true;
+  } catch (const std::exception & e) {
+    fl_alert("The puzzle was NOT saved: %s", e.what());
+  }
+  return false;
+}
+
 void cb_SaveAs_stub(Fl_Widget* /*o*/, void* v) { ((mainWindow_c*)v)->cb_SaveAs(); }
 void mainWindow_c::cb_SaveAs(void) {
 
@@ -1941,18 +2143,9 @@ void mainWindow_c::cb_SaveAs(void) {
           f2 = f;
         }
 
-        ogzstream ostr(f2.c_str());
-
-        if (ostr)
-        {
-          xmlWriter_c xml(ostr);
-          puzzle->save(xml);
-        }
-
-        if (!ostr)
-          fl_alert("puzzle NOT saved!!!");
-        else
-          puzzleHistory->markSaved();
+        if (!savePuzzle(f2))
+          return;
+        puzzleHistory->markSaved();
 
         fname = f2;
 
@@ -2092,7 +2285,8 @@ void mainWindow_c::startUpdateCheck(bool manual) {
 
 void mainWindow_c::cb_About(void) {
 
-  fl_message("This is the GUI for BurrTools\n"
+  fl_message("This is BurrTools Legacy, the GUI BurrTools had up to version 0.8.\n"
+             "The current one is burrtools; this one gets fixes only.\n"
              "Version %s\n"
              "BurrTools (c) 2003-2026 by Andreas Röver\n"
              "with contributions from Joe Becker, George Bell, Derek Bosch,\n"
@@ -2108,7 +2302,7 @@ void mainWindow_c::cb_About(void) {
              "or see www.fsf.org\n"
              "\n"
              "The program uses\n"
-             "- Fltk, libZ, libpng, gzstream, gl2ps, Lua\n"
+             "- Fltk, libZ, zlib-ng, libpng, gzstream, gl2ps, Lua\n"
              "- Manifold (https://github.com/elalish/manifold)\n"
              "- nlohmann/json (https://github.com/nlohmann/json)\n"
              "- libcurl on Linux (https://curl.se)\n"
@@ -2220,18 +2414,33 @@ bool mainWindow_c::tryToLoad(const char * f, bool * reportedError) {
   if (!f) return false;
   if (!fileExists(f)) return false;
 
-  auto str = openGzFile(f);
-  // openGzFile() can still return nullptr here even though fileExists()
-  // just passed: TOCTOU (the file was removed/renamed between the two
-  // calls) or a gzopen() allocation failure. Match the fileExists() early
-  // return above rather than dereferencing a null stream.
+  auto str = openGzFile(std::filesystem::path(f));   // UTF-8, as FLTK's names are
+  // openGzFile() can still fail after fileExists() passed: the file may have
+  // gone in between, or may not be readable
   if (!str) return false;
-  xmlParser_c pars(*str);
+
+  return loadPuzzle(*str, f, reportedError);
+}
+
+bool mainWindow_c::tryToLoadStdin(void) {
+
+  std::string error;
+  auto str = btcli::openStdin(error);
+
+  if (!str) {
+    fl_message("%s", error.c_str());
+    return false;
+  }
+
+  return loadPuzzle(*str, nullptr, nullptr);
+}
+
+bool mainWindow_c::loadPuzzle(std::istream & str, const char * name, bool * reportedError) {
 
   std::unique_ptr<puzzle_c> newPuzzle;
 
   try {
-    newPuzzle = std::make_unique<puzzle_c>(pars);
+    newPuzzle = puzzle_c::load(str);
   }
 
   catch (xmlParserException_c &e)
@@ -2241,7 +2450,7 @@ bool mainWindow_c::tryToLoad(const char * f, bool * reportedError) {
     return false;
   }
 
-  fname = f;
+  fname = name ? name : "";
 
   copy_label(platform::windowTitle(fname.c_str()).c_str());
 
@@ -2254,6 +2463,9 @@ bool mainWindow_c::tryToLoad(const char * f, bool * reportedError) {
   View3D->getView()->showColors(puzzle.get(), StatusLine->getColorMode());
 
   puzzleHistory->reset(puzzle.get());
+
+  if (!name)
+    puzzleHistory->markModified();
 
   // check for a started assemblies, and warn user about it
   bool containsStarted = false;
@@ -2348,6 +2560,9 @@ void mainWindow_c::ReplacePuzzle(std::unique_ptr<puzzle_c> NewPuzzle) {
    */
   solveProgress.clear();
 
+  /* the rotation tables kept for the next solve were for the old pieces */
+  releaseRotationTables();
+
   auto nggt = std::make_unique<guiGridType_c>(puzzle->getGridType());
 
   // now replace all gridtype dependent gui elements with
@@ -2380,7 +2595,7 @@ void mainWindow_c::show(int argn, char ** argv) {
   // try all command line switches, until either they are
   // all tried or one got loaded successfully
   while (arg < argn)
-    if (tryToLoad(argv[arg]))
+    if (btcli::namesStdin(argv[arg]) ? tryToLoadStdin() : tryToLoad(argv[arg]))
       break;
     else
       arg++;
@@ -2469,6 +2684,30 @@ void mainWindow_c::rememberFollow(problem_c * pr, unsigned int idx) {
   }
 }
 
+/* the play a solution's disassembly was measured to need (burrTxt -P -w),
+ * for the moves line: it works at the upper end, not below the lower; the
+ * tooltip has the details and the bevel they hold at */
+static std::string playText(const solution_c * s) {
+  if (!s->getPlay())
+    return "";
+  char text[40];
+  snprintf(text, sizeof(text), ", play %.3f..%.3f", s->getPlay()->lower, s->getPlay()->upper);
+  return text;
+}
+
+static std::string movesTooltip(const solution_c * s) {
+  if (!s->getPlay())
+    return " Steps for complete disassembly ";
+  const solutionPlay_t & p = *s->getPlay();
+  char text[400];
+  int n = snprintf(text, sizeof(text), " Steps for complete disassembly. It works at play %.4f; no motion the "
+                   "planner tries works below %.4f. Both at bevel %.4f.", p.upper, p.lower, p.bevel);
+  if (p.hasBevel && n > 0 && (size_t)n < sizeof(text))
+    snprintf(text + n, sizeof(text) - n, " At play %.4f it works with bevel %.4f, not below %.4f.",
+             p.bevelPlay, p.bevelUpper, p.bevelLower);
+  return std::string(text) + " ";
+}
+
 void mainWindow_c::activateSolution(unsigned int prob, unsigned int num) {
 
   disassemble.reset();
@@ -2508,8 +2747,10 @@ void mainWindow_c::activateSolution(unsigned int prob, unsigned int num) {
       MovesInfo->show();
 
       const auto * dis = pr->getSavedSolution(num)->getDisassembly();
-      std::string levelText = std::to_string(dis->sumMoves()) + " (" + dis->movesText() + ")";
+      std::string levelText = std::to_string(dis->sumMoves()) + " (" + dis->movesText() + ")" +
+                              playText(pr->getSavedSolution(num));
       MovesInfo->value(levelText.c_str());
+      MovesInfo->copy_tooltip(movesTooltip(pr->getSavedSolution(num)).c_str());
 
       disassemble = std::make_unique<disasmToMoves_c>(pr->getSavedSolution(num)->getDisassembly(),
                                       2*getResultShape(*pr)->getBiggestDimension(),
@@ -2533,8 +2774,10 @@ void mainWindow_c::activateSolution(unsigned int prob, unsigned int num) {
       MovesInfo->show();
 
       const auto * disInfo = pr->getSavedSolution(num)->getDisassemblyInfo();
-      std::string levelText = std::to_string(disInfo->sumMoves()) + " (" + disInfo->movesText() + ")";
+      std::string levelText = std::to_string(disInfo->sumMoves()) + " (" + disInfo->movesText() + ")" +
+                              playText(pr->getSavedSolution(num));
       MovesInfo->value(levelText.c_str());
+      MovesInfo->copy_tooltip(movesTooltip(pr->getSavedSolution(num)).c_str());
 
       if (prob < puzzle->getNumberOfProblems()) View3D->getView()->showAssembly(puzzle->getProblem(prob), num);
       View3D->getView()->updateVisibility(PcVis);
@@ -2775,6 +3018,21 @@ void mainWindow_c::updateInterface(void) {
 
     problem_c * pr = (problemSelector->getSelection() < puzzle->getNumberOfProblems())
       ? puzzle->getProblem(problemSelector->getSelection()) : 0;
+
+    /* the problem's pieces, else the default; cube grids only, not while a
+     * solve reads them */
+    {
+      const rotationGeometry::model_t model = pr ? rotationModelInUse(*pr) : slideModel;
+      RotationPlay->value(model.play);
+      RotationBevel->value(model.chamfer);
+      if (pr && ggt->getGridType()->getType() == gridType_c::GT_BRICKS && !assmThread) {
+        RotationPlay->activate();
+        RotationBevel->activate();
+      } else {
+        RotationPlay->deactivate();
+        RotationBevel->deactivate();
+      }
+    }
 
     // problem tab
     PiecesCountList->setPuzzle(pr);
@@ -3216,6 +3474,14 @@ void mainWindow_c::updateInterface(void) {
         SolveDisasm->value(0);
       }
 
+      /* rotation moves exist for cube grids only */
+      if (ggt->getGridType()->getType() == gridType_c::GT_BRICKS)
+        RotationMoves->activate();
+      else {
+        RotationMoves->deactivate();
+        RotationMoves->value(0);   // Off
+      }
+
       if (ggt->getGridType()->getCapabilities() & gridType_c::CAP_DISASSEMBLE &&
           !assmThread &&
           solutionProblem->getSelection() < puzzle->getNumberOfProblems() &&
@@ -3239,6 +3505,11 @@ void mainWindow_c::updateInterface(void) {
       {
         BtnExportSolutionSTL->deactivate();
       }
+
+      if (!assmThread && turningDisassembly(pr, (int)SolutionSel->value() - 1))
+        BtnOptimizeTurns->activate();
+      else
+        BtnOptimizeTurns->deactivate();
     } else {
 
       // no valid problem available, hide all information
@@ -3378,7 +3649,11 @@ void mainWindow_c::updateInterface(void) {
         OutputActivity->value("pause");
         break;
       case solveThread_c::ACT_FINISHED:
-        OutputActivity->value("finished");
+        /* limits of the rotation tables made the search skip some turns */
+        if (!pr->solvedWithRotationMode(rotationMode()))
+          OutputActivity->value("finished, with other rotation moves");
+        else
+          OutputActivity->value(assmThread->rotationsSkipped() ? "finished, turns may be missing" : "finished");
         break;
       case solveThread_c::ACT_WAIT_TO_STOP:
         OutputActivity->value("please wait");
@@ -3457,12 +3732,19 @@ void mainWindow_c::updateInterface(void) {
           BtnCont->deactivate();
           break;
         case SS_SOLVED:
-          OutputActivity->value("finished");
+          /* every mode accepts only certified turns, so the results stay;
+           * other rotation moves may find more, or fewer, by solving again */
+          OutputActivity->value(pr->solvedWithRotationMode(rotationMode()) ? "finished" : "finished, with other rotation moves");
           BtnCont->deactivate();
           break;
         case SS_SOLVING:
-          OutputActivity->value("pause");
-          BtnCont->activate();
+          OutputActivity->value(pr->solvedWithRotationMode(rotationMode()) ? "pause" : "pause, with other rotation moves");
+          // a refused restore keeps SS_SOLVING but drops the saved state
+          // (lifecycle T2c): nothing left to continue
+          if (pr->canStartSolving())
+            BtnCont->activate();
+          else
+            BtnCont->deactivate();
           break;
         case SS_UNKNOWN:
           OutputActivity->value("partial");
@@ -3550,6 +3832,18 @@ void mainWindow_c::update(void) {
       case assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX:
         fl_message("Impossible to restore the saved state because something with the data is wrong.\n"
                    "You have to start from the beginning, sorry");
+        break;
+      case assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED:
+        fl_message("The saved search was stopped before it had any search state to save.\n"
+                   "It can not be continued, so it has been reset -- please start it again.");
+        break;
+      case assembler_c::ERR_CAN_NOT_START:
+        if (assmThread->getErrorParam() == SS_SOLVED)
+          fl_message("The problem is already solved.\n"
+                     "Use Start, not Continue, to solve it again from the beginning.");
+        else
+          fl_message("The problem can not be continued in its current state.\n"
+                     "Use Start to solve it from the beginning.");
         break;
       case assembler_c::ERR_PUZZLE_UNHANDABLE:
         fl_message("Something went wrong the program can not solve your puzzle definitions.\n"
@@ -3919,9 +4213,36 @@ void mainWindow_c::CreateProblemTab(void) {
     layouter_c * group = new layouter_c(0, 0);
     group->box(FL_FLAT_BOX);
 
-    new LSeparator_c(0, 0, 1, 1, "Problems", false);
+    /* the pieces as printed, of the problem selected below: problems that
+     * share shapes may be made differently */
+    new LSeparator_c(0, 0, 1, 1, "Pieces", false);
+    {
+      layouter_c * m = new layouter_c(0, 1, 1, 1);
+      new LFl_Box("Play ", 0, 0, 1, 1);
+      RotationPlay = new LFl_Value_Input(1, 0, 1, 1);
+      new LFl_Box(" Bevel ", 2, 0, 1, 1);
+      RotationBevel = new LFl_Value_Input(3, 0, 1, 1);
+      RotationPlay->tooltip(" Gap between neighbouring cubes, in cube sizes, saved with the problem: rotation\n"
+                            " moves are checked against it and the STL export makes it. From puzzlecad:\n"
+                            " 2 $burr_inset / $burr_scale. Without a stored one: 0.02 while the pieces may\n"
+                            " turn, else 0.002, made for slides ");
+      RotationBevel->tooltip(" Length a 45 degree bevel cuts off each cube face, in cube sizes, saved with the\n"
+                             " problem. From puzzlecad: $burr_bevel / (1.414 $burr_scale). A bevel lets pieces\n"
+                             " turn with less play: around 0.1 at the 0.01 play of a 3D print ");
+      for (Fl_Value_Input * in : { RotationPlay, RotationBevel }) {
+        in->step(0.0001);
+        in->bounds(0, 1);
+        in->when(FL_WHEN_RELEASE | FL_WHEN_ENTER_KEY);
+        in->callback(cb_RotationModel_stub, this);
+        static_cast<LFl_Value_Input*>(in)->weight(1, 0);
+      }
+      m->end();
+    }
+    (new LFl_Box(0, 2))->setMinimumSize(0, SZ_GAP);
 
-    layouter_c * o = new layouter_c(0, 1);
+    new LSeparator_c(0, 3, 1, 1, "Problems", true);
+
+    layouter_c * o = new layouter_c(0, 4);
 
     BtnNewProb = new LFlatButton_c(0, 0, 1, 1, "New", " Add another problem ", cb_NewProblem_stub, this);
     static_cast<LFlatButton_c*>(BtnNewProb)->weight(1, 0);
@@ -3942,10 +4263,10 @@ void mainWindow_c::CreateProblemTab(void) {
 
     o->end();
 
-    (new LFl_Box(0, 2))->setMinimumSize(0, SZ_GAP);
+    (new LFl_Box(0, 5))->setMinimumSize(0, SZ_GAP);
 
     problemSelector = new ProblemSelector(0, 0, 100, 100, puzzle.get());
-    LBlockListGroup_c * probGroup = new LBlockListGroup_c(0, 3, 1, 1, problemSelector);
+    LBlockListGroup_c * probGroup = new LBlockListGroup_c(0, 6, 1, 1, problemSelector);
     probGroup->callback(cb_ProbSel_stub, this);
     probGroup->tooltip(" Select problem to edit ");
     probGroup->weight(1, 1);
@@ -4129,6 +4450,33 @@ void mainWindow_c::CreateSolveTab(void) {
     KeepRotations = new LFl_Check_Button("Keep Rotated Solutions", 1, 2, 1, 1);
     KeepRotations->tooltip(" Don't remove solutions that are rotations of other solutions ");
     KeepRotations->clear_visible_focus();
+
+    {
+      layouter_c * r = new layouter_c(0, 3, 2, 1);
+      new LFl_Box("Rotation moves: ", 0, 0, 1, 1);
+      RotationMoves = new LFl_Choice(1, 0, 1, 1);
+      static_cast<LFl_Choice*>(RotationMoves)->weight(1, 0);
+      /* the order of rotationModes */
+      RotationMoves->add("Off");
+      RotationMoves->add("Fast");
+      RotationMoves->add("Balanced");
+      RotationMoves->add("Slow");
+      RotationMoves->value(0);
+      RotationMoves->callback(cb_RotationMode_stub, this);
+      RotationMoves->tooltip(" When disassembling, also let pieces turn by 90 degrees (cube grids only).\n"
+                             " Every mode takes only turns proven possible at the Play and Bevel of the\n"
+                             " Pieces (Problems tab), so results stay valid when you change the mode:\n"
+                             "   Fast: only the fixed turn paths.\n"
+                             "   Balanced (the usual choice): also plans turns those paths make with more play.\n"
+                             "   Slow: also plans every other turn that ends in a free place; can take long,\n"
+                             "   and up to about 1 GB of memory.\n"
+                             " Without stored ones, Play and Bevel are 0.02 and 0.05 where the pieces may turn.\n"
+                             " Sharp edges need a play around 0.05, a 3D print's 0.01 play a bevel around 0.1.\n"
+                             " Optimize Turns measures what a solution needs. ");
+      RotationMoves->clear_visible_focus();
+      r->end();
+    }
+
 
     o->end();
 
@@ -4392,9 +4740,15 @@ void mainWindow_c::CreateSolveTab(void) {
     o = new layouter_c(0, 11);
 
     BtnExportSolutionSTL = new LFlatButton_c(0, 0, 1, 1, "Export Solution to STL",
-        " Export every piece type of the currently selected solution to individual STL files ",
+        " Export the pieces of the currently selected solution to STL: each piece type to its own file, or all pieces assembled in one file ",
         cb_ExportSolutionSTL_stub, this);
     static_cast<LFlatButton_c*>(BtnExportSolutionSTL)->weight(1, 0);
+
+    BtnOptimizeTurns = new LFlatButton_c(1, 0, 1, 1, "Optimize Turns",
+        " Measure the play and bevel the selected solution's turns need at the puzzle's pieces, "
+        "and give them the paths with the most room ",
+        cb_OptimizeTurns_stub, this);
+    static_cast<LFlatButton_c*>(BtnOptimizeTurns)->weight(1, 0);
 
     o->end();
 

@@ -1,4 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
+#include <sstream>
+#include <iterator>
 
 #include "test_helpers.h"
 
@@ -13,6 +15,7 @@
 #include "tools/gzstream.h"
 #include "tools/xml.h"
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -54,8 +57,7 @@ ProblemFixture makeProblemFixture(unsigned int numShapes) {
 std::unique_ptr<puzzle_c> loadFreshPuzzle(const char * path) {
   std::unique_ptr<std::istream> str(openGzFile(path));
   REQUIRE(str != nullptr);
-  xmlParser_c pars(*str);
-  return std::make_unique<puzzle_c>(pars);
+  return puzzle_c::load(*str);
 }
 
 /* examples/PelikanBurr.xmpuzzle's only problem is fully solved (state "2",
@@ -776,6 +778,35 @@ TEST_CASE("problem: removeSolution drops exactly the addressed saved solution --
   REQUIRE(pr->getSavedSolution(4)->getAssemblyNumber() == survivorAsmNum);
 }
 
+TEST_CASE("problem: removeSolutions drops every addressed solution in one pass and keeps the rest in order",
+          "[model][problem][solution]") {
+  std::unique_ptr<puzzle_c> puzzle = loadFreshPuzzle("examples/SolidSixPieceBurrs.xmpuzzle");
+  problem_c * pr = puzzle->getProblem(0);
+  REQUIRE(pr != nullptr);
+  const unsigned int before = pr->getNumberOfSavedSolutions();
+  REQUIRE(before > 10);
+
+  std::vector<const solution_c *> expected;
+  for (unsigned int i = 0; i < before; i++)
+    if (i != 0 && i != 3 && i != 4 && i != before - 1)
+      expected.push_back(pr->getSavedSolution(i));
+  const uint64_t rev = pr->solutionsRevision();
+
+  // unsorted, one repeated, one past the end: all handled
+  REQUIRE(pr->removeSolutions({ 4, before - 1, 0, 3, 4, before + 7 }) == 4);
+
+  REQUIRE(pr->getNumberOfSavedSolutions() == before - 4);
+  for (unsigned int i = 0; i < expected.size(); i++)
+    REQUIRE(pr->getSavedSolution(i) == expected[i]);
+  REQUIRE(pr->solutionsRevision() != rev);
+
+  // nothing to remove: the list and its revision stay
+  const uint64_t rev2 = pr->solutionsRevision();
+  REQUIRE(pr->removeSolutions({ before + 1 }) == 0);
+  REQUIRE(pr->removeSolutions({}) == 0);
+  REQUIRE(pr->solutionsRevision() == rev2);
+}
+
 TEST_CASE("problem: removeAllSolutions clears the saved list and resets solving to SS_UNSOLVED",
           "[model][problem][solution]") {
   std::unique_ptr<puzzle_c> puzzle = loadFreshPuzzle("examples/SolidSixPieceBurrs.xmpuzzle");
@@ -1416,6 +1447,57 @@ TEST_CASE("assembly: createSpace assembles a voxel space matching the problem's 
       }
 }
 
+TEST_CASE("assembly: createPieceSpaces gives each placed piece its own space, together exactly createSpace's",
+          "[model][assembly]") {
+  /* every example puzzle (all grid types), the first saved solution of
+     each problem that has one */
+  unsigned int checked = 0;
+  for (const auto & entry : std::filesystem::directory_iterator("examples")) {
+    if (entry.path().extension() != ".xmpuzzle") continue;
+    std::unique_ptr<puzzle_c> puzzle = loadFreshPuzzle(entry.path().string().c_str());
+
+    for (unsigned int p = 0; p < puzzle->getNumberOfProblems(); p++) {
+      problem_c & pr = *puzzle->getProblem(p);
+      if (pr.getNumberOfSavedSolutions() == 0) continue;
+      const assembly_c * assm = pr.getSavedSolution(0)->getAssembly();
+      if (!assm) continue;
+      INFO(entry.path().filename().string() << " problem " << p);
+
+      std::unique_ptr<voxel_c> whole = assm->createSpace(pr);
+      std::vector<std::unique_ptr<voxel_c>> pieces = assm->createPieceSpaces(pr);
+
+      unsigned int placed = 0;
+      for (unsigned int i = 0; i < assm->placementCount(); i++)
+        if (assm->isPlaced(i)) placed++;
+      REQUIRE(pieces.size() == placed);
+
+      for (const std::unique_ptr<voxel_c> & piece : pieces) {
+        REQUIRE(piece->getX() == whole->getX());
+        REQUIRE(piece->getY() == whole->getY());
+        REQUIRE(piece->getZ() == whole->getZ());
+      }
+
+      /* no cell in two pieces, and each cell is in a piece exactly when
+         createSpace fills it, with the same value */
+      for (unsigned int z = 0; z < whole->getZ(); z++)
+        for (unsigned int y = 0; y < whole->getY(); y++)
+          for (unsigned int x = 0; x < whole->getX(); x++) {
+            INFO("cell " << x << "," << y << "," << z);
+            unsigned int in = 0;
+            for (const std::unique_ptr<voxel_c> & piece : pieces)
+              if (piece->getState(x, y, z) != voxel_c::VX_EMPTY) {
+                in++;
+                REQUIRE(piece->get(x, y, z) == whole->get(x, y, z));
+              }
+            REQUIRE(in <= 1);
+            REQUIRE((in == 1) == (whole->getState(x, y, z) != voxel_c::VX_EMPTY));
+          }
+      checked++;
+    }
+  }
+  REQUIRE(checked > 0);
+}
+
 /* ------------------------------------------------------------------ */
 /* the problem list                                                    */
 /* ------------------------------------------------------------------ */
@@ -1735,4 +1817,107 @@ TEST_CASE("assembly: the pivot decides the comparison -- the same assembly answe
 
   REQUIRE(a->smallerRotationExists(*f.problem, 0, nullptr, true));
   REQUIRE_FALSE(a->smallerRotationExists(*f.problem, 1, nullptr, true));
+}
+
+// ---------------------------------------------------------------------------
+// what a file may hold
+// ---------------------------------------------------------------------------
+
+namespace {
+
+  /* a puzzle's file, as text, to change by hand */
+  std::string solvedFile(void) {
+    auto str = openGzFile("examples/PelikanBurr.xmpuzzle");
+    REQUIRE(str);
+    return std::string(std::istreambuf_iterator<char>(*str), std::istreambuf_iterator<char>());
+  }
+
+  std::string replaced(std::string text, const std::string & what, const std::string & with) {
+    const size_t at = text.find(what);
+    REQUIRE(at != std::string::npos);
+    return text.replace(at, what.size(), with);
+  }
+
+  std::unique_ptr<puzzle_c> read(const std::string & text) {
+    std::istringstream in(text);
+    return puzzle_c::load(in);
+  }
+}
+
+TEST_CASE("an unchanged file still reads", "[puzzle][file]") {
+  CHECK_NOTHROW(read(solvedFile()));
+}
+
+TEST_CASE("a file cannot add pieces behind its solutions", "[puzzle][file]") {
+  CHECK_THROWS(read(replaced(solvedFile(), "</solutions>", "</solutions><shapes><shape id=\"1\" count=\"1\"/></shapes>")));
+}
+
+TEST_CASE("a file cannot list its shapes twice", "[puzzle][file]") {
+  const std::string file = solvedFile();
+  const size_t end = file.find("</shapes>", file.find("<problem"));
+  REQUIRE(end != std::string::npos);
+  const std::string again = file.substr(0, end + 9) + "<shapes></shapes>" + file.substr(end + 9);
+  CHECK_THROWS(read(again));
+}
+
+TEST_CASE("a file cannot list a shape twice in a problem", "[puzzle][file]") {
+  CHECK_THROWS(read(replaced(solvedFile(), "<shape id=\"1\" count=\"1\"/>",
+                             "<shape id=\"1\" count=\"1\"/><shape id=\"1\" count=\"2\"/>")));
+}
+
+TEST_CASE("a file holds at most 63 colours", "[puzzle][file]") {
+  std::string colours;
+  for (int i = 0; i < 63; i++)
+    colours += "<color red=\"1\" green=\"2\" blue=\"3\"/>";
+  const std::string file = solvedFile();
+  const size_t open = file.find("<colors");
+  const size_t close = file.find('>', open);
+  REQUIRE(file[close - 1] == '/');
+  const std::string head = file.substr(0, open) + "<colors>";
+  const std::string tail = "</colors>" + file.substr(close + 1);
+  CHECK_NOTHROW(read(head + colours + tail));
+  CHECK_THROWS(read(head + colours + "<color red=\"1\" green=\"2\" blue=\"3\"/>" + tail));
+}
+
+/* Legacy's holes field is free text read with atoi: a typed -5 is saved as
+ * the unsigned 4294967291. Such a file loads, its limit read as none, as it
+ * did before the load checks (PR 213 review); so does any other value out of
+ * [0, INT_MAX] or not a number, the same on every platform. */
+TEST_CASE("a hole limit out of range loads as no limit", "[puzzle][file]") {
+  for (const char * value : { "-2", "4294967291", "4294967295", "2147483648", "99999999999999999999", "x", "3x" }) {
+    INFO(value);
+    const auto p = read(replaced(solvedFile(), "<problem ", std::string("<problem maxHoles=\"") + value + "\" "));
+    REQUIRE(p);
+    CHECK_FALSE(p->getProblem(0)->maxHolesDefined());
+  }
+  CHECK(read(replaced(solvedFile(), "<problem ", "<problem maxHoles=\"2\" "))->getProblem(0)->getMaxHoles() == 2);
+  CHECK(read(replaced(solvedFile(), "<problem ", "<problem maxHoles=\"0\" "))->getProblem(0)->getMaxHoles() == 0);
+  CHECK(read(replaced(solvedFile(), "<problem ", "<problem maxHoles=\"2147483647\" "))->getProblem(0)->getMaxHoles()
+        == 2147483647u);
+}
+
+TEST_CASE("problem model: the solution list's revision and the solutions' change count",
+          "[problem][solution]") {
+  // what the Solver's list (btui::SolutionList) reads to know whether what it
+  // shows went stale
+  auto p = puzzle_c::load("examples/SolidSixPieceBurrs.xmpuzzle");
+  REQUIRE(p != nullptr);
+  problem_c * pr = p->getProblem(0);
+  REQUIRE(pr->getNumberOfSavedSolutions() > 2);
+
+  uint64_t rev = pr->solutionsRevision();
+  pr->sortSolutions(1);
+  CHECK(pr->solutionsRevision() != rev);
+
+  rev = pr->solutionsRevision();
+  pr->removeSolution(0);
+  CHECK(pr->solutionsRevision() != rev);
+
+  const uint64_t before = solution_c::changeCount();
+  pr->getSavedSolution(0)->removeDisassembly();
+  CHECK(solution_c::changeCount() > before);
+
+  rev = pr->solutionsRevision();
+  pr->removeAllSolutions();
+  CHECK(pr->solutionsRevision() != rev);
 }

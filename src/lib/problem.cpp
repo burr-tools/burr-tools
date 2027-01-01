@@ -26,10 +26,16 @@
 #include "disassembly.h"
 #include "puzzle.h"
 #include "solution.h"
+#include "rotationtables.h"
 
 #include "../tools/xml.h"
 
+#include <pugixml.hpp>
 #include <algorithm>
+#include <cerrno>
+#include <climits>
+#include <cstdlib>
+#include <cstring>
 
 #include <stdio.h>
 
@@ -89,6 +95,10 @@ problem_c::problem_c(const problem_c * orig, puzzle_c & puz) :
 
   maxHoles = orig->maxHoles;
 
+  // the pieces as made: a copy is made the same way
+  rotations = orig->rotations;
+  rotationModel = orig->rotationModel;
+
   // solutions are NOT copied including the fields assm, solve state is set to unsolved
   // number of solutions and time to find them are unknown...
 
@@ -112,8 +122,32 @@ void problem_c::save(xmlWriter_c & xml) const
     xml.newAttrib("time", usedTime.load());
   }
 
+  /* which rotation mode the search state was found with, so that a change
+   * of the pieces (piecesChanged) keeps a search the turns cannot affect.
+   * Unknown, nothing is written and the search counts as affected */
+  if (solveState == SS_SOLVING || solveState == SS_SOLVED)
+  {
+    std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+    if (solveRotationModeMixed)
+      xml.newAttrib("rotationMode", "mixed");
+    else if (solveRotationMode)
+      xml.newAttrib("rotationMode", rotationModeName(*solveRotationMode));
+  }
+
   if (maxHoles != 0xFFFFFFFF)
     xml.newAttrib("maxHoles", maxHoles);
+
+  /* the pieces may turn, and how they are made; BurrTools 0.8 ignores
+   * attributes it does not know, and without turns nothing depends on them */
+  if (rotations)
+    xml.newAttrib("rotations", "1");
+  // off although a solve turned them: said, or the load would infer them on
+  else if (turnedBefore())
+    xml.newAttrib("rotations", "0");
+  if (rotationModel) {
+    xml.newAttrib("rotationPlay", xmlDouble(rotationModel->play));
+    xml.newAttrib("rotationBevel", xmlDouble(rotationModel->chamfer));
+  }
 
   xml.newTag("shapes"); // for historical reasons, parts are saved in an XML-tag called shapes
 
@@ -210,93 +244,153 @@ void problem_c::save(xmlWriter_c & xml) const
   xml.endTag("problem");
 }
 
-problem_c::problem_c(puzzle_c & puz, xmlParser_c & pars) : puzzle(puz), result(0xFFFFFFFF)
+problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node)
+  : problem_c(puz, node, 0, nullptr)
 {
-  pars.require(xmlParser_c::START_TAG, "problem");
+}
 
-  name = pars.getAttributeValue("name");
+problem_c::problem_c(puzzle_c & puz, const pugi::xml_node & node,
+                     size_t problemIdx, preloadedSolutions_t * preloadedSolutions)
+  : puzzle(puz), result(0xFFFFFFFF)
+{
+  xmlRequireNode(node, "problem");
+
+  name = node.attribute("name").value();
   solveState = SS_UNSOLVED;
   numAssemblies = 0;
   numSolutions = 0;
   usedTime = 0;
   maxHoles = 0xFFFFFFFF;
 
-  std::string str = pars.getAttributeValue("maxHoles");
-  if (str.length())
-    maxHoles = atoi(str.c_str());
+  /* see save: whether the pieces may turn, and how they are made */
+  {
+    const std::string r = node.attribute("rotations").value();
+    rotations = r == "1";
+    rotationsStated = !r.empty();
+  }
+  {
+    const std::string play = node.attribute("rotationPlay").value();
+    const std::string bevel = node.attribute("rotationBevel").value();
+    if (play.length() || bevel.length()) {
+      rotationGeometry::model_t model;
+      if (!xmlParseDouble(play, &model.play) || !xmlParseDouble(bevel, &model.chamfer) ||
+          !validRotationModel(model))
+        xmlError(node, "rotationPlay and rotationBevel must both be given, with 0.001 <= play < 1 "
+                       "and 0 <= bevel < half a cube");
+      rotationModel = model;
+    }
+  }
 
-  str = pars.getAttributeValue("state");
-  if (str.length())
-    solveState = (solveState_e)atoi(str.c_str());
+  const char * str = node.attribute("maxHoles").value();
+  /* Legacy's holes field is free text read with atoi, so a typed -5 is
+   * saved as the unsigned 4294967291, which atoi read back as negative on
+   * some platforms and as INT_MAX on others: a limit of none, in effect. A
+   * value out of [0, INT_MAX], or not a number, loads as no limit instead
+   * of failing the whole file. */
+  if (str[0]) {
+    errno = 0;
+    char * end = nullptr;
+    const long long holes = strtoll(str, &end, 10);
+    if (errno == 0 && end != str && *end == '\0' && holes >= 0 && holes <= INT_MAX)
+      maxHoles = static_cast<unsigned int>(holes);
+  }
+
+  /* A hand-edited or corrupt file can claim any integer here, including
+   * values outside the enum. The range check runs on the int, before the
+   * cast: casting an out-of-range value to the unscoped enum is undefined,
+   * and the compiler may then fold the check away. Fail closed to UNKNOWN
+   * (never startable without a reset): mapping garbage to UNSOLVED would
+   * leave UNSOLVED with the file's nonzero counters, which the fresh
+   * setAssembler() path must reject, turning a bad file into an assert
+   * instead of a clean "reset first" rejection from canStartSolving().
+   */
+  str = node.attribute("state").value();
+  if (str[0]) {
+    const int st = atoi(str);
+    solveState = (st >= SS_UNSOLVED && st <= SS_UNKNOWN) ? (solveState_e)st : SS_UNKNOWN;
+  }
 
   if (solveState != SS_UNSOLVED)
   {
-    str = pars.getAttributeValue("assemblies");
-    if (str.length())
-      numAssemblies = atoi(str.c_str());
+    str = node.attribute("assemblies").value();
+    if (str[0])
+      numAssemblies = atoi(str);
 
-    str = pars.getAttributeValue("solutions");
-    if (str.length())
-      numSolutions = atoi(str.c_str());
+    str = node.attribute("solutions").value();
+    if (str[0])
+      numSolutions = atoi(str);
 
-    str = pars.getAttributeValue("time");
-    if (str.length())
-      usedTime = atoi(str.c_str());
+    str = node.attribute("time").value();
+    if (str[0])
+      usedTime = atoi(str);
+
+    /* see save; a name this version does not know leaves the mode unknown */
+    const std::string rmStr = node.attribute("rotationMode").value();
+    if (rmStr == "mixed")
+      solveRotationModeMixed = true;
+    else
+      solveRotationMode = rotationModeFromName(rmStr);
   }
 
   unsigned int pieces = 0;
+  bool partsRead = false;
+  size_t solutionsBlockIdx = 0;
 
-  do
+  for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling())
   {
-    int state = pars.nextTag();
+    if (child.type() != pugi::node_element) continue;
 
-    if (state == xmlParser_c::END_TAG) break;
-    pars.require(xmlParser_c::START_TAG, "");
-
-    if (pars.getName() == "shapes")  // parts are saved in this tag for historical reasons
+    const char * nm = child.name();
+    if (std::strcmp(nm, "shapes") == 0)  // parts are saved in this tag for historical reasons
     {
-      do
+      /* The stored solutions are read against the pieces listed so far, and
+       * every later use of them trusts that count. */
+      if (partsRead || solutions.size() > 0 || stashedAssemblies.size() > 0)
+        xmlError(child, "a problem can have only one shapes node, in front of its solutions");
+      partsRead = true;
+
+      for (pugi::xml_node sh = child.first_child(); sh; sh = sh.next_sibling())
       {
-        int state = pars.nextTag();
+        if (sh.type() != pugi::node_element) continue;
 
-        if (state == xmlParser_c::END_TAG) break;
-        pars.require(xmlParser_c::START_TAG, "");
-
-        if (pars.getName() == "shape")
+        if (std::strcmp(sh.name(), "shape") == 0)
         {
           unsigned short id, min, max, grp;
 
-          str = pars.getAttributeValue("id");
-          if (str.length() == 0)
-            pars.exception("a shape node must have an 'idt' attribute");
+          str = sh.attribute("id").value();
+          if (!str[0])
+            xmlError(sh, "a shape node must have an 'idt' attribute");
 
-          id = atoi(str.c_str());
+          id = atoi(str);
 
-          str = pars.getAttributeValue("count");
+          str = sh.attribute("count").value();
 
-          if (str.length())
-            min = max = atoi(str.c_str());
-          else if (pars.getAttributeValue("min").length() &&
-                   pars.getAttributeValue("max").length()) {
-            min = atoi(pars.getAttributeValue("min").c_str());
-            max = atoi(pars.getAttributeValue("max").c_str());
+          if (str[0])
+            min = max = atoi(str);
+          else if (sh.attribute("min").value()[0] && sh.attribute("max").value()[0]) {
+            min = atoi(sh.attribute("min").value());
+            max = atoi(sh.attribute("max").value());
             if (min > max)
-              pars.exception("min of shape count must by <= max");
+              xmlError(sh, "min of shape count must by <= max");
           } else
             min = max = 1;
 
-          str = pars.getAttributeValue("group");
-          grp = atoi(str.c_str());
+          str = sh.attribute("group").value();
+          grp = atoi(str);
 
           pieces += max;
 
           if (id >= puzzle.getNumberOfShapes())
-            pars.exception("the shape ids must be for valid shapes");
+            xmlError(sh, "the shape ids must be for valid shapes");
+
+          // every part operation finds a shape's one part by its id
+          for (const auto & part : parts)
+            if (part->shapeId == id)
+              xmlError(sh, "a shape can be listed only once in a problem");
 
           if (grp)
           {
             parts.push_back(std::make_unique<part_c>(id, min, max, grp));
-            pars.skipSubTree();
           }
           else
           {
@@ -308,150 +402,116 @@ problem_c::problem_c(puzzle_c & puz, xmlParser_c & pars) : puzzle(puz), result(0
              */
             parts.push_back(std::make_unique<part_c>(id, min, max));
 
-            do
+            for (pugi::xml_node gr = sh.first_child(); gr; gr = gr.next_sibling())
             {
-              int state = pars.nextTag();
+              if (gr.type() != pugi::node_element) continue;
 
-              if (state == xmlParser_c::END_TAG) break;
-              pars.require(xmlParser_c::START_TAG, "");
-
-              if (pars.getName() == "group")
+              if (std::strcmp(gr.name(), "group") == 0)
               {
-                str = pars.getAttributeValue("group");
-                if (!str.length())
-                  pars.exception("a group node must have a valid group attribute");
-                grp = atoi(str.c_str());
+                str = gr.attribute("group").value();
+                if (!str[0])
+                  xmlError(gr, "a group node must have a valid group attribute");
+                grp = atoi(str);
 
-                str = pars.getAttributeValue("count");
-                if (!str.length())
-                  pars.exception("a group node must have a valid count attribute");
-                unsigned int cnt = atoi(str.c_str());
+                str = gr.attribute("count").value();
+                if (!str[0])
+                  xmlError(gr, "a group node must have a valid count attribute");
+                unsigned int cnt = atoi(str);
 
                 (*parts.rbegin())->addGroup(grp, cnt);
               }
-
-              pars.skipSubTree();
-
-            } while (true);
+            }
           }
         }
-        else
-          pars.skipSubTree();
-
-        pars.require(xmlParser_c::END_TAG, "shape");
-
-      } while (true);
-
-      pars.require(xmlParser_c::END_TAG, "shapes");
+      }
     }
-    else if (pars.getName() == "result")
+    else if (std::strcmp(nm, "result") == 0)
     {
-      str = pars.getAttributeValue("id");
-      if (!str.length())
-        pars.exception("the result node must have an 'id' attribute with content");
-      result = atoi(str.c_str());
-      pars.skipSubTree();
+      str = child.attribute("id").value();
+      if (!str[0])
+        xmlError(child, "the result node must have an 'id' attribute with content");
+      result = atoi(str);
     }
-    else if (pars.getName() == "solutions")
+    else if (std::strcmp(nm, "solutions") == 0)
     {
-      do
+      const size_t curBlock = solutionsBlockIdx++;
+      auto it = preloadedSolutions
+                    ? preloadedSolutions->find(std::make_pair(problemIdx, curBlock))
+                    : preloadedSolutions_t::iterator{};
+      if (preloadedSolutions && it != preloadedSolutions->end())
       {
-        int state = pars.nextTag();
-
-        if (state == xmlParser_c::END_TAG) break;
-        pars.require(xmlParser_c::START_TAG, "");
-
-        if (pars.getName() == "solution")
-          solutions.push_back(std::make_unique<solution_c>(pars, pieces, puzzle.getGridType()));
-        else
-          pars.skipSubTree();
-
-        pars.require(xmlParser_c::END_TAG, "solution");
-
-      } while (true);
-
-      pars.require(xmlParser_c::END_TAG, "solutions");
-    }
-    else if (pars.getName() == "stashedAssemblies")
-    {
-      do
-      {
-        int state = pars.nextTag();
-
-        if (state == xmlParser_c::END_TAG) break;
-        pars.require(xmlParser_c::START_TAG, "");
-
-        if (pars.getName() == "assembly")
-          stashedAssemblies.push_back(std::make_unique<assembly_c>(pars, pieces, puzzle.getGridType()));
-        else
-          pars.skipSubTree();
-
-        pars.require(xmlParser_c::END_TAG, "assembly");
-
-      } while (true);
-
-      pars.require(xmlParser_c::END_TAG, "stashedAssemblies");
-    }
-    else if (pars.getName() == "bitmap")
-    {
-      do
-      {
-        int state = pars.nextTag();
-
-        if (state == xmlParser_c::END_TAG) break;
-        pars.require(xmlParser_c::START_TAG, "");
-
-        if (pars.getName() == "pair")
+        auto & batch = it->second;
+        solutions.reserve(solutions.size() + batch.size());
+        for (auto & s : batch)
         {
-          str = pars.getAttributeValue("piece");
-          if (str.length() == 0)
-            pars.exception("a pair node must have a piece attribute");
-          unsigned int piece = atoi(str.c_str());
-
-          str = pars.getAttributeValue("result");
-          if (str.length() == 0)
-            pars.exception("a pair node must have a result attribute");
-          unsigned int result = atoi(str.c_str());
-
-          colorConstraints.insert(piece << 16 | result);
+          if (!s->getAssembly() || s->getAssembly()->placementCount() != pieces)
+            xmlError(child, "not the right number of placements in assembly");
+          solutions.push_back(std::move(s));
+          solutionsRev++;
         }
-
-        pars.skipSubTree();
-
-      } while (true);
-
-      pars.require(xmlParser_c::END_TAG, "bitmap");
-    }
-    else if (pars.getName() == "assembler")
-    {
-      str = pars.getAttributeValue("version");
-      if (str.length())
-      {
-        assemblerVersion = str;
-        pars.next();
-        assemblerState = pars.getText();
-        pars.next();
-        pars.require(xmlParser_c::END_TAG, "assembler");
+        preloadedSolutions->erase(it);
       }
       else
-        pars.skipSubTree();
+      {
+        for (pugi::xml_node sol = child.first_child(); sol; sol = sol.next_sibling())
+        {
+          if (sol.type() != pugi::node_element) continue;
 
-      pars.require(xmlParser_c::END_TAG, "assembler");
+          if (std::strcmp(sol.name(), "solution") == 0) {
+            solutions.push_back(std::make_unique<solution_c>(sol, pieces, puzzle.getGridType()));
+            solutionsRev++;
+          }
+        }
+      }
     }
-    else
+    else if (std::strcmp(nm, "stashedAssemblies") == 0)
     {
-      pars.skipSubTree();
-    }
+      for (pugi::xml_node as = child.first_child(); as; as = as.next_sibling())
+      {
+        if (as.type() != pugi::node_element) continue;
 
-  } while (true);
+        if (std::strcmp(as.name(), "assembly") == 0)
+          stashedAssemblies.push_back(std::make_unique<assembly_c>(as, pieces, puzzle.getGridType()));
+      }
+    }
+    else if (std::strcmp(nm, "bitmap") == 0)
+    {
+      for (pugi::xml_node pr = child.first_child(); pr; pr = pr.next_sibling())
+      {
+        if (pr.type() != pugi::node_element) continue;
+
+        if (std::strcmp(pr.name(), "pair") == 0)
+        {
+          str = pr.attribute("piece").value();
+          if (!str[0])
+            xmlError(pr, "a pair node must have a piece attribute");
+          unsigned int piece = atoi(str);
+
+          str = pr.attribute("result").value();
+          if (!str[0])
+            xmlError(pr, "a pair node must have a result attribute");
+          unsigned int res = atoi(str);
+
+          colorConstraints.insert(piece << 16 | res);
+        }
+      }
+    }
+    else if (std::strcmp(nm, "assembler") == 0)
+    {
+      str = child.attribute("version").value();
+      if (str[0])
+      {
+        assemblerVersion = str;
+        assemblerState = xmlText(child);
+      }
+    }
+  }
 
   // some post processing after the loading of values
 
   // if, for whatever reasons the shape is was not right, we reset it to an empty shape
   if (result >= puzzle.getNumberOfShapes())
     result = 0xFFFFFFFF;
-
-  pars.require(xmlParser_c::END_TAG, "problem");
 }
 
 /************** PROBLEM ****************/
@@ -645,6 +705,7 @@ void problem_c::setShapeMinimum(unsigned int shape, unsigned int count)
           if (!solutions[s]->getAssembly()->isPlaced(pieceIdx+count-1))
           {
             solutions.erase(solutions.begin()+s);
+            solutionsRev++;
           }
           else
           {
@@ -691,6 +752,7 @@ void problem_c::setShapeMaximum(unsigned int shape, unsigned int count)
           if (solutions[s]->getAssembly()->isPlaced(pieceIdx))
           {
             solutions.erase(solutions.begin()+s);
+            solutionsRev++;
           }
           else
           {
@@ -727,6 +789,7 @@ void problem_c::setShapeMaximum(unsigned int shape, unsigned int count)
           {
             // too many pieces placed -> delete solution
             solutions.erase(solutions.begin()+s);
+            solutionsRev++;
           }
           else
           {
@@ -842,6 +905,7 @@ void problem_c::addSolution(assembly_c * assm) {
 
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   solutions.push_back(std::make_unique<solution_c>(assm, numAssemblies));
+  solutionsRev++;
 }
 
 void problem_c::addSolution(assembly_c * assm, separation_c * disasm, unsigned int pos) {
@@ -855,6 +919,7 @@ void problem_c::addSolution(assembly_c * assm, separation_c * disasm, unsigned i
     solutions.insert(solutions.begin()+pos, std::make_unique<solution_c>(assm, numAssemblies, disasm, numSolutions));
   else
     solutions.push_back(std::make_unique<solution_c>(assm, numAssemblies, disasm, numSolutions));
+  solutionsRev++;
 }
 
 void problem_c::addSolution(assembly_c * assm, separationInfo_c * disasm, unsigned int pos) {
@@ -868,11 +933,13 @@ void problem_c::addSolution(assembly_c * assm, separationInfo_c * disasm, unsign
     solutions.insert(solutions.begin()+pos, std::make_unique<solution_c>(assm, numAssemblies, disasm, numSolutions));
   else
     solutions.push_back(std::make_unique<solution_c>(assm, numAssemblies, disasm, numSolutions));
+  solutionsRev++;
 }
 
 void problem_c::removeAllSolutions(void) {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   solutions.clear();
+  solutionsRev++;
   // the stash belongs to the resume state reset below (see stashedAssemblies)
   stashedAssemblies.clear();
   assm.reset();
@@ -881,12 +948,104 @@ void problem_c::removeAllSolutions(void) {
   numAssemblies = 0;
   numSolutions = 0;
   usedTime = 0;
+  /* a running solve that starts over (a resume that failed) finds
+   * everything from here on with its own mode */
+  solveRotationMode = runRotationMode;
+  solveRotationModeMixed = false;
+}
+
+void problem_c::noteSolveRotationMode(rotationMode_e mode) {
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  runRotationMode = mode;
+  if (solveState == SS_UNSOLVED) {
+    solveRotationMode = mode;
+    solveRotationModeMixed = false;
+  } else if (solveRotationMode && *solveRotationMode != mode)
+    solveRotationModeMixed = true;
+}
+
+bool problem_c::solvedWithRotationMode(rotationMode_e mode) const {
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  return !solveRotationModeMixed && (!solveRotationMode || *solveRotationMode == mode);
+}
+
+problem_c::solveRecord_t::solveRecord_t(void) = default;
+problem_c::solveRecord_t::~solveRecord_t(void) = default;
+problem_c::solveRecord_t::solveRecord_t(solveRecord_t &&) noexcept = default;
+problem_c::solveRecord_t & problem_c::solveRecord_t::operator=(solveRecord_t &&) noexcept = default;
+
+bool problem_c::solveRecord_t::empty(void) const {
+  return solutions.empty() && stashedAssemblies.empty() && !assm && assemblerState.empty() &&
+         solveState == SS_UNSOLVED && numAssemblies == 0 && numSolutions == 0 && usedTime == 0;
+}
+
+namespace {
+  size_t solveBytes(const std::vector<std::unique_ptr<solution_c>> & solutions,
+                    const std::vector<std::unique_ptr<assembly_c>> & stash,
+                    const assembler_c * assm, const std::string & state, const std::string & version) {
+    size_t bytes = state.capacity() + version.capacity() +
+                   (solutions.capacity() + stash.capacity()) * sizeof(void *);
+    for (const auto & s : solutions)
+      bytes += s->memoryBytes();
+    for (const auto & a : stash)
+      bytes += a->memoryBytes();
+    if (assm)
+      bytes += assm->memoryBytes();
+    return bytes;
+  }
+}
+
+size_t problem_c::solveRecord_t::memoryBytes(void) const {
+  return sizeof(*this) + solveBytes(solutions, stashedAssemblies, assm.get(), assemblerState, assemblerVersion);
+}
+
+size_t problem_c::solveRecordBytes(void) const {
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  return sizeof(solveRecord_t) + solveBytes(solutions, stashedAssemblies, assm.get(), assemblerState, assemblerVersion);
+}
+
+void problem_c::swapSolveRecord(solveRecord_t & r) {
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  solutions.swap(r.solutions);
+  solutionsRev++;
+  stashedAssemblies.swap(r.stashedAssemblies);
+  assm.swap(r.assm);
+  assemblerState.swap(r.assemblerState);
+  assemblerVersion.swap(r.assemblerVersion);
+  r.solveState = solveState.exchange(r.solveState);
+  r.numAssemblies = numAssemblies.exchange(r.numAssemblies);
+  r.numSolutions = numSolutions.exchange(r.numSolutions);
+  r.usedTime = usedTime.exchange(r.usedTime);
 }
 
 void problem_c::removeSolution(unsigned int sol) {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
   bt_assert(sol < solutions.size());
   solutions.erase(solutions.begin()+sol);
+  solutionsRev++;
+}
+
+unsigned int problem_c::removeSolutions(const std::vector<unsigned int> & indices) {
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  std::vector<bool> gone(solutions.size(), false);
+  unsigned int n = 0;
+  for (unsigned int i : indices)
+    if (i < gone.size() && !gone[i]) {
+      gone[i] = true;
+      n++;
+    }
+  if (n == 0)
+    return 0;
+  size_t kept = 0;
+  for (size_t i = 0; i < solutions.size(); i++)
+    if (!gone[i]) {
+      if (kept != i)
+        solutions[kept] = std::move(solutions[i]);
+      kept++;
+    }
+  solutions.resize(kept);
+  solutionsRev++;
+  return n;
 }
 
 void problem_c::stashAssemblies(std::vector<std::unique_ptr<assembly_c>> v) {
@@ -918,12 +1077,17 @@ std::vector<std::unique_ptr<assembly_c>> problem_c::takeStashedAssemblies(void) 
 
 assembler_c::errState problem_c::setAssembler(std::unique_ptr<assembler_c> a) {
   if (assemblerState.length()) {
-    bt_assert(solveState == SS_SOLVING);
+    /* Resume path (LIFECYCLE-4): the problem must already be solving.
+     * Undecodable state below stays a recoverable error return instead.
+     */
+    if (solveState != SS_SOLVING)
+      bt_te("problem_c::setAssembler: saved assembler state requires SS_SOLVING");
 
     // if we have some assembler position data, try to load that
     assembler_c::errState err = a->setPosition(assemblerState.c_str(), assemblerVersion.c_str());
 
-    // when we could not load, return with error and reset to unsolved
+    // when we could not load, return with error; see the branches below
+    // for what happens to the saved state in each case
     if (err != assembler_c::ERR_NONE) {
 
       /* A parallel search that was interrupted saves no usable resume point.
@@ -939,7 +1103,19 @@ assembler_c::errState problem_c::setAssembler(std::unique_ptr<assembler_c> a) {
         return err;
       }
 
-      solveState = SS_UNSOLVED;
+      /* Any other decode failure (version/syntax) also leaves no resumable
+       * search behind, so the saved resume bytes are dropped. Unlike the
+       * INTERRUPTED branch above the partial results stay viewable: the
+       * state is deliberately left at SS_SOLVING, not UNSOLVED.
+       * canStartSolving() then goes false (no assembler, no saved state),
+       * so a retry is rejected up front with ERR_CAN_NOT_START instead of
+       * failing here again -- and the problem is never left UNSOLVED with
+       * nonzero counters and stale resume data, a combination the fresh
+       * setAssembler() path below must reject. The next Start resets via
+       * removeAllSolutions() and solves from scratch.
+       */
+      assemblerState = "";
+      assemblerVersion = "";
       return err;
     }
 
@@ -948,11 +1124,15 @@ assembler_c::errState problem_c::setAssembler(std::unique_ptr<assembler_c> a) {
 
   } else {
 
-    bt_assert(solveState == SS_UNSOLVED);
+    /* Fresh path (LIFECYCLE-4): the problem must be unsolved with zero
+     * counters before a new assembler is installed.
+     */
+    if (solveState != SS_UNSOLVED)
+      bt_te("problem_c::setAssembler: fresh assembler requires SS_UNSOLVED");
 
     // if no data is available for assembler restoration reset counters
-    bt_assert(numAssemblies == 0);
-    bt_assert(numSolutions == 0);
+    if (numAssemblies.load() != 0 || numSolutions.load() != 0)
+      bt_te("problem_c::setAssembler: fresh solve requires zero counters");
 
     solveState = SS_SOLVING;
   }
@@ -1054,12 +1234,104 @@ static bool comp_3_pieces(const std::unique_ptr<solution_c> & s1, const std::uni
 
 void problem_c::sortSolutions(int by) {
   std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  solutionsRev++;
   switch (by) {
     case 0: stable_sort(solutions.begin(), solutions.end(), comp_0_assembly); break;
     case 1: stable_sort(solutions.begin(), solutions.end(), comp_1_level   ); break;
     case 2: stable_sort(solutions.begin(), solutions.end(), comp_2_moves   ); break;
     case 3: stable_sort(solutions.begin(), solutions.end(), comp_3_pieces  ); break;
   }
+}
+
+void problem_c::piecesChanged(bool tighter)
+{
+  if (tighter) {
+    auto guard = lockSolutions();
+    for (auto & s : solutions)
+      if (s->getDisassembly() && s->getDisassembly()->sumRotations() > 0)
+        s->setDisassembly(nullptr);
+  }
+  if (searchDependsOnRotationModel())
+    makeUnknown();
+}
+
+bool problem_c::validRotationModel(const rotationGeometry::model_t & model)
+{
+  return rotationGeometry::validModel(model);
+}
+
+void problem_c::setRotationModel(const rotationGeometry::model_t & model)
+{
+  if (!validRotationModel(model))
+    bt_te("problem_c::setRotationModel: needs 0.001 <= play < 1 and 0 <= bevel < half a cube");
+  const rotationGeometry::model_t now = rotationModelOf(*this);
+  rotationModel = model;
+  if (model.play == now.play && model.chamfer == now.chamfer)
+    return;
+  /* more play and more bevel only remove material, so turns stay clear */
+  piecesChanged(model.play < now.play || model.chamfer < now.chamfer);
+}
+
+void problem_c::clearRotationModel(void)
+{
+  const rotationGeometry::model_t now = rotationModelOf(*this);
+  const rotationGeometry::model_t def = defaultRotationModel(rotations);
+  rotationModel.reset();
+  if (def.play != now.play || def.chamfer != now.chamfer)
+    piecesChanged(def.play < now.play || def.chamfer < now.chamfer);
+}
+
+unsigned int problem_c::droppedByRotationModel(const rotationGeometry::model_t & model) const
+{
+  const rotationGeometry::model_t now = rotationModelOf(*this);
+  if (!(model.play < now.play || model.chamfer < now.chamfer))
+    return 0;
+  unsigned int n = 0;
+  auto guard = lockSolutions();
+  for (const auto & s : solutions) {
+    const separation_c * d = s->getDisassembly();
+    if (d && d->sumRotations() > 0)
+      n++;
+  }
+  return n;
+}
+
+bool problem_c::resetByRotationModel(const rotationGeometry::model_t & model) const
+{
+  const rotationGeometry::model_t now = rotationModelOf(*this);
+  return (model.play != now.play || model.chamfer != now.chamfer) && searchDependsOnRotationModel();
+}
+
+void problem_c::adoptPuzzleRotationModel(const std::optional<rotationGeometry::model_t> & model)
+{
+  if (model && !rotationModel)
+    rotationModel = model;
+  if (!rotations && !rotationsStated)
+    rotations = turnedBefore();
+  /* turns found before a model was stored at all were checked for the
+   * default of then, the pieces of slides (turnModel came 2026-12-21). A
+   * file that says whether the pieces may turn is newer: none stored is
+   * today's default there */
+  if (!rotationModel && !rotationsStated && turnedBefore())
+    rotationModel = slideModel;
+}
+
+bool problem_c::turnedBefore(void) const
+{
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  bool turned = solveRotationModeMixed || (solveRotationMode && *solveRotationMode != ROTATION_OFF);
+  for (const auto & s : solutions)
+    turned = turned || s->getPlay() || (s->getDisassembly() && s->getDisassembly()->sumRotations() > 0);
+  return turned;
+}
+
+bool problem_c::searchDependsOnRotationModel(void) const
+{
+  std::lock_guard<std::recursive_mutex> guard(solutionMutex);
+  if (solveState != SS_SOLVING && solveState != SS_SOLVED)
+    return false;
+  /* a search without turns finds the same with any pieces */
+  return solveRotationModeMixed || !solveRotationMode || *solveRotationMode != ROTATION_OFF;
 }
 
 void problem_c::editProblem(void)

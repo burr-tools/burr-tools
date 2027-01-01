@@ -24,6 +24,7 @@
 #include "disassembler.h"
 #include "movementanalysator.h"
 
+#include <atomic>
 #include <vector>
 #include <memory>
 
@@ -99,15 +100,30 @@ class disassembler_a_c : public disassembler_c {
     /** this function must be implemented by the real disassemblers */
     virtual separation_c * disassemble_rec(const std::vector<unsigned int> & pieces, disassemblerNode_c * start) = 0;
 
+    /** Told to stop (setStop): disassemble_rec then gives up at once and
+     *  returns null. Checked once per node the search expands. */
+    bool stopRequested(void) {
+      if (stopFlag && stopFlag->load(std::memory_order_relaxed))
+        wasStopped = true;
+      return wasStopped;
+    }
+
   public:
 
     /**
      * construct the disassembler for this concrete problem.
      * The problem can not be changed, once you done that but
-     * you can analyse many assemblies for disassembability
+     * you can analyse many assemblies for disassembability.
+     * Rotation moves are considered iff rotationContext is given (see
+     * rotationContextFor); it is shared by all disassemblers of a solve.
+     * The settings choose the movement analysis kernels.
      */
-    disassembler_a_c(const problem_c & puz);
+    disassembler_a_c(const problem_c & puz, const solverSettings_t & settings,
+                     std::shared_ptr<rotationContext_c> rotationContext = nullptr);
     ~disassembler_a_c(void);
+
+    /** True if this disassembler considers rotation moves. */
+    bool rotationMoves(void) const { return analyse->getRotationContext() != nullptr; }
 
     /**
      * Disassemble an assembly of the puzzle.
@@ -120,7 +136,22 @@ class disassembler_a_c : public disassembler_c {
      */
     std::unique_ptr<separation_c> disassemble(const assembly_c * assembly) override;
 
+    /**
+     * A flag another thread sets to cut disassemble() short; null (the
+     * default) for never. A call cut short returns null, as one that finds
+     * no way apart does, and stopped() then says which it was: the caller
+     * drops such a result, it says nothing about the assembly. The flag
+     * must outlive the calls.
+     */
+    void setStop(const std::atomic<bool> * flag) { stopFlag = flag; }
+
+    /** the last disassemble() was cut short by the stop flag */
+    bool stopped(void) const { return wasStopped; }
+
   private:
+
+    const std::atomic<bool> * stopFlag = nullptr;
+    bool wasStopped = false;
 
     // no copying and assigning
     disassembler_a_c(const disassembler_a_c&);

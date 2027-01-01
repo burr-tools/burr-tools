@@ -27,6 +27,10 @@ class problem_c;
 class disassembler_0_c;
 class ThreadBudget;
 
+class rotationContext_c;
+
+#include "solver_config.h"
+
 #include <vector>
 #include <thread>
 #include <stop_token>
@@ -54,11 +58,19 @@ class disassemblerPool_c {
 public:
   using ResultCallback = std::function<void(uint64_t seqNo, std::unique_ptr<assembly_c> a, std::unique_ptr<separation_c> s)>;
 
+  /** settings: the workers (threads, 0 = the hardware concurrency),
+   *  inline disassembly (disassemblerPool) and the workers' kernels.
+   *  rotationContext: rotation moves are considered iff given; every
+   *  worker's disassembler shares it. */
   disassemblerPool_c(
     const problem_c & puzzle,
-    unsigned int num_threads,
-    ResultCallback on_result
+    const solverSettings_t & settings,
+    ResultCallback on_result,
+    std::shared_ptr<rotationContext_c> rotationContext = nullptr
   );
+
+  /** The rotation context the workers use, nullptr when rotation moves are off. */
+  rotationContext_c * getRotationContext() const { return rotationContext.get(); }
 
   ~disassemblerPool_c();
 
@@ -84,15 +96,18 @@ public:
   void abort();
 
   /** Signal pool to stop accepting work and wake any blocked submitters
-   * and idle-parked workers. Unlike abort(), in-flight jobs run to
-   * completion and already-filed results are still delivered. But queued
-   * (never-started) assemblies are moved to the salvage store instead of
-   * being disassembled, so stop returns promptly instead of draining the
-   * backlog. The caller moves the salvage to the problem after finish(),
-   * which re-submits it on the next run -- required for pause/continue
-   * correctness, because the assembler's emitted-signatures dedup would
-   * otherwise suppress the dropped assemblies forever. Teardown still
-   * completes via finish()/abort().
+   * and idle-parked workers. Unlike abort(), already-filed results are
+   * still delivered. Queued (never-started) assemblies are moved to the
+   * salvage store instead of being disassembled, so stop returns promptly
+   * instead of draining the backlog; so are the in-flight jobs, whose
+   * disassemblers give up at their next node (disassembler_a_c::setStop):
+   * with turns, one job can run the planner for minutes. A job the stop
+   * reached is salvaged even when it ended on its own, as a planner run cut
+   * short (rotationContext_c::stop) can make it end wrongly. The caller
+   * moves the salvage to the problem after finish(), which re-submits it on
+   * the next run -- required for pause/continue correctness, because the
+   * assembler never finds them again: its resume holds only territory it
+   * had not searched yet. Teardown still completes via finish()/abort().
    */
   void requestStop();
 
@@ -130,8 +145,11 @@ private:
   };
 
   const problem_c & puzzle;
+  const solverSettings_t settings;
   unsigned int num_threads;
   ResultCallback on_result;
+  /* shared by all workers; thread-safe */
+  std::shared_ptr<rotationContext_c> rotationContext;
 
   std::atomic<bool> aborted{false};
   std::atomic<bool> finished{false};
@@ -156,6 +174,10 @@ private:
   // in submit order. Guarded by queue_mutex. Moved to the problem after
   // finish() and re-submitted on the next run (see requestStop()).
   std::vector<std::unique_ptr<assembly_c>> salvaged_;
+  // In-flight jobs the stop reached (see requestStop()), by sequence
+  // number: their sequence numbers come before every queued one, so
+  // takeSalvaged() hands them out first. Guarded by queue_mutex.
+  std::map<uint64_t, std::unique_ptr<assembly_c>> salvagedInFlight_;
   // Bounded buffers (SPEC-DIS-2/3/4, model-checked in spec/DisasmPool.tla):
   // the submit window (queue + reorder) is what guarantees a filing
   // worker always finds a reorder slot.

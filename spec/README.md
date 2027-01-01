@@ -98,16 +98,17 @@ properties. Read in this order:
 | :--- | :--- |
 | `submitter` + `SSpace` await | `submit()`: terminal check, then `hasSpace()` wait (queue + reorder window), seqNo on enqueue, salvage + `false` when terminal |
 | `worker` + `WWait` await | `worker_loop()`: pop under `queue_mutex`; predicate deliberately omits `stop_requested` (requestStop re-wake is harmless) |
+| `WRun` / `WDrop` | `worker_loop()` after the job: a stop that reached it (the disassembler's `setStop`, the rotation context's `stop()`) gives it up, salvaged into `salvagedInFlight_` under `queue_mutex`, its seqNo dropped under `result_mutex` (same window as `DropMove`) |
 | `WFile` await | `cv_reorder` wait. TLC proves it never blocks: `WindowBounded` guarantees a free slot whenever a job is in flight |
 | `merger` + `MWait` await | `merger_loop()`: next-seq filed, dropped-skip, or finished-and-drained |
-| `stopper` + `SalvLoop`/`DropMove` | `requestStop()`: salvage queued assemblies, then publish `dropped_` in a second step (`pendingDrop` models the queue_mutex/result_mutex window between the two; the merger just waits it out). Fair with a skip branch: skipping covers never-stop, fairness guarantees a started salvage reaches `dropped` |
+| `stopper` + `SalvAll`/`DropMove` | `requestStop()`: set `stop_requested`, then salvage the queued assemblies in one `queue_mutex` hold (atomic: a pop in between would give up a job later than one already salvaged — mutation-checked against `SalvageOrdered`), then publish `dropped_` in a second step (`pendingDrop` models the queue_mutex/result_mutex window between the two; the merger just waits it out). Fair with a skip branch: skipping covers never-stop, fairness guarantees a started salvage reaches `dropped` |
 | `aborter` | `abort()`: discard queue, reorder buffer, drops; workers/merger exit on the flag (also covers the worker-exception path's observable protocol) |
 | `finisher` | `finish()`: set `finished` once every offer resolved; workers join, merger drains |
 | `OrderedDelivery` | **SPEC-DIS-1**: monotonic `seqNo` merge |
 | `QueueBounded` / `ReorderBounded` | **SPEC-DIS-2** / **SPEC-DIS-3** |
 | `WindowBounded` | **SPEC-DIS-4**: submit window bounds outstanding work |
 | `OfferConservation` / `SeqConservation` | **SPEC-DIS-5**: enqueued ∨ salvaged ∨ delivered ∨ discarded, never lost |
-| `SalvageOrdered` | **SPEC-DIS-6**: salvage keeps submit order for re-submission |
+| `SalvageOrdered` | **SPEC-DIS-6**: salvage keeps submit order for re-submission; `takeSalvaged()` hands out the jobs given up in flight before the drained queue |
 | `CleanShutdown` | **SPEC-DIS-7**: no stranded jobs/results |
 | `AllTerminate` | Liveness over all four stop/abort combinations |
 
@@ -177,7 +178,7 @@ merger callback body, GUI.
    await, check that the distinct-state count did not collapse AND that
    a targeted mutant still fails. Current rough counts: AssemblyPool
    a targeted mutant still fails. Current rough counts: AssemblyPool
-   ~13k/13k, DisasmPool ~233k/89k, Pipeline ~3k/335k/1.3M states (the
+   ~13k/13k, DisasmPool ~460k/133k, Pipeline ~4k/486k/2.0M states (the
    last is PipelineWideND2, the only config with two disassembly
    workers -- the one that exercises D-tier holder identity).
 

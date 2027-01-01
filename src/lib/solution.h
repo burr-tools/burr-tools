@@ -21,15 +21,37 @@
 #ifndef __SOLUTION_H__
 #define __SOLUTION_H__
 
+#include <cstdint>
 #include <memory>
+#include <optional>
 
 class assembly_c;
 class separation_c;
 class separationInfo_c;
-class xmlParser_c;
+namespace pugi { class xml_node; }
 class xmlWriter_c;
 class gridType_c;
 class disassembly_c;
+
+/**
+ * What was proven about the play a disassembly with rotation moves needs
+ * (optimizeTurns, burrTxt -P): it works at play `upper`, and some turn is
+ * impossible below `lower` for the motions the planner searches. Both hold
+ * at the bevel `bevel`, the problem's at the time.
+ *
+ * With hasBevel, the same for the bevel at the play `bevelPlay` (the
+ * problem's at the time): it works with bevel `bevelUpper`, some turn is
+ * impossible with less than `bevelLower`.
+ */
+struct solutionPlay_t {
+  double upper = 0;
+  double lower = 0;
+  double bevel = 0;
+  bool hasBevel = false;
+  double bevelUpper = 0;
+  double bevelLower = 0;
+  double bevelPlay = 0;
+};
 
 /**
  * This class stores the information for one solution for a
@@ -61,6 +83,9 @@ class solution_c
   unsigned int assemblyNum;
   unsigned int solutionNum;
 
+  /* the play the disassembly was measured to need, if it was */
+  std::optional<solutionPlay_t> play;
+
 public:
 
   /** create a solution with a proper separation */
@@ -79,7 +104,7 @@ public:
   solution_c & operator=(solution_c &&) noexcept;
 
   /** load a solution from file */
-  solution_c(xmlParser_c & pars, unsigned int pieces, const gridType_c * gt);
+  solution_c(const pugi::xml_node & node, unsigned int pieces, const gridType_c * gt);
 
   ~solution_c(void);
 
@@ -103,10 +128,19 @@ public:
   /** get the solution number (0 if this solution has no disassembly */
   unsigned int getSolutionNumber(void) const { return solutionNum; }
 
+  /** the play the disassembly needs, if it was measured */
+  const std::optional<solutionPlay_t> & getPlay(void) const { return play; }
+  /** record it; throws unless 0 <= lower <= upper < 1 and bevel >= 0,
+   *  and with hasBevel 0 <= bevelLower <= bevelUpper < 0.5, 0 < bevelPlay < 1 */
+  void setPlay(const solutionPlay_t & p);
+
+  /** about how many bytes this solution, its assembly and its disassembly take in memory */
+  size_t memoryBytes(void) const;
+
   /** remove an existing disassembly, and replace it by disassembly information */
   void removeDisassembly(void);
   /** add a new disassembly to this solution, deleting an old one, in
-   * case such an old exists
+   * case such an old exists; a measured play goes with the old one
    */
   void setDisassembly(separation_c * sep);
   void setDisassembly(std::unique_ptr<separation_c> sep);
@@ -119,6 +153,13 @@ public:
 
   /** add count not placed pieces starting at position start */
   void addNonPlacedPieces(unsigned int start, unsigned int count);
+
+  /** A count, over every solution of the process, of the changes to a
+   *  stored solution that can move it in a sorted list: its disassembly set,
+   *  replaced or removed, its pieces exchanged, removed or added. The
+   *  Solver's list (btui::SolutionList) checks it to know whether a solution
+   *  it shows changed since it read them. */
+  static uint64_t changeCount(void);
 };
 
 #endif

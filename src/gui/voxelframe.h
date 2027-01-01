@@ -31,9 +31,13 @@
 #include <FL/gl.h>
 #pragma GCC diagnostic pop
 
+#include "../lib/rotationgeometry.h"
+
+#include <optional>
 #include <vector>
 
 class voxel_c;
+class gridType_c;
 class puzzle_c;
 class problem_c;
 class assembly_c;
@@ -203,6 +207,13 @@ class voxelFrame_c : public Fl_Gl_Window {
 
     assembly_c * curAssembly; // the currently shown assembly (if there is one)
 
+    /* For disassemblies with rotation moves: every piece entry's untransformed
+     * shape and the orientation its mesh currently has, so updatePositions()
+     * can re-orient pieces. Empty when no assembly is shown. */
+    const gridType_c * entryGrid = nullptr;
+    std::vector<const voxel_c *> entryBase;
+    std::vector<int> entryOrient;
+
     /* Draws the voxelspace. */
     void drawVoxelSpace();
 
@@ -211,6 +222,7 @@ class voxelFrame_c : public Fl_Gl_Window {
 
     void setSpaceColor(unsigned int nr, float r, float g, float b, float a);
     void setSpaceColor(unsigned int nr, float a);
+    void setSpaceLayer(unsigned int nr, unsigned int layer);
 
     void setSpacePosition(unsigned int nr, float x, float y, float z, float scale);
 
@@ -231,14 +243,31 @@ class voxelFrame_c : public Fl_Gl_Window {
     struct shapeInfo {
 
       float r = 0.0f, g = 0.0f, b = 0.0f, a = 1.0f;
+
+      /* translucent compositing layer, see drawVoxelSpace(): the translucent
+       * entries of one layer form a single body that occludes itself, and a
+       * higher layer is blended over the lower ones everywhere. Opaque
+       * entries ignore it. */
+      unsigned int layer = 0;
+
       const voxel_c * shape = nullptr;
       drawingMode mode = normal;
       float x = 0.0f, y = 0.0f, z = 0.0f, scale = 1.0f;
       bool dim = false;
       bool useChecker = false;
       Polyhedron * poly = nullptr;
+      /* the edge-line and STL styles mesh the shape's variable voxels as a
+       * solid of their own, drawn in the variable tint as a translucent
+       * layer (see drawVoxelSpace): `poly` then holds only the fixed voxels.
+       * The voxel style and the gridline mode put everything in `poly` and
+       * leave this null. */
+      Polyhedron * polyVar = nullptr;
       Polyhedron * pickPoly = nullptr;  // the flat mesh of the edge-line style, used to pick in the other styles
-      GLuint list = 0;  // the display list for this shape 0 means no list defined
+      /* the STL style's pieces: the play and bevel rotation moves are
+       * checked for (voxel_c::getSTLMeshFor); unset, the view's own */
+      std::optional<rotationGeometry::model_t> stlModel;
+      GLuint list = 0;     // the display list for this shape's `poly`, 0 means no list defined
+      GLuint listVar = 0;  // and for its `polyVar`
 
       /* The entry's own geometry bounds, in its local drawing units, before the
        * position, scale and centring transforms drawVoxelSpace() applies: a voxel
@@ -255,6 +284,13 @@ class voxelFrame_c : public Fl_Gl_Window {
        * entry by it. A mesh has none. */
       float hot[3] = { 0.0f, 0.0f, 0.0f };
 
+      /* a piece in the middle of a rotation move, see piecePositions_c::turn_t */
+      bool turning = false;
+      float turnAngle = 0.0f;
+      unsigned int turnAxis = 0;
+      float turnPivot[3] = { 0.0f, 0.0f, 0.0f };
+      float turnShift[3] = { 0.0f, 0.0f, 0.0f };
+
     };
 
     struct colorInfo {
@@ -263,7 +299,27 @@ class voxelFrame_c : public Fl_Gl_Window {
 
     std::vector<colorInfo> palette;
 
-    void drawShape(shapeInfo * shape);
+    /* the two parts of a shape entry: its fixed voxels (everything, in the
+     * styles that have no separate variable mesh) and its variable voxels */
+    enum shapePart { partFixed, partVariable };
+    void drawShape(shapeInfo * shape, shapePart part);
+
+    /* whether the entry's variable voxels are drawn as their own layer in
+     * the current style: the edge-line and STL styles, for a shape with
+     * variable voxels */
+    bool hasVariableLayer(const shapeInfo & s) const;
+
+    /* the translucent layer the variable voxels of every entry are composited
+     * in, above the pieces' own layers */
+    static constexpr unsigned int variableLayer = 0xffffffffu;
+
+    /* the meshes of a shape entry in the current style: `poly`, and `polyVar`
+     * for the styles that mesh the variable voxels separately */
+    void buildShapeMeshes(shapeInfo * shape);
+
+    /* drop an entry's meshes (not the pick mesh) and display list, so the next
+     * draw rebuilds them */
+    static void dropMeshes(shapeInfo & s);
 
     /* give an entry a voxel shape, recording its bounds and hotspot; the only
      * way `shape` is ever set */
@@ -294,6 +350,10 @@ class voxelFrame_c : public Fl_Gl_Window {
     void * wheelUser = nullptr;
 
     std::vector<shapeInfo> shapes;
+    /* the model the entries added next take (addSpace): the one the shown
+     * problem stores, or the problems using the shown shape all store;
+     * cleared with them */
+    std::optional<rotationGeometry::model_t> spaceModel;
 
     colorMode colors;
 

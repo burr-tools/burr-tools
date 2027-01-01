@@ -25,6 +25,8 @@
  * contains the classes used for the assembler
  */
 
+#include "solver_config.h"
+
 #include <algorithm>
 #include <vector>
 #include <mutex>
@@ -38,6 +40,26 @@ class assembly_c;
 class problem_c;
 class xmlWriter_c;
 class ThreadBudget;
+
+/* Whether a stopped parallel run with a drained remainder must complete
+ * instead of interrupting: a stop that lands after the pool fully drained
+ * (every task counted, nothing left queued) means the search genuinely
+ * finished. Saving that empty remainder as interrupted would make a
+ * continue regenerate and re-search everything from scratch, or refuse the
+ * restore.
+ *
+ * Shared by all three drain sites (assembler_0 DLX/SIMD, assembler_1 DLX,
+ * assembler_1 Huang) so the condition cannot silently diverge between
+ * engines; its truth table is unit-tested directly.
+ *
+ * Note this is protocol-shape neutral (task requeue/drain/finish pairing
+ * is unchanged), so spec/ needs no update for it.
+ */
+inline bool drainedPoolComplete(bool stopped, size_t drainedTasks,
+                                size_t totalTasks, size_t completedTasks) {
+  return stopped && drainedTasks == 0 && totalTasks > 0 &&
+         completedTasks >= totalTasks;
+}
 
 /**
  * Helper for the assembler preparation step: enumerates all placements of a
@@ -139,6 +161,7 @@ public:
     ERR_CAN_NOT_RESTORE_VERSION, ///< happens on restore, when the versions of the saved information mismatches
     ERR_CAN_NOT_RESTORE_SYNTAX,  ///< happens on restore, when the information seems wrong
     ERR_CAN_NOT_RESTORE_INTERRUPTED, ///< happens on restore, when the saved search was a parallel one that got interrupted and is therefore not resumable
+    ERR_CAN_NOT_START,           ///< happens when solving is started on a problem that is not startable (already solved or invalidated); reset it first
     ERR_PUZZLE_UNHANDABLE        ///< the puzzle contains definitions that can not be (like ranges, multipieces, ...)
   } errState;
 
@@ -151,15 +174,20 @@ public:
       case ERR_CAN_NOT_RESTORE_VERSION: return "Impossible to restore saved state: internal format changed";
       case ERR_CAN_NOT_RESTORE_SYNTAX: return "Impossible to restore saved state: corrupt data";
       case ERR_CAN_NOT_RESTORE_INTERRUPTED: return "The saved search was running on several cores when it was stopped, which can not be continued; it has been reset and must be started again";
+      case ERR_CAN_NOT_START: return "The problem can not be started in its current state; reset it and start again";
       case ERR_PUZZLE_UNHANDABLE: return "Puzzle contains unhandable definitions";
       default: return "Unknown error";
     }
   }
 
   /**
-   * initialisation, only the things that can be done quickly are done here
+   * initialisation, only the things that can be done quickly are done here;
+   * settings: what the engines run with, fixed for the assembler's life
+   * except for the thread count (setNumThreads)
    */
-  assembler_c(void) {}
+  explicit assembler_c(const solverSettings_t & s) : settings(s) {
+    settings.threads = std::min(s.threads, MAX_THREADS);
+  }
 
   virtual ~assembler_c(void) { }
 
@@ -209,19 +237,23 @@ public:
   void assemble(std::function<bool(std::unique_ptr<assembly_c>)> callback_fn);
 
   /**
-   * Set the number of worker threads for multi-threaded solving.
-   * 0 means auto-detect (default).
+   * Set the number of worker threads for multi-threaded solving, 0 means
+   * auto-detect. The one setting that may change between runs: a paused
+   * search can be continued with another thread count; its engines stay.
    */
   /* clamped: the count reaches std::thread creation directly, and the value
    * from -t / BURRTOOLS_THREADS / Problem.solve(threads=...) is otherwise
    * unvalidated
    */
-  virtual void setNumThreads(unsigned int threads) { numThreads = std::min(threads, MAX_THREADS); }
+  void setNumThreads(unsigned int threads) { settings.threads = std::min(threads, MAX_THREADS); }
+
+  /** The settings the engines run with (solver_config.h). */
+  const solverSettings_t & getSettings(void) const { return settings; }
 
   /**
    * Get the configured number of threads (0 = auto-detect).
    */
-  virtual unsigned int getNumThreads(void) const { return numThreads; }
+  unsigned int getNumThreads(void) const { return settings.threads; }
 
   /**
    * How many worker threads the *next* assemble() call will actually run with.
@@ -258,6 +290,22 @@ public:
 
   /** returns true, as soon as the process really has stopped */
   virtual bool stopped(void) const { return false; }
+
+  /** Test hook: called on the assembling thread once a parallel run's
+   * workers have joined, right before the run decides between "complete"
+   * and "interrupted" (see drainedPoolComplete). Lets a test land a stop
+   * exactly after the pool drained -- the one landing no timing-based stop
+   * hits reliably. Null (the default) does nothing.
+   */
+  void setPoolDrainedHook(std::function<void()> hook) { poolDrainedHook = std::move(hook); }
+
+  /** Test hook: called on the assembling thread once a parallel run has its
+   * task list (generated or restored), right before its last stop check
+   * ahead of seeding the pool. Lets a test land a stop in the window a
+   * Stop pressed right after Continue hits only by timing. Null (the
+   * default) does nothing.
+   */
+  void setPoolSeedHook(std::function<void()> hook) { poolSeedHook = std::move(hook); }
 
   /**
    * sets the position of the assembly process, so that it continues exactly
@@ -306,6 +354,11 @@ public:
    */
   virtual std::unique_ptr<assembly_c> getAssembly(void) = 0;
 
+  /* About how many bytes the assembler holds: its matrix and search state.
+   * A paused search kept for later (the redesigned GUI's undo history) is
+   * counted by it. */
+  virtual size_t memoryBytes(void) const { return sizeof(*this); }
+
   /* Populate the lazily-filled mutable caches on the shapes shared by every
    * worker, so that a parallel search only ever reads them.
    *
@@ -323,18 +376,26 @@ public:
   static void prewarmSharedShapeCaches(const problem_c & problem);
 
   /* upper bound on worker threads. The count arrives from -t, from
-   * BURRTOOLS_THREADS and from Problem.solve(threads=...), none of which is
-   * otherwise validated, and it is used directly to size a thread vector.
+   * BURRTOOLS_THREADS and from Problem.solve(threads=...), which
+   * solverConfig_t::resolve() lets through up to 4096, and it is used
+   * directly to size a thread vector.
    * constexpr (not const) so odr-use through std::min needs no out-of-line
    * definition -- without it, low-optimization builds (e.g. sanitizers)
    * fail to link.
    */
   static constexpr unsigned int MAX_THREADS = 256;
 
-  /* Thread count and coarse progress, shared by both engines: one
-   * cancellation and progress contract is easier to keep correct than two.
+protected:
+  /* from the constructor: the engines read their toggles from here, never
+   * from the environment; threads (setNumThreads) is the only field that
+   * changes, getSettings() reads them */
+  solverSettings_t settings;
+
+public:
+
+  /* Coarse progress, shared by both engines: one cancellation and progress
+   * contract is easier to keep correct than two.
    */
-  unsigned int numThreads = 0;
 
   /* number of top level tasks the parallel search split itself into, and how
    * many have finished. totalTasks == 0 means "not running in parallel", which
@@ -342,6 +403,20 @@ public:
    */
   std::atomic<size_t> totalTasks{0};
   std::atomic<size_t> completedTasks{0};
+
+  // see setPoolDrainedHook()
+  std::function<void()> poolDrainedHook;
+  void runPoolDrainedHook() {
+    if (poolDrainedHook)
+      poolDrainedHook();
+  }
+
+  // see setPoolSeedHook()
+  std::function<void()> poolSeedHook;
+  void runPoolSeedHook() {
+    if (poolSeedHook)
+      poolSeedHook();
+  }
 
   /* One cancellation contract for all engines.
    *
@@ -375,8 +450,9 @@ public:
   /* serialises the hand off of a finished assembly to the callback */
   mutable std::mutex callbackMutex;
 
-  /* worker count actually used: numThreads, else BURRTOOLS_THREADS, else the
-   * hardware concurrency -- every path clamped to MAX_THREADS
+  /* worker count actually used: the settings' threads, else
+   * the hardware concurrency -- clamped to MAX_THREADS, and at least 1 (a
+   * zero setting means "auto", never "no workers")
    */
   unsigned int getEffectiveThreads(void) const;
 

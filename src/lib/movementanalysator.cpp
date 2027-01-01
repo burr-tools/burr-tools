@@ -19,7 +19,6 @@
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 #include "movementanalysator.h"
-#include "simd_config.h"
 
 #include "bt_assert.h"
 #include "movementcache.h"
@@ -29,6 +28,12 @@
 #include "voxel.h"
 #include "disassemblerhashes.h"
 #include "gridtype.h"
+#include "symmetries.h"
+
+#include <algorithm>
+#include <climits>
+#include <cstdint>
+#include <memory>
 
 #include <string.h>
 #include <bit>
@@ -117,9 +122,6 @@ void movementAnalysator_c::prepareFill(void) {
 #include <arm_neon.h>
 #endif
 
-static bool simdDisabled() {
-  return !SimdConfig::isDisassemblerSimdEnabled();
-}
 
 #if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
 __attribute__((target("avx512f")))
@@ -230,20 +232,6 @@ static void rfw_scalar(unsigned int * block, unsigned int n) {
   }
 }
 
-void movementAnalysator_c::selectKernels(void) {
-
-  use_avx512_kernel = false;
-  use_avx2_kernel = false;
-  use_neon_kernel = false;
-
-#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
-  use_avx512_kernel = __builtin_cpu_supports("avx512f") && !simdDisabled() && SimdConfig::isAvx512Allowed();
-  use_avx2_kernel = __builtin_cpu_supports("avx2") && !simdDisabled();
-#elif defined(__aarch64__) || defined(__ARM_NEON)
-  use_neon_kernel = !simdDisabled();
-#endif
-}
-
 void movementAnalysator_c::closureFull(void) {
 
   const unsigned int n = pieces->size();
@@ -256,7 +244,7 @@ void movementAnalysator_c::closureFull(void) {
 
   /* Roy-Floyd-Warshall all-pairs shortest paths on movement constraints.
    * Planar memory layout enables contiguous vector loads/stores/mins.
-   * Kernel choice was resolved by selectKernels() at run entry. */
+   * Kernel choice was fixed by the constructor, from the settings. */
   for (unsigned int d = 0; d < dirs; d++) {
     // 1. Pack direction d into contiguous planar block
     for (unsigned int y = 0; y < n; y++) {
@@ -534,7 +522,8 @@ bool movementAnalysator_c::checkmovement(unsigned int maxPieces, unsigned int ne
   return true;
 }
 
-movementAnalysator_c::movementAnalysator_c(const problem_c & problem) :
+movementAnalysator_c::movementAnalysator_c(const problem_c & problem, const solverSettings_t & settings,
+                                           std::shared_ptr<rotationContext_c> rotationContext) :
   cache(problem.getPuzzle().getGridType()->getMovementCache(problem)),
   matrix(cache ? cache->numDirections() * problem.getNumberOfPieces() * problem.getNumberOfPieces() : 0, 0),
   movement(problem.getNumberOfPieces()),
@@ -545,7 +534,13 @@ movementAnalysator_c::movementAnalysator_c(const problem_c & problem) :
   prevFill(matrix.size(), 0),
   nodes(std::make_unique<countingNodeHash>()),
   nextstate(-1),
-  maxstep((unsigned int) -1) {
+  maxstep((unsigned int) -1),
+  rotation(std::move(rotationContext)) {
+
+  /* the RFW closure kernel, fixed for the analyser's life */
+  use_avx512_kernel = settings.disassemblerVector && settings.avx512();
+  use_avx2_kernel = settings.disassemblerVector && settings.avx2();
+  use_neon_kernel = settings.disassemblerVector && settings.neon();
 
   /* we assert that there must be a cache, otherwise no disassembly
    * analysis is possible anyway and this should not
@@ -559,9 +554,24 @@ movementAnalysator_c::movementAnalysator_c(const problem_c & problem) :
     for (unsigned int j = 0; j < problem.getPartMaximum(i); j++)
       weights[pc++] = problem.getPartShape(i)->getWeight();
   }
+
+  if (rotation) {
+    rotationProblem = &problem;
+    for (unsigned int i = 0; i < problem.getNumberOfParts(); i++) {
+      partVoxels.push_back(problem.getPartShape(i));
+      for (unsigned int j = 0; j < problem.getPartMaximum(i); j++)
+        piecePart.push_back(i);
+    }
+    /* sized for every orientation up front: callers hold references to
+     * entries of several orientations at once, a later resize would move them */
+    const unsigned int orientations = problem.getPuzzle().getGridType()->getSymmetries()->getNumTransformationsMirror();
+    hotspotCells.assign(partVoxels.size(), std::vector<std::vector<rotationGeometry::cell_t>>(orientations));
+    planeCellCache.assign(partVoxels.size(), std::vector<planeCells_t>(3 * orientations));
+  }
 }
 
 movementAnalysator_c::~movementAnalysator_c() {
+  clearRotations();
   if (prevSearch && prevSearch->decRefCount())
     delete prevSearch;
 }
@@ -734,6 +744,8 @@ void movementAnalysator_c::init_find(disassemblerNode_c * nd, const std::vector<
   searchnode = nd;
   pieces = &pcs;
 
+  clearRotations();
+
   /* when a new search has been started we need to first calculate
    * the movement matrices, this is a table that contains one 2 dimensional
    * matrix for each of the 6 directions where movement is possible
@@ -746,6 +758,25 @@ void movementAnalysator_c::init_find(disassemblerNode_c * nd, const std::vector<
    * "Computer Analysis of All 6 Piece Burrs"
    */
   prepare();
+}
+
+void movementAnalysator_c::noteRemoval(const disassemblerNode_c * n) {
+  if (next_pn > (int)MAX_ROTATION_PIECES)
+    return;
+  uint32_t group = 0;
+  for (int i = 0; i < next_pn; i++)
+    if (n->is_piece_removed(i))
+      group |= 1u << i;
+  removedGroups.push_back(group);
+}
+
+bool movementAnalysator_c::slideIsPartOfRemoval(void) {
+  slidScratch.assign(movement.begin(), movement.end());
+  bool same = checkmovement(next_pn/2, 30000);
+  for (int i = 0; same && i < next_pn; i++)
+    same = (slidScratch[i] != 0) == (movement[i] != 0);
+  std::copy(slidScratch.begin(), slidScratch.end(), movement.begin());
+  return same;
 }
 
 /* at first we check if movement is possible at all in the current direction, if so
@@ -764,6 +795,8 @@ disassemblerNode_c * movementAnalysator_c::find(void) {
         // check, if a single piece can be removed
         if (checkmovement(1, 30000))
           n = newNode(30000);
+        if (n && skipPartialRemovals)
+          noteRemoval(n);
 
         nextpiece++;
         if (nextpiece >= next_pn) {
@@ -779,6 +812,8 @@ disassemblerNode_c * movementAnalysator_c::find(void) {
         // check, if a group of pieces can be removed
         if (checkmovement(next_pn/2, 30000))
           n = newNode(30000);
+        if (n && skipPartialRemovals)
+          noteRemoval(n);
 
         nextpiece++;
         if (nextpiece >= next_pn) {
@@ -793,7 +828,8 @@ disassemblerNode_c * movementAnalysator_c::find(void) {
         break;
       case 2:
         // check, if pieces can be moved
-        if ((nextstep <= maxstep) && checkmovement(next_pn/2, nextstep)) {
+        if ((nextstep <= maxstep) && checkmovement(next_pn/2, nextstep)
+            && !(skipPartialRemovals && slideIsPartOfRemoval())) {
           n = newNode(nextstep);
           bt_assert(n);
 
@@ -863,6 +899,25 @@ disassemblerNode_c * movementAnalysator_c::find(void) {
           } else
             nextstate = state99nextState;
         }
+
+        break;
+
+      case 3:
+        // rotation moves, only when rotation tables were given; without
+        // them this is the end of the search as it always was
+        if (!rotation)
+          return 0;
+
+        if (!rotationsListed) {
+          listRotations();
+          rotationsListed = true;
+        }
+
+        if (nextRotation < rotationNodes.size()) {
+          n = rotationNodes[nextRotation];
+          rotationNodes[nextRotation++] = nullptr;
+        } else
+          nextstate++;
 
         break;
 
@@ -948,10 +1003,6 @@ disassemblerNode_c * movementAnalysator_c::findMatching(disassemblerNode_c * nd,
 
 void movementAnalysator_c::completeFind(disassemblerNode_c * searchnode, const std::vector<unsigned int> & pieces, std::vector<disassemblerNode_c*> * result) {
 
-  /* Same per-run kernel resolution as disassemble(): this is the other
-   * run entry point (used e.g. by the GUI movement browser). */
-  selectKernels();
-
   init_find(searchnode, pieces);
 
   for (unsigned int i = 0; i < result->size(); i++)
@@ -962,12 +1013,15 @@ void movementAnalysator_c::completeFind(disassemblerNode_c * searchnode, const s
 
   maxstep = 1;
 
-  std::vector<disassemblerNode_c*> toremove;
+  /* duplicates are freed only once the search is over, as find() may still
+   * merge with the node it returned last; owned here, so that they are
+   * freed too when find() throws (a bt_assert on a bad hotspot, say) */
+  std::vector<std::unique_ptr<disassemblerNode_c>> toremove;
 
   while ((nd = find()) != 0) {
     for (unsigned int i = 0; i < result->size(); i++) {
       if (*(*result)[i] == *nd) {
-        toremove.push_back(nd);
+        toremove.emplace_back(nd);
         nd = 0;
         break;
       }
@@ -978,8 +1032,587 @@ void movementAnalysator_c::completeFind(disassemblerNode_c * searchnode, const s
   }
 
   maxstep = (unsigned int)-1;
-
-  for (unsigned int i = 0; i < toremove.size(); i++)
-    delete toremove[i];
 }
 
+
+/* ---------------------------------------------------------------------------
+ * Rotation moves (design/2026-10-19-rotation-moves.md)
+ * ------------------------------------------------------------------------ */
+
+const std::vector<rotationGeometry::cell_t> &
+movementAnalysator_c::cellsAroundHotspot(unsigned int part, unsigned int trans) {
+
+  bt_assert(part < hotspotCells.size());
+
+  std::vector<std::vector<rotationGeometry::cell_t>> & byTrans = hotspotCells[part];
+  bt_assert(trans < byTrans.size());
+
+  /* a piece has at least one cube, so empty means not computed yet */
+  std::vector<rotationGeometry::cell_t> & cells = byTrans[trans];
+  if (cells.empty()) {
+    std::unique_ptr<voxel_c> v(rotationProblem->getPuzzle().getGridType()->getVoxel(*partVoxels[part]));
+    bt_assert2(v->transform(trans));
+    for (unsigned int z = 0; z < v->getZ(); z++)
+      for (unsigned int y = 0; y < v->getY(); y++)
+        for (unsigned int x = 0; x < v->getX(); x++)
+          if (v->isFilled(x, y, z))
+            cells.push_back({ (int)x - v->getHx(), (int)y - v->getHy(), (int)z - v->getHz() });
+  }
+
+  return cells;
+}
+
+void movementAnalysator_c::clearRotations(void) {
+  for (disassemblerNode_c * n : rotationNodes)
+    if (n && n->decRefCount())
+      delete n;
+  rotationNodes.clear();
+  nextRotation = 0;
+  rotationsListed = false;
+  removedGroups.clear();
+}
+
+namespace {
+
+/* The cells of all pieces of a search node and which piece owns which cell,
+ * as a dense map over their bounding box. */
+class ownerMap_c {
+
+  public:
+
+    ownerMap_c(const std::vector<std::vector<rotationGeometry::cell_t>> & world) {
+      bool first = true;
+      for (const auto & cells : world)
+        for (const rotationGeometry::cell_t & c : cells) {
+          if (first) {
+            x0 = x1 = c.x; y0 = y1 = c.y; z0 = z1 = c.z;
+            first = false;
+          }
+          x0 = std::min(x0, c.x); x1 = std::max(x1, c.x);
+          y0 = std::min(y0, c.y); y1 = std::max(y1, c.y);
+          z0 = std::min(z0, c.z); z1 = std::max(z1, c.z);
+        }
+      sx = x1 - x0 + 1;
+      sy = y1 - y0 + 1;
+      owner.assign((size_t)sx * sy * (z1 - z0 + 1), -1);
+      for (size_t i = 0; i < world.size(); i++)
+        for (const rotationGeometry::cell_t & c : world[i])
+          owner[((size_t)(c.z - z0) * sy + (c.y - y0)) * sx + (c.x - x0)] = (int8_t)i;
+    }
+
+    /** the piece at the cell, -1 for none */
+    int operator()(int x, int y, int z) const {
+      if (x < x0 || y < y0 || z < z0 || x > x1 || y > y1 || z > z1)
+        return -1;
+      return owner[((size_t)(z - z0) * sy + (y - y0)) * sx + (x - x0)];
+    }
+
+  private:
+
+    int x0 = 0, y0 = 0, z0 = 0, x1 = 0, y1 = 0, z1 = 0, sx = 0, sy = 0;
+    std::vector<int8_t> owner;
+};
+
+}
+
+/* The pivots at which piece j blocks piece i on every path, relative to i's
+ * hotspot. Blocking is pairwise between cubes: a static cube s blocks a
+ * moving cube m at pivot P iff s - P is in blockedOnAllPaths(m - P), i.e.
+ * iff m - P is in pivotsBlockedAt(s - m). So the set is the union, over the
+ * cube pairs in a common layer, of m - pivotsBlockedAt(s - m). */
+const rotationPivotSet_t *
+movementAnalysator_c::blockingPivots(unsigned int i, unsigned int j, unsigned int axis, unsigned int sense) {
+
+  const unsigned int partI = piecePart[(*pieces)[i]], partJ = piecePart[(*pieces)[j]];
+  const unsigned int transI = searchnode->getTrans(i), transJ = searchnode->getTrans(j);
+  const int dx = searchnode->getX(j) - searchnode->getX(i);
+  const int dy = searchnode->getY(j) - searchnode->getY(i);
+  const int dz = searchnode->getZ(j) - searchnode->getZ(i);
+
+  /* parts get 24 bits each, orientations 8, offsets 16 */
+  const rotationPairKey_t key = {
+    ((uint64_t)partI << 40) | ((uint64_t)partJ << 16) | (transI << 8) | transJ,
+    ((uint64_t)(uint16_t)dx << 32) | ((uint64_t)(uint16_t)dy << 16) | (uint16_t)dz |
+      ((uint64_t)axis << 48) | ((uint64_t)sense << 50)
+  };
+
+  auto found = localPairs.find(key);
+  if (found != localPairs.end())
+    return found->second;
+
+  const rotationPivotSet_t * shared;
+  if (rotation->lookup(key, &shared)) {
+    localPairBytes += LOCAL_NODE_BYTES;
+    return localPairs[key] = shared;
+  }
+
+  std::unique_ptr<rotationPivotSet_t> set = computeBlockingPivots(i, j, axis, sense);
+  const rotationPivotSet_t * stored = rotation->store(key, set);
+  /* store() hands the set back when the shared cache is full (and returns
+   * it), or when another worker stored this key first (and returns that
+   * one's); only the first case needs keeping, the duplicate goes */
+  if (set && stored == set.get()) {
+    localPairBytes += set->bytes();
+    ownPairs.push_back(std::move(set));
+  }
+  localPairBytes += LOCAL_NODE_BYTES;
+  return localPairs[key] = stored;
+}
+
+/* The computation behind blockingPivots, for a pair not in any cache. */
+std::unique_ptr<rotationPivotSet_t>
+movementAnalysator_c::computeBlockingPivots(unsigned int i, unsigned int j, unsigned int axis, unsigned int sense) {
+
+  const unsigned int partI = piecePart[(*pieces)[i]], partJ = piecePart[(*pieces)[j]];
+  const unsigned int transI = searchnode->getTrans(i), transJ = searchnode->getTrans(j);
+  const int dx = searchnode->getX(j) - searchnode->getX(i);
+  const int dy = searchnode->getY(j) - searchnode->getY(i);
+  const int dz = searchnode->getZ(j) - searchnode->getZ(i);
+  const rotationGeometry::rotationTables_c & tables = rotation->closureTables();
+  const bool endPose = rotation->endPoseClosure();
+
+  const planeCells_t & pi = planeCells(partI, transI, axis);
+  const planeCells_t & pj = planeCells(partJ, transJ, axis);
+  const int reach = 2 * tables.getRadius();
+
+  /* j's cubes are offset by the hotspots' difference */
+  int du, dv;
+  rotationGeometry::inPlaneDoubled(dx, dy, dz, axis, &du, &dv);
+  const int da = rotationGeometry::axialCoordinate(dx, dy, dz, axis);
+
+  /* Only pivots within the tables' reach of every cube of i matter: at any
+   * other pivot i cannot turn at all. A piece wider than that never turns. */
+  const int qu0 = pi.umax - reach, qu1 = pi.umin + reach;
+  const int qv0 = pi.vmax - reach, qv1 = pi.vmin + reach;
+  if (qu0 > qu1 || qv0 > qv1)
+    return nullptr;
+
+  pivotScratch.clear();
+  int minU = INT_MAX, maxU = INT_MIN, minV = INT_MAX, maxV = INT_MIN;
+
+  /* pair up the cubes layer by layer; both lists are sorted by layer */
+  auto mi = pi.cubes.begin(), mj = pj.cubes.begin();
+  while (mi != pi.cubes.end() && mj != pj.cubes.end()) {
+    if (mi->layer < mj->layer + da) { ++mi; continue; }
+    if (mj->layer + da < mi->layer) { ++mj; continue; }
+
+    const int layer = mi->layer;
+    auto ei = mi, ej = mj;
+    while (ei != pi.cubes.end() && ei->layer == layer) ++ei;
+    while (ej != pj.cubes.end() && ej->layer + da == layer) ++ej;
+
+    auto block = [&](int qu, int qv) {
+      if (qu < qu0 || qu > qu1 || qv < qv0 || qv > qv1)
+        return;
+      minU = std::min(minU, qu); maxU = std::max(maxU, qu);
+      minV = std::min(minV, qv); maxV = std::max(maxV, qv);
+      pivotScratch.push_back({ qu, qv });
+    };
+
+    for (auto m = mi; m != ei; ++m)
+      for (auto c = mj; c != ej; ++c) {
+        const int su = c->u + du - m->u, sv = c->v + dv - m->v;
+        if (endPose) {
+          /* slow: only where i's cube turns onto j's */
+          int ou, ov;
+          if (rotationGeometry::endPosePivot(sense, su, sv, &ou, &ov))
+            block(m->u - ou, m->v - ov);
+        } else
+          for (const auto & [ou, ov] : tables.pivotsBlockedAt(sense, su, sv))
+            block(m->u - ou, m->v - ov);
+      }
+
+    mi = ei;
+    mj = ej;
+  }
+
+  if (pivotScratch.empty())
+    return nullptr;
+
+  /* the set stores its box in 16 bits; a hotspot far from the shape (an
+   * unchecked one from a file) could put it outside */
+  if (minU < INT16_MIN || minV < INT16_MIN || maxU - minU >= INT16_MAX || maxV - minV >= INT16_MAX ||
+      maxU > INT16_MAX || maxV > INT16_MAX)
+    bt_te("blockingPivots: pivot offsets beyond the 16-bit range");
+
+  auto set = std::make_unique<rotationPivotSet_t>();
+  set->u0 = (int16_t)minU;
+  set->v0 = (int16_t)minV;
+  set->width = (int16_t)(maxU - minU + 1);
+  set->height = (int16_t)(maxV - minV + 1);
+  set->bits.assign(((size_t)set->width * set->height + 63) / 64, 0);
+  for (const auto & [qu, qv] : pivotScratch) {
+    const size_t b = (size_t)(qu - minU) * set->height + (qv - minV);
+    set->bits[b >> 6] |= uint64_t(1) << (b & 63);
+  }
+  return set;
+}
+
+const movementAnalysator_c::planeCells_t &
+movementAnalysator_c::planeCells(unsigned int part, unsigned int trans, unsigned int axis) {
+
+  std::vector<planeCells_t> & byTrans = planeCellCache[part];
+  bt_assert(3 * trans + axis < byTrans.size());
+
+  planeCells_t & pc = byTrans[3 * trans + axis];
+  if (pc.cubes.empty()) {
+    pc.umin = pc.vmin = INT_MAX;
+    pc.umax = pc.vmax = INT_MIN;
+    for (const rotationGeometry::cell_t & c : cellsAroundHotspot(part, trans)) {
+      planeCells_t::cube_t q;
+      q.layer = rotationGeometry::axialCoordinate(c.x, c.y, c.z, axis);
+      rotationGeometry::inPlaneDoubled(c.x, c.y, c.z, axis, &q.u, &q.v);
+      pc.umin = std::min(pc.umin, q.u); pc.umax = std::max(pc.umax, q.u);
+      pc.vmin = std::min(pc.vmin, q.v); pc.vmax = std::max(pc.vmax, q.v);
+      pc.cubes.push_back(q);
+    }
+    std::stable_sort(pc.cubes.begin(), pc.cubes.end());
+  }
+
+  return pc;
+}
+
+namespace {
+
+/* The groups that may turn, given for every piece the pieces that block it
+ * on every path: unions of the closures of single pieces under "blocked
+ * by", leaving out every closure that needs a piece outside covered (see
+ * outOfReachMayTurn), and the group of all pieces (nothing moves relative
+ * to anything). With very many distinct closures the pieces are loose and
+ * only the single closures are returned; tooManyClosures says so, as
+ * unions may have turned. */
+std::vector<uint32_t> closedGroups(const std::vector<uint32_t> & blockers, uint32_t covered, unsigned int pn,
+                                   bool * tooManyClosures) {
+
+  const uint32_t forbidden = ~covered;
+  const uint32_t all = (pn == 32) ? ~0u : (1u << pn) - 1;
+  std::vector<uint32_t> seeds;
+  for (unsigned int i = 0; i < pn; i++) {
+    if (!(covered & (1u << i)))
+      continue;
+    uint32_t c = 1u << i, todo = c;
+    while (todo && !(c & forbidden)) {
+      unsigned int j = std::countr_zero(todo);
+      todo &= todo - 1;
+      uint32_t add = blockers[j] & ~c;
+      c |= add;
+      todo |= add;
+    }
+    if (!(c & forbidden) && c != all)
+      seeds.push_back(c);
+  }
+  std::sort(seeds.begin(), seeds.end());
+  seeds.erase(std::unique(seeds.begin(), seeds.end()), seeds.end());
+
+  if (seeds.size() > 16) {
+    *tooManyClosures = true;
+    return seeds;
+  }
+
+  std::vector<uint32_t> groups;
+  for (uint32_t sel = 1; sel < (1u << seeds.size()); sel++) {
+    uint32_t group = 0;
+    for (size_t b = 0; b < seeds.size(); b++)
+      if (sel & (1u << b))
+        group |= seeds[b];
+    if (group != all)
+      groups.push_back(group);
+  }
+  std::sort(groups.begin(), groups.end());
+  groups.erase(std::unique(groups.begin(), groups.end()), groups.end());
+  return groups;
+}
+
+/* Whether a proper group holding a piece out of the tables' reach may turn
+ * at this pivot, which the search then skipped. relation: for every piece
+ * the pieces it cannot turn without, a necessary condition for a turn (the
+ * tables' "blocks on every path" where they reach, and for every piece "a
+ * cube of it turns onto a cube of the other", which no motion avoids).
+ * Every proper group closed under it leaves out some piece e and every
+ * piece that needs e, so it lies within all but those; it is enough to ask
+ * these largest ones whether they hold a piece out of reach and have the
+ * pivot in their footprint (inFootprint). The relation knows less than
+ * the full tables would, so this can over-report, never miss. */
+template <class footprint_t>
+bool outOfReachMayTurn(const std::vector<uint32_t> & relation, uint32_t uncovered, uint32_t all, unsigned int pn,
+                       const footprint_t & inFootprint) {
+  for (unsigned int e = 0; e < pn; e++) {
+    uint32_t needE = 1u << e;
+    for (bool grown = true; grown; ) {
+      grown = false;
+      for (unsigned int k = 0; k < pn; k++)
+        if (!(needE & (1u << k)) && (relation[k] & needE)) {
+          needE |= 1u << k;
+          grown = true;
+        }
+    }
+    const uint32_t group = all & ~needE;
+    if ((group & uncovered) && inFootprint(group))
+      return true;
+  }
+  return false;
+}
+
+}
+
+/* The node reached by turning the pieces of group about the doubled
+ * in-plane pivot (pu, pv) by a quarter in sense ^ inverse: along path
+ * number path of the family of sense, or, when inverse, while the other
+ * pieces follow that path relative to them. */
+void movementAnalysator_c::addRotationNode(uint32_t group, unsigned int axis, unsigned int sense,
+                                           int pu, int pv, int path, bool inverse) {
+
+  const symmetries_c * sym = rotationProblem->getPuzzle().getGridType()->getSymmetries();
+  const unsigned int pn = pieces->size();
+  int hx, hy, hz;
+  rotationGeometry::pivotOf(axis, pu, pv, &hx, &hy, &hz);
+
+  disassemblerNode_c * n = new disassemblerNode_c(pn, searchnode,
+      disassemblerNode_c::ROTATION_DIR_BASE + 4 * axis + 2 * (inverse ? 1 : 0) + sense, path);
+  const unsigned int turn = sense ^ (inverse ? 1 : 0);
+  for (unsigned int i = 0; i < pn; i++) {
+    int x = searchnode->getX(i), y = searchnode->getY(i), z = searchnode->getZ(i);
+    unsigned char t = (unsigned char)searchnode->getTrans(i);
+    if (group & (1u << i)) {
+      rotationGeometry::turnAbout(&x, &y, &z, hx, hy, hz, axis, turn);
+      t = sym->transAdd(t, rotationGeometry::quarterTurnTrans(axis, turn));
+      /* the brick grid has all 24 orientations, so a turn always has one */
+      bt_assert(t != TND);
+      /* states hold canonical orientations (see rotationContext_c) */
+      const rotationContext_c::canonical_t c = rotation->canonical((*pieces)[i], t);
+      x += c.dx;
+      y += c.dy;
+      z += c.dz;
+      t = c.trans;
+    }
+    n->set(i, x, y, z, t);
+  }
+  n->setRotation(pu, pv, group);
+  rotationNodes.push_back(n);
+}
+
+/* Generate every rotation move of the search node.
+ *
+ * Groups: any group but all pieces. Piece 0 stays in place in every state
+ * (which keeps the states canonical), so a group with piece 0 is recorded
+ * as the rest turning the other way, following the path inverted: the same
+ * relative motion. It still has to be searched as a group of its own,
+ * because the rest is generally not in the path family (a shift turns
+ * along with an inverted wiggle or slide) and pivots and reach are judged
+ * on the turning group's footprint. Blocking is pairwise -- along a fixed path every cube pair
+ * collides or not on its own -- so, like Bill Cutler's movement matrices
+ * for translations, for each axis, pivot and sense we know which pieces
+ * block which on every path of the family (this includes landing on
+ * another piece; see blockingPivots). A group can only turn if it contains
+ * every piece that blocks one of its members, i.e. if it is closed under
+ * that relation, and every closed group is a union of closures of single
+ * pieces. So only unions of closures are checked path by path against the
+ * tables. That yields exactly the moves of an exhaustive enumeration: a
+ * group that can turn on some path is closed under "blocks on every path".
+ * Except with more than 16 distinct closures, where only the closures
+ * themselves are tried, not their unions (SKIP_GROUPS reports it).
+ *
+ * Modes (rotationMode_e): fast takes the relation from the model's tables.
+ * Balanced from its gate tables, the model's with more play
+ * (rotationContext_c::closureTables), which block less, so more groups are
+ * checked; a turn no family path clears at the model's play but one clears
+ * at the gate's is handed to the planner, which looks for any motion at
+ * the model's play (rotationContext_c::plannedPath). Slow needs no second
+ * tables: its relation is only "a cube of i turns onto a cube of j"
+ * (rotationGeometry::endPosePivot), which no motion can avoid, so the
+ * groups are exactly those with a free end pose, and every turn of them no
+ * family path clears goes to the planner.
+ *
+ * Pivots: cube centres and cube corners within the turning group's
+ * footprint; edge midpoints cannot map the lattice onto itself. */
+void movementAnalysator_c::listRotations(void) {
+
+  using rotationGeometry::cell_t;
+
+  const unsigned int pn = pieces->size();
+
+  if (pn < 2)
+    return;
+  if (pn > MAX_ROTATION_PIECES) {
+    rotation->noteSkipped(rotationContext_c::SKIP_PIECES);
+    return;
+  }
+
+  const rotationGeometry::rotationTables_c & tables = rotation->tables();
+  /* balanced takes the groups from its gate tables, see above */
+  const rotationGeometry::rotationTables_c & closure = rotation->closureTables();
+  /* both are asked for with the problem's radius, but either may come from
+   * the cache with a larger one: only cubes both cover can be looked up, and
+   * only within the problem's radius, so that the turns found do not depend
+   * on which tables earlier solves left in the cache */
+  const int reach = 2 * std::min({ rotation->radius(), tables.getRadius(), closure.getRadius() });
+  const uint32_t all = (pn == 32) ? ~0u : (1u << pn) - 1;
+
+  std::vector<std::vector<cell_t>> world(pn);
+  for (unsigned int i = 0; i < pn; i++)
+    for (const cell_t & c : cellsAroundHotspot(piecePart[(*pieces)[i]], searchnode->getTrans(i)))
+      world[i].push_back({ searchnode->getX(i) + c.x, searchnode->getY(i) + c.y, searchnode->getZ(i) + c.z });
+  const ownerMap_c ownerAt(world);
+
+  std::vector<cell_t> moving, stat;
+  std::vector<uint32_t> blockers(pn), relation(pn);
+  std::vector<const rotationPivotSet_t *> pairs(pn * pn);
+
+  for (unsigned int axis = 0; axis < 3; axis++) {
+
+    /* in-plane doubled footprint and hotspot of every piece */
+    std::vector<int> umin(pn, INT_MAX), umax(pn, INT_MIN), vmin(pn, INT_MAX), vmax(pn, INT_MIN), hu(pn), hv(pn);
+    for (unsigned int i = 0; i < pn; i++) {
+      rotationGeometry::inPlaneDoubled(searchnode->getX(i), searchnode->getY(i), searchnode->getZ(i), axis, &hu[i], &hv[i]);
+      for (const cell_t & c : world[i]) {
+        int u, v;
+        rotationGeometry::inPlaneDoubled(c.x, c.y, c.z, axis, &u, &v);
+        umin[i] = std::min(umin[i], u); umax[i] = std::max(umax[i], u);
+        vmin[i] = std::min(vmin[i], v); vmax[i] = std::max(vmax[i], v);
+      }
+    }
+    /* pivots: within the footprint of the pieces */
+    const int pumin = *std::min_element(umin.begin(), umin.end()) - 1;
+    const int pumax = *std::max_element(umax.begin(), umax.end()) + 1;
+    const int pvmin = *std::min_element(vmin.begin(), vmin.end()) - 1;
+    const int pvmax = *std::max_element(vmax.begin(), vmax.end()) + 1;
+    /* the pivot (pu, pv) lies in the group's footprint, or next to it */
+    auto inFootprintOf = [&](uint32_t group, int pu, int pv) {
+      int gumin = INT_MAX, gumax = INT_MIN, gvmin = INT_MAX, gvmax = INT_MIN;
+      for (uint32_t m = group; m; m &= m - 1) {
+        const unsigned int i = std::countr_zero(m);
+        gumin = std::min(gumin, umin[i]); gumax = std::max(gumax, umax[i]);
+        gvmin = std::min(gvmin, vmin[i]); gvmax = std::max(gvmax, vmax[i]);
+      }
+      return pu >= gumin - 1 && pu <= gumax + 1 && pv >= gvmin - 1 && pv <= gvmax + 1;
+    };
+
+    for (unsigned int sense = 0; sense < 2; sense++) {
+
+      /* make room before filling pairs, never while: clearing frees the
+       * sets of ownPairs that pairs may already point to */
+      if (localPairBytes > MAX_LOCAL_BYTES) {
+        localPairs.clear();
+        ownPairs.clear();
+        localPairBytes = 0;
+      }
+      for (unsigned int i = 0; i < pn; i++)
+        for (unsigned int j = 0; j < pn; j++)
+          pairs[i * pn + j] = (i == j) ? nullptr : blockingPivots(i, j, axis, sense);
+
+      for (int pu = pumin; pu <= pumax; pu++)
+        for (int pv = pvmin; pv <= pvmax; pv++) {
+
+          /* edge-midpoint pivots cannot map the lattice onto itself */
+          if ((pu ^ pv) & 1)
+            continue;
+
+          /* pieces with cubes beyond the tables' radius cannot turn here:
+           * skip, never guess */
+          uint32_t covered = 0;
+          for (unsigned int i = 0; i < pn; i++)
+            if (umax[i] - pu <= reach && pu - umin[i] <= reach && vmax[i] - pv <= reach && pv - vmin[i] <= reach)
+              covered |= 1u << i;
+          for (unsigned int i = 0; i < pn; i++) {
+            blockers[i] = 0;
+            for (unsigned int j = 0; j < pn; j++)
+              if (pairs[i * pn + j] && pairs[i * pn + j]->test(pu - hu[i], pv - hv[i]))
+                blockers[i] |= 1u << j;
+          }
+
+          int hx, hy, hz;
+          rotationGeometry::pivotOf(axis, pu, pv, &hx, &hy, &hz);
+
+          /* The groups with a piece out of reach are skipped (closedGroups
+           * starts only from covered pieces). Reported only if one may
+           * turn: what the tables cannot say about those pieces, the end
+           * pose does. Once a piece has slid out, it is out of reach from
+           * the far side's pivots, where its turned cubes mostly land on
+           * other pieces. */
+          if (const uint32_t uncovered = all & ~covered) {
+            for (unsigned int i = 0; i < pn; i++) {
+              relation[i] = blockers[i];
+              for (const cell_t & c : world[i]) {
+                cell_t e = c;
+                rotationGeometry::turnAbout(&e.x, &e.y, &e.z, hx, hy, hz, axis, sense);
+                const int o = ownerAt(e.x, e.y, e.z);
+                if (o >= 0 && o != (int)i)
+                  relation[i] |= 1u << o;
+              }
+            }
+            if (outOfReachMayTurn(relation, uncovered, all, pn,
+                                  [&](uint32_t group) { return inFootprintOf(group, pu, pv); }))
+              rotation->noteSkipped(rotationContext_c::SKIP_RADIUS);
+          }
+          if (!covered)
+            continue;
+
+          bool tooManyClosures = false;
+          const std::vector<uint32_t> groups = closedGroups(blockers, covered, pn, &tooManyClosures);
+          if (tooManyClosures)
+            rotation->noteSkipped(rotationContext_c::SKIP_GROUPS);
+
+          for (uint32_t group : groups) {
+
+            if (!inFootprintOf(group, pu, pv))
+              continue;
+
+            /* a group that can come out is that one removal (or the rest
+             * against it, the same motion): not also a turn at every pivot
+             * it reaches (skipPartialRemovals) */
+            if (skipPartialRemovals && std::any_of(removedGroups.begin(), removedGroups.end(), [&](uint32_t r) {
+                  return r == group || r == (all & ~group);
+                }))
+              continue;
+
+            /* the end pose is free by closure; it must change something */
+            bool unchanged = true;
+            for (uint32_t m = group; m && unchanged; m &= m - 1) {
+              const unsigned int i = std::countr_zero(m);
+              for (const cell_t & c : world[i]) {
+                cell_t e = c;
+                rotationGeometry::turnAbout(&e.x, &e.y, &e.z, hx, hy, hz, axis, sense);
+                if (ownerAt(e.x, e.y, e.z) != (int)i) {
+                  unchanged = false;
+                  break;
+                }
+              }
+            }
+            if (unchanged)
+              continue;
+
+            moving.clear();
+            for (uint32_t m = group; m; m &= m - 1) {
+              const auto & cells = world[std::countr_zero(m)];
+              moving.insert(moving.end(), cells.begin(), cells.end());
+            }
+
+            auto isStatic = [&](int x, int y, int z) {
+              const int o = ownerAt(x, y, z);
+              return o >= 0 && !((group >> o) & 1u);
+            };
+            auto buildStat = [&]() -> const std::vector<cell_t> & {
+              stat.clear();
+              for (uint32_t m = all & ~group; m; m &= m - 1) {
+                const auto & cells = world[std::countr_zero(m)];
+                stat.insert(stat.end(), cells.begin(), cells.end());
+              }
+              return stat;
+            };
+            const int path = rotation->turnPath(moving, isStatic, buildStat, axis, hx, hy, hz, sense);
+            if (path < 0)
+              continue;
+
+            if (!(group & 1u))
+              addRotationNode(group, axis, sense, pu, pv, path, false);
+            else if ((unsigned int)path < tables.size() && tables.table(sense, path).getSpec().kind == rotationGeometry::PATH_PURE) {
+              /* the inverse of a pure turn is the pure turn the other way */
+              bt_assert(tables.table(sense ^ 1, 0).getSpec().kind == rotationGeometry::PATH_PURE);
+              addRotationNode(all & ~group, axis, sense ^ 1, pu, pv, 0, false);
+            } else
+              addRotationNode(all & ~group, axis, sense, pu, pv, path, true);
+          }
+        }
+    }
+  }
+}

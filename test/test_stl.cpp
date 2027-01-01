@@ -361,6 +361,30 @@ TEST_CASE("stl export: a two-cell shape encloses more volume than a one-cell sha
   REQUIRE(two > one * 1.5);
 }
 
+TEST_CASE("stl export: several shapes in one file are exactly the shapes written one by one",
+          "[stl]") {
+  /* the assembled-solution export: every piece meshed on its own into one
+     file, so the file holds each piece's triangles, none merged away */
+  TempDir dir;
+
+  gridType_c gt(gridType_c::GT_BRICKS);
+  std::unique_ptr<voxel_c> one = unitCell(gt), two = domino(gt);
+
+  stlExporter_0_c exp;
+  exp.setBinaryMode(true);
+
+  exp.write(dir.file("one.stl").c_str(), *one);
+  exp.write(dir.file("two.stl").c_str(), *two);
+  exp.write(dir.file("both.stl").c_str(), std::vector<const voxel_c *>{ one.get(), two.get() });
+
+  const StlMesh a = readBinaryStl(slurp(dir.file("one.stl")));
+  const StlMesh b = readBinaryStl(slurp(dir.file("two.stl")));
+  const StlMesh both = readBinaryStl(slurp(dir.file("both.stl")));
+
+  REQUIRE(both.triangles.size() == a.triangles.size() + b.triangles.size());
+  REQUIRE(stlVolume(both) == Approx(stlVolume(a) + stlVolume(b)));
+}
+
 TEST_CASE("stl export: the solid name is the file's base name on every platform", "[stl]") {
   TempDir dir;
   const std::string path = dir.file("named.stl");
@@ -606,4 +630,143 @@ TEST_CASE("stl export: the coplanar merge the writer runs changes nothing for th
          obligation whether or not it reduces anything */
       REQUIRE(volume(*merged) == Approx(volume(*raw)).epsilon(1e-3));
     }
+}
+
+TEST_CASE("volume: an empty mesh has none", "[stl]") {
+  /* the mesh of an empty shape: there is no vertex to measure from, which
+     the STL export dialogs' status line used to crash on */
+  Polyhedron empty;
+  REQUIRE(volume(empty) == 0);
+}
+
+/* ------------------------------------------------------------------ */
+/* bevel and offset from the rotation model                            */
+/* ------------------------------------------------------------------ */
+
+TEST_CASE("stl export: the cube exporter takes bevel and offset from a rotation model",
+          "[stl][rotations]") {
+  gridType_c cubes(gridType_c::GT_BRICKS);
+  std::unique_ptr<stlExporter_c> stl(cubes.getStlExporter());
+  enum { UNIT = 0, UNIT_Y = 1, BEVEL = 3, OFFSET = 4 };
+
+  /* the model's play is the gap between cubes, the offset each face's */
+  REQUIRE(stl->followModel({ 0.081, 0.032 }));
+  CHECK(stl->followsModel());
+  CHECK(stl->getParameter(OFFSET) == Approx(0.405));
+  CHECK(stl->getParameter(BEVEL) == Approx(0.32));
+  REQUIRE(stl->currentModel());
+  CHECK(stl->currentModel()->play == Approx(0.081));
+  CHECK(stl->currentModel()->chamfer == Approx(0.032));
+
+  /* the parameters follow the unit size... */
+  stl->setParameter(UNIT, 20);
+  CHECK(stl->getParameter(OFFSET) == Approx(0.81));
+  CHECK(stl->getParameter(BEVEL) == Approx(0.64));
+  /* ...and setting one to its value again keeps them following */
+  stl->setParameter(BEVEL, stl->getParameter(BEVEL));
+  CHECK(stl->followsModel());
+
+  /* until one is set by hand */
+  stl->setParameter(OFFSET, 0.2);
+  CHECK_FALSE(stl->followsModel());
+  stl->setParameter(UNIT, 10);
+  CHECK(stl->getParameter(OFFSET) == Approx(0.2));
+  CHECK(stl->currentModel()->play == Approx(0.04));
+
+  /* stretched units make no cubes */
+  stl->setParameter(UNIT_Y, 12);
+  CHECK_FALSE(stl->currentModel());
+}
+
+TEST_CASE("stl export: only the cube grid's exporter follows a rotation model", "[stl][rotations]") {
+  for (gridType_c::gridType t : { gridType_c::GT_RHOMBIC, gridType_c::GT_TETRA_OCTA,
+                                  gridType_c::GT_TRIANGULAR_PRISM, gridType_c::GT_SPHERES }) {
+    gridType_c grid(t);
+    std::unique_ptr<stlExporter_c> stl(grid.getStlExporter());
+    if (!stl)
+      continue;
+    INFO("grid " << t);
+    CHECK_FALSE(stl->followModel({ 0.081, 0.032 }));
+    CHECK_FALSE(stl->currentModel());
+  }
+}
+
+TEST_CASE("stl look: the cube grid draws pieces of the rotation model's play and bevel",
+          "[stl][rotations]") {
+  gridType_c cubes(gridType_c::GT_BRICKS);
+  std::unique_ptr<voxel_c> v(cubes.getVoxel(1, 1, 1, voxel_c::VX_FILLED));
+
+  auto lowest = [](const Polyhedron & p) {
+    double lo = 1e9;
+    for (auto it = p.vBegin(); it != p.vEnd(); ++it)
+      lo = std::min(lo, double((*it)->position().x()));
+    return lo;
+  };
+
+  /* each face play / 2 into its cell, whatever the view's own gap is */
+  const std::unique_ptr<Polyhedron> wide(v->getSTLMeshFor({ 0.2, 0.05 }));
+  const std::unique_ptr<Polyhedron> tight(v->getSTLMeshFor({ 0.02, 0.05 }));
+  REQUIRE(wide);
+  REQUIRE(tight);
+  CHECK(lowest(*wide) == Approx(0.1).margin(1e-6));
+  CHECK(lowest(*tight) == Approx(0.01).margin(1e-6));
+  CHECK(volume(*wide) < volume(*tight));
+}
+
+TEST_CASE("legacy look: the cube grid draws pieces of the rotation model's play and bevel",
+          "[stl][rotations]") {
+  gridType_c cubes(gridType_c::GT_BRICKS);
+  std::unique_ptr<voxel_c> v(cubes.getVoxel(1, 1, 1, voxel_c::VX_FILLED));
+
+  auto range = [](const Polyhedron & p, int axis) {
+    double lo = 1e9, hi = -1e9;
+    for (auto it = p.vBegin(); it != p.vEnd(); ++it) {
+      const double c = axis == 0 ? (*it)->position().x() : axis == 1 ? (*it)->position().y() : (*it)->position().z();
+      lo = std::min(lo, c);
+      hi = std::max(hi, c);
+    }
+    return std::make_pair(lo, hi);
+  };
+
+  /* each face play / 2 into its cell, where the drawing mesh's own is 0.005 */
+  const std::unique_ptr<Polyhedron> plain(v->getDrawingMesh());
+  const std::unique_ptr<Polyhedron> wide(v->getDrawingMeshFor({ 0.2, 0.05 }));
+  const std::unique_ptr<Polyhedron> tight(v->getDrawingMeshFor({ 0.02, 0.05 }));
+  REQUIRE(plain);
+  REQUIRE(wide);
+  REQUIRE(tight);
+  for (int axis = 0; axis < 3; axis++) {
+    CHECK(range(*plain, axis).first == Approx(0.005).margin(1e-6));
+    CHECK(range(*wide, axis).first == Approx(0.1).margin(1e-6));
+    CHECK(range(*wide, axis).second == Approx(0.9).margin(1e-6));
+    CHECK(range(*tight, axis).first == Approx(0.01).margin(1e-6));
+  }
+
+  /* the bevel: a face's corner moves in by it along both of its edges, so
+   * no vertex lies on two faces' planes at once */
+  const std::unique_ptr<Polyhedron> sharp(v->getDrawingMeshFor({ 0.02, 0.0 }));
+  REQUIRE(sharp);
+  auto corners = [](const Polyhedron & p, double at) {
+    int n = 0;
+    for (auto it = p.vBegin(); it != p.vEnd(); ++it) {
+      const auto & q = (*it)->position();
+      if (std::fabs(q.x() - at) < 1e-6 && std::fabs(q.y() - at) < 1e-6 && std::fabs(q.z() - at) < 1e-6)
+        n++;
+    }
+    return n;
+  };
+  CHECK(corners(*sharp, 0.01) > 0);
+  CHECK(corners(*tight, 0.01) == 0);
+
+  /* other grids have no rotation moves: their own drawing mesh */
+  gridType_c prisms(gridType_c::GT_TRIANGULAR_PRISM);
+  std::unique_ptr<voxel_c> r(prisms.getVoxel(2, 1, 1, voxel_c::VX_FILLED));
+  const std::unique_ptr<Polyhedron> own(r->getDrawingMesh());
+  const std::unique_ptr<Polyhedron> forModel(r->getDrawingMeshFor({ 0.2, 0.05 }));
+  REQUIRE(own);
+  REQUIRE(forModel);
+  for (int axis = 0; axis < 3; axis++) {
+    CHECK(range(*own, axis).first == Approx(range(*forModel, axis).first));
+    CHECK(range(*own, axis).second == Approx(range(*forModel, axis).second));
+  }
 }

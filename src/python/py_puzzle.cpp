@@ -1,6 +1,7 @@
 #include "py_puzzle.h"
 #include "py_shape.h"
 #include "lib/puzzle.h"
+#include "lib/rotationtables.h"
 #include "lib/problem.h"
 #include "lib/gridtype.h"
 #include "lib/voxel.h"
