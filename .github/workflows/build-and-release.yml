@@ -362,6 +362,7 @@ jobs:
             - 'scripts/linux-release.Dockerfile'
             - 'scripts/package-qt.sh'
             - 'scripts/make-macos-app.sh'
+            - 'licenses/**'
             - 'scripts/package-release.sh'
             - 'scripts/create-macos-bundle.sh'
             - '.github/workflows/build-and-release.yml'

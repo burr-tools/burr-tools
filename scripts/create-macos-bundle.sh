@@ -44,6 +44,7 @@ cp "${QT_ZIP}" "${OUT}/BurrTools-${VERSION}-macos-${ARCH}-app.zip"
 
 cp -r examples "${DMG_DIR}/Examples"
 cp COPYING THIRD-PARTY.md src/qtgui/resources/fonts/OFL-Selawik.txt "${DMG_DIR}/"
+cp -r licenses "${DMG_DIR}/"
 cat > "${DMG_DIR}/README.txt" << READMEEOF
 BurrTools - Burr Puzzle Design and Analysis Software
 Version ${VERSION}
@@ -96,8 +97,8 @@ pictures still show the legacy program.
 For more information, documentation, and source code:
 https://github.com/burr-tools/burr-tools
 
-User Guide: https://burrtools.sourceforge.net/gui-doc/toc.html
-Library documentation: https://burrtools.sourceforge.net/lib-doc/index.html
+User Guide: https://burr-tools.github.io/guide/
+Library documentation: https://burr-tools.github.io/burr-tools/
 
 Report issues at:
 https://github.com/burr-tools/burr-tools/issues

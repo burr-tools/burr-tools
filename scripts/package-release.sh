@@ -58,6 +58,8 @@ else
   cp -r examples "$DIR/"
   cp README.md COPYING THIRD-PARTY.md "$DIR/"
   cp src/qtgui/resources/fonts/OFL-Selawik.txt "$DIR/"
+  # the licences of what is linked in, which ask for a copy of themselves
+  cp -r licenses "$DIR/"
   if [ -n "$X" ]; then
     rm -f "$OUT/burrtools-$VERSION-windows-$ARCH.zip"
     (cd "$DIR" && zip -qr9 "$OUT/burrtools-$VERSION-windows-$ARCH.zip" ./*)

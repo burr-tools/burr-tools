@@ -34,6 +34,10 @@ cp "${PROGRAM}" "${BUNDLE}/Contents/MacOS/${EXE}"
 chmod +x "${BUNDLE}/Contents/MacOS/${EXE}"
 # made by design/app-icon/make-icons.js, legacy's by scripts/make-macos-icons.sh
 cp "mac/${ICON}.icns" mac/BurrToolsDoc.icns "${BUNDLE}/Contents/Resources/"
+# the app is also a download of its own (BurrTools-*-app.zip): the licences go with it
+mkdir "${BUNDLE}/Contents/Resources/Licenses"
+cp COPYING THIRD-PARTY.md src/qtgui/resources/fonts/OFL-Selawik.txt licenses/*.txt \
+	"${BUNDLE}/Contents/Resources/Licenses/"
 # the macOS the binary was linked for (-Dmacos_deployment_target,
 # -Dqt_macos_deployment_target), not a copy of the default that a build
 # with another target would contradict
@@ -72,7 +76,7 @@ cat > "${BUNDLE}/Contents/Info.plist" << EOF
 	<key>LSMinimumSystemVersion</key>
 	<string>${MINOS}</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>BurrTools - Open Source Puzzle Software</string>
+	<string>Copyright (C) 2003-2027 the BurrTools contributors. GNU General Public License, version 3</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
