@@ -116,6 +116,42 @@ TEST_CASE("a failed load leaves the current document alone", "[ui][document]") {
   CHECK(d.fileName() == std::filesystem::path("examples/PelikanBurr.xmpuzzle"));
 }
 
+TEST_CASE("a file is told from a puzzle by its root element, before it is opened", "[ui][document]") {
+  using D = DocumentSession;
+  CHECK(D::whyNotPuzzle("examples/PelikanBurr.xmpuzzle").empty());
+  CHECK_FALSE(D::whyNotPuzzle("examples").empty());
+  CHECK_FALSE(D::whyNotPuzzle("examples/does-not-exist.xmpuzzle").empty());
+
+  TempDir tmp;
+  auto file = [&](const char * name, const std::string & text) {
+    const std::filesystem::path f = tmp.path / name;
+    std::ofstream(f, std::ios::binary) << text;
+    return f;
+  };
+  CHECK(D::whyNotPuzzle(file("plain.xmpuzzle", "\xEF\xBB\xBF<?xml version=\"1.0\"?>\n<!-- <x> -->\n<puzzle version=\"2\">")).empty());
+  CHECK_FALSE(D::whyNotPuzzle(file("empty.xmpuzzle", "")).empty());
+  CHECK_FALSE(D::whyNotPuzzle(file("text.xmpuzzle", "a letter about a <puzzle>")).empty());
+  CHECK_FALSE(D::whyNotPuzzle(file("other.xmpuzzle", "<?xml version=\"1.0\"?><puzzles/>")).empty());
+  CHECK_FALSE(D::whyNotPuzzle(file("open.xmpuzzle", "<!-- never closed <puzzle>")).empty());
+  CHECK_FALSE(D::whyNotPuzzle(file("bytes.xmpuzzle", std::string("\x89PNG\r\n\x1a\n\0\0", 10))).empty());
+  // by its name, in any case
+  CHECK(D::isPuzzleSolver3D("a.PUZ"));
+  CHECK_FALSE(D::isPuzzleSolver3D("a.puz.xmpuzzle"));
+  CHECK_FALSE(D::whyNotPuzzle(file("bad.puz", "no puzzle")).empty());
+}
+
+TEST_CASE("the document knows its own file and when it is blank", "[ui][document]") {
+  DocumentSession d;
+  CHECK(d.isBlank());
+  CHECK_FALSE(d.isFile("examples/PelikanBurr.xmpuzzle"));
+  d.setComment("x");
+  CHECK_FALSE(d.isBlank());
+  REQUIRE(d.open("examples/PelikanBurr.xmpuzzle").ok);
+  CHECK_FALSE(d.isBlank());
+  CHECK(d.isFile(std::filesystem::absolute("examples/PelikanBurr.xmpuzzle")));
+  CHECK_FALSE(d.isFile("examples/does-not-exist.xmpuzzle"));
+}
+
 TEST_CASE("saveAs appends the extension, adopts the name and round-trips", "[ui][document]") {
   TempDir t;
   DocumentSession d;

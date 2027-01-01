@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <set>
 #include <string>
@@ -56,6 +57,58 @@ TEST_CASE("an empty shape gives an empty mesh", "[ui][scenemesh]") {
   ShapeMesh m = buildShapeMesh(*v, blue());
   CHECK(m.empty());
   CHECK(buildPickMesh(*v).empty());
+}
+
+TEST_CASE("a mesh built in used memory is the one built anew, and the pool reuses only what nobody holds", "[ui][scenemesh]") {
+  const gridType_c gt(gridType_c::GT_BRICKS);
+  auto big = bttest::makeVoxel(gt, 6, 6, 6), small = bttest::makeVoxel(gt, 3, 2, 1);
+  big->setAll(voxel_c::VX_VARIABLE);
+  small->setAll(voxel_c::VX_FILLED);
+  small->setState(1, 0, 0, voxel_c::VX_VARIABLE);
+  const MeshOptions opt;
+  const ShapeMesh fresh = buildShapeMesh(*small, opt);
+
+  MeshPool pool;
+  std::shared_ptr<ShapeMesh> a = pool.take();
+  *a = buildShapeMesh(*big, opt, std::move(*a));
+  const ShapeMesh * first = a.get();
+  std::shared_ptr<const ShapeMesh> held = a;          // the renderer's
+  a = pool.take();
+  CHECK(a.get() != first);                            // still held
+  CHECK(!held->empty());
+  held.reset();
+  std::shared_ptr<ShapeMesh> b = pool.take();
+  CHECK(b.get() == first);
+  CHECK(b->empty());
+  CHECK(b->edges.empty());
+  CHECK(b->translucent.capacity() > 0);
+
+  *b = buildShapeMesh(*small, opt, std::move(*b));
+  REQUIRE(b->opaque.size() == fresh.opaque.size());
+  REQUIRE(b->translucent.size() == fresh.translucent.size());
+  CHECK(b->edges.size() == fresh.edges.size());
+  CHECK(std::memcmp(b->opaque.data(), fresh.opaque.data(), fresh.opaque.size() * sizeof(MeshVertex)) == 0);
+  CHECK(std::memcmp(b->translucent.data(), fresh.translucent.data(), fresh.translucent.size() * sizeof(MeshVertex)) == 0);
+  CHECK(b->boundsMax.x == fresh.boundsMax.x);
+
+  // the Classic style, the default, writes into the memory it is given too
+  MeshOptions classic;
+  classic.style = VoxelStyle::Legacy;
+  const ShapeMesh anew = buildShapeMesh(*small, classic);
+  ShapeMesh used = buildShapeMesh(*big, classic);
+  const MeshVertex * room = used.opaque.data();
+  used = buildShapeMesh(*small, classic, std::move(used));
+  CHECK(used.opaque.data() == room);
+  REQUIRE(used.opaque.size() == anew.opaque.size());
+  CHECK(std::memcmp(used.opaque.data(), anew.opaque.data(), anew.opaque.size() * sizeof(MeshVertex)) == 0);
+
+  // more held at once than go round: a mesh of its own, none taken away
+  std::vector<std::shared_ptr<ShapeMesh>> all{ a, b };
+  for (int i = 0; i < 4; i++) {
+    all.push_back(pool.take());
+    for (size_t k = 0; k + 1 < all.size(); k++)
+      CHECK(all[k] != all.back());
+  }
 }
 
 TEST_CASE("every grid type builds triangles inside its bounds", "[ui][scenemesh]") {
@@ -166,6 +219,93 @@ TEST_CASE("classic style: a problem's play and bevel shape its pieces, the flat 
   o.style = VoxelStyle::Flat;
   CHECK_THAT(lowest(buildShapeMesh(*v, o)), Catch::Matchers::WithinAbs(0.0, 1e-5));
 }
+
+TEST_CASE("classic style: the faces drawn are the library's drawing mesh, face for face", "[ui][scenemesh]") {
+  // the view builds them without the half-edge mesh, which is far slower
+  // (addClassicVoxels); what is drawn must not differ from what legacy draws
+  const gridType_c::gridType grids[] = { gridType_c::GT_BRICKS, gridType_c::GT_TRIANGULAR_PRISM, gridType_c::GT_SPHERES,
+                                         gridType_c::GT_RHOMBIC, gridType_c::GT_TETRA_OCTA };
+  const rotationGeometry::model_t model{ 0.02, 0.05 };
+  for (const auto grid : grids)
+    for (const bool withModel : { false, true }) {
+      INFO("grid " << int(grid) << (withModel ? ", with a play and a bevel" : ""));
+      gridType_c gt(grid);
+      auto v = bttest::makeVoxel(gt, 7, 6, 5);
+      // empty, filled, coloured and variable voxels, in a fixed pattern; the
+      // first corner is a full block, whose middle neither draws
+      unsigned int filled = 0;
+      for (unsigned int z = 0; z < 5; z++)
+        for (unsigned int y = 0; y < 6; y++)
+          for (unsigned int x = 0; x < 7; x++) {
+            if (!v->validCoordinate(int(x), int(y), int(z)))
+              continue;
+            const unsigned int k = (x < 3 && y < 3 && z < 3) ? 1 : (x * 7 + y * 5 + z * 3 + x * y * z) % 6;
+            if (k == 0 || k == 3)
+              continue;
+            v->setState(x, y, z, k == 4 ? voxel_c::VX_VARIABLE : voxel_c::VX_FILLED);
+            if (k == 2)
+              v->setColor(x, y, z, 1);
+            filled++;
+          }
+      REQUIRE(filled > 10);
+
+      MeshOptions o = blue();
+      o.style = VoxelStyle::Legacy;
+      o.colors = ColorMode::Voxel;
+      o.palette = { { 1.0f, 0.0f, 0.0f } };
+      if (withModel)
+        o.stlModel = model;
+      const ShapeMesh m = buildShapeMesh(*v, o);
+
+      const std::unique_ptr<Polyhedron> poly(withModel ? v->getDrawingMeshFor(model) : v->getDrawingMesh());
+      REQUIRE(poly);
+      size_t at = 0;
+      unsigned int wrong = 0, marked = 0, coloured = 0;
+      for (auto it = poly->fBegin(); it != poly->fEnd(); ++it) {
+        const Face * f = *it;
+        if (f->hole() || (f->_flags & FF_INSIDE_FACE))
+          continue;
+        std::vector<Vector3Df> corners;
+        Face::const_edge_circulator e = f->begin();
+        const Face::const_edge_circulator first = e;
+        do {
+          corners.push_back((*e)->dst()->position());
+          ++e;
+        } while (e != first);
+        const Vector3Df n = f->normal();
+        unsigned int x, y, z;
+        REQUIRE(v->indexToXYZ(f->_fb_index, &x, &y, &z));
+        for (size_t i = 1; i + 1 < corners.size(); i++)
+          for (const size_t c : { size_t(0), i, i + 1 }) {
+            REQUIRE(at < m.opaque.size());
+            const MeshVertex & got = m.opaque[at++];
+            const Vector3Df & p = corners[c];
+            const bool samePlace = std::fabs(got.pos[0] - p.x()) < 1e-4f && std::fabs(got.pos[1] - p.y()) < 1e-4f &&
+                                   std::fabs(got.pos[2] - p.z()) < 1e-4f;
+            const bool sameWay = got.normal[0] * n.x() + got.normal[1] * n.y() + got.normal[2] * n.z() > 0.999f;
+            const bool sameCell = got.cell[0] == float(x) && got.cell[1] == float(y) && got.cell[2] == float(z);
+            const bool red = got.color.r == 255 && got.color.g == 0 && got.color.b == 0;
+            if (!samePlace || !sameWay || !sameCell || red != (f->_color == 1))
+              wrong++;
+            coloured += red;
+          }
+        // the marker of a variable voxel: as many triangles again, in black
+        if ((f->_flags & FF_VARIABLE_MARK) && corners.size() <= 4)
+          for (size_t i = 0; i < 3 * (corners.size() - 2); i++) {
+            REQUIRE(at < m.opaque.size());
+            const MeshVertex & got = m.opaque[at++];
+            if (got.color.r != 0 || got.color.g != 0 || got.color.b != 0)
+              wrong++;
+            marked++;
+          }
+      }
+      CHECK(at == m.opaque.size());
+      CHECK(wrong == 0);
+      CHECK((marked > 0) == (grid != gridType_c::GT_SPHERES));   // spheres have no marker
+      CHECK(coloured > 0);
+    }
+}
+
 TEST_CASE("classic style: piece colour alternates the legacy light and dark shades", "[ui][scenemesh]") {
   // legacy's voxel style checker: neighbouring voxels take opposite shades
   gridType_c gt(gridType_c::GT_BRICKS);
@@ -299,6 +439,105 @@ TEST_CASE("flat style: every voxel face is outlined, inside a flat region too", 
       innerOutlined = true;
   }
   CHECK(innerOutlined);
+}
+
+TEST_CASE("edges style: outlines at the shape's edges, none inside a flat face", "[ui][scenemesh]") {
+  MeshOptions o = blue();
+  o.style = VoxelStyle::Edges;
+  const auto outlinedAll = [](const std::vector<MeshVertex> & list) {
+    int n = 0;
+    for (size_t t = 0; t < list.size() / 3; t++)
+      n += outlinedSides(list, t);
+    return n;
+  };
+  gridType_c gt(gridType_c::GT_BRICKS);
+  auto v = bttest::makeVoxel(gt, 2, 1, 1);
+  v->setState(0, 0, 0, voxel_c::VX_FILLED);
+  v->setState(1, 0, 0, voxel_c::VX_FILLED);
+  // a 2x1x1 box: the four faces that go on over two voxels lose the two
+  // sides between them; its two ends keep all four
+  ShapeMesh m = buildShapeMesh(*v, o);
+  CHECK(m.opaque.size() == 10 * 2 * 3);
+  CHECK(outlinedAll(m.opaque) == 40 - 4 * 2);
+
+  // where the fixed voxels end and the variable ones begin is an edge: the
+  // same lines as in the flat style
+  v->setState(1, 0, 0, voxel_c::VX_VARIABLE);
+  m = buildShapeMesh(*v, o);
+  CHECK(outlinedAll(m.opaque) == 6 * 4);
+  CHECK(m.edges.size() == 12);
+
+  // two variable voxels: a box of twelve edges, eight of them in two parts
+  // less the four between the voxels, dashed
+  v->setState(0, 0, 0, voxel_c::VX_VARIABLE);
+  m = buildShapeMesh(*v, o);
+  CHECK(m.edges.size() == 4 * 2 + 8);
+  CHECK(buildShapeMesh(*v, blue()).edges.size() == 4 * 2 + 8 + 4);
+
+  // cubes that only touch along an edge: that edge stays
+  auto d = bttest::makeVoxel(gt, 2, 2, 1);
+  d->setState(0, 0, 0, voxel_c::VX_FILLED);
+  d->setState(1, 1, 0, voxel_c::VX_FILLED);
+  CHECK(outlinedAll(buildShapeMesh(*d, o).opaque) == 12 * 4);
+
+  // a concave corner is an edge too: an L of three cubes, whose two L-shaped
+  // faces lose two joints each and whose two long sides one each
+  d->setState(1, 1, 0, voxel_c::VX_EMPTY);
+  d->setState(1, 0, 0, voxel_c::VX_FILLED);
+  d->setState(0, 1, 0, voxel_c::VX_FILLED);
+  CHECK(outlinedAll(buildShapeMesh(*d, o).opaque) == 14 * 4 - 2 * (2 * 2 + 2));
+}
+
+TEST_CASE("edges style: every grid type loses only sides inside flat faces", "[ui][scenemesh]") {
+  for (auto t : bttest::ALL_GRIDS) {
+    gridType_c gt(t);
+    INFO(bttest::gridName(t));
+    auto v = bttest::makeVoxel(gt, 4, 4, 4);
+    for (unsigned x = 0; x < 4; x++)
+      for (unsigned y = 0; y < 4; y++)
+        for (unsigned z = 0; z < 4; z++)
+          if (v->validCoordinate(x, y, z))
+            v->setState(x, y, z, voxel_c::VX_FILLED);
+    const ShapeMesh flat = buildShapeMesh(*v, blue());
+    MeshOptions o = blue();
+    o.style = VoxelStyle::Edges;
+    const ShapeMesh edges = buildShapeMesh(*v, o);
+    REQUIRE(edges.opaque.size() == flat.opaque.size());
+
+    using Key = std::array<long, 6>;
+    const auto key = [](const MeshVertex & a, const MeshVertex & b) {
+      const auto q = [](float f) { return std::lround(double(f) * 1024.0); };
+      std::array<long, 3> p{ q(a.pos[0]), q(a.pos[1]), q(a.pos[2]) }, r{ q(b.pos[0]), q(b.pos[1]), q(b.pos[2]) };
+      if (r < p)
+        std::swap(p, r);
+      return Key{ p[0], p[1], p[2], r[0], r[1], r[2] };
+    };
+    // each side a face is outlined on, with the normals of the faces there
+    std::map<Key, std::vector<Vec3>> sides;
+    const auto eachSide = [&](const auto & fn) {
+      for (size_t tri = 0; tri < flat.opaque.size(); tri += 3)
+        for (int k = 0; k < 3; k++) {
+          // the triangle's side opposite corner k
+          const MeshVertex & a = flat.opaque[tri + size_t(k + 1) % 3], & b = flat.opaque[tri + size_t(k + 2) % 3];
+          if (a.edge[k] < 1.5f)
+            fn(key(a, b), Vec3{ a.normal[0], a.normal[1], a.normal[2] },
+               edges.opaque[tri + size_t(k + 1) % 3].edge[k] < 1.5f);
+        }
+    };
+    eachSide([&](const Key & k, Vec3 n, bool) { sides[k].push_back(n); });
+    int lost = 0;
+    eachSide([&](const Key & k, Vec3 n, bool drawn) {
+      int same = 0;
+      for (const Vec3 & o2 : sides[k])
+        same += dot(o2, n) > 0.999f ? 1 : 0;
+      CHECK(drawn == (same == 1));                   // itself alone: an edge
+      lost += drawn ? 0 : 1;
+    });
+    if (t == gridType_c::GT_SPHERES)
+      CHECK(sides.empty());                          // balls have no outline in either style
+    else
+      CHECK(lost > 0);
+  }
 }
 
 TEST_CASE("flat style: variable voxels are a lighter tint of the hue, see-through, one solid", "[ui][scenemesh]") {

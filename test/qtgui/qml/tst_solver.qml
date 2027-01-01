@@ -52,6 +52,7 @@ TestCase {
         App.solver.closeExplorer()            // the left card unfolds with it
         App.settings.density = "standard"
         App.solver.view = "list"
+        App.solver.xray = true
         App.layout.workspace = LayoutController.Solver
         App.layout.leftCollapsed = false
         App.layout.rightCollapsed = false
@@ -599,7 +600,9 @@ TestCase {
         const player = item("solver.player")
         tryVerify(() => player.visible)
         waitForRendering(win.contentItem)
-        tryCompare(hint, "height", item("entities.viewport.hint.navigation").height)
+        const lines = [item("solver.viewport.hint"), item("entities.viewport.hint.navigation")]
+        verify(!item("entities.viewport.hint.tools").visible)
+        tryVerify(() => lines[0].visible && hint.height >= lines[0].height + lines[1].height)
         const y = player.y
         hint.opacity = 1                      // the scene leaves it
         waitForRendering(win.contentItem)
@@ -1107,6 +1110,31 @@ TestCase {
             verify(p.y + player.height <= h.y + 0.5 || h.x + hint.width <= p.x, "clear of the hint")
         }
         verify(item("solver.list").height >= 3 * Theme.solverListRow - 1, "three rows of the list at least")
+    }
+
+    function test_shiftClickHidesAPiece() {
+        // legacy's: a look inside the assembly by clicking what is in the way
+        solveAssemblies()
+        App.solver.selectRow(0)
+        App.solver.showAllPieces()
+        waitForRendering(win.contentItem)
+        const canvas = item("entities.viewport.surface")
+        const hidden = () => {
+            let n = 0
+            for (let i = 0; i < App.solver.pieces.count; i++)
+                if (App.solver.pieces.value(i, "pieceState") === 2)
+                    n++
+            return n
+        }
+        compare(hidden(), 0)
+        mouseClick(canvas, canvas.width / 2, canvas.height / 2)
+        compare(hidden(), 0)                         // a plain click does nothing
+        mouseClick(canvas, canvas.width / 2, canvas.height / 2, Qt.LeftButton, Qt.ShiftModifier)
+        compare(hidden(), 1)
+        mouseClick(canvas, 3, canvas.height / 2, Qt.LeftButton, Qt.ShiftModifier)
+        compare(hidden(), 1)                         // beside the assembly
+        App.solver.showAllPieces()
+        compare(hidden(), 0)
     }
 
     function test_theViewIsReadOnly() {

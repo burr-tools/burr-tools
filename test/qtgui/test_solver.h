@@ -16,6 +16,8 @@ private slots:
   void nothingChangesThePuzzleWhileBusy();
   void theListShowsWhatComesApartWhenTheDisassemblyIsChecked();
   void theHeadersSortAndReverse();
+  void theHighestLevelComesFirstAndIsFollowed();
+  void theListAndTheSeeThroughWireframesAreRemembered();
   void removingIsNotAnUndoStepAndKeepsTheSelection();
   void theRemovePreviewMarksExactlyItsRows();
   void analysingStoresDisassembliesInTheBackground();
@@ -35,6 +37,7 @@ private slots:
   void theExplorerKeepsUpWithTheColoursAndTheDisassembly();
   void theExplorersKeysWalkTheTree();
   void analyzeAllRunsInSlicesAndStops();
+  void analyzeAllTakesManyStatesACall();
   void moreLoopsThanLanesDrawTheLitOneAlone();
   void theExplorerOpensEmptyAndFollowsFromThePlayersNextMove();
   void optionsArePerProblemAndCountTheirChanges();

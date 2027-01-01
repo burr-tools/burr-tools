@@ -549,7 +549,10 @@ Card {
                     readonly property real unit: columns === 4 ? (width - 3 * columnSpacing) / 4.4 : (width - columnSpacing) / 2
 
                     // a Run button that greys out under the keyboard hands it on: to Stop
-                    // while a search runs, else to Continue, Start or Prepare
+                    // while a search runs, else to Continue, Start or Prepare. Later: the
+                    // buttons follow the run's state one after the other, and the one that
+                    // takes the keys may still be grey when this one turns so
+                    function passFocusLater(): void { Qt.callLater(runRow.passFocus) }
                     function passFocus(): void {
                         const reason = App.keyboardCues.navigating ? Qt.TabFocusReason : Qt.OtherFocusReason
                         if (stopButton.enabled)
@@ -573,7 +576,7 @@ Card {
                         BtToolTip { shown: prepButton.hovered || prepButton.visualFocus; text: qsTr("Build the search structures without solving") }
                         onClicked: App.solver.prepare()
                         // disabling takes the focus away: the keyboard goes on to the next
-                        onActiveFocusChanged: if (!activeFocus && !enabled) runRow.passFocus()
+                        onActiveFocusChanged: if (!activeFocus && !enabled) runRow.passFocusLater()
                     }
                     BtButton {
                         id: startButton
@@ -587,7 +590,7 @@ Card {
                         BtToolTip { shown: startButton.hovered || startButton.visualFocus; text: qsTr("Run the search from the start") }
                         onClicked: App.solver.start()
                         // disabling takes the focus away: the keyboard goes on to the next
-                        onActiveFocusChanged: if (!activeFocus && !enabled) runRow.passFocus()
+                        onActiveFocusChanged: if (!activeFocus && !enabled) runRow.passFocusLater()
                     }
                     BtButton {
                         id: contButton
@@ -601,7 +604,7 @@ Card {
                         BtToolTip { shown: contButton.hovered || contButton.visualFocus; text: qsTr("Resume a stopped search") }
                         onClicked: App.solver.resume()
                         // disabling takes the focus away: the keyboard goes on to the next
-                        onActiveFocusChanged: if (!activeFocus && !enabled) runRow.passFocus()
+                        onActiveFocusChanged: if (!activeFocus && !enabled) runRow.passFocusLater()
                     }
                     BtButton {
                         id: stopButton
@@ -615,7 +618,7 @@ Card {
                         BtToolTip { shown: stopButton.hovered || stopButton.visualFocus; text: qsTr("Pause the search") }
                         onClicked: App.solver.stop()
                         // disabling takes the focus away: the keyboard goes on to the next
-                        onActiveFocusChanged: if (!activeFocus && !enabled) runRow.passFocus()
+                        onActiveFocusChanged: if (!activeFocus && !enabled) runRow.passFocusLater()
                     }
                 }
                 RowLayout { // ⑥

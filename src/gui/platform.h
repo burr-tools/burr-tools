@@ -52,7 +52,7 @@ namespace platform {
   void installOpenHandler(void (*handler)(const char * filename));
 
   /* The window title for a document. macOS wants the bare file name;
-   * everywhere else keeps the historical "BurrTools - <name>".
+   * everywhere else it is "BurrTools Legacy - <name>".
    * A null or empty file name yields the untitled form.
    *
    * The title deliberately says nothing about unsaved changes: that is

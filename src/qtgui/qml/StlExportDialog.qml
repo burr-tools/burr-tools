@@ -35,6 +35,7 @@ import BurrTools.Ui
 //   └────────────────────────────────────────────────────────────────┘
 //   ⑩ the OS save dialog
 //   ⑫ the OS folder dialog (Export Solution to STL), ⑬ its overwrite question
+//   ⑭ why the export failed
 //
 // From the Solver (C20, legacy stlExportSolution_c) it exports a solution:
 // the list holds the shapes the solution places, and Export writes each to
@@ -290,7 +291,7 @@ BtDialog {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
                 text: root.stl.error
-                color: Theme.danger
+                color: Theme.dangerText
                 font.pixelSize: Theme.fontBody
             }
         }
@@ -337,19 +338,19 @@ BtDialog {
         onAccepted: {
             const n = root.stl.existingSolutionFiles(selectedFolder)
             if (n > 0) {
-                overwrite.text = n === 1 ? qsTr("1 output file already exists. Overwrite it?")
-                                         : qsTr("%1 output files already exist. Overwrite them?").arg(n)
-                overwrite.open()
+                overwrite.ask(qsTr("Export Solution to STL"),
+                              n === 1 ? qsTr("1 output file already exists. Overwrite it?")
+                                      : qsTr("%1 output files already exist. Overwrite them?").arg(n),
+                              qsTr("Overwrite"))
             } else {
                 root.stl.exportSolution(selectedFolder)
             }
         }
     }
-    MessageDialog { // ⑬
+    ConfirmDialog { // ⑬
         id: overwrite
-        title: qsTr("Export Solution to STL")
-        buttons: MessageDialog.Cancel | MessageDialog.Ok
-        onAccepted: root.stl.exportSolution(folderDialog.selectedFolder)
+        objectName: "export.stl.overwrite"
+        onConfirmed: root.stl.exportSolution(folderDialog.selectedFolder)
     }
 
     Connections {
@@ -358,9 +359,9 @@ BtDialog {
         function onFailed(message: string) { failure.text = message; failure.open() }
     }
 
-    MessageDialog {
+    NoticeDialog { // ⑭
         id: failure
+        objectName: "export.stl.failure"
         title: qsTr("Export STL")
-        buttons: MessageDialog.Ok
     }
 }

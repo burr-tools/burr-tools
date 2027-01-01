@@ -71,8 +71,8 @@ TestCase {
         const d = openSettings()
         const pages = {
             general: ["density", "theme", "undoDepth", "tooltips", "singleKeyShortcuts"],
-            view3d: ["viewCube", "reverseScroll", "rotationMethod", "voxelStyle", "antialiasing", "lighting", "fadePieces"],
-            performance: ["workerThreads", "displayLists"]
+            view3d: ["viewCube", "reverseScroll", "rotationMethod", "voxelStyle", "antialiasing"],
+            performance: ["workerThreads"]
         }
         for (const page in pages) {
             mouseClick(inside(d, "settings.nav." + page))
@@ -87,16 +87,16 @@ TestCase {
         const d = openSettings()
         mouseClick(inside(d, "settings.nav.view3d"))
         waitForRendering(d.contentItem)
-        const fade = inside(d, "settings." + "fadePieces")
-        verify(App.settings.fadePieces)
-        reveal(fade)
-        mouseClick(fade)
-        verify(!App.settings.fadePieces)
+        const cube = inside(d, "settings.viewCube")
+        verify(App.settings.showViewCube)
+        reveal(cube)
+        mouseClick(cube)
+        verify(!App.settings.showViewCube)
 
         mouseClick(inside(d, "settings.nav.general"))
         waitForRendering(d.contentItem)
         const undo = inside(d, "settings.undoDepth")
-        compare(undo.currentText, "25")
+        compare(undo.currentText, "50")
         compare(undo.count, 5)                      // 25 50 100 200 500 only
         undo.currentIndex = 2
         undo.activated(2)
@@ -111,15 +111,15 @@ TestCase {
     }
 
     function test_voxelStyleIsASegmentedChoice() {
-        // the redesign's flat voxels by default; legacy's look behind Classic
+        // legacy's look, Classic, by default; the redesign's flat voxels a click away
         const d = openSettings()
         mouseClick(inside(d, "settings.nav.view3d"))
         waitForRendering(d.contentItem)
-        compare(App.settings.voxelStyle, "flat")
-        mouseClick(inside(d, "settings.voxelStyle.legacy"))
         compare(App.settings.voxelStyle, "legacy")
         mouseClick(inside(d, "settings.voxelStyle.flat"))
         compare(App.settings.voxelStyle, "flat")
+        mouseClick(inside(d, "settings.voxelStyle.legacy"))
+        compare(App.settings.voxelStyle, "legacy")
     }
 
     function test_shapeColoursAreADropdownChoice() {
@@ -159,13 +159,13 @@ TestCase {
 
     function test_resetSectionTouchesOnlyItsPage() {
         // AC-C12-06
-        App.settings.lighting = false
+        App.settings.reverseScroll = true
         App.settings.tooltips = false
         const d = openSettings()
         mouseClick(inside(d, "settings.nav.view3d"))
         waitForRendering(d.contentItem)
         mouseClick(inside(d, "settings.reset.view3d"))
-        verify(App.settings.lighting)
+        verify(!App.settings.reverseScroll)
         verify(!App.settings.tooltips)
         mouseClick(inside(d, "settings.restoreAll"))
         verify(App.settings.tooltips)
@@ -178,7 +178,7 @@ TestCase {
         search.text = "zoom"
         waitForRendering(d.contentItem)
         verify(inside(d, "settings.row.reverseScroll").visible)
-        compare(findChild(d.contentItem, "settings.row.lighting"), null)
+        compare(findChild(d.contentItem, "settings.row.antialiasing"), null)
         search.text = "undo"
         waitForRendering(d.contentItem)
         verify(inside(d, "settings.row.undoDepth").visible)
@@ -249,6 +249,92 @@ TestCase {
         tryVerify(() => !d.visible, 2000)
     }
 
+    function flickableOf(item) {
+        let f = item
+        while (f && !(f instanceof Flickable))
+            f = f.parent
+        verify(f !== null)
+        return f
+    }
+
+    function test_tabBringsASettingsRowIntoView() {
+        // WCAG 2.1.1, 2.4.7: rows below the fold were focused out of sight
+        activate()
+        const d = openSettings()
+        d.page = "general"
+        waitForRendering(d.contentItem)
+        const view = flickableOf(inside(d, "settings.row.density"))
+        verify(view.contentHeight > view.height, "the page is longer than its view")
+        compare(view.contentY, 0)
+        const names = ["density", "theme", "shapeColours", "undoDepth", "tooltips", "singleKeyShortcuts", "checkForUpdates"]
+        const seen = []
+        for (let i = 0; i < 40 && seen.length < names.length; i++) {
+            keyClick(Qt.Key_Tab)
+            const at = names[seen.length]
+            if (!inside(d, "settings." + at).activeFocus)
+                continue
+            seen.push(at)
+            // the row whole, its description too
+            const row = inside(d, "settings.row." + at)
+            const y = row.mapToItem(view, 0, 0).y
+            verify(y >= -1 && y + row.height <= view.height + 1, at + " spans " + y + " .. " + (y + row.height) + " of " + view.height)
+        }
+        compare(seen.length, names.length, "reached " + seen.join(", "))
+        verify(view.contentY > 0)
+    }
+
+    function test_theKeysScrollWhatHasNoFocusInside_data() {
+        return [ { tag: "settings", command: "settings", dialog: "settings.dialog", search: "settings.search", query: "e" },
+                 { tag: "shortcuts", command: "help.shortcuts", dialog: "help.shortcuts.dialog",
+                   search: "help.shortcuts.search", query: "" } ]
+    }
+    function test_theKeysScrollWhatHasNoFocusInside(data) {
+        // the shortcuts, in their window and in the settings' search
+        activate()
+        App.commands.trigger(data.command)
+        const d = findChild(win, data.dialog)
+        tryVerify(() => d.opened, 2000)
+        const search = inside(d, data.search)
+        search.text = data.query
+        waitForRendering(d.contentItem)
+        tryVerify(() => search.activeFocus, 2000)
+        const inner = data.tag === "settings" ? inside(d, "settings.row.density") : inside(d, "help.shortcuts.empty")
+        const view = flickableOf(inner)
+        const last = view.contentHeight - view.height
+        verify(last > 0)
+        keyClick(Qt.Key_Down)
+        verify(view.contentY > 0)
+        keyClick(Qt.Key_Up)
+        compare(view.contentY, 0)
+        for (let i = 0; i < 40 && view.contentY < last; i++)
+            keyClick(Qt.Key_PageDown)
+        fuzzyCompare(view.contentY, last, 1)
+        verify(search.activeFocus)                       // still typing in the field
+        for (let i = 0; i < 40 && view.contentY > 0; i++)
+            keyClick(Qt.Key_PageUp)
+        compare(view.contentY, 0)
+    }
+
+    function test_theShortcutListIsATabStop() {
+        activate()
+        App.commands.trigger("help.shortcuts")
+        const d = findChild(win, "help.shortcuts.dialog")
+        tryVerify(() => d.opened, 2000)
+        waitForRendering(d.contentItem)
+        tryVerify(() => inside(d, "help.shortcuts.search").activeFocus, 2000)
+        keyClick(Qt.Key_Tab)
+        const list = inside(d, "help.shortcuts.list")
+        verify(list.activeFocus)
+        verify(list.visualFocus)
+        const view = flickableOf(inside(d, "help.shortcuts.empty"))
+        keyClick(Qt.Key_End)
+        fuzzyCompare(view.contentY, view.contentHeight - view.height, 1)
+        keyClick(Qt.Key_Home)
+        compare(view.contentY, 0)
+        keyClick(Qt.Key_Tab)
+        verify(findChild(d.footer, "help.shortcuts.close").activeFocus)
+    }
+
     function test_theLastPageIsRemembered() {
         let d = openSettings()
         mouseClick(inside(d, "settings.nav.performance"))
@@ -268,13 +354,13 @@ TestCase {
         const undo = inside(d, "settings.undoDepth")
         undo.forceActiveFocus()
         tryVerify(() => undo.activeFocus, 2000)
-        compare(App.settings.undoDepth, 25)
-        keyClick(Qt.Key_Down)
         compare(App.settings.undoDepth, 50)
         keyClick(Qt.Key_Down)
         compare(App.settings.undoDepth, 100)
+        keyClick(Qt.Key_Down)
+        compare(App.settings.undoDepth, 200)
         keyClick(Qt.Key_Up)
-        compare(App.settings.undoDepth, 50)
+        compare(App.settings.undoDepth, 100)
     }
 
     function test_theSliderStepsWithTheArrowKeys() {

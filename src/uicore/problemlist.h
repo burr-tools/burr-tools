@@ -132,6 +132,14 @@ namespace btui {
 
   std::vector<SectionInfo> puzzleSections(const puzzle_c & p, int i);
 
+  /* Whether a section is open until the user says otherwise, and whether
+   * their choice is kept across restarts (product decision 2026-12-27):
+   * Groups and Colour rules start closed, most puzzles having neither. */
+  constexpr bool sectionStartsOpen(PuzzleSection s) {
+    return s == PuzzleSection::SelectedPiece || s == PuzzleSection::Movement;
+  }
+  constexpr bool sectionRemembered(PuzzleSection s) { return s != PuzzleSection::SelectedPiece; }
+
   // --- the result ----------------------------------------------------------------
 
   /* Make the shape the result; it stops being a piece (legacy

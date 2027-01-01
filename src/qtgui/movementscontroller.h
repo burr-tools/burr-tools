@@ -226,6 +226,7 @@ private:
   // a state's search: a step on the worker, its end here (stepDone)
   void runStep(void);
   void stepDone(void);
+  bool takeStep(void);         // one state's end; whether the next one's search was posted
   /* the step under way cut short and waited for, before the tree goes */
   void waitForSearch(void);
   void searchEnded(void);
@@ -277,6 +278,7 @@ private:
   int m_one = -1;
   std::vector<int> m_had;
   bool m_stepping = false;
+  bool m_inSlice = false;      // stepDone's loop runs: it asks for the next state itself
   bool m_stopping = false;
   QElapsedTimer m_rowsClock;
   qint64 m_rowsCost = 0;      // what the last refresh of the rows took, in ms, while Analyze all runs

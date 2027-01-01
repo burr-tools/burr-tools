@@ -111,6 +111,19 @@ namespace btui {
     right[idx(w)] = rightC;
   }
 
+  double LayoutModel::leastWidth(Density d) const {
+    // these two widen a card past its own width
+    if (foc == Focus::Focus2d || rightResizable())
+      return kDesignWidth;
+    const DensityMetrics & m = densityMetrics(d);
+    double w = kDesignWidth;
+    if (leftShownAsRail())
+      w -= m.leftCard - m.collapsedRail;
+    if (rightShownAsRail())
+      w -= m.rightCard - m.collapsedRail;
+    return std::max(w, kLeastWidth);
+  }
+
   ColumnWidths LayoutModel::columns(double windowWidth, Density d) const {
     const DensityMetrics & m = densityMetrics(d);
 

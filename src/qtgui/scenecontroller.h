@@ -155,7 +155,7 @@ protected:
   static void applyStyle(SceneFrame & f, btui::VoxelStyle style);
 
   /* Re-read from the settings what the view draws with: rotation method,
-   * projection, lighting, voxel style and anti-aliasing. Read once here and
+   * projection, voxel style and anti-aliasing. Read once here and
    * on every change, not per frame: a frame is built while the render
    * thread waits for it (QQuickRhiItemRenderer::synchronize). */
   void readSettings(void);
@@ -174,7 +174,6 @@ protected:
   /* left drag pans instead of orbiting (the toolbar's Pan mode) */
   bool m_pan = false;
   // readSettings()
-  bool m_lighting = true;
   btui::VoxelStyle m_voxelStyle = btui::VoxelStyle::Flat;
   int m_samples = 4;
 

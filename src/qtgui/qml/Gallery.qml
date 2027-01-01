@@ -6,7 +6,7 @@ import BurrTools.Ui
 
 // The component gallery (spec P0): every primitive of the redesigned GUI in
 // each of its states, on the theme's card colours, plus contact sheets of
-// the glyphs and UI icons. `burrtools-qt --gallery` opens it;
+// the glyphs and UI icons. `burrtools --gallery` opens it;
 // tst_gallery.qml checks it against design-tokens §4-5 and against reference
 // images, in both themes and at device-pixel ratios 1, 1.5 and 2.
 //

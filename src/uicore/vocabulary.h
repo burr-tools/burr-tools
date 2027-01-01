@@ -89,9 +89,11 @@ namespace btui {
     Term<ShapePalette>{ ShapePalette::Muted, "muted" },
     Term<ShapePalette>{ ShapePalette::Legacy, "legacy" });
 
-  inline constexpr auto kVoxelStyles = vocabulary(VoxelStyle::Flat,
-    Term<VoxelStyle>{ VoxelStyle::Flat, "flat" },
+  /* legacy's look by default. VoxelStyle::Edges has no word: it is "flat"
+   * with an option of the Display menu (SettingsController::edgesOnly) */
+  inline constexpr auto kVoxelStyles = vocabulary(VoxelStyle::Legacy,
     Term<VoxelStyle>{ VoxelStyle::Legacy, "legacy" },
+    Term<VoxelStyle>{ VoxelStyle::Flat, "flat" },
     Term<VoxelStyle>{ VoxelStyle::Stl, "stl" });
 
   /* the 3D view's multisampling; 4x by default */

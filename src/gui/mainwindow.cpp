@@ -2285,7 +2285,8 @@ void mainWindow_c::startUpdateCheck(bool manual) {
 
 void mainWindow_c::cb_About(void) {
 
-  fl_message("This is the GUI for BurrTools\n"
+  fl_message("This is BurrTools Legacy, the GUI BurrTools had up to version 0.8.\n"
+             "The current one is burrtools; this one gets fixes only.\n"
              "Version %s\n"
              "BurrTools (c) 2003-2026 by Andreas Röver\n"
              "with contributions from Joe Becker, George Bell, Derek Bosch,\n"

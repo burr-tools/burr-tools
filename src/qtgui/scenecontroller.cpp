@@ -46,7 +46,6 @@ void SceneController::readSettings(void) {
   m_camera.setRotationMethod(m_settings->rotationMethodValue());
   m_camera.setProjection(btui::kProjections.parse(
       m_settings->stringValue(QStringLiteral("view.projection"), QString()).toStdString()));
-  m_lighting = m_settings->lighting();
   m_voxelStyle = m_settings->voxelStyleValue();
   m_samples = m_settings->antialiasingSamples();
 }
@@ -54,6 +53,7 @@ void SceneController::readSettings(void) {
 void SceneController::applyStyle(SceneFrame & f, btui::VoxelStyle style) {
   switch (style) {
     case btui::VoxelStyle::Flat:
+    case btui::VoxelStyle::Edges:
     case btui::VoxelStyle::Stl:
       // the see-through variable voxels are one layer: its nearest surface
       // only, as the FLTK GUI composites them (scenemesh.h, VoxelStyle)
@@ -74,7 +74,6 @@ SceneFrame SceneController::baseFrame(float devicePixelRatio) const {
   f.view = m_camera.viewMatrix();
   f.projection = m_camera.projectionMatrix();
   f.devicePixelRatio = devicePixelRatio;
-  f.lighting = m_lighting;
   f.meshRevision = ~quint64(0) - 1;
   return f;
 }

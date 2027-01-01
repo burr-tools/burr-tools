@@ -27,9 +27,9 @@ if host_machine.system() == 'windows'
   add_project_arguments('-DWIN32', language: ['c', 'cpp'])
 endif
 
-# Set macOS deployment target: the oldest macOS the legacy binaries (burrtools,
-# burrTxt) and the libraries run on, 13.3 (Ventura) by default, the first whose
-# libc++ has floating-point std::to_chars and from_chars. burrtools-qt
+# Set macOS deployment target: the oldest macOS burrtools-legacy,
+# burrTxt and the libraries run on, 13.3 (Ventura) by default, the first whose
+# libc++ has floating-point std::to_chars and from_chars. burrtools
 # targets a later one, qt_macos_deployment_target (below, beside Qt).
 #
 # These are global rather than project arguments deliberately: meson subprojects
@@ -270,9 +270,9 @@ else
   httpget_src = ['src/tools/httpget_curl.cpp']
   httpget_dep = dependency('dl')
 endif
-# the same as files, for subdirectories (burrtools-qt's update check)
+# the same as files, for subdirectories (burrtools's update check)
 httpget_files = files(httpget_src)
-updatecheck_files = files('src/tools/updatecheck.cpp')
+updatecheck_files = files('src/tools/updatecheck.cpp', 'src/tools/updatecli.cpp')
 
 if host_machine.system() == 'windows'
   wm = import('windows')
@@ -444,7 +444,9 @@ vendored_lua_lib = static_library('vendored_lua', lua_src,
           override_options: ['werror=false'],
 	  )
 
-executable('burrtools', gui_src + httpget_src + ['src/tools/updatecheck.cpp', 'src/gui/updatechecker.cpp', 'src/gui/updatewindow.cpp', version_h],
+# The legacy FLTK GUI, bundled beside burrtools (the Qt GUI, at the end of
+# this file); it gets fixes only.
+executable('burrtools-legacy', gui_src + httpget_src + updatecheck_files + ['src/gui/updatechecker.cpp', 'src/gui/updatewindow.cpp', version_h],
           include_directories: inc,
           link_with: [libburr_core, vendored_gui_lib, vendored_lua_lib],
           dependencies: [manifold_dep, thread_dep, zlib_dep, gl_dep, glu_dep, gdiplus_dep, fltk_dep, fltkgl_dep, fltkimages_dep, fltkpng_dep, fltkz_dep, libpng_dep, cocoa_dep, json_dep, httpget_dep],
@@ -460,11 +462,12 @@ executable('burrtools', gui_src + httpget_src + ['src/tools/updatecheck.cpp', 's
 # change cheap.
 #
 # The undo history (puzzlehistory) and the piece colours (palette) are
-# shared: the legacy GUI compiles them into burrtools from here too.
+# shared: the legacy GUI compiles them into burrtools-legacy from here too.
 libburr_uicore = static_library('burr_uicore', [
     'src/uicore/assemblyscene.cpp',
     'src/uicore/camera.cpp',
     'src/uicore/commands.cpp',
+    'src/uicore/commenttext.cpp',
     'src/uicore/depthsort.cpp',
     'src/uicore/documentsession.cpp',
     'src/uicore/drawcolours.cpp',
@@ -503,6 +506,7 @@ uicore_test_src = [
   'test/test_ui_assemblyscene.cpp',
   'test/test_ui_camera.cpp',
   'test/test_ui_commands.cpp',
+  'test/test_ui_commenttext.cpp',
   'test/test_ui_depthsort.cpp',
   'test/test_ui_documentsession.cpp',
   'test/test_ui_drawcolours.cpp',
@@ -663,19 +667,19 @@ if not meson.is_cross_build()
   )
 endif
 
-# burrtools-qt: the redesigned GUI (design-spec/, the Qt 6 Quick profile).
-# It is a second, independent binary next to the FLTK burrtools; nothing in
-# the legacy GUI depends on it. 'auto' builds it whenever a new enough Qt is
-# installed and silently skips it otherwise, so a checkout without Qt still
-# builds and tests everything else exactly as before.
+# burrtools: the redesigned GUI (design-spec/, the Qt 6 Quick profile).
+# It is the program BurrTools releases as its GUI; burrtools-legacy above is
+# the FLTK one, and neither depends on the other. 'auto' builds it whenever a
+# new enough Qt is installed and otherwise leaves it out, with a warning, so
+# that a checkout without Qt still builds and tests everything else.
 #
 # Qt >= 6.8: QQuickRhiItem (the 3D view's host) arrived in 6.7, and 6.8 is the
 # LTS the implementation guide names as the floor. private_headers is needed
 # for QRhi, which Qt ships in its semi-private include directory.
 #
 # qt.qml_module() needs meson >= 1.7. The project as a whole does not demand
-# that -- CI installs an older meson for the legacy jobs -- so an older meson
-# simply skips this GUI (or refuses, when it was asked for explicitly).
+# that -- CI installs an older meson for the jobs without Qt -- so an older
+# meson leaves this GUI out too (or refuses, when it was asked for explicitly).
 qt_gui_opt = get_option('qt_gui')
 if meson.version().version_compare('<1.7')
   if qt_gui_opt.enabled()
@@ -685,10 +689,14 @@ if meson.version().version_compare('<1.7')
 endif
 
 # qt_static: a static Qt, found through its qmake (point meson at it with a
-# native file: [binaries] qmake = '.../qt6-static/bin/qmake6'), linked into
-# one standalone burrtools-qt (src/qtgui/meson.build adds the plugins a
+# native file: [binaries] qmake = '.../bin/qmake6', as
+# scripts/build-qt-static.sh does), linked into
+# one standalone burrtools (src/qtgui/meson.build adds the plugins a
 # static program must name). The Qt tests stay with the shared build.
 qt_static = get_option('qt_static')
+if qt_static and host_machine.system() != 'windows'
+  error('qt_static is for Windows; elsewhere scripts/package-qt.sh packs the shared Qt with the program')
+endif
 qt6_dep = dependency('qt6',
   modules: ['Core', 'Gui', 'Qml', 'Quick', 'QuickControls2', 'Svg'],
   private_headers: true,
@@ -697,6 +705,12 @@ qt6_dep = dependency('qt6',
   method: qt_static ? 'qmake' : 'auto',
   static: qt_static,
 )
+if not qt6_dep.found() and not get_option('qt_gui').disabled()
+  warning('burrtools, the GUI, is not built: it needs Qt >= 6.8 and meson >= 1.7 (BUILD.md); burrtools-legacy, the old one, is')
+endif
+qt_linkage = qt_static ? ', static' : ''
+summary({'burrtools': qt6_dep.found() ? 'Qt ' + qt6_dep.version() + qt_linkage : 'not built',
+         'burrtools-legacy': 'FLTK'}, section: 'GUIs')
 
 # The official Qt frameworks for macOS name themselves @rpath/..., so the Qt
 # executables carry Qt's library directory as a build rpath: they then run
@@ -793,7 +807,7 @@ if qt6_dep.found()
   # (just profile-qml, the Qt profile workflow); never in a release
   qtgui_main_args = get_option('qml_debug') ? ['-DQT_QML_DEBUG'] : []
 
-  burrtools_qt_exe = executable('burrtools-qt', 'src/qtgui/main.cpp', qtgui_static_sources, qtgui_win_res,
+  burrtools_qt_exe = executable('burrtools', 'src/qtgui/main.cpp', qtgui_static_sources, qtgui_win_res,
     include_directories: inc,
     cpp_args: qtgui_main_args + qt_cpp_args,
     link_whole: libburr_qtgui,

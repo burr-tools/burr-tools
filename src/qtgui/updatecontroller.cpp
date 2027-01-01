@@ -96,6 +96,10 @@ QString UpdateController::installedVersion(void) {
   return o.isEmpty() ? QStringLiteral(BURRTOOLS_VERSION) : QString::fromUtf8(o);
 }
 
+std::string UpdateController::userAgent(void) {
+  return std::string("BurrTools/") + BURRTOOLS_VERSION;
+}
+
 void UpdateController::checkNow(void) {
   start(true);
 }
@@ -127,7 +131,7 @@ void UpdateController::start(bool manual) {
   auto shared = std::make_shared<Shared>();
   m_inFlight = shared;
   m_manual = manual;
-  const std::string agent = std::string("BurrTools/") + BURRTOOLS_VERSION;
+  const std::string agent = userAgent();
   std::thread([shared, agent, fetch = m_fetch] {
     try {
       shared->http = fetch ? fetch() : httpGet(LATEST_RELEASE_API, agent, timeoutSeconds);

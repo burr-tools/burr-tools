@@ -21,6 +21,7 @@
 #ifndef __DISASSEMBLER_HASHES_H__
 #define __DISASSEMBLER_HASHES_H__
 
+#include <cstddef>
 #include <unordered_set>
 #include <vector>
 

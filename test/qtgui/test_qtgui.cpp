@@ -71,6 +71,7 @@
 #include <QTemporaryFile>
 #include <QTest>
 #include <QTimer>
+#include <qpa/qplatformdialoghelper.h>
 
 #include <ctime>
 #include <memory>
@@ -599,18 +600,67 @@ private slots:
     f.make();
     SettingsController * s = f.app->settings();
     QCOMPARE(s->tooltips(), false);
-    QCOMPARE(s->lighting(), false);
     QCOMPARE(s->rotationMethod(), QStringLiteral("arcball"));
     QCOMPARE(s->showViewCube(), false);
     QCOMPARE(s->undoDepth(), 100);
     QCOMPARE(s->workerThreads(), 1);
-    QCOMPARE(s->fadePieces(), false);
-    QCOMPARE(s->displayLists(), true);     // carried over, though unused
-    // legacy's render style is not taken over: Voxel style is a setting of
-    // the new GUI's own, Flat unless chosen
-    QVERIFY(!s->store().contains("renderstyle"));
-    QCOMPARE(s->voxelStyle(), QStringLiteral("flat"));
+    QCOMPARE(s->voxelStyle(), QStringLiteral("stl"));
     QVERIFY(QFile::exists(f.file("settings.rc")));
+    // no settings of this GUI: the light and the fade are always on, and
+    // there are no display lists
+    QFile file(f.file("settings.rc"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray written = file.readAll();
+    for (const char * word : { "view.lighting", "view.fadePieces", "view.displayLists" })
+      QVERIFY2(!written.contains(word), word);
+  }
+
+  void takesOverTheLegacyRenderStyle_data() {
+    QTest::addColumn<int>("legacy");
+    QTest::addColumn<QString>("style");
+    QTest::addColumn<bool>("edges");
+    QTest::newRow("voxels") << 0 << QStringLiteral("legacy") << false;
+    QTest::newRow("edges") << 1 << QStringLiteral("flat") << true;
+    QTest::newRow("stl") << 2 << QStringLiteral("stl") << false;
+    QTest::newRow("unknown") << 7 << QStringLiteral("legacy") << false;
+  }
+
+  void takesOverTheLegacyRenderStyle() {
+    QFETCH(int, legacy);
+    QFETCH(QString, style);
+    QFETCH(bool, edges);
+    Fixture f;
+    f.writeLegacy("renderstyle = " + QByteArray::number(legacy) + "\n");
+    f.make();
+    QCOMPARE(f.app->settings()->voxelStyle(), style);
+    QCOMPARE(f.app->settings()->edgesOnly(), edges);
+  }
+
+  void edgesOnlyIsAnOptionOfTheFlatStyle() {
+    Fixture f;
+    f.make();
+    SettingsController * s = f.app->settings();
+    QCOMPARE(s->voxelStyle(), QStringLiteral("legacy"));      // legacy's look by default
+    s->setEdgesOnly(true);
+    QVERIFY(s->voxelStyleValue() == btui::VoxelStyle::Legacy);
+    s->setVoxelStyle(QStringLiteral("flat"));
+    QVERIFY(s->voxelStyleValue() == btui::VoxelStyle::Edges);
+    QCOMPARE(s->voxelStyle(), QStringLiteral("flat"));        // the setting's word stays
+    s->setEdgesOnly(false);
+    QVERIFY(s->voxelStyleValue() == btui::VoxelStyle::Flat);
+  }
+
+  void theUndoDepthIsFiftyUnlessChosen() {
+    // legacy writes its default, 25, into every file: not a choice
+    {
+      Fixture f;
+      f.make();
+      QCOMPARE(f.app->settings()->undoDepth(), 50);
+    }
+    Fixture f;
+    f.writeLegacy("undodepth = 0\n");
+    f.make();
+    QCOMPARE(f.app->settings()->undoDepth(), 50);
   }
 
   void antialiasingIsFourTimesByDefault() {
@@ -659,13 +709,13 @@ private slots:
 
   void seedsOnlyOnce() {
     Fixture f;
-    f.writeLegacy("lightning = false\n");
+    f.writeLegacy("tooltips = false\n");
     f.make();
-    f.app->settings()->setLighting(true);
+    f.app->settings()->setTooltips(true);
     f.app.reset();
     f.make();
     // the new GUI's own choice wins over the legacy file from now on
-    QCOMPARE(f.app->settings()->lighting(), true);
+    QCOMPARE(f.app->settings()->tooltips(), true);
   }
 
   void changesPersistOnceTheyStop() {
@@ -700,18 +750,18 @@ private slots:
     Fixture f;
     f.make();
     SettingsController * s = f.app->settings();
-    s->setLighting(false);
+    s->setShowViewCube(false);
     s->setTooltips(false);
     s->resetSection(QStringLiteral("view3d"));
-    QCOMPARE(s->lighting(), true);
+    QCOMPARE(s->showViewCube(), true);
     QCOMPARE(s->tooltips(), false);
     s->restoreAllDefaults();
     QCOMPARE(s->tooltips(), true);
 
-    s->setDisplayLists(true);
-    s->setWorkerThreads(1);
+    const int threads = s->workerThreads();
+    s->setWorkerThreads(threads > 1 ? 1 : s->maxWorkerThreads());
     s->resetSection(QStringLiteral("performance"));
-    QCOMPARE(s->displayLists(), false);
+    QCOMPARE(s->workerThreads(), threads);
   }
 
   void aSmallerUndoDepthTrimsTheHistory() {
@@ -1346,6 +1396,125 @@ private slots:
     QCOMPARE(confirm.count(), 0);
     QCOMPARE(d->fileName(), QStringLiteral("PelikanBurr.xmpuzzle"));
     QVERIFY(!d->flowPending());
+  }
+
+  /* A file dropped on the window: opened at once over a blank document, else
+   * after a question; a file that is no puzzle is refused with the reason. */
+  void aDroppedPuzzleOpensAtOnceOnlyOverABlankDocument() {
+    Fixture f;
+    f.make();
+    DocumentController * d = f.app->document();
+    QSignalSpy ask(d, &DocumentController::dropQuestionRequested);
+    const QUrl pelikan = QUrl::fromLocalFile(QFileInfo(QStringLiteral("examples/PelikanBurr.xmpuzzle")).absoluteFilePath());
+    const QUrl cube = QUrl::fromLocalFile(QFileInfo(QStringLiteral("examples/DiagonalCube.xmpuzzle")).absoluteFilePath());
+    d->dropFiles({ pelikan });
+    QCOMPARE(ask.count(), 0);
+    QCOMPARE(d->fileName(), QStringLiteral("PelikanBurr.xmpuzzle"));
+
+    // the same file again, or two at once: said, nothing asked
+    QSignalSpy flash(d, &DocumentController::flashRequested);
+    d->dropFiles({ pelikan });
+    d->dropFiles({ pelikan, cube });
+    QCOMPARE(flash.count(), 2);
+    QCOMPARE(ask.count(), 0);
+
+    // another: asked, and kept, or opened here
+    d->dropFiles({ cube });
+    QCOMPARE(ask.count(), 1);
+    QCOMPARE(ask.at(0), QVariantList({ QStringLiteral("DiagonalCube.xmpuzzle"), QStringLiteral("PelikanBurr.xmpuzzle"), false, true }));
+    d->dropFiles({ cube });                       // one question at a time
+    QCOMPARE(ask.count(), 1);
+    d->resolveDrop(DocumentController::KeepDocument);
+    QVERIFY(!d->flowPending());
+    QCOMPARE(d->fileName(), QStringLiteral("PelikanBurr.xmpuzzle"));
+    d->dropFiles({ cube });
+    d->resolveDrop(DocumentController::OpenHere);
+    QVERIFY(!d->flowPending());
+    QCOMPARE(d->fileName(), QStringLiteral("DiagonalCube.xmpuzzle"));
+  }
+
+  void aDroppedPuzzleOpensInAWindowOfItsOwn() {
+    Fixture f;
+    f.make();
+    DocumentController * d = f.app->document();
+    makeModified(d);
+    QStringList opened;
+    bool starts = true;
+    d->setWindowOpener([&](const QString & path) { opened << path; return starts; });
+    QSignalSpy message(d, &DocumentController::dropFailed);
+    const QString path = QFileInfo(QStringLiteral("examples/PelikanBurr.xmpuzzle")).absoluteFilePath();
+    d->dropFiles({ QUrl::fromLocalFile(path) });
+    d->resolveDrop(DocumentController::OpenInNewWindow);
+    QCOMPARE(opened, QStringList(path));
+    QCOMPARE(message.count(), 0);
+    QVERIFY(d->modified());
+    QVERIFY(d->fileName().isEmpty());
+    // a window that does not come up is said
+    starts = false;
+    d->dropFiles({ QUrl::fromLocalFile(path) });
+    d->resolveDrop(DocumentController::OpenInNewWindow);
+    QCOMPARE(message.count(), 1);
+
+    // while the document is busy, only that is offered
+    QSignalSpy ask(d, &DocumentController::dropQuestionRequested);
+    d->setBusy(true);
+    d->dropFiles({ QUrl::fromLocalFile(path) });
+    QCOMPARE(ask.count(), 1);
+    QCOMPARE(ask.at(0).at(3).toBool(), false);
+    d->resolveDrop(DocumentController::OpenHere);     // refused
+    QVERIFY(!d->flowPending());
+    QVERIFY(d->fileName().isEmpty());
+    d->setBusy(false);
+  }
+
+  void unsavedChangesAreSavedBeforeADroppedPuzzleOpensHere() {
+    Fixture f;
+    f.make();
+    DocumentController * d = f.app->document();
+    const QUrl cube = QUrl::fromLocalFile(QFileInfo(QStringLiteral("examples/DiagonalCube.xmpuzzle")).absoluteFilePath());
+    QVERIFY(!openCopy(f, d).isEmpty());
+    d->setComment(QStringLiteral("kept"));
+    QSignalSpy ask(d, &DocumentController::dropQuestionRequested);
+    d->dropFiles({ cube });
+    QCOMPARE(ask.at(0).at(2).toBool(), true);
+    d->resolveDrop(DocumentController::OpenHere);
+    QCOMPARE(d->fileName(), QStringLiteral("DiagonalCube.xmpuzzle"));
+    QVERIFY(d->loadPath(f.file("doc/p.xmpuzzle")));
+    QCOMPARE(d->comment(), QStringLiteral("kept"));
+
+    // never saved: a name is asked for first, and without one all stays
+    d->newDocument(int(gridType_c::GT_BRICKS));
+    makeModified(d);
+    QSignalSpy saveAs(d, &DocumentController::saveAsRequested);
+    d->dropFiles({ cube });
+    d->resolveDrop(DocumentController::OpenHere);
+    QCOMPARE(saveAs.count(), 1);
+    d->cancelFlow();
+    QVERIFY(d->modified());
+    QVERIFY(d->fileName().isEmpty());
+    d->dropFiles({ cube });
+    d->resolveDrop(DocumentController::OpenHere);
+    d->saveAsFile(QUrl::fromLocalFile(f.file("named")));
+    QVERIFY(QFile::exists(f.file("named.xmpuzzle")));
+    QCOMPARE(d->fileName(), QStringLiteral("DiagonalCube.xmpuzzle"));
+  }
+
+  void aDroppedFileThatIsNoPuzzleIsRefusedWithTheReason() {
+    Fixture f;
+    f.make();
+    DocumentController * d = f.app->document();
+    makeModified(d);
+    QVERIFY(writeFile(f.file("letter.xmpuzzle"), "Dear puzzle,"));
+    QSignalSpy ask(d, &DocumentController::dropQuestionRequested);
+    QSignalSpy message(d, &DocumentController::dropFailed);
+    d->dropFiles({ QUrl::fromLocalFile(f.file("letter.xmpuzzle")) });
+    d->dropFiles({ QUrl::fromLocalFile(f.dir.path()) });
+    d->dropFiles({ QUrl(QStringLiteral("https://example.com/a.xmpuzzle")) });
+    QCOMPARE(ask.count(), 0);
+    QCOMPARE(message.count(), 3);
+    QVERIFY(message.at(0).at(1).toString().contains(QStringLiteral("letter.xmpuzzle")));
+    QVERIFY(!d->flowPending());
+    QVERIFY(d->modified());
   }
 
   void aPathFromTheSystemAsksAboutChangesFirst() {
@@ -2209,9 +2378,35 @@ private slots:
 
 // ---------------------------------------------------------------------------
 
-/* The system's "save changes?" dialog (NativeDialogs): offscreen, as here,
- * the shell's own; on Windows the task dialog, its buttons clicked as a
- * person would, once it is up */
+/* a platform plugin's message dialog, as cocoa's: exec() clicks one of its
+ * buttons, or leaves it as closing the alert does */
+class FakeAlert : public QPlatformMessageDialogHelper {
+
+public:
+
+  bool shows = true;
+  QString press;                              // the button's text; "" none
+  Qt::WindowModality modality = Qt::NonModal;
+
+  bool show(Qt::WindowFlags, Qt::WindowModality m, QWindow *) override { modality = m; return shows; }
+  void hide(void) override {}
+  void exec(void) override {
+    if (press == QLatin1String("Cancel"))
+      emit clicked(Cancel, RejectRole);
+    else if (press == QLatin1String("OK"))
+      emit clicked(Ok, AcceptRole);
+    else if (press.isEmpty())
+      emit reject();
+    for (const auto & b : options()->customButtons())
+      if (b.label == press)
+        emit clicked(StandardButton(b.id), b.role);
+  }
+};
+
+/* The system's dialog for unsaved changes and drops (NativeDialogs):
+ * offscreen, as here, the shell's own; on Windows the task dialog, its buttons
+ * clicked as a person would, once it is up; what macOS's alert is asked and
+ * answers, with a stand-in for it */
 class TestNativeDialogs : public QObject {
   Q_OBJECT
 
@@ -2221,28 +2416,94 @@ private slots:
     NativeDialogs d;
     QVERIFY(!d.available());
     QSignalSpy answered(&d, &NativeDialogs::answered), failed(&d, &NativeDialogs::failed);
-    d.askToSave(nullptr, QStringLiteral("text"), QStringLiteral("question"));   // asks nothing
+    d.ask(nullptr, QStringLiteral("text"), QStringLiteral("question"), QStringLiteral("yes"), QString(), false);   // asks nothing
+    QVERIFY(!d.asking());
     QTest::qWait(20);
     QCOMPARE(answered.count() + failed.count(), 0);
   }
 
+  void macosAsksWithItsAlert_data() {
+    using D = NativeDialogs;
+    QTest::addColumn<QString>("accept");
+    QTest::addColumn<QString>("other");
+    QTest::addColumn<bool>("otherLoses");
+    QTest::addColumn<QString>("press");
+    QTest::addColumn<int>("choice");
+    const QString save = QStringLiteral("&Save"), dont = QStringLiteral("Do&n't Save");
+    const QString here = QStringLiteral("&Open here"), window = QStringLiteral("Open in &new window");
+    const QString cancel = QStringLiteral("Cancel"), none;
+    QTest::newRow("save") << save << dont << true << save << int(D::Accept);
+    QTest::newRow("don't save") << save << dont << true << dont << int(D::Other);
+    QTest::newRow("cancel") << save << dont << true << cancel << int(D::Cancel);
+    QTest::newRow("closed") << save << dont << true << none << int(D::Cancel);
+    QTest::newRow("open here") << here << window << false << here << int(D::Accept);
+    QTest::newRow("a new window") << here << window << false << window << int(D::Other);
+    QTest::newRow("only a new window") << window << none << false << window << int(D::Accept);
+    QTest::newRow("a notice's OK") << none << none << false << QStringLiteral("OK") << int(D::Accept);
+  }
+  void macosAsksWithItsAlert() {
+    QFETCH(QString, accept);
+    QFETCH(QString, other);
+    QFETCH(bool, otherLoses);
+    QFETCH(QString, press);
+    QFETCH(int, choice);
+    using Helper = QPlatformDialogHelper;
+    FakeAlert alert;
+    alert.press = press;
+    const auto ask = [&] {
+      return NativeDialogs::askWith(alert, nullptr, QStringLiteral("BurrTools"), QStringLiteral("text"),
+                                    QStringLiteral("more"), accept, other, otherLoses);
+    };
+    const std::optional<NativeDialogs::Choice> got = ask();
+    QVERIFY(got.has_value());
+    QCOMPARE(int(*got), choice);
+    // no sheet: Qt has none for macOS 26
+    QCOMPARE(alert.modality, Qt::ApplicationModal);
+    const auto & o = alert.options();
+    QCOMPARE(o->text(), QStringLiteral("text"));
+    QCOMPARE(o->informativeText(), QStringLiteral("more"));
+    const auto buttons = o->customButtons();
+    QCOMPARE(int(buttons.size()), int(!accept.isEmpty()) + int(!other.isEmpty()));
+    if (buttons.isEmpty()) {
+      QCOMPARE(o->standardButtons(), Helper::StandardButtons(Helper::Ok));
+    } else {
+      QCOMPARE(o->standardButtons(), Helper::StandardButtons(Helper::Cancel));
+      QCOMPARE(buttons.first().label, accept);
+      QCOMPARE(buttons.first().role, Helper::AcceptRole);
+    }
+    if (buttons.size() == 2) {
+      QCOMPARE(buttons.last().label, other);
+      QCOMPARE(buttons.last().role, otherLoses ? Helper::DestructiveRole : Helper::AcceptRole);
+    }
+    // it cannot be shown: no answer, and the shell asks with its own
+    alert.shows = false;
+    QVERIFY(!ask().has_value());
+  }
+
   void windowsAsksWithItsTaskDialog_data() {
+    QTest::addColumn<QString>("accept");
+    QTest::addColumn<QString>("other");
     QTest::addColumn<int>("button");
     QTest::addColumn<int>("choice");
-    // nativedialogs.cpp's ids for Save and Don't Save; the common Cancel
-    QTest::newRow("save") << 100 << int(NativeDialogs::Save);
-    QTest::newRow("don't save") << 101 << int(NativeDialogs::Discard);
-    QTest::newRow("cancel") << 2 << int(NativeDialogs::Cancel);
+    // nativedialogs.cpp's ids for the two buttons; the system's Cancel and OK
+    const QString save = QStringLiteral("&Save"), dont = QStringLiteral("Do&n't Save");
+    QTest::newRow("accept") << save << dont << 100 << int(NativeDialogs::Accept);
+    QTest::newRow("other") << save << dont << 101 << int(NativeDialogs::Other);
+    QTest::newRow("cancel") << save << dont << 2 << int(NativeDialogs::Cancel);
+    QTest::newRow("one answer") << save << QString() << 100 << int(NativeDialogs::Accept);
+    QTest::newRow("a notice's OK") << QString() << QString() << 1 << int(NativeDialogs::Accept);
   }
   void windowsAsksWithItsTaskDialog() {
 #ifndef Q_OS_WIN
     QVERIFY(!NativeDialogs::systemHasIt());
     QSKIP("the task dialog is Windows'");
 #else
+    QFETCH(QString, accept);
+    QFETCH(QString, other);
     QFETCH(int, button);
     QFETCH(int, choice);
     QVERIFY2(NativeDialogs::systemHasIt(), "common controls 6, named by test_qtgui's manifest");
-    const QString title = QStringLiteral("BurrTools test %1").arg(button);
+    const QString title = QStringLiteral("BurrTools test %1").arg(QString::fromLatin1(QTest::currentDataTag()));
     // the dialog runs its own loop, which runs Qt's timers: find it, click
     struct Find { std::wstring title; HWND hwnd = nullptr; } find{ title.toStdWString() };
     int tries = 0;
@@ -2268,8 +2529,8 @@ private slots:
     });
     click.start();
     const std::optional<NativeDialogs::Choice> got =
-      NativeDialogs::systemAskToSave(nullptr, title, QStringLiteral("The puzzle has unsaved changes."),
-                                     QStringLiteral("Save before you quit?"));
+      NativeDialogs::systemAsk(nullptr, title, QStringLiteral("The puzzle has unsaved changes."),
+                               QStringLiteral("Save before you quit?"), accept, other, true);
     QVERIFY2(find.hwnd, "the dialog came up");
     QVERIFY(got.has_value());
     QCOMPARE(int(*got), choice);

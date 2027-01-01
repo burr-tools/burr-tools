@@ -32,6 +32,8 @@ BtDialog {
     objectName: "settings.dialog"
     // the dialog's accessible name; the custom header below shows it
     title: qsTr("Settings")
+    defaultButton: doneButton
+    enterInFields: false        // the search field, a number typed
     width: Math.min(780, (parent ? parent.width : 800) - 32)
     height: Math.min(580, (parent ? parent.height : 700) - 32)
     padding: 0
@@ -75,22 +77,16 @@ BtDialog {
               desc: qsTr("Drag is the newer click-and-drag rotation. Arc-ball is the original method."),
               opts: [{ value: "drag", label: qsTr("Drag") }, { value: "arcball", label: qsTr("Arc-ball") }] },
             { key: "voxelStyle", prop: "voxelStyle", type: "seg", title: qsTr("Voxel style"),
-              desc: qsTr("Flat shows plain faces with a thin outline round every voxel face. Classic is the original look: bevelled voxels in alternating light and dark shades. STL shows the shape as Export › STL makes it: chamfered edges, no outlines, in the shape's colour — variable voxels are not shown in this style."),
-              opts: [{ value: "flat", label: qsTr("Flat") }, { value: "legacy", label: qsTr("Classic") }, { value: "stl", label: qsTr("STL") }] },
+              desc: qsTr("Classic (the default) is the original look: bevelled voxels in alternating light and dark shades. Flat shows plain faces with a thin outline round every voxel face; Display › Real edges only, in the 3D view, leaves out the lines inside a flat face. STL shows the shape as Export › STL makes it: chamfered edges, no outlines, in the shape's colour, with the variable voxels see-through."),
+              opts: [{ value: "legacy", label: qsTr("Classic") }, { value: "flat", label: qsTr("Flat") }, { value: "stl", label: qsTr("STL") }] },
             { key: "antialiasing", prop: "antialiasing", type: "seg", title: qsTr("Anti-aliasing"),
               desc: qsTr("Smooth the edges in the 3D preview. Higher settings look smoother but use more graphics memory; 8× can take several hundred megabytes on large high-resolution screens."),
               opts: [{ value: "off", label: qsTr("Off") }, { value: "2x", label: qsTr("2×") },
-                     { value: "4x", label: qsTr("4×") }, { value: "8x", label: qsTr("8×") }] },
-            { key: "lighting", prop: "lighting", type: "switch", title: qsTr("Lighting"),
-              desc: qsTr("Light the 3D preview so pieces look solid and shaded. Turn off for a flatter, unlit appearance.") },
-            { key: "fadePieces", prop: "fadePieces", type: "switch", title: qsTr("Fade out removed pieces"),
-              desc: qsTr("During a disassembly animation, pieces that have been removed fade away instead of vanishing at once.") }
+                     { value: "4x", label: qsTr("4×") }, { value: "8x", label: qsTr("8×") }] }
         ] },
         { id: "performance", name: qsTr("Performance"), rows: [
             { key: "workerThreads", prop: "workerThreads", type: "slider", title: qsTr("Worker threads"),
-              desc: qsTr("Threads used for assembling and disassembling. Both stages share this pool, so raising it speeds up both.") },
-            { key: "displayLists", prop: "displayLists", type: "switch", title: qsTr("Use OpenGL display lists"),
-              desc: qsTr("Cache 3D geometry in OpenGL display lists. The redesigned 3D view draws without display lists, so this setting has no effect here; it is kept so the classic program’s choice carries over.") }
+              desc: qsTr("Threads used for assembling and disassembling. Both stages share this pool, so raising it speeds up both.") }
         ] }
     ]
 
@@ -241,6 +237,11 @@ BtDialog {
                 objectName: "settings.search"
                 placeholderText: qsTr("Search settings")
                 onTextChanged: root.query = text
+                // the page, or what the search found, without leaving the field
+                Keys.onPressed: (event) => {
+                    if ((event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier && pageKeys.press(event.key, false))
+                        event.accepted = true
+                }
             }
             Item { Layout.fillWidth: true }
             IconButton {
@@ -268,6 +269,14 @@ BtDialog {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 0
+            // the keys the page names and the controls leave
+            Keys.onPressed: (event) => {
+                if ((event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier && pageKeys.press(event.key, true))
+                    event.accepted = true
+            }
+
+            ScrollKeys { id: pageKeys; view: pageArea.contentItem as Flickable }
+            ScrollToFocus { view: pageArea.contentItem as Flickable; follow: true; rowPrefix: "settings.row." }
 
             // left navigation
             Rectangle {
@@ -416,7 +425,7 @@ BtDialog {
                 anchors { right: parent.right; rightMargin: 20; verticalCenter: parent.verticalCenter }
                 spacing: 8
                 BtButton { objectName: "settings.restoreAll"; text: qsTr("Restore all defaults"); onClicked: App.settings.restoreAllDefaults() }
-                BtButton { objectName: "settings.done"; text: qsTr("Done"); primary: true; onClicked: root.close() }
+                BtButton { id: doneButton; objectName: "settings.done"; text: qsTr("Done"); primary: true; onClicked: root.close() }
             }
         }
     }

@@ -47,7 +47,8 @@ AbstractButton {
     background: Rectangle {
         radius: 8
         color: root.lit ? Theme.accentSoft : (root.hovered ? Theme.panel2 : "transparent")
-        border.width: root.visualFocus || root.ring ? 2 : 0
+        // lit: an edge as well, not a tint alone (WCAG 1.4.1); the focus ring is wider
+        border.width: root.visualFocus || root.ring ? 2 : root.lit ? 1 : 0
         border.color: Theme.accent
     }
 

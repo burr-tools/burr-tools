@@ -132,7 +132,7 @@ Rectangle {
             text: root.label
             textFormat: Text.PlainText
             Accessible.ignored: true
-            color: hover.hovered ? Theme.text : Theme.muted     // muted is 4.3:1 on accentSoft
+            color: hover.hovered ? Theme.text : Theme.muted     // muted is 4.4:1 on the dark accentSoft
             font.pixelSize: Theme.fontMicro
             anchors.verticalCenter: parent.verticalCenter
         }

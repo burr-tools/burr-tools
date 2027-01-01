@@ -256,6 +256,9 @@ namespace btui {
     bool descending = false;
     bool operator==(const ListSort &) const = default;
   };
+  /* the sort a session starts with (product decision 2026-12-27): the
+   * highest level first */
+  inline constexpr ListSort startSort{ ListKey::Level, true };
   /* a click on a key: the active one reverses; another starts in its own
    * direction, ascending for Number and "best first" (descending) for the
    * others */
@@ -263,12 +266,22 @@ namespace btui {
   /* Level and Moves are offered once some solution has disassembly
    * information */
   bool listKeyAvailable(const std::vector<SolutionFacts> & all, ListKey key);
+  /* the sort in effect: one by Level or Moves that is not available sorts by
+   * Number, ascending */
+  ListSort sortInEffect(const std::vector<SolutionFacts> & all, ListSort sort);
 
   /* The solutions the list shows, as positions into `all`: with the
    * disassembly checked only those that can be taken apart (stored or level
-   * only), else all; in the sort's order, ties by assembly number. A sort by
-   * Level or Moves that is not available sorts by Number. */
+   * only), else all; in the sort's order (sortInEffect), ties by assembly
+   * number. */
   std::vector<int> shownSolutions(const std::vector<SolutionFacts> & all, bool onlyDisassemblable, ListSort sort);
+
+  /* The row of the best solution shown by the sort in effect's Level or
+   * Moves, whichever way it runs: `row` itself where it is as good as any,
+   * so a tie never moves the view. -1 for none: no rows, or a sort by Number
+   * or Pieces, which says nothing of better or worse. The view follows it
+   * while a search runs, as legacy's followingTail does. */
+  int bestRow(const std::vector<SolutionFacts> & all, const std::vector<int> & shown, ListSort sort, int row);
 
   /* One saved solution's facts, `index` its place in the saved list and
    * `twin` its place among those sharing its number; what solutionFacts

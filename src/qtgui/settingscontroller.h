@@ -57,18 +57,16 @@ class SettingsController : public QObject {
   Q_PROPERTY(bool showViewCube READ showViewCube WRITE setShowViewCube NOTIFY changed FINAL)
   Q_PROPERTY(bool reverseScroll READ reverseScroll WRITE setReverseScroll NOTIFY changed FINAL)
   Q_PROPERTY(QString rotationMethod READ rotationMethod WRITE setRotationMethod NOTIFY changed FINAL)
-  Q_PROPERTY(bool lighting READ lighting WRITE setLighting NOTIFY changed FINAL)
-  /* "flat" (the redesign's outlined faces), "legacy" (bevelled voxels in
-   * a light / dark checker) or "stl" (the STL export's chamfered look, no
-   * variable voxels); a new setting, no legacy counterpart */
+  /* "legacy" (the default: bevelled voxels in a light / dark checker),
+   * "flat" (the redesign's outlined faces) or "stl" (the STL export's
+   * chamfered look); legacy's renderstyle */
   Q_PROPERTY(QString voxelStyle READ voxelStyle WRITE setVoxelStyle NOTIFY changed FINAL)
+  /* Display ▸ Real edges only, offered with the flat style: outlines where
+   * the shape has an edge, none between voxels of one flat face */
+  Q_PROPERTY(bool edgesOnly READ edgesOnly WRITE setEdgesOnly NOTIFY changed FINAL)
   Q_PROPERTY(QString shapeColours READ shapeColours WRITE setShapeColours NOTIFY changed FINAL)
   // the 3D view's multisampling: "off", "2x", "4x" (default) or "8x"
   Q_PROPERTY(QString antialiasing READ antialiasing WRITE setAntialiasing NOTIFY changed FINAL)
-  Q_PROPERTY(bool fadePieces READ fadePieces WRITE setFadePieces NOTIFY changed FINAL)
-  /* legacy "Use openGL display lists": kept and carried over, but the new
-   * renderer has no display lists, so nothing reads it */
-  Q_PROPERTY(bool displayLists READ displayLists WRITE setDisplayLists NOTIFY changed FINAL)
   /* View > Show menu bar; off puts the menus behind the rail's menu button.
    * Window state, not a C12 setting: no reset touches it */
   Q_PROPERTY(bool showMenuBar READ showMenuBar WRITE setShowMenuBar NOTIFY changed FINAL)
@@ -101,6 +99,7 @@ public:
   btui::ThemeChoice themeValue(void) const;
   btui::Density densityValue(void) const;
   btui::Camera::RotationMethod rotationMethodValue(void) const;
+  /* the style to draw in: voxelStyle, Edges for flat with edgesOnly */
   btui::VoxelStyle voxelStyleValue(void) const;
   btui::ShapePalette shapeColoursValue(void) const;
   btui::Antialiasing antialiasingValue(void) const;
@@ -139,12 +138,8 @@ public:
   void setAntialiasing(const QString & v);
   /* the samples per pixel antialiasing asks for: 1, 2, 4 or 8 */
   int antialiasingSamples(void) const;
-  bool lighting(void) const;
-  void setLighting(bool v);
-  bool fadePieces(void) const;
-  void setFadePieces(bool v);
-  bool displayLists(void) const;
-  void setDisplayLists(bool v);
+  bool edgesOnly(void) const;
+  void setEdgesOnly(bool v);
   bool showMenuBar(void) const;
   void setShowMenuBar(bool v);
   int undoDepth(void) const;
@@ -190,6 +185,7 @@ private:
   void write(void);
   void save(void);
   void applyToTheme(void);
+  btui::VoxelStyle voxelStyleChoice(void) const;
   template <class E, std::size_t N>
   E wordSetting(const char * key, const btui::Vocabulary<E, N> & v, E def) const;
   /* false when the value is already set */

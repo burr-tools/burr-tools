@@ -467,7 +467,6 @@ QImage ImageExportController::drawPicture(const Job & j, int height, int aa) {
   f.projection = cam.projectionMatrix();
   f.mesh = std::make_shared<btui::ShapeMesh>(std::move(c.mesh));   // moved, not copied
   f.meshRevision = ++revision;
-  f.lighting = m_lighting;
   applyStyle(f, m_voxelStyle);                                       // as the 3D view
 
   QImage img = m_renderer->render(f, QSize(w, h));

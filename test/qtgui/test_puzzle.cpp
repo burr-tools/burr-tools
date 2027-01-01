@@ -1543,7 +1543,7 @@ void TestPuzzle::anOddValueChangesNothing() {
   f.puzzle()->setRulePreset(7);
   QCOMPARE(f.problem().getColorConstraints(), rules);
   f.puzzle()->setPiecesView(QStringLiteral("cards"));
-  QCOMPARE(f.puzzle()->piecesView(), QStringLiteral("chips"));
+  QCOMPARE(f.puzzle()->piecesView(), QStringLiteral("table"));
 }
 
 void TestPuzzle::shapeColoursDefaultToOkhslAndSwitchBack() {
@@ -1665,6 +1665,39 @@ void TestPuzzle::allPiecesOpensAndShuts() {
   QCOMPARE(f.puzzle()->allPiecesOpen(), !was);
   f.puzzle()->setAllPiecesOpen(!was);      // the same again: no signal
   QCOMPARE(view.count(), 1);
+}
+
+void TestPuzzle::theCardsViewsAreRemembered() {
+  QTemporaryDir dir;
+  const QString rc = dir.filePath(QStringLiteral("s.rc")), legacy = dir.filePath(QStringLiteral("l.rc"));
+  auto openSections = [](App & app) {
+    app.document()->newDocument(int(gridType_c::GT_BRICKS));
+    app.layout()->setWorkspace(LayoutController::Puzzle);
+    app.puzzle()->newProblem();
+    QStringList open;
+    for (int i = 0; i < app.puzzle()->sections()->count(); i++)
+      if (app.puzzle()->sections()->value(i, QStringLiteral("open")).toBool())
+        open << app.puzzle()->sections()->value(i, QStringLiteral("key")).toString();
+    return open;
+  };
+  {
+    App app(rc, legacy);
+    QCOMPARE(app.puzzle()->piecesView(), QStringLiteral("table"));
+    QVERIFY(app.puzzle()->allPiecesOpen());
+    QCOMPARE(openSections(app), QStringList({ QStringLiteral("piece"), QStringLiteral("movement") }));
+    app.puzzle()->setPiecesView(QStringLiteral("chips"));
+    app.puzzle()->setAllPiecesOpen(false);
+    app.puzzle()->setSectionOpen(QStringLiteral("piece"), false);
+    app.puzzle()->setSectionOpen(QStringLiteral("groups"), true);
+    app.puzzle()->setSectionOpen(QStringLiteral("movement"), false);
+    app.puzzle()->showSection(QStringLiteral("rules"));
+    QCOMPARE(openSections(app), QStringList({ QStringLiteral("groups"), QStringLiteral("rules") }));
+  }
+  App app(rc, legacy);
+  QCOMPARE(app.puzzle()->piecesView(), QStringLiteral("chips"));
+  QVERIFY(!app.puzzle()->allPiecesOpen());
+  // the selected piece's section is not kept: open again
+  QCOMPARE(openSections(app), QStringList({ QStringLiteral("piece"), QStringLiteral("groups"), QStringLiteral("rules") }));
 }
 
 namespace {
