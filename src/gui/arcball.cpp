@@ -20,21 +20,23 @@
  */
 #include "arcball.h"
 
+#include "../uicore/dragball.h"
+
 #include <math.h>
 #include <assert.h>
 
 #define GL_SILENCE_DEPRECATION 1
 #include <FL/gl.h>
 
-/* The idea behind this is similar for both methods identical
+/* How the arcball works (method2_c rolls a ball instead, see uicore/dragball.h)
  *
- * They put a virtual sphere onto the center of the screen area. The sphere is
+ * It puts a virtual sphere onto the center of the screen area. The sphere is
  * as big as the 3D area allows (that is why we need to know about the area size
  *
  * When dragging between 2 points the following happens:
  * 1) the start and end point are "projected" onto the sphere. We find out where on
- *    the sphere we are (x, y and z) if we are not on the sphere we try to do something
- *    sensible (this is different for the 2 methods)
+ *    the sphere we are (x, y and z) if we are not on the sphere we take the
+ *    nearest point of its rim
  * 2) we then draw an arc between these 2 points and and rotate the object around this
  *    arc. This is done by calculating 2 vectors to the center of the sphere. With those
  *    we calculate the rotation axis as the orthogonal vector to those 2 vectors using the
@@ -208,7 +210,7 @@ arcBall_c::arcBall_c(float NewWidth, float NewHeight) :
   setBounds(NewWidth, NewHeight);
 }
 
-void arcBall_c::click(float x, float y) {
+void arcBall_c::click(float x, float y, float) {
 
   //Map the point to the sphere
   mapToSphere(x, y, StVec);
@@ -356,7 +358,7 @@ void arcBall_c::resetRotation(void) {
 
 
 
-method2_c::method2_c(float NewWidth, float NewHeight) : AdjustWidth(NewWidth), AdjustHeight(NewHeight), last_x(0.0f), last_y(0.0f), mouseDown(false)
+method2_c::method2_c(void)
 {
   rotation[0] = 0;
   rotation[1] = 0;
@@ -364,16 +366,11 @@ method2_c::method2_c(float NewWidth, float NewHeight) : AdjustWidth(NewWidth), A
   rotation[3] = 1;
 }
 
-void method2_c::setBounds(float NewWidth, float NewHeight)
-{
-  AdjustWidth = NewWidth;
-  AdjustHeight = NewHeight;
-}
-
-void method2_c::click(float x, float y)
+void method2_c::click(float x, float y, float ball)
 {
   last_x = x;
   last_y = y;
+  ballRadius = ball;
 
   mouseDown = true;
 }
@@ -384,112 +381,16 @@ void method2_c::clack(float x, float y)
   mouseDown = false;
 }
 
-
-
-void method2_c::spherePoint(float px, float py, float v[3])
-{
-  float screenmin;
-
-  if (AdjustWidth > AdjustHeight)
-  {
-    screenmin = AdjustHeight;
-  }
-  else
-  {
-    screenmin = AdjustWidth;
-  }
-
-  v[0] = 2.0*(px-0.5*AdjustWidth)/screenmin;
-  v[1] = 2.0*(0.5*AdjustHeight-py)/screenmin;
-  float d = v[0]*v[0]+v[1]*v[1];
-
-  if (d < 0.75)
-  {
-    v[2] = sqrt(1.0-d);
-  }
-  else if (d < 3.0)
-  {
-    d = sqrt(3) - sqrt(d);
-    float t = 1.0f - d*d;
-    if (t < 0)
-      t = 0.0f;
-
-    v[2]= 1.0f - sqrt(t);
-  }
-  else
-  {
-    v[2] = 0;
-  }
-
-  float l = v[0]*v[0] + v[1]*v[1] + v[2]*v[2];
-  l = 1.0f/sqrt(l);
-
-  v[0] *= l;
-  v[1] *= l;
-  v[2] *= l;
-}
-
-
-
-
 void method2_c::drag(float x, float y)
 {
   if (!mouseDown) return;
 
-  float v1[3], v2[3];
-
-  spherePoint(last_x, last_y, v1);
-  spherePoint(x, y, v2);
-
-  float q[4];
-
-  float dot = Vector3fDot(v1, v2);
-
-  if(dot > 0.999999f)
-  {
-    q[0] = 0.0f;
-    q[1] = 0.0f;
-    q[2] = 0.0f;
-    q[3] = 1.0f;
-  }
-  else if (dot < -0.999999f)
-  {
-    q[0] = 0.0f;
-    q[1] = 0.0f;
-    q[2] = -1.0f;
-    q[3] = 0.0f;
-  }
-  else
-  {
-    float div = sqrtf((dot+1.0f)*2.0f);
-    q[0] = (v1[1]*v2[2]-v1[2]*v2[1])/div;
-    q[1] = (v1[2]*v2[0]-v1[0]*v2[2])/div;
-    q[2] = (v1[0]*v2[1]-v1[1]*v2[0])/div;
-    q[3] = div*0.5f;
-  }
-
-  float p[4];
-
-  p[0] = q[3]*rotation[0]+q[0]*rotation[3]+q[1]*rotation[2]-q[2]*rotation[1];
-  p[1] = q[3]*rotation[1]+q[1]*rotation[3]+q[2]*rotation[0]-q[0]*rotation[2];
-  p[2] = q[3]*rotation[2]+q[2]*rotation[3]+q[0]*rotation[1]-q[1]*rotation[0];
-  p[3] = q[3]*rotation[3]-q[0]*rotation[0]-q[1]*rotation[1]-q[2]*rotation[2];
-
-  rotation[0] = p[0];
-  rotation[1] = p[1];
-  rotation[2] = p[2];
-  rotation[3] = p[3];
-
-  float t=rotation[0]*rotation[0]+rotation[1]*rotation[1]+rotation[2]*rotation[2]+rotation[3]*rotation[3];
-
-  if (t > 0.0f)
-  {
-    float f = 1.0f/sqrtf(t);
-    rotation[0] *= f;
-    rotation[1] *= f;
-    rotation[2] *= f;
-    rotation[3] *= f;
-  }
+  const btui::Quat q = btui::dragTurn(x - last_x, y - last_y, ballRadius)
+                     * btui::Quat{ rotation[3], rotation[0], rotation[1], rotation[2] };
+  rotation[0] = q.x;
+  rotation[1] = q.y;
+  rotation[2] = q.z;
+  rotation[3] = q.w;
 
   last_x = x;
   last_y = y;

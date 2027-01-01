@@ -11,6 +11,7 @@
  */
 #include "viewcube.h"
 #include "arcball.h"
+#include "../uicore/dragball.h"
 
 #include <algorithm>
 #include <math.h>
@@ -716,7 +717,7 @@ viewCube_c::Action viewCube_c::handle(int event, rotater_c * rot, int winW, int 
     dragging = false;
     tracking = true;
     if (!isNavPart(h) && rot)
-      rot->click((float)mx * pixelScale, (float)my * pixelScale);
+      rot->click((float)mx * pixelScale, (float)my * pixelScale, btui::kMinBallDp * pixelScale);
     return ACT_REDRAW;
   }
 

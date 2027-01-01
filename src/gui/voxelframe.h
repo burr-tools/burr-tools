@@ -332,6 +332,11 @@ class voxelFrame_c : public Fl_Gl_Window {
      * modes), radius with the entry's scale applied. */
     void entryBounds(const shapeInfo & s, double centre[3], double offset[3], double * radius) const;
 
+    /* the radius of the ball a drag from here rolls (uicore/dragball.h), in
+     * FLTK units: that of all that is shown, or, where each entry turns in
+     * place, of the one under the mouse (from empty space: an average one) */
+    float ballAt(int x, int y) const;
+
     /* the marker position */
     int mX1 = 0, mY1 = 0, mZ = 0, mX2 = 0, mY2 = 0;
     int markerType;
