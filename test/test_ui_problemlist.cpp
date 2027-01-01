@@ -155,6 +155,14 @@ TEST_CASE("the right card's sections are the piece, then what the problem holds"
   CHECK(s[3].section == PuzzleSection::Movement);
   CHECK(s[3].scope == SectionScope::Problem);
 
+  // Groups and Colour rules start closed; the piece's own section is not remembered
+  CHECK(sectionStartsOpen(PuzzleSection::SelectedPiece));
+  CHECK_FALSE(sectionStartsOpen(PuzzleSection::Groups));
+  CHECK_FALSE(sectionStartsOpen(PuzzleSection::ColourRules));
+  CHECK(sectionStartsOpen(PuzzleSection::Movement));
+  CHECK_FALSE(sectionRemembered(PuzzleSection::SelectedPiece));
+  CHECK(sectionRemembered(PuzzleSection::Movement));
+
   // pieces turn on the cube grid only: elsewhere there is no Movement
   auto prisms = std::make_unique<puzzle_c>(std::make_unique<gridType_c>(gridType_c::GT_TRIANGULAR_PRISM));
   newProblem(*prisms);

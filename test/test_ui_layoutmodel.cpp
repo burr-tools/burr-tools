@@ -81,6 +81,24 @@ TEST_CASE("Focus 2D gives the voxel editor most of the width, the 3D view the re
   CHECK(m.focus() == Focus::Focus3d);
 }
 
+TEST_CASE("a card shown as its rail lets the window's content be narrower", "[ui][layout]") {
+  for (const Density d : { Density::Standard, Density::Minimal }) {
+    LayoutModel m;
+    CHECK(m.leastWidth(d) == kDesignWidth);
+    const double centre = m.columns(kDesignWidth, d).centre;
+    m.setLeftCollapsed(true);
+    const double one = m.leastWidth(d);
+    CHECK(one < kDesignWidth);
+    // never at the 3D view's cost
+    CHECK(m.columns(one, d).centre >= centre);
+    m.setRightCollapsed(true);
+    CHECK(m.leastWidth(d) == kLeastWidth);
+    CHECK(m.columns(kLeastWidth, d).centre >= centre);
+    m.toggleFocus2d();
+    CHECK(m.leastWidth(d) == kDesignWidth);
+  }
+}
+
 TEST_CASE("Focus 2D exists only in Entities", "[ui][layout]") {
   LayoutModel m;
   m.setWorkspace(Workspace::Puzzle);

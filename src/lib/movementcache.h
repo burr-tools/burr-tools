@@ -22,6 +22,7 @@
 #define __MOVEMENTCACHE_H__
 
 #include <array>
+#include <cstddef>
 #include <vector>
 
 class voxel_c;

@@ -37,7 +37,7 @@ For `src/qtgui/`. QML rules are in `llm_docs/qt_gui_qml.md`.
   `CommandController::trigger`.
 - **Settings through `SettingsController`** (keys at the top of its .cpp,
   defaults, `resetSection`, a row in `SettingsDialog.qml` if users edit it).
-  The new GUI never writes legacy's `.burrtools.rc`; it may seed from it once
+  It never writes legacy's `.burrtools.rc`; it may seed from it once
   (`seedFromLegacy`).
 - **Environment variables:** a new `BURRTOOLS_*` variable goes into
   [`src/tools/envvars.h`](../src/tools/envvars.h), which the programs'

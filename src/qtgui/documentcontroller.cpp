@@ -23,6 +23,7 @@
 #include "localpath.h"
 
 #include "../lib/puzzle.h"
+#include "../uicore/commenttext.h"
 #include "../uicore/problemlist.h"
 
 #include <QDir>
@@ -197,6 +198,7 @@ void DocumentController::proceed(void) {
       loadPath(path);
       break;
     }
+    case Pending::Drop:        // waits for resolveDrop
     case Pending::None:
       break;
   }
@@ -212,6 +214,58 @@ void DocumentController::requestOpenPath(const QString & path) {
     return;
   m_pendingPath = path;
   start(Pending::OpenPath, "open that puzzle");
+}
+
+void DocumentController::dropFiles(const QList<QUrl> & files) {
+  guarded([&] {
+    if (m_pending != Pending::None || files.isEmpty())
+      return;
+    if (files.size() > 1) {
+      emit flashRequested(tr("Drop one puzzle at a time"));
+      return;
+    }
+    const QString path = localPath(files.constFirst());
+    const QString name = path.isEmpty() ? files.constFirst().toDisplayString() : QFileInfo(path).fileName();
+    const std::string why = path.isEmpty() ? tr("It is not a file on this computer.").toStdString()
+                                           : btui::DocumentSession::whyNotPuzzle(toPath(path));
+    if (!why.empty()) {
+      emit dropFailed(tr("Not a BurrTools puzzle"),
+                      tr("“%1” cannot be opened. %2\n\nBurrTools opens its own puzzles (.xmpuzzle) and imports PuzzleSolver3D files (.puz).")
+                        .arg(name, QString::fromStdString(why)));
+      return;
+    }
+    if (m_session.isFile(toPath(path))) {
+      emit flashRequested(tr("%1 is already open here").arg(name));
+      return;
+    }
+    if (m_session.isBlank() && !m_busy) {
+      loadPath(path);
+      return;
+    }
+    m_pendingPath = path;
+    setPending(Pending::Drop);
+    emit dropQuestionRequested(name, m_session.fileName().empty() ? tr("Untitled") : fileName(),
+                               m_session.isModified(), !m_busy);
+  });
+}
+
+void DocumentController::resolveDrop(int choice) {
+  guarded([&] {
+    if (m_pending != Pending::Drop)
+      return;
+    const QString path = m_pendingPath;
+    if (choice == OpenHere && !refuseWhileBusy()) {
+      setPending(Pending::OpenPath);
+      if (m_session.isModified())
+        resolveDiscard(Save);        // goes on to the file once saved
+      else
+        proceed();
+      return;
+    }
+    setPending(Pending::None);
+    if (choice == OpenInNewWindow && !(m_openWindow && m_openWindow(path)))
+      emit dropFailed(tr("Open in new window"), tr("A new BurrTools window could not be started."));
+  });
 }
 
 void DocumentController::resolveDiscard(int choice) {
@@ -284,7 +338,8 @@ void DocumentController::finishLoad(const btui::DocumentSession::LoadResult & r,
   if (r.containsStartedSearch)
     emit messageRequested(tr("Open"), tr("This puzzle file contains started but not finished search for solutions."));
   if (r.showComment)
-    emit messageRequested(tr("Comment"), comment());
+    emit messageRequested(tr("Comment"),
+                          QString::fromStdString(btui::joinedLines(comment().toStdString())));
 }
 
 void DocumentController::setStartupFiles(const QStringList & files) {
@@ -304,7 +359,7 @@ void DocumentController::loadStartupFiles(void) {
 bool DocumentController::loadPath(const QString & path) {
   btui::DocumentSession::LoadResult r;
   try {
-    r = m_session.load(toPath(path));
+    r = m_session.open(toPath(path));
   } catch (const std::exception & e) {
     r.ok = false;
     r.error = e.what();

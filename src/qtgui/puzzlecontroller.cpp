@@ -22,6 +22,7 @@
 
 #include "guarded.h"
 #include "layoutcontroller.h"
+#include "settingscontroller.h"
 #include "shapesmodel.h"
 #include "theme.h"
 
@@ -38,6 +39,12 @@
 #include <vector>
 
 namespace {
+
+  const QString kPiecesView    = QStringLiteral("puzzle.piecesView");         // table, chips
+  const QString kAllPiecesOpen = QStringLiteral("puzzle.allPiecesOpen");
+  QString sectionSetting(const QString & key) {
+    return QStringLiteral("puzzle.open.") + key;
+  }
 
   QString idOfShape(int shape) {
     return QString::fromStdString(btui::shapeId(shape));
@@ -56,9 +63,13 @@ namespace {
   }
 }
 
-PuzzleController::PuzzleController(DocumentController * doc, ShapesModel * shapes, LayoutController * layout, QObject * parent) :
-  QObject(parent), m_doc(doc), m_shapes(shapes), m_layout(layout)
+PuzzleController::PuzzleController(SettingsController * settings, DocumentController * doc, ShapesModel * shapes,
+                                   LayoutController * layout, QObject * parent) :
+  QObject(parent), m_settings(settings), m_doc(doc), m_shapes(shapes), m_layout(layout)
 {
+  if (m_settings->stringValue(kPiecesView, m_piecesView) == QLatin1String("chips"))
+    m_piecesView = QStringLiteral("chips");
+  m_allPiecesOpen = m_settings->boolValue(kAllPiecesOpen, m_allPiecesOpen);
   m_problems = new RowsModel({ "idText", "label", "solutions" }, this);
   m_goal = new RowsModel({ "role", "title", "shape", "idText", "name", "chipColor", "chipTextColor", "detail" }, this);
   m_pieces = new RowsModel({ "shape", "idText", "label", "chipColor", "chipTextColor", "minCount", "maxCount",
@@ -331,9 +342,8 @@ void PuzzleController::refresh(void) {
           railText = v.rotationOn ? tr("Pieces may rotate") : tr("Pieces only slide");
           break;
       }
-      const auto open = m_sectionOpen.find(key);
       sections.push_back({ key, sectionTitle(int(info.section)), summary, railText, badge,
-                           open == m_sectionOpen.end() || open->second });
+                           sectionOpen(info.section) });
     }
     m_sections->setRows(std::move(sections));
 
@@ -439,6 +449,7 @@ void PuzzleController::setPiecesView(const QString & v) {
   if (v == m_piecesView || (v != QLatin1String("chips") && v != QLatin1String("table")))
     return;
   m_piecesView = v;
+  m_settings->setStringValue(kPiecesView, v);
   emit viewChanged();
 }
 
@@ -446,6 +457,7 @@ void PuzzleController::setAllPiecesOpen(bool open) {
   if (open == m_allPiecesOpen)
     return;
   m_allPiecesOpen = open;
+  m_settings->setBoolValue(kAllPiecesOpen, open);
   emit viewChanged();
 }
 
@@ -829,13 +841,30 @@ void PuzzleController::confirmRotationModel(void) {
 
 // --- sections ------------------------------------------------------------------
 
-void PuzzleController::setSectionOpen(const QString & key, bool open) {
+bool PuzzleController::sectionOpen(btui::PuzzleSection s) const {
+  const QString key = sectionKey(int(s));
+  const auto open = m_sectionOpen.find(key);
+  if (open != m_sectionOpen.end())
+    return open->second;
+  return btui::sectionRemembered(s) ? m_settings->boolValue(sectionSetting(key), btui::sectionStartsOpen(s))
+                                    : btui::sectionStartsOpen(s);
+}
+
+void PuzzleController::rememberSection(const QString & key, bool open) {
   m_sectionOpen[key] = open;
+  for (const btui::PuzzleSection s : { btui::PuzzleSection::SelectedPiece, btui::PuzzleSection::Groups,
+                                       btui::PuzzleSection::ColourRules, btui::PuzzleSection::Movement })
+    if (btui::sectionRemembered(s) && sectionKey(int(s)) == key)
+      m_settings->setBoolValue(sectionSetting(key), open);
+}
+
+void PuzzleController::setSectionOpen(const QString & key, bool open) {
+  rememberSection(key, open);
   refresh();
 }
 
 void PuzzleController::showSection(const QString & key) {
-  m_sectionOpen[key] = true;
+  rememberSection(key, true);
   m_layout->setRightCollapsed(false);
   refresh();
   emit sectionRequested(key);

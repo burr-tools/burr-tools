@@ -1,5 +1,29 @@
 ------------- Next version (unreleased -- DRAFT)
 
+A new program:
+- burrtools is a new program with a redesigned interface, built with Qt 6. The
+  one BurrTools had up to 0.8 is still in every download, as burrtools-legacy
+  (on macOS "BurrTools Legacy.app"); its interface no longer changes. Both read
+  and write the same puzzle files.
+- The first time it starts, burrtools takes over your settings from the old
+  program. Voxels look as they did ("Classic", or the render style you had
+  chosen); the shape colours are new, and File > Settings > Shape colours >
+  Legacy brings the old ones back. The undo history is 50 steps unless you had
+  chosen a number.
+- It needs Windows 10, macOS 14, or a Linux desktop with glibc 2.35 or later
+  (Ubuntu 22.04, Debian 12). On macOS 13.3 use BurrTools Legacy.app.
+- Where things are now: Toggle 3D (F4) is Focus 2D / Focus 3D; the drawing tools
+  are on 1 to 4 instead of F5 to F8; layers are on Page Up / Page Down; the
+  Detail window of a problem is the Table view and the piece's own card; the
+  solution list's delete buttons are in its Manage menu; the piece or constraint
+  colours are in the 3D view's Display menu.
+- A puzzle file dropped anywhere on the window opens there, or in a new window.
+- Only burrtools-legacy has: the Placements browser, Step, Just Count, Keep
+  Mirror / Keep Rotated Solutions, Add Movement, setting the maximum number of
+  holes, the layer below in the 2D grid, Grid Scale, linked grid sizes, the
+  red/cyan 3D modes, and editing by dragging in the 3D view. burrTxt2 has the
+  counting and the mirror and rotated solutions too (-c, -m, -r).
+
 Compatibility Notes:
 - The solver's environment variables are switches without a NO_ prefix
   now. The names 0.8 shipped are refused with an error that names the

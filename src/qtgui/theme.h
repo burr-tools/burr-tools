@@ -76,8 +76,10 @@ class Theme : public QObject {
   Q_PROPERTY(QColor axisY READ axisY NOTIFY changed FINAL)
   Q_PROPERTY(QColor axisZ READ axisZ NOTIFY changed FINAL)
   Q_PROPERTY(QColor danger READ danger NOTIFY changed FINAL)
+  // text on danger (a Delete button), 4.5:1 in both themes
+  Q_PROPERTY(QColor onDanger READ onDanger NOTIFY changed FINAL)
   Q_PROPERTY(QColor dangerSoft READ dangerSoft NOTIFY changed FINAL)
-  /* danger as text on panel and panel2 (a menu's Delete): >= 4.5:1 on both */
+  /* danger as text (a menu's Delete, an error): >= 4.5:1 on panel, panel2 and canvas */
   Q_PROPERTY(QColor dangerText READ dangerText NOTIFY changed FINAL)
   /* a good and a doubtful state, as text and icon on panel: >= 4.5:1 */
   Q_PROPERTY(QColor ok READ ok NOTIFY changed FINAL)
@@ -221,6 +223,7 @@ public:
   QColor axisY(void) const { return col("axisY"); }
   QColor axisZ(void) const { return col("axisZ"); }
   QColor danger(void) const { return col("danger"); }
+  QColor onDanger(void) const { return col("onDanger"); }
   QColor dangerSoft(void) const { return col("dangerSoft"); }
   QColor dangerText(void) const { return col("dangerText"); }
   QColor ok(void) const { return col("ok"); }

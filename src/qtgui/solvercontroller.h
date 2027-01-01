@@ -255,8 +255,8 @@ public:
   QString emptyText(void) const;
   QString view(void) const { return m_view; }
   void setView(const QString & v);
-  int sortKey(void) const { return int(m_sort.key); }
-  bool sortDescending(void) const { return m_sort.descending; }
+  int sortKey(void) const { return int(m_sortShown.key); }
+  bool sortDescending(void) const { return m_sortShown.descending; }
   bool levelSortable(void) const { return btui::listKeyAvailable(m_list.all(), btui::ListKey::Level); }
   int selectedRow(void) const { return m_row; }
   int selectedNumber(void) const;
@@ -344,6 +344,9 @@ public:
 
   Q_INVOKABLE void cyclePiece(int row);
   Q_INVOKABLE void showAllPieces(void);
+  /* a Shift+click in the 3D view: the piece the ray meets is hidden, as its
+   * chip would hide it; false when it meets none */
+  bool hidePieceAt(btui::Vec3 origin, btui::Vec3 dir);
 
   /* Manage ▸ Remove assemblies (kind: btui::RemoveKind): the count, the
    * rows previewed; removeSolutions after the user confirmed */
@@ -396,7 +399,8 @@ private:
   void poll(void);
   void refreshRun(void);
   void refreshSolutions(bool force);
-  void refreshSelection(void);
+  /* searched: a search of this problem put solutions into the list */
+  void refreshSelection(bool searched);
   /* the thread has ended; `results` when it may have changed the problem
    * (stopped or finished), so the file reads unsaved */
   void retireThread(bool results);
@@ -404,6 +408,11 @@ private:
   void rebuildRows(void);
   /* the piece chips from m_chips and m_states */
   void refreshChips(void);
+  /* how each piece is shown, by its number in the assembly, and where the
+   * player or the explorer has the pieces (null: assembled) */
+  std::vector<btui::PieceState> sceneStates(void) const;
+  piecePositions_c * scenePositions(void) const;
+  void setPieceState(const std::string & id, btui::PieceState state);
   /* problems edited (Structure: added, removed or moved -- an undo or redo
    * too), or rebuilt (another document): what was kept per problem position
    * no longer names the same problem. Options follow their problem through a
@@ -512,12 +521,19 @@ private:
   bool listDue(void);
   int m_maxMoves = 0;                               ///< the rows' longest disassembly, for movesFraction
   RowsModel::Row rowOf(const btui::SolutionFacts & f, bool doomed) const;
-  btui::ListSort m_sort;
+  /* the sort asked for, and the one in effect: by Number until some
+   * solution has a level (btui::sortInEffect). Not kept across restarts. */
+  btui::ListSort m_sort = btui::startSort;
+  btui::ListSort m_sortShown;
   EmptyState m_empty = NoProblem;
   RowsModel * m_rows;
   int m_row = -1;
   btui::SolutionKey m_selected;                     ///< the selected solution, while m_hasSelection
   bool m_hasSelection = false;
+  /* The selection is the best solution (btui::bestRow), by the user's choice
+   * or for want of one: while this problem is searched it moves to each
+   * better one found, as in legacy. */
+  bool m_followBest = true;
   QString m_view = QStringLiteral("list");
   QString m_explorer;
   void keepExplorer(void);
@@ -556,6 +572,7 @@ private:
   // the scene
   btui::SolutionScene m_scene;
   std::shared_ptr<btui::ShapeMesh> m_sceneMesh;
+  btui::MeshPool m_meshPool;
   quint64 m_sceneRevision = 0;
   quint64 m_framing = 0;
   std::vector<btui::LineSeg> m_wire;

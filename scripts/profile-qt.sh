@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Profiles of burrtools-qt that need no person at the screen: start-up time,
+# Profiles of burrtools that need no person at the screen: start-up time,
 # a QML profile (qmlprofiler) and a heap profile (heaptrack). Each run opens
 # a puzzle and quits after --screenshot (a fixed 1.5 s wait, in every time
 # below). Reports, not tests: their numbers vary from machine to machine.
@@ -26,7 +26,7 @@ shift 2
 WHAT=("$@")
 [ ${#WHAT[@]} -eq 0 ] && WHAT=(startup qml heap)
 
-EXE="$BUILD/burrtools-qt"
+EXE="$BUILD/burrtools"
 [ -x "$EXE.exe" ] && EXE="$EXE.exe"
 [ -x "$EXE" ] || { echo "profile-qt.sh: no $EXE (build the Qt GUI first)" >&2; exit 1; }
 PUZZLE="${BURRTOOLS_PROFILE_PUZZLE:-examples/PelikanBurr.xmpuzzle}"
@@ -62,7 +62,7 @@ for w in "${WHAT[@]}"; do
       d="$SCRATCH/warm"; mkdir -p "$d"; timed_run "$d" > /dev/null        # fills the pipeline cache
       for i in $(seq 1 "$RUNS"); do warm+=("$(timed_run "$d")"); done
       {
-        echo "burrtools-qt start-up, $PUZZLE, --screenshot (includes its fixed 1.5 s), ms"
+        echo "burrtools start-up, $PUZZLE, --screenshot (includes its fixed 1.5 s), ms"
         echo "cold (no pipeline cache): ${cold[*]}  median $(median "${cold[@]}")"
         echo "warm:                     ${warm[*]}  median $(median "${warm[@]}")"
       } | tee "$OUT/startup.txt"

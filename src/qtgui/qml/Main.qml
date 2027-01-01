@@ -27,14 +27,18 @@ import BurrTools.Ui
 //   ⑧ the dialogs, each made when first opened
 //   ⑨ the Solver's right card's left edge, while Movements is open: a line
 //     on hover, dragged it widens the card (the left card a rail meanwhile)
+//   ⑩ a puzzle dragged over the window: "Open <name>" over all of it
 ApplicationWindow {
     id: win
     objectName: "shell.window"
 
     width: Math.min(1600, Screen.desktopAvailableWidth * 0.92)
     height: Math.min(1000, Screen.desktopAvailableHeight * 0.92)
-    minimumWidth: 960
-    minimumHeight: 640
+    // the design's minimum; less on a screen that is smaller (place)
+    readonly property int designWidth: 960
+    readonly property int designHeight: 640
+    minimumWidth: designWidth
+    minimumHeight: designHeight
     title: App.document.windowTitle
     color: Theme.bg
     font.pixelSize: Theme.fontBody
@@ -73,7 +77,9 @@ ApplicationWindow {
     // if that is still on a screen; else, and on the first start, it is
     // centred on the screen's free area (App.windowPlacement)
     function place() {
-        const p = App.windowPlacement(win.minimumWidth, win.minimumHeight)
+        const p = App.windowPlacement(win.designWidth, win.designHeight)
+        win.minimumWidth = p.minimumWidth
+        win.minimumHeight = p.minimumHeight
         win.x = p.x
         win.y = p.y
         win.width = p.width
@@ -112,21 +118,18 @@ ApplicationWindow {
     }
     // a dialog is up: the dialogs are made when first opened (showDialog)
     function shown(dialog: Loader): bool { return dialog.status === Loader.Ready && (dialog.item as Dialog).visible }
-    // the message dialogs (unsaved changes, messages, an internal error) too
-    function messageShown(dialog: Loader): bool { return dialog.status === Loader.Ready && (dialog.item as MessageDialog).visible }
-    // the colour chooser (Edit colour): while it is up nothing may renumber the colours
-    function chooserShown(): bool { return colourDialog.status === Loader.Ready && (colourDialog.item as ColorDialog).visible }
     readonly property bool modalOpen: shown(newDialog) || shown(commentDialog) || shown(aboutDialog)
-                                      || shown(settingsDialog) || shown(noticeDialog)
+                                      || shown(settingsDialog) || shown(dropDialog) || shown(dropNotice)
                                       || shown(convertDialog) || shown(importAssembliesDialog)
                                       || shown(statusDialog) || shown(stlDialog)
                                       || shown(vectorDialog) || shown(imageDialog)
                                       || shown(shortcutsDialog) || shown(updateDialog)
                                       || shown(solutionsDialog) || shown(setRangeDialog)
                                       || shown(removeSolutionsDialog)
-                                      || chooserShown()
-                                      || messageShown(discardDialog) || messageShown(messageDialog)
-                                      || messageShown(internalErrorDialog)
+                                      || shown(colourDialog)      // nothing may renumber the colours meanwhile
+                                      || shown(discardDialog) || shown(messageDialog)
+                                      || App.nativeDialogs.asking
+                                      || shown(internalErrorDialog)
     function showDialog(dialog: Loader) {
         dialog.active = true
         const d = dialog.item as Dialog
@@ -140,7 +143,7 @@ ApplicationWindow {
     property bool quitApproved: false
     property int restoreVisibility: Window.Windowed
 
-    Binding { target: App.layout; property: "windowWidth"; value: win.width }
+    Binding { target: App.layout; property: "windowWidth"; value: scroller.contentWidth }
 
     /* Collapse and expand keep the keyboard: when a side swaps its card for
      * its rail (or back), focus that was on the button that did it moves to
@@ -325,236 +328,285 @@ ApplicationWindow {
 
     // --- layout -----------------------------------------------------------
 
-    Loader {
-        id: workspace
-        objectName: "shell.workspace"
+    /* The workspace fills the window. In one smaller than the design's
+     * minimum -- a small screen, or a large scale -- it keeps the least size
+     * it can be used at and scrolls: by the bars, by the wheel where nothing
+     * else takes it, and after the keyboard's focus. Never by dragging: a
+     * drag is the 3D view's and the grid's. */
+    Flickable {
+        id: scroller
+        objectName: "shell.scroller"
         anchors.fill: parent
-        active: win.contentStarted
-        sourceComponent: Component {
-            Item {
-                WorkspaceRail { // ②
-                    id: rail
-                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                }
+        interactive: false
+        clip: scrollsX || scrollsY
+        boundsBehavior: Flickable.StopAtBounds
+        readonly property bool scrollsX: contentWidth > width
+        readonly property bool scrollsY: contentHeight > height
+        contentWidth: Math.max(width, App.layout.leastWidth)
+        // the window's height counts the menu bar, the content's does not
+        contentHeight: height + Math.max(0, win.designHeight - win.height)
+        // room at the ends for the bars, which lie over the content
+        rightMargin: scrollsY ? verticalBar.width : 0
+        bottomMargin: scrollsX ? horizontalBar.height : 0
+        onWidthChanged: returnToBounds()
+        onHeightChanged: returnToBounds()
+        onContentWidthChanged: returnToBounds()
+        onContentHeightChanged: returnToBounds()
+        // everything fits across again: back to the start, not left at the vertical bar's room
+        onScrollsXChanged: if (!scrollsX) contentX = 0
+        ScrollBar.vertical: ScrollBar {
+            id: verticalBar
+            objectName: "shell.scroller.vertical"
+            policy: scroller.scrollsY ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+        }
+        ScrollBar.horizontal: ScrollBar {
+            id: horizontalBar
+            objectName: "shell.scroller.horizontal"
+            policy: scroller.scrollsX ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+        }
+        WheelHandler {
+            enabled: scroller.scrollsX || scroller.scrollsY
+            acceptedModifiers: Qt.NoModifier
+            onWheel: (event) => scroller.scrollBy(-event.angleDelta.x / 2, -event.angleDelta.y / 2)
+        }
+        function scrollBy(dx: real, dy: real): void {
+            contentX = Math.max(0, Math.min(contentWidth + rightMargin - width, contentX + dx))
+            contentY = Math.max(0, Math.min(contentHeight + bottomMargin - height, contentY + dy))
+        }
+        ScrollToFocus { view: scroller; follow: scroller.scrollsX || scroller.scrollsY }
 
+        Loader {
+            id: workspace
+            objectName: "shell.workspace"
+            width: scroller.contentWidth
+            height: scroller.contentHeight
+            active: win.contentStarted
+            sourceComponent: Component {
                 Item {
-                    id: mainArea
-                    anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                    WorkspaceRail { // ②
+                        id: rail
+                        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                    }
 
                     Item {
-                        id: body
-                        objectName: "workspace"
-                        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: statusBar.top; margins: Theme.bodyPadding }
+                        id: mainArea
+                        anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
 
-                        readonly property int ws: App.layout.workspace
-                        /* Puzzle's cards are left for later (App.builds): the app opens in
-                         * Entities, and they cost its start 35-50 ms (a tile and a chip for
-                         * every piece and shape). The queue makes them a second after the
-                         * start (after the lists, App's first job), one card at a time, each over several frames (an
-                         * asynchronous Loader: a few ms a frame); or at once, when Puzzle
-                         * shows first. Then they are kept. The Solver's two follow, the
-                         * same way. */
-                        readonly property bool puzzleShown: ws === LayoutController.Puzzle
-                        readonly property bool solverShown: ws === LayoutController.Solver
-                        BuildJob { id: puzzleLeftJob; queue: App.builds; waits: true; needed: body.puzzleShown }
-                        BuildJob { id: puzzleRightJob; queue: App.builds; waits: true; needed: body.puzzleShown }
-                        BuildJob { id: solverLeftJob; queue: App.builds; waits: true; needed: body.solverShown }
-                        BuildJob { id: solverRightJob; queue: App.builds; waits: true; needed: body.solverShown }
-                        // the swap's bindings settle first, then the keyboard follows
-                        readonly property bool leftRail: App.layout.leftShownAsRail
-                        readonly property bool rightRail: App.layout.rightShownAsRail
-                        onLeftRailChanged: Qt.callLater(win.keepToggleFocus, leftSlot)
-                        onRightRailChanged: Qt.callLater(win.keepToggleFocus, rightSlot)
+                        Item {
+                            id: body
+                            objectName: "workspace"
+                            anchors { left: parent.left; right: parent.right; top: parent.top; bottom: statusBar.top; margins: Theme.bodyPadding }
 
-                        CardSlot { // ③
-                            id: leftSlot
-                            objectName: "workspace.left"
-                            anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                            target: App.layout.leftWidth
+                            readonly property int ws: App.layout.workspace
+                            /* Puzzle's cards are left for later (App.builds): the app opens in
+                             * Entities, and they cost its start 35-50 ms (a tile and a chip for
+                             * every piece and shape). The queue makes them a second after the
+                             * start (after the lists, App's first job), one card at a time, each over several frames (an
+                             * asynchronous Loader: a few ms a frame); or at once, when Puzzle
+                             * shows first. Then they are kept. The Solver's two follow, the
+                             * same way. */
+                            readonly property bool puzzleShown: ws === LayoutController.Puzzle
+                            readonly property bool solverShown: ws === LayoutController.Solver
+                            BuildJob { id: puzzleLeftJob; queue: App.builds; waits: true; needed: body.puzzleShown }
+                            BuildJob { id: puzzleRightJob; queue: App.builds; waits: true; needed: body.puzzleShown }
+                            BuildJob { id: solverLeftJob; queue: App.builds; waits: true; needed: body.solverShown }
+                            BuildJob { id: solverRightJob; queue: App.builds; waits: true; needed: body.solverShown }
+                            // the swap's bindings settle first, then the keyboard follows
+                            readonly property bool leftRail: App.layout.leftShownAsRail
+                            readonly property bool rightRail: App.layout.rightShownAsRail
+                            onLeftRailChanged: Qt.callLater(win.keepToggleFocus, leftSlot)
+                            onRightRailChanged: Qt.callLater(win.keepToggleFocus, rightSlot)
 
-                            ShapesCard {
+                            CardSlot { // ③
+                                id: leftSlot
+                                objectName: "workspace.left"
                                 anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                                width: leftSlot.cardWidth
-                                visible: body.ws === LayoutController.Entities && !App.layout.leftShownAsRail
-                            }
-                            Loader {
-                                objectName: "puzzle.left.loader"
-                                anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                                width: leftSlot.cardWidth
-                                active: puzzleLeftJob.granted
-                                // shown while loading: made at once (a Loader turned synchronous finishes)
-                                asynchronous: !puzzleLeftJob.needed
-                                onStatusChanged: if (status !== Loader.Loading) puzzleLeftJob.finish()
-                                visible: body.ws === LayoutController.Puzzle && !App.layout.leftShownAsRail
-                                sourceComponent: Component {
-                                    PuzzleLeftCard { onSetRangeRequested: win.showDialog(setRangeDialog) }
+                                target: App.layout.leftWidth
+
+                                ShapesCard {
+                                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                                    width: leftSlot.cardWidth
+                                    visible: body.ws === LayoutController.Entities && !App.layout.leftShownAsRail
+                                }
+                                Loader {
+                                    objectName: "puzzle.left.loader"
+                                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                                    width: leftSlot.cardWidth
+                                    active: puzzleLeftJob.granted
+                                    // shown while loading: made at once (a Loader turned synchronous finishes)
+                                    asynchronous: !puzzleLeftJob.needed
+                                    onStatusChanged: if (status !== Loader.Loading) puzzleLeftJob.finish()
+                                    visible: body.ws === LayoutController.Puzzle && !App.layout.leftShownAsRail
+                                    sourceComponent: Component {
+                                        PuzzleLeftCard { onSetRangeRequested: win.showDialog(setRangeDialog) }
+                                    }
+                                }
+                                Loader {
+                                    objectName: "solver.left.loader"
+                                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                                    width: leftSlot.cardWidth
+                                    active: solverLeftJob.granted
+                                    asynchronous: !solverLeftJob.needed
+                                    onStatusChanged: if (status !== Loader.Loading) solverLeftJob.finish()
+                                    visible: body.ws === LayoutController.Solver && !App.layout.leftShownAsRail
+                                    sourceComponent: Component { SolverLeftCard {} }
+                                }
+                                CollapsedRail {
+                                    objectName: "workspace.left.rail"
+                                    anchors.fill: parent
+                                    visible: App.layout.leftShownAsRail
+                                    expandIcon: "panelL"
+                                    expandObjectName: "workspace.left.rail.expand"
+                                    title: body.ws === LayoutController.Entities ? qsTr("Shapes")
+                                         : body.ws === LayoutController.Puzzle ? qsTr("Problems") : qsTr("Solver")
+                                    onExpandClicked: App.layout.leftCollapsed = false
+                                    list: [
+                                        CollapsedShapes {
+                                            anchors.fill: parent
+                                            visible: body.ws === LayoutController.Entities
+                                        },
+                                        CollapsedProblems {
+                                            anchors.fill: parent
+                                            visible: body.ws === LayoutController.Puzzle
+                                        }
+                                    ]
                                 }
                             }
-                            Loader {
-                                objectName: "solver.left.loader"
-                                anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                                width: leftSlot.cardWidth
-                                active: solverLeftJob.granted
-                                asynchronous: !solverLeftJob.needed
-                                onStatusChanged: if (status !== Loader.Loading) solverLeftJob.finish()
-                                visible: body.ws === LayoutController.Solver && !App.layout.leftShownAsRail
-                                sourceComponent: Component { SolverLeftCard {} }
-                            }
-                            CollapsedRail {
-                                objectName: "workspace.left.rail"
-                                anchors.fill: parent
-                                visible: App.layout.leftShownAsRail
-                                expandIcon: "panelL"
-                                expandObjectName: "workspace.left.rail.expand"
-                                title: body.ws === LayoutController.Entities ? qsTr("Shapes")
-                                     : body.ws === LayoutController.Puzzle ? qsTr("Problems") : qsTr("Solver")
-                                onExpandClicked: App.layout.leftCollapsed = false
-                                list: [
-                                    CollapsedShapes {
-                                        anchors.fill: parent
-                                        visible: body.ws === LayoutController.Entities
-                                    },
-                                    CollapsedProblems {
-                                        anchors.fill: parent
-                                        visible: body.ws === LayoutController.Puzzle
-                                    }
-                                ]
-                            }
-                        }
 
-                        ViewportCard { // ④
-                            id: centre
-                            anchors { left: leftSlot.right; leftMargin: Theme.cardGap; right: rightSlot.left; rightMargin: Theme.cardGap
-                                      top: parent.top; bottom: parent.bottom }
-                            // the player's Analyse gave up the keyboard: to the list, or to Manage
-                            onSolverFocusAway: (hidden) => {
-                                const card = solverRightLoader.item as SolverRightCard
-                                if (card)
-                                    card.focusAfterAnalyse(hidden)
+                            ViewportCard { // ④
+                                id: centre
+                                anchors { left: leftSlot.right; leftMargin: Theme.cardGap; right: rightSlot.left; rightMargin: Theme.cardGap
+                                          top: parent.top; bottom: parent.bottom }
+                                // the player's Analyse gave up the keyboard: to the list, or to Manage
+                                onSolverFocusAway: (hidden) => {
+                                    const card = solverRightLoader.item as SolverRightCard
+                                    if (card)
+                                        card.focusAfterAnalyse(hidden)
+                                }
                             }
-                        }
 
-                        CardSlot { // ⑤
-                            id: rightSlot
-                            objectName: "workspace.right"
-                            anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
-                            target: App.layout.rightWidth
+                            CardSlot { // ⑤
+                                id: rightSlot
+                                objectName: "workspace.right"
+                                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                                target: App.layout.rightWidth
 
-                            VoxelEditorCard {
-                                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
-                                width: rightSlot.cardWidth
-                                visible: body.ws === LayoutController.Entities && !App.layout.rightShownAsRail
-                            }
-                            Loader {
-                                objectName: "puzzle.right.loader"
-                                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
-                                width: rightSlot.cardWidth
-                                active: puzzleRightJob.granted
-                                asynchronous: !puzzleRightJob.needed
-                                onStatusChanged: if (status !== Loader.Loading) puzzleRightJob.finish()
-                                visible: body.ws === LayoutController.Puzzle && !App.layout.rightShownAsRail
-                                sourceComponent: Component { PuzzleRightCard {} }
-                            }
-                            Loader {
-                                id: solverRightLoader
-                                objectName: "solver.right.loader"
-                                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
-                                width: rightSlot.cardWidth
-                                active: solverRightJob.granted
-                                asynchronous: !solverRightJob.needed
-                                onStatusChanged: if (status !== Loader.Loading) solverRightJob.finish()
-                                visible: body.ws === LayoutController.Solver && !App.layout.rightShownAsRail
-                                sourceComponent: Component {
-                                    SolverRightCard {
-                                        onRemoveRequested: (kind) => win.askRemoveSolutions(kind)
-                                        onExportRequested: {
-                                            App.stl.solutionShapes = App.solver.selectedShapes()
-                                            App.stl.solutionProblem = App.solver.problem
-                                            win.showDialog(stlDialog)
+                                VoxelEditorCard {
+                                    anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                                    width: rightSlot.cardWidth
+                                    visible: body.ws === LayoutController.Entities && !App.layout.rightShownAsRail
+                                }
+                                Loader {
+                                    objectName: "puzzle.right.loader"
+                                    anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                                    width: rightSlot.cardWidth
+                                    active: puzzleRightJob.granted
+                                    asynchronous: !puzzleRightJob.needed
+                                    onStatusChanged: if (status !== Loader.Loading) puzzleRightJob.finish()
+                                    visible: body.ws === LayoutController.Puzzle && !App.layout.rightShownAsRail
+                                    sourceComponent: Component { PuzzleRightCard {} }
+                                }
+                                Loader {
+                                    id: solverRightLoader
+                                    objectName: "solver.right.loader"
+                                    anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                                    width: rightSlot.cardWidth
+                                    active: solverRightJob.granted
+                                    asynchronous: !solverRightJob.needed
+                                    onStatusChanged: if (status !== Loader.Loading) solverRightJob.finish()
+                                    visible: body.ws === LayoutController.Solver && !App.layout.rightShownAsRail
+                                    sourceComponent: Component {
+                                        SolverRightCard {
+                                            onRemoveRequested: (kind) => win.askRemoveSolutions(kind)
+                                            onExportRequested: {
+                                                App.stl.solutionShapes = App.solver.selectedShapes()
+                                                App.stl.solutionProblem = App.solver.problem
+                                                win.showDialog(stlDialog)
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            CollapsedRail {
-                                objectName: "workspace.right.rail"
-                                anchors.fill: parent
-                                visible: App.layout.rightShownAsRail
-                                expandIcon: "panelR"
-                                expandObjectName: "workspace.right.rail.expand"
-                                // Puzzle's rail names its sections, not the card (CollapsedSections)
-                                title: body.ws === LayoutController.Entities ? qsTr("Voxel editor")
-                                     : body.ws === LayoutController.Puzzle ? "" : qsTr("Solutions")
-                                onExpandClicked: App.layout.rightCollapsed = false
-                                // the drawing colour (C09), Default as the shape's
-                                Rectangle {
-                                    objectName: "entities.editor.colour.rail"
-                                    visible: body.ws === LayoutController.Entities
-                                    width: 28
-                                    height: 28
-                                    radius: 7
-                                    color: App.colours.drawShown.valid ? App.colours.drawShown : Theme.panel2
-                                    border.width: 1
-                                    border.color: Theme.line2
-                                    Accessible.role: Accessible.StaticText
-                                    Accessible.name: qsTr("Drawing colour: %1").arg(App.colours.drawName)
-                                    HoverHandler { id: railColourHover }
-                                    BtToolTip { shown: railColourHover.hovered; text: qsTr("Drawing colour: %1").arg(App.colours.drawName) }
-                                }
-                                list: [
-                                    CollapsedSections {
-                                        anchors.fill: parent
-                                        visible: body.ws === LayoutController.Puzzle
+                                CollapsedRail {
+                                    objectName: "workspace.right.rail"
+                                    anchors.fill: parent
+                                    visible: App.layout.rightShownAsRail
+                                    expandIcon: "panelR"
+                                    expandObjectName: "workspace.right.rail.expand"
+                                    // Puzzle's rail names its sections, not the card (CollapsedSections)
+                                    title: body.ws === LayoutController.Entities ? qsTr("Voxel editor")
+                                         : body.ws === LayoutController.Puzzle ? "" : qsTr("Solutions")
+                                    onExpandClicked: App.layout.rightCollapsed = false
+                                    // the drawing colour (C09), Default as the shape's
+                                    Rectangle {
+                                        objectName: "entities.editor.colour.rail"
+                                        visible: body.ws === LayoutController.Entities
+                                        width: 28
+                                        height: 28
+                                        radius: 7
+                                        color: App.colours.drawShown.valid ? App.colours.drawShown : Theme.panel2
+                                        border.width: 1
+                                        border.color: Theme.line2
+                                        Accessible.role: Accessible.StaticText
+                                        Accessible.name: qsTr("Drawing colour: %1").arg(App.colours.drawName)
+                                        HoverHandler { id: railColourHover }
+                                        BtToolTip { shown: railColourHover.hovered; text: qsTr("Drawing colour: %1").arg(App.colours.drawName) }
                                     }
-                                ]
+                                    list: [
+                                        CollapsedSections {
+                                            anchors.fill: parent
+                                            visible: body.ws === LayoutController.Puzzle
+                                        }
+                                    ]
+                                }
                             }
-                        }
 
-                        // the right card's edge, in the gap before it
-                        Item { // ⑨
-                            id: rightEdge
-                            objectName: "workspace.right.resize"
-                            visible: App.layout.rightResizable
-                            x: rightSlot.x - Theme.cardGap / 2 - width / 2
-                            width: Theme.cardEdgeHit
-                            anchors { top: parent.top; bottom: parent.bottom }
-                            z: 1
-                            Accessible.ignored: true    // the mouse's; the card's width is no setting
-                            property real startWidth: 0
-                            // the drag's way left, read through a binding (the handler's own
-                            // signal is not named after the property)
-                            readonly property real dragX: edgeDrag.activeTranslation.x
-                            // once the start is known (set as the drag becomes active)
-                            onDragXChanged: if (rightSlot.dragging) App.layout.dragRightWidth(rightEdge.startWidth - rightEdge.dragX)
-                            Rectangle {
-                                objectName: "workspace.right.resize.line"
-                                anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; bottom: parent.bottom }
-                                width: Theme.cardEdgeLine
-                                radius: width / 2
-                                color: Theme.accent
-                                opacity: edgeDrag.active ? 1 : edgeHover.hovered ? 0.6 : 0
-                                Behavior on opacity { NumberAnimation { duration: Theme.durSwitch } }
-                            }
-                            HoverHandler { id: edgeHover; cursorShape: Qt.SplitHCursor }
-                            DragHandler {
-                                id: edgeDrag
-                                target: null
-                                yAxis.enabled: false
-                                cursorShape: Qt.SplitHCursor
-                                onActiveChanged: {
-                                    rightSlot.dragging = edgeDrag.active
-                                    if (edgeDrag.active)
-                                        rightEdge.startWidth = App.layout.rightWidth
-                                    else
-                                        App.layout.keepRightWidth()
+                            // the right card's edge, in the gap before it
+                            Item { // ⑨
+                                id: rightEdge
+                                objectName: "workspace.right.resize"
+                                visible: App.layout.rightResizable
+                                x: rightSlot.x - Theme.cardGap / 2 - width / 2
+                                width: Theme.cardEdgeHit
+                                anchors { top: parent.top; bottom: parent.bottom }
+                                z: 1
+                                Accessible.ignored: true    // the mouse's; the card's width is no setting
+                                property real startWidth: 0
+                                // the drag's way left, read through a binding (the handler's own
+                                // signal is not named after the property)
+                                readonly property real dragX: edgeDrag.activeTranslation.x
+                                // once the start is known (set as the drag becomes active)
+                                onDragXChanged: if (rightSlot.dragging) App.layout.dragRightWidth(rightEdge.startWidth - rightEdge.dragX)
+                                Rectangle {
+                                    objectName: "workspace.right.resize.line"
+                                    anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; bottom: parent.bottom }
+                                    width: Theme.cardEdgeLine
+                                    radius: width / 2
+                                    color: Theme.accent
+                                    opacity: edgeDrag.active ? 1 : edgeHover.hovered ? 0.6 : 0
+                                    Behavior on opacity { NumberAnimation { duration: Theme.durSwitch } }
+                                }
+                                HoverHandler { id: edgeHover; cursorShape: Qt.SplitHCursor }
+                                DragHandler {
+                                    id: edgeDrag
+                                    target: null
+                                    yAxis.enabled: false
+                                    cursorShape: Qt.SplitHCursor
+                                    onActiveChanged: {
+                                        rightSlot.dragging = edgeDrag.active
+                                        if (edgeDrag.active)
+                                            rightEdge.startWidth = App.layout.rightWidth
+                                        else
+                                            App.layout.keepRightWidth()
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    StatusBar { // ⑥
-                        id: statusBar
-                        objectName: "status"
-                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                        StatusBar { // ⑥
+                            id: statusBar
+                            objectName: "status"
+                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                        }
                     }
                 }
             }
@@ -667,46 +719,15 @@ ApplicationWindow {
                 (l.item as Dialog).close()
     }
 
-    // the colour chooser for Edit colour (C09): the platform's own
+    // Edit colour (C09)
     Loader {
         id: colourDialog
         active: false
         sourceComponent: Component {
-            ColorDialog {
+            ColourDialog {
                 objectName: "entities.editor.colour.chooser"
-                onAccepted: App.colours.chooseColour(selectedColor)
-                onRejected: App.colours.cancelChoose()
-            }
-        }
-    }
-
-    Loader {
-        id: noticeDialog
-        active: false
-        sourceComponent: Component {
-            BtDialog {
-                id: notice
-                objectName: "shell.notice.dialog"
-                defaultButton: noticeOk
-                width: 440
-                property string body
-                contentItem: Text {
-                    text: notice.body
-                    textFormat: Text.PlainText      // a puzzle's comment, a file's error
-                    wrapMode: Text.WordWrap
-                    color: Theme.text
-                    font.pixelSize: Theme.fontBody
-                }
-                footer: Item {
-                    implicitHeight: 60
-                    BtButton {
-                        anchors { right: parent.right; rightMargin: 20; verticalCenter: parent.verticalCenter }
-                        id: noticeOk
-                        text: qsTr("OK"); primary: true
-                        onClicked: notice.close()
-                    }
-                }
-                function show(title: string, text: string) { notice.title = title; notice.body = text; open() }
+                onChosen: (c) => App.colours.chooseColour(c)
+                onClosed: App.colours.cancelChoose()        // nothing after chosen()
             }
         }
     }
@@ -755,39 +776,116 @@ ApplicationWindow {
         }
     }
 
-    // unsaved changes: Save, Discard or Cancel (DocumentController.resolveDiscard)
-    function askToSave(question: string) {
-        discardDialog.active = true
-        const d = discardDialog.item as MessageDialog
-        d.informativeText = question
-        d.open()
+    // Unsaved changes and drops are asked with the system's own dialog where it
+    // has one (NativeDialogs: Windows, macOS), else with the NoticeDialog. That one
+    // holds the question either way, and its signals take the answer. `otherLoses`:
+    // the other answer gives something up.
+    property NoticeDialog nativeQuestion: null
+    function askNatively(d: NoticeDialog, text: string, more: string, accept: string, other: string, otherLoses: bool) {
+        if (!App.nativeDialogs.available || App.nativeDialogs.asking) {
+            d.open()
+            return
+        }
+        nativeQuestion = d
+        App.nativeDialogs.ask(win, text, more, accept, other, otherLoses)
     }
-    // Windows: the system's own dialog, its answer straight to resolveDiscard
-    // (NativeDialogs; macOS's MessageDialog is the system's already)
     Connections {
         target: App.nativeDialogs
-        function onFailed(text: string, question: string) { win.askToSave(question) }
+        function onAnswered(choice: int) {
+            if (choice === NativeDialogs.Accept)
+                win.nativeQuestion.accepted()
+            else if (choice === NativeDialogs.Other)
+                win.nativeQuestion.otherChosen()
+            else
+                win.nativeQuestion.rejected()
+        }
+        function onFailed() { win.nativeQuestion.open() }
     }
 
+    // unsaved changes: Save, Discard or Cancel (DocumentController.resolveDiscard)
     Loader {
         id: discardDialog
         active: false
         sourceComponent: Component {
-            MessageDialog {
-                id: discard
+            NoticeDialog {
                 objectName: "shell.discard.dialog"
-                title: "BurrTools"
+                title: qsTr("Unsaved changes")
                 text: qsTr("The puzzle has unsaved changes.")
-                buttons: MessageDialog.Save | MessageDialog.Discard | MessageDialog.Cancel
-                onButtonClicked: (button, role) => {
-                    if (button === MessageDialog.Save)
-                        App.document.resolveDiscard(DocumentController.Save)
-                    else if (button === MessageDialog.Discard)
-                        App.document.resolveDiscard(DocumentController.Discard)
-                    else
-                        App.document.resolveDiscard(DocumentController.Cancel)
-                }
+                acceptText: qsTr("Save")
+                otherText: qsTr("Don’t save")
+                cancelText: qsTr("Cancel")
+                onAccepted: App.document.resolveDiscard(DocumentController.Save)
+                onOtherChosen: App.document.resolveDiscard(DocumentController.Discard)
                 onRejected: App.document.resolveDiscard(DocumentController.Cancel)
+            }
+        }
+    }
+
+    // a puzzle dropped while another is open: here, in a window of its own, or not
+    Loader {
+        id: dropDialog
+        active: false
+        sourceComponent: Component {
+            NoticeDialog {
+                id: dropQuestion
+                objectName: "shell.drop.dialog"
+                cancelText: qsTr("Cancel")
+                // without the other answer (the solver runs), the new window is the only one
+                onAccepted: App.document.resolveDrop(dropQuestion.otherText.length > 0 ? DocumentController.OpenHere
+                                                                                       : DocumentController.OpenInNewWindow)
+                onOtherChosen: App.document.resolveDrop(DocumentController.OpenInNewWindow)
+                onRejected: App.document.resolveDrop(DocumentController.KeepDocument)
+            }
+        }
+    }
+    // a dropped file that cannot be opened
+    Loader {
+        id: dropNotice
+        active: false
+        sourceComponent: Component { NoticeDialog { objectName: "shell.drop.notice" } }
+    }
+    DropArea { // ⑩
+        id: dropArea
+        objectName: "shell.drop"
+        // the whole window, the menu bar too; it takes drags only, no clicks
+        parent: win.contentItem.parent
+        anchors.fill: parent
+        z: 1000
+        enabled: win.contentReady && !win.modalOpen
+        property string hint
+        onEntered: (drag) => {
+            if (drag.urls.length === 0) {
+                drag.accepted = false
+                return
+            }
+            const path = drag.urls[0].toString()
+            dropArea.hint = drag.urls.length > 1 ? qsTr("Drop one puzzle at a time")
+                          : qsTr("Open “%1”").arg(decodeURIComponent(path.substring(path.lastIndexOf("/") + 1)))
+        }
+        onDropped: (drop) => {
+            const files = Array.from(drop.urls)     // a copy: the list goes with the drop
+            drop.accept(Qt.CopyAction)      // never moved: the file stays where it is
+            win.requestActivate()
+            // once the drag is over: the program it came from waits for this handler
+            Qt.callLater(() => App.document.dropFiles(files))
+        }
+        Rectangle {
+            objectName: "shell.drop.hint"
+            visible: dropArea.containsDrag
+            anchors { fill: parent; margins: 6; topMargin: win.contentItem.y + 6 }
+            radius: Theme.radiusDialog
+            color: Qt.alpha(Theme.panel, 0.85)
+            border.width: 2
+            border.color: Theme.accent
+            Text {
+                anchors.centerIn: parent
+                width: Math.min(implicitWidth, parent.width - 40)
+                text: dropArea.hint
+                textFormat: Text.PlainText
+                elide: Text.ElideMiddle
+                color: Theme.text
+                font.pixelSize: Theme.fontDialogTitle
+                font.weight: Font.Bold
             }
         }
     }
@@ -804,12 +902,11 @@ ApplicationWindow {
         showNextMessage()
     }
     function showNextMessage() {
-        if ((messageDialog.status === Loader.Ready && (messageDialog.item as MessageDialog).visible)
-                || pendingMessages.length === 0 || win.Overlay.overlay.width <= 0 || !win.contentReady)
+        if (shown(messageDialog) || pendingMessages.length === 0 || win.Overlay.overlay.width <= 0 || !win.contentReady)
             return
         const m = pendingMessages.shift()
         messageDialog.active = true
-        const d = messageDialog.item as MessageDialog
+        const d = messageDialog.item as NoticeDialog
         d.title = m.title
         d.text = m.text
         d.open()
@@ -830,11 +927,11 @@ ApplicationWindow {
         id: messageDialog
         active: false
         sourceComponent: Component {
-            MessageDialog {
-                id: message
+            NoticeDialog {
                 objectName: "shell.message"
-                buttons: MessageDialog.Ok
-                onVisibleChanged: if (!message.visible) Qt.callLater(win.showNextMessage)
+                // wide enough for the lines puzzle files break their comments into (#240)
+                widest: 680
+                onClosed: Qt.callLater(win.showNextMessage)
             }
         }
     }
@@ -843,10 +940,12 @@ ApplicationWindow {
         id: internalErrorDialog
         active: false
         sourceComponent: Component {
-            MessageDialog {
+            NoticeDialog {
                 objectName: "shell.internalError"
                 title: qsTr("BurrTools — internal error")
-                buttons: MessageDialog.Ok
+                acceptText: qsTr("Quit")
+                // closing it ends the program: not by a click that misses it
+                closePolicy: Popup.CloseOnEscape
                 onAccepted: { win.quitApproved = true; Qt.quit() }
                 onRejected: { win.quitApproved = true; Qt.quit() }
             }
@@ -856,11 +955,33 @@ ApplicationWindow {
     Connections {
         target: App.document
         function onConfirmDiscardRequested(action: string) {
-            const question = qsTr("Save before you %1?").arg(action)
-            if (App.nativeDialogs.available)
-                App.nativeDialogs.askToSave(win, qsTr("The puzzle has unsaved changes."), question)
-            else
-                win.askToSave(question)
+            discardDialog.active = true
+            const d = discardDialog.item as NoticeDialog
+            d.informativeText = qsTr("Save before you %1?").arg(action)
+            // & marks a button's access key on Windows
+            win.askNatively(d, d.text, d.informativeText, qsTr("&Save"), qsTr("Do&n't Save"), true)
+        }
+        function onDropQuestionRequested(name: string, current: string, unsaved: bool, canOpenHere: bool) {
+            dropDialog.active = true
+            const d = dropDialog.item as NoticeDialog
+            d.title = qsTr("Open “%1”?").arg(name)
+            d.otherText = canOpenHere ? qsTr("Open in new window") : ""
+            d.text = !canOpenHere ? qsTr("The solver is working on “%1” in this window.").arg(current)
+                   : unsaved ? qsTr("“%1”, open in this window, has unsaved changes.").arg(current)
+                   : qsTr("“%1” is open in this window.").arg(current)
+            d.acceptText = !canOpenHere ? qsTr("Open in new window")
+                         : unsaved ? qsTr("Save and open here") : qsTr("Open here")
+            const own = qsTr("Open in &new window")
+            win.askNatively(d, d.title, d.text,
+                            !canOpenHere ? own : unsaved ? qsTr("&Save and open here") : qsTr("&Open here"),
+                            canOpenHere ? own : "", false)
+        }
+        function onDropFailed(title: string, text: string) {
+            dropNotice.active = true
+            const d = dropNotice.item as NoticeDialog
+            d.title = title
+            d.text = text
+            win.askNatively(d, title, text, "", "", false)
         }
         function onNewFileTypeRequested() { win.showDialog(newDialog) }
         // a question about a row or a colour id is void once those may have changed
@@ -932,15 +1053,14 @@ ApplicationWindow {
         target: App.colours
         // the colours changed under the chooser: its answer would go to another
         function onChooserCancelled() {
-            if (win.chooserShown())
-                (colourDialog.item as ColorDialog).close()
+            if (win.shown(colourDialog))
+                (colourDialog.item as ColourDialog).close()
         }
         function onChooserRequested(title: string, initial: color) {
             colourDialog.active = true
-            const d = colourDialog.item as ColorDialog
+            const d = colourDialog.item as ColourDialog
             d.title = title
-            d.selectedColor = initial
-            d.open()
+            d.start(initial)
         }
     }
 
@@ -959,7 +1079,7 @@ ApplicationWindow {
         target: App
         function onInternalError(message: string) {
             internalErrorDialog.active = true
-            const d = internalErrorDialog.item as MessageDialog
+            const d = internalErrorDialog.item as NoticeDialog
             d.text = message
             d.open()
         }

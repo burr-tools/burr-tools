@@ -16,6 +16,7 @@
 #include "theme.h"
 #include "viewportcontroller.h"
 
+#include "../../src/lib/assembly.h"
 #include "../../src/lib/disassembly.h"
 #include "../../src/lib/gridtype.h"
 #include "../../src/lib/problem.h"
@@ -31,6 +32,7 @@
 #include <QDir>
 #include <QRegularExpression>
 #include <QSignalSpy>
+#include <QElapsedTimer>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -188,7 +190,7 @@ void TestSolver::theHeadersSortAndReverse() {
   f.solver()->clickSort(int(btui::ListKey::Moves));
   QCOMPARE(f.solver()->sortKey(), int(btui::ListKey::Number));
   f.solver()->clickSort(int(btui::ListKey::Number));
-  QVERIFY(f.solver()->sortDescending());
+  QVERIFY(f.solver()->sortDescending());       // it was the sort in effect, so it turns round
   QCOMPARE(rows->value(0, QStringLiteral("number")).toInt(), 12);
   // the selection is the same solution wherever it moved
   f.solver()->selectRow(0);
@@ -196,6 +198,88 @@ void TestSolver::theHeadersSortAndReverse() {
   f.solver()->clickSort(int(btui::ListKey::Number));
   QCOMPARE(f.solver()->selectedNumber(), number);
   QCOMPARE(f.solver()->selectedRow(), 11);
+}
+
+void TestSolver::theHighestLevelComesFirstAndIsFollowed() {
+  // a search that finds nothing for a long while: what it "finds" comes from here
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  QVERIFY(app.document()->loadPath(QStringLiteral("examples/Burr-Glar.xmpuzzle")));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  s->setDisassemble(true);
+  s->start();
+  QVERIFY(QTest::qWaitFor([&] {
+    return app.document()->session().puzzle().getProblem(0)->getSolveState() == SS_SOLVING;
+  }, kSolveTimeout));
+  QCOMPARE(s->shownCount(), 0);
+
+  // a solution that takes `level` moves to its first piece, its pieces nowhere
+  auto find = [&](int level) {
+    app.document()->editResults([&](puzzle_c & p) {
+      problem_c * pr = p.getProblem(0);
+      auto * assembly = new assembly_c(p.getGridType());
+      for (unsigned i = 0; i < pr->getNumberOfPieces(); i++)
+        assembly->addNonPlacement();
+      std::vector<state_c> states;
+      for (int i = 0; i <= level; i++)
+        states.emplace_back(1u);
+      separation_c moves(std::unique_ptr<separation_c>(), std::unique_ptr<separation_c>(), { 0 });
+      moves.addstates(std::move(states));
+      pr->addSolution(assembly, new separationInfo_c(&moves));
+    });
+  };
+  const auto level = [&] { return s->selectedLevel().toInt(); };
+  find(3);
+  QCOMPARE(s->sortKey(), int(btui::ListKey::Level));
+  QVERIFY(s->sortDescending());
+  QCOMPARE(level(), 3);
+  find(2);                      // no better: it stays
+  QCOMPARE(level(), 3);
+  find(5);
+  QCOMPARE(level(), 5);
+  QCOMPARE(s->selectedRow(), 0);
+  QCOMPARE(s->solutions()->value(2, QStringLiteral("level")).toString(), QStringLiteral("2"));
+
+  // another one chosen: it stays, whatever is found
+  s->selectRow(1);
+  QCOMPARE(level(), 3);
+  find(7);
+  QCOMPARE(level(), 3);
+  // the best one chosen again: it follows again, the list turned round too
+  s->selectRow(0);
+  s->clickSort(int(btui::ListKey::Level));
+  QVERIFY(!s->sortDescending());
+  QCOMPARE(level(), 7);
+  find(9);
+  QCOMPARE(level(), 9);
+  QCOMPARE(s->selectedRow(), s->shownCount() - 1);
+  // by number none is best: it stays
+  s->clickSort(int(btui::ListKey::Number));
+  find(11);
+  QCOMPARE(level(), 9);
+
+  // once the search is over the list may grow without moving the view
+  s->clickSort(int(btui::ListKey::Level));
+  s->selectRow(0);
+  QCOMPARE(level(), 11);
+  s->stopAndWait();
+}
+
+void TestSolver::theListAndTheSeeThroughWireframesAreRemembered() {
+  QTemporaryDir dir;
+  const QString rc = dir.filePath(QStringLiteral("s.rc")), legacy = dir.filePath(QStringLiteral("l.rc"));
+  {
+    App app(rc, legacy);
+    QCOMPARE(app.solver()->view(), QStringLiteral("list"));
+    QVERIFY(app.solver()->xray());
+    app.solver()->setView(QStringLiteral("slider"));
+    app.solver()->setXray(false);
+  }
+  App app(rc, legacy);
+  QCOMPARE(app.solver()->view(), QStringLiteral("slider"));
+  QVERIFY(!app.solver()->xray());
 }
 
 void TestSolver::removingIsNotAnUndoStepAndKeepsTheSelection() {
@@ -838,6 +922,35 @@ void TestSolver::analyzeAllRunsInSlicesAndStops() {
   m->analyzeAll();
   s->closeExplorer();
   QVERIFY(!m->busy());
+}
+
+void TestSolver::analyzeAllTakesManyStatesACall() {
+  /* a state takes microseconds, a trip through the event queue up to a
+   * frame: one trip a state made Analyze all take 24 s for 20,000 rows */
+  struct Trips : QObject {
+    int count = 0;
+    bool eventFilter(QObject *, QEvent * e) override {
+      if (e->type() == QEvent::MetaCall)
+        count++;
+      return false;
+    }
+  } trips;
+  SolverFixture f(false);
+  SolverController * s = f.solver();
+  MovementsController * m = s->movements();
+  s->toggleExplorer(QStringLiteral("movements"));
+  m->installEventFilter(&trips);
+  QElapsedTimer t;
+  t.start();
+  m->analyzeAll();
+  QVERIFY(settled(m));
+  int states = 0;                                  // the ones with moves: nearly all
+  for (int r = 0; r < m->rows()->count(); r++)
+    if (m->rows()->value(r, QStringLiteral("marker")).toInt() == MovementsController::Toggle)
+      states++;
+  qInfo("Analyze all: %d rows, %d states, %d trips, %lld ms", m->rows()->count(), states, trips.count, t.elapsed());
+  QVERIFY(states > 1000);
+  QVERIFY2(trips.count < states / 2, qPrintable(QString::number(trips.count)));
 }
 
 void TestSolver::moreLoopsThanLanesDrawTheLitOneAlone() {

@@ -1,8 +1,10 @@
 # src/qtgui — guide for AI agents and contributors
 
-`burrtools-qt`, the redesigned GUI: Qt 6 Quick (QML) on C++ controllers, the
-3D view drawn through Qt's GPU layer (QRhi). It runs beside the FLTK program
-(`src/gui`) until it replaces it. Read, as the task needs:
+`burrtools`, the GUI BurrTools ships: Qt 6 Quick (QML) on C++ controllers, the
+3D view drawn through Qt's GPU layer (QRhi). All UI work happens here. The FLTK
+program it replaced (`src/gui`, `burrtools-legacy`) comes along in releases but
+is frozen: never add or change UI there (root `AGENTS.md`, rule 4). Read, as the
+task needs:
 
 - [`README.md`](README.md) — architecture, status per phase, **what is deferred
   to the next phase and why**, deviations from the spec, the test suites.
@@ -18,18 +20,18 @@
 ## Commands
 
 ```sh
-just build-qt          # or: ninja -C build   (the program is build/burrtools-qt)
+just build-qt          # or: ninja -C build   (the program is build/burrtools)
 just run-qt [file]     # run it;  just run-gallery: every primitive in every state
 just test-qt           # the Qt suites;  just test-all: everything CI runs
 just qml-aot           # bindings left to the JavaScript engine vs the baseline
 just update-snapshots <row>   # rewrite a gallery row's reference images, after a deliberate visual change
-burrtools-qt --help    # options and every environment variable;  --self-check: invariants
-BURRTOOLS_QML_OUTLINES=1 burrtools-qt   # outlines named items; hover shows objectName and File.qml:line
-BURRTOOLS_STARTUP_TRACE=1 burrtools-qt  # start-up timings (quit: also quit at app ready)
+burrtools --help       # options and every environment variable;  --self-check: invariants
+BURRTOOLS_QML_OUTLINES=1 burrtools   # outlines named items; hover shows objectName and File.qml:line
+BURRTOOLS_STARTUP_TRACE=1 burrtools  # start-up timings (quit: also quit at app ready)
 ```
 
 On Windows these run in an MSYS2 UCRT64 shell. Close a running
-`burrtools-qt.exe` before building: Windows locks it and the link fails. A
+`burrtools.exe` before building: Windows locks it and the link fails. A
 stale `libburr_qtgui.a` ("thin archive" errors) is fixed by deleting it.
 
 ## Rules

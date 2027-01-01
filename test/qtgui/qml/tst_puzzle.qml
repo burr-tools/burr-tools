@@ -37,6 +37,11 @@ TestCase {
         App.puzzle.newProblem()
         App.puzzle.setResult(0)            // a new problem has none (2026-11-14)
         App.puzzle.selectPiece(-1)
+        // the views are remembered: set here, whatever ran before
+        App.puzzle.piecesView = "chips"
+        App.puzzle.allPiecesOpen = true
+        for (const key of ["groups", "rules", "movement"])
+            App.puzzle.setSectionOpen(key, true)
         waitForRendering(win.contentItem)
     }
 
@@ -814,6 +819,7 @@ TestCase {
         const used = item("puzzle.used")
         drag(chip, used, 10, chip.height / 2)
         verify(item("puzzle.used.dropZone").visible, "the zone is shown while dragging")
+        compare(Snapshots.forcedCursor(), Qt.ClosedHandCursor)
         verify(item("puzzle.used.dropZone.outline").visible, "with its dashed outline")
         verify(item("puzzle.dragGhost").visible)
         const end = used.mapToItem(win.contentItem, used.width / 2, used.height / 2)
@@ -854,9 +860,12 @@ TestCase {
         const a = grip.mapToItem(win.contentItem, grip.width / 2, grip.height / 2)
         const b = target.mapToItem(win.contentItem, 10, target.height - 2)
         mousePress(win.contentItem, a.x, a.y)
+        compare(Snapshots.forcedCursor(), -1)            // the hand closes once the drag starts
         for (let i = 1; i <= 8; i++)
             mouseMove(win.contentItem, a.x, a.y + (b.y - a.y + 6) * i / 8)
+        compare(Snapshots.forcedCursor(), Qt.ClosedHandCursor)
         mouseRelease(win.contentItem, a.x, b.y + 6)
+        compare(Snapshots.forcedCursor(), -1)
         tryVerify(() => App.puzzle.problems.value(0, "label") === "second", 1000)
         compare(App.puzzle.problem, 1)
     }
@@ -1372,6 +1381,7 @@ TestCase {
         waitForRendering(win.contentItem)
         verify(!item("puzzle.library.dropZone").visible)
         verify(!item("puzzle.dragGhost").visible)
+        compare(Snapshots.forcedCursor(), -1)
         const back = library.mapToItem(win.contentItem, library.width / 2, library.height / 2)
         mouseRelease(win.contentItem, back.x, back.y)
         compare(item("puzzle.left").dragFrom, "")
@@ -1858,11 +1868,10 @@ TestCase {
         verify(item("puzzle.used.tiles").activeFocus)
         verify(!item("puzzle.used.tile.1.ring").visible)
 
-        const seg = item("puzzle.used.view")
-        mouseClick(item("puzzle.used.view.table"))
-        verify(seg.activeFocus)
-        compare(seg.children[0].border.width, 1)
-        mouseClick(item("puzzle.used.view.chips"))
+        const all = item("puzzle.used.addAll")
+        mouseClick(all)
+        verify(all.activeFocus)
+        verify(!all.visualFocus)
 
         const cell = item("puzzle.rules.cell.C1.C2")
         mouseClick(cell)
@@ -2021,6 +2030,31 @@ TestCase {
         App.puzzle.piecesView = "table"
         waitForRendering(win.contentItem)
         compare(item("puzzle.used.row.1.max").text, "3")
+    }
+
+    // +1 All beside the title; the ⋯ menu changes between table and chips
+    function test_oneOfEachIsAButtonAndTheViewIsInTheMenu() {
+        const all = item("puzzle.used.addAll")
+        const left = item("puzzle.left")
+        compare(all.text, "+1 All")
+        compare(all.Accessible.description, "Add one of each piece")
+        mouseClick(all)
+        compare(App.puzzle.pieces.count, 3)
+        const view = findChild(left.moreContextMenu, "puzzle.moreMenu.view")
+        compare(view.text, "Show as table")
+        view.triggered()
+        compare(App.puzzle.piecesView, "table")
+        verify(item("puzzle.used.table").visible)
+        compare(view.text, "Show as chips")
+        view.triggered()
+        compare(App.puzzle.piecesView, "chips")
+        // Minimal keeps the button, and the title whole beside it
+        App.settings.density = "minimal"
+        waitForRendering(win.contentItem)
+        verify(all.visible)
+        const title = item("puzzle.used.title")
+        verify(title.width >= title.implicitWidth)
+        verify(all.mapToItem(null, all.width, 0).x < item("puzzle.used.more").mapToItem(null, 0, 0).x)
     }
 
     // AC-C16-07, T-C16-7: wherever a piece is selected, every view shows it

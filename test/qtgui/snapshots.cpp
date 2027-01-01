@@ -3,9 +3,14 @@
 
 #include "../../src/uicore/puzzlehistory.h"
 
+#include <QCoreApplication>
+#include <QDragEnterEvent>
+#include <QMimeData>
 #include <QColor>
 #include <QDir>
 #include <QFileInfo>
+#include <QCursor>
+#include <QGuiApplication>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTest>
@@ -198,6 +203,11 @@ qreal Snapshots::ratio(QQuickItem * item) const {
   return item && item->window() ? item->window()->effectiveDevicePixelRatio() : 1.0;
 }
 
+int Snapshots::forcedCursor(void) const {
+  const QCursor * c = QGuiApplication::overrideCursor();
+  return c ? static_cast<int>(c->shape()) : -1;
+}
+
 void Snapshots::leaveNoRoomForSolutions(bool full) {
   if (full) {
     if (m_budget == 0)
@@ -207,6 +217,31 @@ void Snapshots::leaveNoRoomForSolutions(bool full) {
     puzzleHistory_c::setSolutionBudget(m_budget);
     m_budget = 0;
   }
+}
+
+bool Snapshots::dragFiles(QQuickItem * item, const QList<QUrl> & files, qreal x, qreal y, bool drop) const {
+  if (!item || !item->window())
+    return false;
+  QMimeData data;
+  data.setUrls(files);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+  const QPointF at(x, y);       // 6.12.1 warns of the constructor taking a QPoint
+#else
+  const QPoint at = QPointF(x, y).toPoint();
+#endif
+  QDragEnterEvent enter(at, Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier);
+  QCoreApplication::sendEvent(item->window(), &enter);
+  if (!drop || !enter.isAccepted())
+    return enter.isAccepted();
+  QDropEvent let(at, Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier);
+  QCoreApplication::sendEvent(item->window(), &let);
+  return let.isAccepted() && let.dropAction() == Qt::CopyAction;
+}
+
+void Snapshots::dragAway(QQuickItem * item) const {
+  QDragLeaveEvent leave;
+  if (item && item->window())
+    QCoreApplication::sendEvent(item->window(), &leave);
 }
 
 void Snapshots::doubleClick(QQuickItem * item, qreal x, qreal y) const {

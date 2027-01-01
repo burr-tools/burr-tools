@@ -58,6 +58,9 @@ namespace {
   constexpr size_t kManySolutions = 2000;
   constexpr int kFrameMs = 16;       // the player: at most once a frame
 
+  const QString kSolutionsView = QStringLiteral("solver.solutionsView");      // list, slider
+  const QString kShowThrough   = QStringLiteral("view.display.showThrough");
+
   QColor toQColor(btui::Rgb c) {
     return QColor::fromRgbF(c.r, c.g, c.b);
   }
@@ -143,6 +146,8 @@ SolverController::SolverController(SettingsController * settings, DocumentContro
   m_rows(new RowsModel({ "number", "level", "moves", "movesFraction", "pieces", "da", "willDelete" }, this)),
   m_pieces(new RowsModel({ "pid", "chipColor", "pieceState", "tip" }, this))
 {
+  setView(m_settings->stringValue(kSolutionsView, m_view));
+  m_xray = m_settings->boolValue(kShowThrough, m_xray);
   m_movements = new MovementsController(settings, this);
   // the explorer's selection and hover move and light the pieces; a row picked stops the player
   connect(m_movements, &MovementsController::sceneChanged, this, [this] {
@@ -921,6 +926,8 @@ void SolverController::refreshSolutions(bool force) {
     sig.cannot = c == m_cannot.end() ? 0 : c->second.size();
   }
   sig.threadHere = here;
+  // the search runs, or ran at the last read: what it found last counts too
+  const bool searched = here || m_signature.threadHere;
   if (!force && sig == m_signature)
     return;
   m_signature = sig;
@@ -940,6 +947,7 @@ void SolverController::refreshSolutions(bool force) {
     m_analysed.clear();
   } else
     change = m_list.clear();
+  m_sortShown = btui::sortInEffect(m_list.all(), m_sort);
   if (change.none() && !force)
     return;
   // until refreshSelection() finds it again, the row stays inside the list
@@ -977,7 +985,7 @@ void SolverController::refreshSolutions(bool force) {
   emit solutionsChanged();
   // Manage and Analyse depend on the list too
   emit runChanged();
-  refreshSelection();
+  refreshSelection(searched);
   keepExplorer();
   // the 3D view's message follows the empty state
   if (messageChanged)
@@ -1062,8 +1070,10 @@ QString SolverController::emptyText(void) const {
   return QString();
 }
 
-void SolverController::refreshSelection(void) {
+void SolverController::refreshSelection(bool searched) {
   int row = -1;
+  if (!m_hasSelection)
+    m_followBest = true;
   if (!m_list.shown().empty()) {
     if (m_hasSelection)
       for (size_t r = 0; r < m_list.shown().size(); r++)
@@ -1073,6 +1083,11 @@ void SolverController::refreshSelection(void) {
         }
     if (row < 0)
       row = m_hasSelection ? std::clamp(m_row, 0, int(m_list.shown().size()) - 1) : 0;
+    /* on to a better one the search found, but not from under someone who
+     * takes this one apart */
+    if (searched && m_followBest && !m_playing && m_position == 0 && !movementsOpen())
+      if (const int best = btui::bestRow(m_list.all(), m_list.shown(), m_sort, row); best >= 0)
+        row = best;
   }
   const bool rowChanged = row != m_row;
   m_row = row;
@@ -1124,6 +1139,9 @@ void SolverController::selectRowNow(int row, bool deferScene) {
   m_selected = f.key();
   m_hasSelection = true;
   m_row = row;
+  // the best one chosen: the next better one follows; by Number or Pieces none is best
+  const int best = btui::bestRow(m_list.all(), m_list.shown(), m_sort, row);
+  m_followBest = best == row;
   stopPlaying();
   m_position = 0;
   if (m_preview >= 0)
@@ -1146,7 +1164,7 @@ void SolverController::clickSort(int key) {
     return;
   if (!btui::listKeyAvailable(m_list.all(), btui::ListKey(key)))
     return;
-  m_sort = btui::clickSort(m_sort, btui::ListKey(key));
+  m_sort = btui::clickSort(m_sortShown, btui::ListKey(key));
   refreshSolutions(true);
 }
 
@@ -1159,6 +1177,7 @@ void SolverController::setView(const QString & v) {
   if (n == m_view)
     return;
   m_view = n;
+  m_settings->setStringValue(kSolutionsView, n);
   emit viewChanged();
 }
 
@@ -1648,7 +1667,7 @@ void SolverController::refreshChips(void) {
   m_pieces->setRows(std::move(rows));
 }
 
-void SolverController::composeScene(void) {
+std::vector<btui::PieceState> SolverController::sceneStates(void) const {
   std::vector<btui::PieceState> states;
   for (const btui::PieceChip & c : m_chips) {
     if (size_t(c.piece) >= states.size())
@@ -1656,17 +1675,25 @@ void SolverController::composeScene(void) {
     const auto it = m_states.find(c.id);
     states[size_t(c.piece)] = it == m_states.end() ? btui::PieceState::Solid : it->second;
   }
+  // the pieces of a move hovered in the explorer
+  if (movementsOpen() && m_movements->active())
+    m_movements->highlight(states);
+  return states;
+}
+
+piecePositions_c * SolverController::scenePositions(void) const {
   if (m_moves)
     m_moves->setStep(float(m_position), true, true);
-  piecePositions_c * positions = m_moves.get();
-  if (movementsOpen() && m_movements->active()) {
-    // a state picked in the explorer, the pieces of a move hovered below it
-    if (m_movements->leadsScene())
-      positions = m_movements->scenePositions();
-    m_movements->highlight(states);
-  }
-  auto mesh = std::make_shared<btui::ShapeMesh>();
-  m_scene.compose(*mesh, m_wire, positions, states, m_xray);
+  // a state picked in the explorer
+  if (movementsOpen() && m_movements->active() && m_movements->leadsScene())
+    return m_movements->scenePositions();
+  return m_moves.get();
+}
+
+void SolverController::composeScene(void) {
+  // every frame of an eased move and of the player: in memory used before
+  std::shared_ptr<btui::ShapeMesh> mesh = m_meshPool.take();
+  m_scene.compose(*mesh, m_wire, scenePositions(), sceneStates(), m_xray);
   m_sceneMesh = std::move(mesh);
   m_sceneRevision++;
   emit sceneChanged();
@@ -1677,7 +1704,21 @@ void SolverController::cyclePiece(int row) {
     return;
   const std::string & id = m_chips[size_t(row)].id;
   const auto it = m_states.find(id);
-  const btui::PieceState next = btui::nextPieceState(it == m_states.end() ? btui::PieceState::Solid : it->second);
+  setPieceState(id, btui::nextPieceState(it == m_states.end() ? btui::PieceState::Solid : it->second));
+}
+
+bool SolverController::hidePieceAt(btui::Vec3 origin, btui::Vec3 dir) {
+  int piece = -1;
+  guarded([&] { piece = m_scene.pieceAt(origin, dir, scenePositions(), sceneStates()); });
+  for (const btui::PieceChip & c : m_chips)
+    if (piece >= 0 && c.piece == piece) {
+      setPieceState(c.id, btui::PieceState::Hidden);
+      return true;
+    }
+  return false;
+}
+
+void SolverController::setPieceState(const std::string & id, btui::PieceState next) {
   if (next == btui::PieceState::Solid)
     m_states.erase(id);
   else
@@ -1701,6 +1742,7 @@ void SolverController::setXray(bool v) {
   if (v == m_xray)
     return;
   m_xray = v;
+  m_settings->setBoolValue(kShowThrough, v);
   // the wireframes' outlines move between the mesh and the lines over it
   composeScene();
 }

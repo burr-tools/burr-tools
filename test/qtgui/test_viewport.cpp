@@ -293,8 +293,6 @@ void TestViewportController::aFrameReadsNoSettings() {
   QCOMPARE(bytes, std::size_t(0));
 
   // and the members follow the settings
-  f.app->settings()->setLighting(false);
-  QVERIFY(!v->frame(1).lighting);
   f.app->settings()->setAntialiasing(QStringLiteral("8x"));
   QCOMPARE(v->wantedSamples(), 8);
   v->setDisplayAxes(true);
@@ -362,12 +360,13 @@ void TestViewCubePaint::showsTheArrowsOnlyFaceAligned() {
 // ---------------------------------------------------------------------------
 
 void TestViewportController::theVoxelStyleSettingRebuildsTheMesh() {
-  // Settings ▸ 3D view ▸ Voxel style: Flat (default) has outlined faces,
-  // Classic legacy's bevelled checker; switching rebuilds the shape's mesh
+  // Settings ▸ 3D view ▸ Voxel style: Classic (default) is legacy's bevelled
+  // checker, Flat has outlined faces; switching rebuilds the shape's mesh
   AppFixture f;
   QVERIFY(f.load("examples/PelikanBurr.xmpuzzle"));
   ViewportController * v = f.app->viewport();
-  QCOMPARE(f.app->settings()->voxelStyle(), QStringLiteral("flat"));
+  QCOMPARE(f.app->settings()->voxelStyle(), QStringLiteral("legacy"));
+  f.app->settings()->setVoxelStyle(QStringLiteral("flat"));
   auto outlined = [](const SceneFrame & fr) {
     for (const auto & vert : fr.mesh->opaque)
       if (vert.edge[0] < 1.5f || vert.edge[1] < 1.5f || vert.edge[2] < 1.5f)
@@ -389,13 +388,29 @@ void TestViewportController::theVoxelStyleSettingRebuildsTheMesh() {
   QVERIFY(classic.mesh->opaque.size() > flat.mesh->opaque.size());   // the bevels
 
   // another setting leaves the mesh alone
-  f.app->settings()->setLighting(false);
+  f.app->settings()->setTooltips(false);
+  QCoreApplication::processEvents();
   QCOMPARE(rebuilt.count(), 1);
-  f.app->settings()->setLighting(true);
+
+  // Display ▸ Real edges only: fewer outlines, the same faces
+  f.app->settings()->setVoxelStyle(QStringLiteral("flat"));
+  auto lines = [](const SceneFrame & fr) {
+    int n = 0;
+    for (const auto & vert : fr.mesh->opaque)
+      for (int k = 0; k < 3; k++)
+        n += vert.edge[k] < 1.5f ? 1 : 0;
+    return n;
+  };
+  const SceneFrame all = v->frame(1);
+  f.app->settings()->setEdgesOnly(true);
+  const SceneFrame edges = v->frame(1);
+  QCOMPARE(edges.mesh->opaque.size(), all.mesh->opaque.size());
+  QVERIFY(lines(edges) > 0);
+  QVERIFY(lines(edges) < lines(all));
 
   f.app->settings()->resetSection(QStringLiteral("view3d"));
-  QCOMPARE(f.app->settings()->voxelStyle(), QStringLiteral("flat"));
-  QVERIFY(outlined(v->frame(1)));
+  QCOMPARE(f.app->settings()->voxelStyle(), QStringLiteral("legacy"));
+  QVERIFY(!outlined(v->frame(1)));
 }
 
 void TestViewCubePaint::theItemHasRoomForTheAxisLabelsAndHitsThroughIt() {
@@ -806,6 +821,7 @@ void TestRender::variableVoxelEdgesAreEvenDashes() {
   });
   f.app->shapes()->refresh();
   f.app->shapes()->select(0);
+  f.app->settings()->setVoxelStyle(QStringLiteral("flat"));
   ViewportController * v = f.app->viewport();
   v->setDisplayAxes(false);
   v->setDisplayBounds(false);
@@ -1151,6 +1167,7 @@ void TestRender::theFlatStyleOutlinesEveryVoxelFace() {
   GPU_OR_SKIP(t.create(QSize(320, 240)));
   AppFixture f;
   QVERIFY(f.load("examples/PelikanBurr.xmpuzzle"));
+  f.app->settings()->setVoxelStyle(QStringLiteral("flat"));
   Theme::instance()->setMode(QStringLiteral("light"));
   ViewportController * v = f.app->viewport();
   v->setDisplayAxes(false);

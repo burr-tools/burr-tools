@@ -61,7 +61,7 @@ AbstractButton {
             anchors.fill: parent
             radius: 10
             color: root.selected && !root.tab ? Theme.accentSoft : (!root.selected && root.hovered ? Theme.panel2 : "transparent")
-            border.width: root.visualFocus ? 2 : 0
+            border.width: root.visualFocus ? 2 : root.selected && !root.tab ? 1 : 0
             border.color: Theme.accent
         }
     }

@@ -43,6 +43,16 @@ LayoutController::LayoutController(SettingsController * settings, QObject * pare
 
   // a density change moves every column
   connect(m_settings, &SettingsController::changed, this, &LayoutController::changed);
+  connect(this, &LayoutController::changed, this, &LayoutController::updateLeastWidth);
+  updateLeastWidth();
+}
+
+void LayoutController::updateLeastWidth(void) {
+  const qreal w = m_model.leastWidth(density());
+  if (w == m_leastWidth)
+    return;
+  m_leastWidth = w;
+  emit leastWidthChanged();
 }
 
 btui::Density LayoutController::density(void) const {

@@ -322,7 +322,9 @@ void ViewportController::buildMesh(void) {
     // once per burst of selection, history and edit changes (scheduleMesh)
     m_mesh.reset();
     guarded([&] {
-      auto mesh = std::make_shared<btui::ShapeMesh>(btui::buildShapeMesh(*m_shape, opt));
+      // a stroke builds it every frame: in memory used before
+      std::shared_ptr<btui::ShapeMesh> mesh = m_meshPool.take();
+      *mesh = btui::buildShapeMesh(*m_shape, opt, std::move(*mesh));
       // the pick mesh when a pick needs it: a stroke in the 2D grid never does
       m_pick.clear();
       m_pickDirty = true;
@@ -800,6 +802,14 @@ void ViewportController::click(float x, float y, Qt::KeyboardModifiers mods) {
     const int hit = objectAt(x, y);
     const bool piece = hit >= 0 && m_scene.objects[size_t(hit)].role == btui::SceneRole::Piece;
     m_puzzle->selectPiece(piece ? m_scene.objects[size_t(hit)].shape : -1);
+    return;
+  }
+  if (inSolver()) {
+    // a look inside the assembly; its chip, or Show all, brings the piece back
+    if (mods == Qt::ShiftModifier) {
+      const btui::Camera::Ray r = m_camera.rayAt(x, y);
+      m_solver->hidePieceAt(r.origin, r.dir);
+    }
     return;
   }
   const btui::Target3d t = targetAt(x, y, mods);

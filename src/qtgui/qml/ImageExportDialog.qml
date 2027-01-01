@@ -34,7 +34,7 @@ import BurrTools.Ui
 //   ├────────────────────┴───────────────────────────────────┴───────────────────┤
 //   │ ⑩                                          [Close] [Export images…]        │
 //   └────────────────────────────────────────────────────────────────────────────┘
-//   ⑪ the OS save dialog
+//   ⑪ the OS save dialog    ⑫ why the export failed
 BtDialog {
     id: root
     objectName: "export.image.dialog"
@@ -389,9 +389,9 @@ BtDialog {
         function onFailed(message: string) { failure.text = message; failure.open() }
     }
 
-    MessageDialog {
+    NoticeDialog { // ⑫
         id: failure
+        objectName: "export.image.failure"
         title: qsTr("Export images")
-        buttons: MessageDialog.Ok
     }
 }

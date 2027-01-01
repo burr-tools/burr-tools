@@ -40,6 +40,7 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QProcess>
 #include <QQmlEngine>
 #include <QScreen>
 
@@ -111,7 +112,7 @@ App::App(const QString & settingsFile, const QString & legacySettingsFile, QObje
   // Area mode is remembered, as legacy's "rubberband" is
   m_editor->setAreaMode(m_settings->areaMode());
   connect(m_editor, &EditorController::areaModeChanged, this, [this] { m_settings->setAreaMode(m_editor->areaMode()); });
-  m_puzzle = new PuzzleController(m_document, m_shapes, m_layout, this);
+  m_puzzle = new PuzzleController(m_settings, m_document, m_shapes, m_layout, this);
   m_solver = new SolverController(m_settings, m_document, m_layout, m_puzzle, this);
   m_viewport = new ViewportController(m_settings, m_document, m_shapes, m_layout, m_editor, m_puzzle, m_solver, this);
   m_pieceView = new PieceViewController(m_settings, m_document, m_layout, m_puzzle, m_viewport, this);
@@ -160,11 +161,12 @@ App::App(const QString & settingsFile, const QString & legacySettingsFile, QObje
   connect(m_commands, &CommandController::checkForUpdatesRequested, m_updates, &UpdateController::checkNow);
   m_popupStyle = new PopupWindowStyle(this);
   m_nativeDialogs = new NativeDialogs(this);
-  // the system's "save changes?" answers (Windows) as the shell's dialog's do
-  static_assert(int(NativeDialogs::Save) == int(DocumentController::Save) &&
-                int(NativeDialogs::Discard) == int(DocumentController::Discard) &&
-                int(NativeDialogs::Cancel) == int(DocumentController::Cancel));
-  connect(m_nativeDialogs, &NativeDialogs::answered, m_document, &DocumentController::resolveDiscard);
+  m_document->setWindowOpener([](const QString & path) {
+    // each puzzle has a process of its own. An AppImage's program goes with
+    // the process that mounted it: the image itself is started again
+    const QString image = qEnvironmentVariable("APPIMAGE");
+    return QProcess::startDetached(image.isEmpty() ? QCoreApplication::applicationFilePath() : image, { path });
+  });
 
   m_document->session().setUndoDepth(unsigned(m_settings->undoDepth()));
   connect(m_settings, &SettingsController::changed, this, [this] {
@@ -201,18 +203,21 @@ QVariantMap App::windowPlacement(int minWidth, int minHeight) const {
   if (!g.isEmpty())
     saved = btui::WindowRect{ g.value(QStringLiteral("x")).toInt(), g.value(QStringLiteral("y")).toInt(),
                               g.value(QStringLiteral("width")).toInt(), g.value(QStringLiteral("height")).toInt() };
-  std::vector<btui::WindowRect> screens;
+  std::vector<btui::WindowRect> screens, freeAreas;
   for (const QScreen * s : QGuiApplication::screens()) {
-    const QRect r = s->geometry();
+    const QRect r = s->geometry(), f = s->availableGeometry();
     screens.push_back({ r.x(), r.y(), r.width(), r.height() });
+    freeAreas.push_back({ f.x(), f.y(), f.width(), f.height() });
   }
+  const btui::WindowSize least = btui::windowMinimum({ minWidth, minHeight }, freeAreas);
   const QRect a = availableGeometry();
   const btui::WindowPlacement p = btui::placeWindow(saved, g.value(QStringLiteral("maximized")).toBool(), screens,
-                                                    { a.x(), a.y(), a.width(), a.height() }, minWidth, minHeight);
+                                                    { a.x(), a.y(), a.width(), a.height() }, least.width, least.height);
   return {
     { QStringLiteral("x"), p.rect.x }, { QStringLiteral("y"), p.rect.y },
     { QStringLiteral("width"), p.rect.width }, { QStringLiteral("height"), p.rect.height },
     { QStringLiteral("maximized"), p.maximized }, { QStringLiteral("restored"), p.restored },
+    { QStringLiteral("minimumWidth"), least.width }, { QStringLiteral("minimumHeight"), least.height },
   };
 }
 

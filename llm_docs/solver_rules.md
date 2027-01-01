@@ -2,7 +2,7 @@
 
 ## Thread safety
 
-- BurrTools solvers run worker threads in the background while the FLTK GUI polls metrics on the main thread.
+- BurrTools solvers run worker threads in the background while the GUI (both of them) polls metrics on the main thread.
 - Any state shared across threads (e.g., `iterations`, `finished`, solutions list) must use `std::atomic` or be guarded with explicit mutex locks (`pr->lockSolutions()`). Never strip concurrency synchronization.
 
 ## Test invariants

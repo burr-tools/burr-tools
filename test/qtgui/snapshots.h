@@ -25,6 +25,7 @@
 #include <QImage>
 #include <QObject>
 #include <QSize>
+#include <QUrl>
 #include <QVariantList>
 
 class QQuickItem;
@@ -64,6 +65,15 @@ public:
    * makes one: two presses 10 ms apart. A TapHandler's doubleTapped needs
    * that; TestCase's mouseDoubleClickSequence leaves each press a first tap. */
   Q_INVOKABLE void doubleClick(QQuickItem * item, qreal x, qreal y) const;
+
+  /* Files dragged from another program onto the window at x, y (dp), over it
+   * (drop false: still held there) or let go. Whether the window takes them. */
+  Q_INVOKABLE bool dragFiles(QQuickItem * item, const QList<QUrl> & files, qreal x, qreal y, bool drop) const;
+  /* the drag taken off the window again */
+  Q_INVOKABLE void dragAway(QQuickItem * item) const;
+
+  /* the pointer the program forces everywhere (Qt.CursorShape), -1 for none */
+  Q_INVOKABLE int forcedCursor(void) const;
 
   /* The undo history's memory budget left with no room (true), so that an
    * edit dropping solutions warns they are too big to keep; false puts the

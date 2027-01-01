@@ -135,8 +135,8 @@ std::string platform::windowTitle(const char * filename) {
    */
   return untitled ? std::string("Untitled") : std::string(baseName(filename));
 #else
-  return untitled ? std::string("BurrTools - Untitled")
-                  : std::string("BurrTools - ") + filename;
+  return untitled ? std::string("BurrTools Legacy - Untitled")
+                  : std::string("BurrTools Legacy - ") + filename;
 #endif
 }
 

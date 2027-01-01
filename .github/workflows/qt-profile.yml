@@ -1,6 +1,6 @@
 name: Qt profile
 
-# Profiles of burrtools-qt, on demand: start-up time (cold and warm), a QML
+# Profiles of burrtools, on demand: start-up time (cold and warm), a QML
 # profile (qmlprofiler), a heap profile (heaptrack) and the src/uicore
 # micro-benchmarks. Reports, not checks -- shared runners are too noisy to
 # fail on -- uploaded as the artifact `qt-profile`, with a summary on the
@@ -19,7 +19,7 @@ on:
 
 jobs:
   linux:
-    name: Profile burrtools-qt (Linux)
+    name: Profile burrtools (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -64,7 +64,7 @@ jobs:
       if: always()
       run: |
         {
-          echo "## burrtools-qt profile (${{ inputs.puzzle }})"
+          echo "## burrtools profile (${{ inputs.puzzle }})"
           for f in startup.txt heap-summary.txt bench.txt; do
             [ -f "profile/$f" ] || continue
             echo "### $f"; echo '```'; cat "profile/$f"; echo '```'

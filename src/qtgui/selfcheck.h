@@ -23,7 +23,7 @@
 
 #include <QString>
 
-/* burrtools-qt --self-check: invariants that need Qt but no window -- every
+/* burrtools --self-check: invariants that need Qt but no window -- every
  * command shortcut parses as a key sequence and is unique on this platform,
  * and the compiled-in resources the GUI depends on are present. Returns an
  * empty string when all hold, else one line per problem.

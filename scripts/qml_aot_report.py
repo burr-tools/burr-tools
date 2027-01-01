@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""How much of burrtools-qt's QML qmlcachegen cannot compile ahead of time.
+"""How much of burrtools's QML qmlcachegen cannot compile ahead of time.
 
 qmlcachegen compiles each QML file's bindings and functions to C++ where it
 knows the types; what it cannot (an untyped `property var`, a lookup on an
