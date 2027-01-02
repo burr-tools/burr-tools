@@ -246,10 +246,15 @@ namespace filetype {
   bool supported(void) { return true; }
 
   Place standard(void) {
-    // inside an AppImage the program's own path is gone when it quits
+    /* Inside an AppImage the program's own path is gone when it quits: the
+     * image it is. Every program an AppImage starts inherits APPIMAGE and
+     * APPDIR, where the image is mounted, so they are another program's
+     * unless this one runs from there. */
+    const QString self = QCoreApplication::applicationFilePath();
     const QString image = qEnvironmentVariable("APPIMAGE");
-    return { QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation),
-             image.isEmpty() ? QCoreApplication::applicationFilePath() : image, true, {} };
+    const QString mount = QFileInfo(qEnvironmentVariable("APPDIR")).canonicalFilePath();
+    const bool inside = !image.isEmpty() && !mount.isEmpty() && self.startsWith(mount + QLatin1Char('/'));
+    return { QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation), inside ? image : self, true, {} };
   }
 
   bool overruled(const Place &) { return false; }

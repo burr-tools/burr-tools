@@ -695,6 +695,22 @@ private slots:
     for (const QString & f : files)
       QVERIFY2(!root.exists(f), qPrintable(f));
   }
+
+  /* APPIMAGE and APPDIR reach every program an AppImage starts: they count
+   * only for one that runs from inside that image */
+  void onlyAProgramInsideAnAppImageIsRegisteredAsIt() {
+    const auto clear = [] { qunsetenv("APPIMAGE"); qunsetenv("APPDIR"); };
+    const auto restore = qScopeGuard(clear);
+    const QString self = QCoreApplication::applicationFilePath();
+    clear();
+    QCOMPARE(filetype::standard().program, self);
+    qputenv("APPIMAGE", "/opt/Some.AppImage");
+    QCOMPARE(filetype::standard().program, self);
+    qputenv("APPDIR", QFile::encodeName(m_dir.path()));      // another program's
+    QCOMPARE(filetype::standard().program, self);
+    qputenv("APPDIR", QFile::encodeName(QCoreApplication::applicationDirPath()));
+    QCOMPARE(filetype::standard().program, QStringLiteral("/opt/Some.AppImage"));
+  }
 #endif
 };
 
