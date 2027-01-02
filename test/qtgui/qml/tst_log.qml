@@ -614,6 +614,16 @@ TestCase {
         compare(typing, 1, dump(12))
     }
 
+    function test_aFailedExportKeepsToItsRow() {
+        const list = openLog()
+        App.images.failed("Could not write the image to\nx001.png\n\nCheck that the path exists and is writable.")
+        list.positionViewAtEnd()
+        const row = item("log.row." + (list.count - 1))
+        const message = findChild(row, "message")
+        verify(message.text.indexOf("Image export failed: ") === 0, message.text)
+        verify(message.paintedHeight <= row.height, message.paintedHeight + " in " + row.height)
+    }
+
     function test_theLogDoesNotLogItself() {
         const list = openLog()
         wait(100)

@@ -42,6 +42,7 @@ private slots:
   void removedSolutionsAreNoUndoStep();
   void filesAreLogged();
   void exportsAreLogged();
+  void aFailedExportIsOneLine();
   void whatIsRefusedIsAWarning();
   void anInternalErrorIsAnError();
   void qtsWarningsAreLogged();

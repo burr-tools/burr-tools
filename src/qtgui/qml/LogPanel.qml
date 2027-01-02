@@ -356,6 +356,7 @@ Rectangle {
                     font.pixelSize: Theme.fontSecondary
                     font.strikeout: row.undone
                     elide: Text.ElideRight
+                    maximumLineCount: 1
                     Accessible.ignored: true
                 }
                 Text {
@@ -369,6 +370,7 @@ Rectangle {
                     font.pixelSize: Theme.fontSecondary
                     font.italic: row.effect === root.kNothing
                     elide: Text.ElideRight
+                    maximumLineCount: 1
                     Accessible.ignored: true
                 }
                 Chip {
@@ -387,6 +389,7 @@ Rectangle {
                     color: Theme.muted
                     font.pixelSize: Theme.fontMicro
                     elide: Text.ElideRight
+                    maximumLineCount: 1
                     Accessible.ignored: true
                 }
             }

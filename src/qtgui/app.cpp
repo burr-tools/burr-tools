@@ -198,6 +198,14 @@ App::App(const QString & settingsFile, const QString & legacySettingsFile, QObje
   updateStatusText();
 }
 
+/* An export's failure: an entry is one line, and what more there is -- a
+ * path, an error for each file -- a detail of it, as of a message box. */
+static void logExportFailure(const QString & text, const QString & why) {
+  const QString line = why.section(QLatin1Char('\n'), 0, 0, QString::SectionSkipEmpty);
+  logEvent(btui::LogCategory::File, text.arg(line), line == why ? QList<LogLine>() : QList<LogLine>{ { App::tr("Message"), why } },
+           btui::LogLevel::Error);
+}
+
 /* What the log hears besides the document's edits, which it follows itself,
  * and what the controllers tell it (logEvent). */
 void App::connectLog(void) {
@@ -225,13 +233,13 @@ void App::connectLog(void) {
     logEvent(LogCategory::File, tr("STL exported"), { { tr("File"), file } });
   });
   connect(m_stl, &StlExportController::failed, m_log, [](const QString & why) {
-    logEvent(LogCategory::File, tr("STL export failed: %1").arg(why), {}, LogLevel::Error);
+    logExportFailure(tr("STL export failed: %1"), why);
   });
   connect(m_images, &ImageExportController::finished, m_log, [](int pages, const QString & first) {
     logEvent(LogCategory::File, pages == 1 ? tr("Image exported") : tr("%1 images exported").arg(pages), { { tr("File"), first } });
   });
   connect(m_images, &ImageExportController::failed, m_log, [](const QString & why) {
-    logEvent(LogCategory::File, tr("Image export failed: %1").arg(why), {}, LogLevel::Error);
+    logExportFailure(tr("Image export failed: %1"), why);
   });
   // last of the event filters, so the first to hear: KeyboardCues keeps some keys to itself
   m_inputLog = new InputLog(this);

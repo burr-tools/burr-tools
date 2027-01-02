@@ -336,6 +336,21 @@ void TestLog::exportsAreLogged() {
   QCOMPARE(f.last().category, LogCategory::File);
 }
 
+void TestLog::aFailedExportIsOneLine() {
+  LogFixture f;
+  const QString image = QStringLiteral("Could not write the image to\n/x/a001.png\n\nCheck that the path exists and is writable.");
+  emit f.app->images()->failed(image);
+  QCOMPARE(f.text(), QStringLiteral("Image export failed: Could not write the image to"));
+  QCOMPARE(LogFixture::detail(&f.last(), "Message"), image);
+  const QString stl = QStringLiteral("a.stl: the disk is full\nb.stl: the disk is full");
+  emit f.app->stl()->failed(stl);
+  QCOMPARE(f.text(), QStringLiteral("STL export failed: a.stl: the disk is full"));
+  QCOMPARE(LogFixture::detail(&f.last(), "Message"), stl);
+  // one line is all there is to say
+  emit f.app->stl()->failed(QStringLiteral("the disk is full"));
+  QVERIFY(f.last().details.empty());
+}
+
 void TestLog::whatIsRefusedIsAWarning() {
   LogFixture f;
   f.loadBurr();
