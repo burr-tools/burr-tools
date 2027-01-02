@@ -387,6 +387,9 @@ InputLog::Target InputLog::describe(QQuickItem * item) {
         role = a->role();
         t.role = roleName(role);
       }
+      // what the log takes for a text field is one, whether Qt says so or not
+      if (t.role.isEmpty() && isTextField(i))
+        t.role = roleName(QAccessible::EditableText);
       if (t.name.isEmpty() && isTextField(i))
         t.name = i->property("placeholderText").toString();
       if (!t.role.isEmpty() && (!t.name.isEmpty() || !id.isEmpty())) {
