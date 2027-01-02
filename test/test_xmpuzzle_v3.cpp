@@ -39,7 +39,7 @@ namespace {
 std::vector<std::filesystem::path> examplePuzzles(void)
 {
   std::vector<std::filesystem::path> r;
-  for (const char * dir : {"examples", "doc_src"})
+  for (const char * dir : {"examples", "test/data/guide"})
     if (std::filesystem::is_directory(dir))
       for (const auto & e : std::filesystem::directory_iterator(dir))
         if (e.path().extension() == ".xmpuzzle")

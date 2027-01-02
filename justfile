@@ -458,7 +458,7 @@ docs:
     fi
     # Created up front: doxygen opens WARN_LOGFILE before it creates
     # OUTPUT_DIRECTORY, so the log's directory has to exist already.
-    rm -rf gendoc
+    rm -rf gendoc/html gendoc/doxygen-warnings.log
     mkdir -p gendoc
     # Doxygen reports broken doc comments but still exits 0, so the warning log
     # is captured and checked explicitly. Without this the CI job would go green
@@ -484,3 +484,11 @@ docs:
     fi
     echo "Documentation written to gendoc/html/index.html"
 
+# Build the user guide (doc/guide/*.md) into gendoc/guide and check its links and images (needs uv)
+guide:
+    uv run doc/guide/build.py --out gendoc/guide
+
+# Build the user guide and serve it locally; its chapter URLs need HTTP, not file://
+guide-serve port="8000": guide
+    @echo "User guide: http://localhost:{{port}}/guide/"
+    python3 -m http.server --bind 127.0.0.1 -d gendoc {{port}}

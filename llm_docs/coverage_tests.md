@@ -13,6 +13,10 @@ site, minus the diagrams. It fails on any doxygen warning, so a stale `@param` o
 `\ref` is a build error, not a silently mangled page; CI runs the same recipe and publishes
 the result from `master` to https://burr-tools.github.io/burr-tools/.
 
+The user guide is `doc/guide/*.md`, one file per chapter, with its images in `doc/guide/img/`.
+`just guide` (needs `uv`) builds it into `gendoc/guide` and fails on a broken link, anchor or
+image; `just guide-serve` also serves it. The HTML is never committed.
+
 Coverage requires `gcovr` (`brew install gcovr` on macOS, `apt-get install gcovr` on Linux).
 On macOS the recipes pass `--gcov-executable "xcrun llvm-cov gcov"` automatically, because
 Apple Clang emits coverage data that plain `gcov` cannot parse.

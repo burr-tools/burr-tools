@@ -136,7 +136,8 @@ Have fun.
 
 * [Build Instructions](BUILD.md)
 * [User Guide](https://burrtools.sourceforge.net/gui-doc/toc.html) (its
-  pictures show the legacy program)
+  pictures show the legacy program). Its source is in `doc/guide/`; run
+  `just guide-serve` to read it locally.
 * [Library documentation](https://burr-tools.github.io/burr-tools/) — the
   Doxygen API reference, regenerated from `master` on every push. Run
   `just docs` to build it locally into `gendoc/html`.
