@@ -125,6 +125,7 @@ namespace {
 struct SolverController::Analysis {
   int problem = -1;
   int total = 0;
+  rotationMode_e mode = ROTATION_OFF;       ///< the Rotation search it runs with
   std::atomic<int> done{ 0 };
   std::mutex mutex;
   using Result = btui::AnalysisResult;      ///< a null tree: the search found none
@@ -461,11 +462,18 @@ void SolverController::setOptions(const btui::SolverOptions & o) {
   if (n == m_options)
     return;
   const bool filter = btui::checksDisassembly(n) != btui::checksDisassembly(m_options);
+  /* a more thorough Rotation search tries turns the one before did not: what
+   * that could not take apart is not checked with this one. The modes' turns
+   * are nested, so the verdicts hold for a quicker one */
+  const bool forget = btui::rotationMode(n, rotates()) > btui::rotationMode(m_options, rotates())
+                      && m_cannot.erase(m_problem) > 0;
   m_options = n;
   if (const problem_c * pr = currentProblem())
     m_optionsOf[pr] = m_options;
   emit optionsChanged();
-  if (filter)
+  if (forget)
+    m_analysed.clear();         // every row is read again, not only those analysed since
+  if (filter || forget)
     refreshSolutions(true);     // the list shows only what comes apart, or all
   refreshRun();
   // the tree searches turns as a solve would: another Rotation search, another tree
@@ -1994,6 +2002,7 @@ void SolverController::analyse(const QString & which) {
       });
     auto a = std::make_unique<Analysis>();
     a->problem = m_problem;
+    a->mode = settings->rotation.mode;
     a->total = int(work.size());
     Analysis * raw = a.get();
     const problem_c * prob = pr;
@@ -2075,6 +2084,10 @@ void SolverController::finishAnalysis(void) {
       if (unsigned(a.problem) >= p.getNumberOfProblems())
         return;
       problem_c * pr = p.getProblem(unsigned(a.problem));
+      // a more thorough Rotation search chosen meanwhile: it has turns this one leaves out (setOptions)
+      if (btui::rotationMode(optionsFor(a.problem), pr->getRotations()) > a.mode)
+        for (Analysis::Result & r : results)
+          r.turnsSkipped = true;
       auto lock = pr->lockSolutions();
       const btui::StoredAnalysis stored = btui::storeAnalysis(*pr, results, m_cannot[a.problem]);
       m_analysed.insert(m_analysed.end(), stored.assemblies.begin(), stored.assemblies.end());

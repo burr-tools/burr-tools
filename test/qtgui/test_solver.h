@@ -64,6 +64,7 @@ private slots:
   void anAnalysisTurnsPiecesWhereTheyMayRotate();
   void anAnalysisWithTurnsStoresThePiecesItCheckedThemFor();
   void aContinueAfterPrepareStoresThePiecesItsTurnsAreFor();
+  void aMoreThoroughRotationSearchForgetsWhatCouldNotBeTakenApart();
   void anAnalysisThatSkippedTurnsGivesNoFinalVerdict();
   void theExplorerTurnsPiecesWhereTheyMayRotate();
   void optimizeTurnsMeasuresAndKeepsOnlyWhenAsked();

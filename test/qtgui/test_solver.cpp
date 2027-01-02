@@ -2114,6 +2114,58 @@ void TestSolver::aContinueAfterPrepareStoresThePiecesItsTurnsAreFor() {
   QCOMPARE(pr.getRotationModel()->chamfer, turnModel.chamfer);
 }
 
+void TestSolver::aMoreThoroughRotationSearchForgetsWhatCouldNotBeTakenApart() {
+  /* "cannot be taken apart" is the word of the Rotation search that said it:
+   * a more thorough one tries turns that one did not */
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(packedShell(dir, 3, 3, 4)));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  s->setDisassemble(false);
+  s->start();
+  QVERIFY(QTest::qWaitFor([&] { return !s->solving(); }, kSolveTimeout));
+  QCOMPARE(s->shownCount(), 1);
+  s->selectRow(0);
+
+  QSignalSpy flash(s, &SolverController::flashRequested);
+  auto analyse = [&](const char * which) {
+    s->analyse(QString::fromLatin1(which));
+    return QTest::qWaitFor([&] { return !s->analysing(); }, kSolveTimeout);
+  };
+  s->setRotationSearch(int(btui::RotationSearch::Fast));
+  QVERIFY(analyse("all"));
+  QCOMPARE(s->selectedDa(), int(btui::DaState::Cannot));
+  QVERIFY(analyse("missing"));
+  QCOMPARE(flash.last().at(0).toString(), QStringLiteral("Nothing to analyse"));
+
+  // another option says nothing of the turns
+  s->setThoroughRotation(!s->thoroughRotation());
+  QCOMPARE(s->selectedDa(), int(btui::DaState::Cannot));
+
+  for (const btui::RotationSearch more : { btui::RotationSearch::Balanced, btui::RotationSearch::Slow }) {
+    s->setRotationSearch(int(more));
+    QCOMPARE(s->selectedDa(), int(btui::DaState::NotChecked));
+    QCOMPARE(s->playerState(), int(SolverController::NotChecked));
+    QVERIFY(analyse("missing"));
+    QCOMPARE(flash.last().at(0).toString(), QStringLiteral("1 assembly analysed"));
+    QCOMPARE(s->selectedDa(), int(btui::DaState::Cannot));
+  }
+
+  // what Slow could not take apart, the quicker ones cannot either
+  s->setRotationSearch(int(btui::RotationSearch::Fast));
+  QCOMPARE(s->selectedDa(), int(btui::DaState::Cannot));
+
+  // changed while the analysis runs: its word is not the new search's
+  s->analyse(QStringLiteral("all"));
+  QVERIFY(s->analysing());
+  s->setRotationSearch(int(btui::RotationSearch::Slow));
+  QVERIFY(QTest::qWaitFor([&] { return !s->analysing(); }, kSolveTimeout));
+  QCOMPARE(s->selectedDa(), int(btui::DaState::NotChecked));
+}
+
 void TestSolver::anAnalysisThatSkippedTurnsGivesNoFinalVerdict() {
   /* 32 cubes in their shell: 33 pieces are more than turns can address, so
    * none was looked for, and the assembly may come apart after all */
