@@ -126,7 +126,7 @@ private:
     quint64 timestamp = 0;
     bool overridden = false, pressed = false;
     QPointer<QQuickItem> focusItem;
-    bool taken = false;                  ///< the item with the focus kept it: what it did is the item's to know
+    bool taken = false;                  ///< the item with the focus, or one it is in, kept it: what it did is theirs to know
     bool inField = false;                ///< ... which is a text field
     size_t fieldHash = 0;                ///< of its text before, to see that it changed
     QPointF at;

@@ -664,6 +664,29 @@ TestCase {
         tryVerify(() => !App.viewport.animating, 3000)
     }
 
+    function test_theKeysThatScrollADialogLeaveNoLine() {
+        openLog()
+        App.commands.trigger("settings")
+        let d = null
+        tryVerify(() => (d = findChild(win, "settings.dialog")) !== null && d.opened, 3000)
+        findChild(d.contentItem, "settings.tooltips").forceActiveFocus()
+        wait(200)
+        const n = App.log.total
+        for (const k of [Qt.Key_Down, Qt.Key_PageDown, Qt.Key_Up, Qt.Key_End, Qt.Key_Home]) {
+            keyClick(k)
+            wait(120)
+            compare(App.log.total, n, "key " + k + dump(3))
+        }
+        // one nothing there has a use for, and one that waits
+        App.log.pickCategory(tc.kInput, false)
+        keyClick(Qt.Key_F9)
+        verifyNewest(/^F9 \| no effect: not a shortcut here \| $/)
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        verifyNewest(/S \| no effect: .*waits until the dialog is closed \| $/)
+        d.close()
+        tryCompare(d, "visible", false)
+    }
+
     function test_aClickInAScrolledWindowNamesItsControl() {
         const view = item("shell.scroller")
         win.minimumWidth = 910

@@ -541,9 +541,11 @@ bool InputLog::forTheWindow(void) const {
     }
   else if (m_in.kind != Input::Pointer)
     return false;
-  // the cursor at a text field's end, where it stays
-  if (m_in.inField && m_in.key != Qt::Key_Return && m_in.key != Qt::Key_Enter)
+  // a text field's cursor at its end, a page scrolled
+  if (m_in.kind == Input::Key && (m_in.inField || m_in.taken) &&
+      m_in.key != Qt::Key_Space && m_in.key != Qt::Key_Return && m_in.key != Qt::Key_Enter)
     return true;
+      case Qt::Key_PageUp: case Qt::Key_PageDown:
   const QString & id = m_in.target.id;
   // the 3D view while a click edits nothing there
   if (id == QLatin1String("entities.viewport.surface") && !m_app->editor()->viewportAction(m_in.modifiers))
@@ -815,7 +817,7 @@ bool InputLog::eventFilter(QObject * watched, QEvent * event) {
       keyEvent(watched, static_cast<QKeyEvent *>(event), false);
       // the item with the focus has it first, then its parents, up to the window's root, as long as none keeps it
       if (auto * item = qobject_cast<QQuickItem *>(watched); item && (m_in.kind == Input::Key || m_in.kind == Input::Typing))
-        m_in.taken = item == m_in.focusItem && item->parentItem();
+        m_in.taken = item->parentItem() && !item->inherits("QQuickPopupItem");
       break;
     case QEvent::KeyRelease:
       // the next press of the key is another one
