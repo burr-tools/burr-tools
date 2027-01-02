@@ -258,6 +258,9 @@ public:
   void setView(const QString & v);
   int sortKey(void) const { return int(m_sortShown.key); }
   bool sortDescending(void) const { return m_sortShown.descending; }
+  /* the sort as last chosen, for the log: the one in effect changes by
+   * itself as a search finds the first level */
+  btui::ListSort sortChosen(void) const { return m_sort; }
   bool levelSortable(void) const { return btui::listKeyAvailable(m_list.all(), btui::ListKey::Level); }
   int selectedRow(void) const { return m_row; }
   int selectedNumber(void) const;

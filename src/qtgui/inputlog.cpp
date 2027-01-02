@@ -293,8 +293,10 @@ void InputLog::makeWatches(void) {
   raw(m_app->solver(), "explorer", tr("Movements"), [](const QVariant & v) { return v.toString().isEmpty() ? tr("closed") : tr("open"); });
   ofTheWindow();
   text(m_app->solver(), "view", tr("Solutions shown as"));
-  word(m_app->solver(), "sortKey", tr("Solutions sorted by"), { tr("number"), tr("level"), tr("moves"), tr("pieces") });
-  onOff(m_app->solver(), "sortDescending", tr("Descending order"));
+  m_watches.push_back({ tr("Solutions sorted by"), [this] {
+    return QStringList{ tr("number"), tr("level"), tr("moves"), tr("pieces") }.value(int(m_app->solver()->sortChosen().key));
+  } });
+  m_watches.push_back({ tr("Descending order"), [this] { return m_app->solver()->sortChosen().descending ? tr("on") : tr("off"); } });
   raw(m_app->solver(), "selectedRow", tr("Selected solution"), [](const QVariant & v) { return v.toInt() < 0 ? tr("none") : tr("row %1").arg(v.toInt() + 1); });
   ofTheWindow();
   onOff(m_app->solver(), "playing", tr("Player"));
@@ -325,12 +327,9 @@ void InputLog::makeWatches(void) {
   onOff(m_app->settings(), "showViewCube", tr("View cube"));
   onOff(m_app->settings(), "reverseScroll", tr("Reverse scroll"));
   text(m_app->settings(), "rotationMethod", tr("Rotation method"));
-  onOff(m_app->settings(), "lighting", tr("Lighting"));
   text(m_app->settings(), "voxelStyle", tr("Voxel style"));
   text(m_app->settings(), "shapeColours", tr("Shape colours"));
   text(m_app->settings(), "antialiasing", tr("Antialiasing"));
-  onOff(m_app->settings(), "fadePieces", tr("Fade pieces"));
-  onOff(m_app->settings(), "displayLists", tr("Display lists"));
   onOff(m_app->settings(), "showMenuBar", tr("Menu bar"));
   text(m_app->settings(), "undoDepth", tr("Undo depth"));
   text(m_app->settings(), "workerThreads", tr("Worker threads"));
@@ -341,6 +340,7 @@ void InputLog::makeWatches(void) {
 QStringList InputLog::readStates(void) const {
   QStringList out;
   out.reserve(qsizetype(m_watches.size()));
+  onOff(m_app->settings(), "edgesOnly", tr("Real edges only"));
   for (const Watch & w : m_watches)
     out << w.value();
   return out;
