@@ -19,6 +19,7 @@
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 #include "settingscontroller.h"
+#include "filetype.h"
 #include "theme.h"
 
 #include <QCoreApplication>
@@ -430,6 +431,26 @@ void SettingsController::setStringValue(const QString & key, const QString & v) 
     return;
   m_store.set(k, v.toStdString());
   write();
+}
+
+bool SettingsController::openPuzzleFilesOffered(void) const { return filetype::supported(); }
+
+bool SettingsController::openPuzzleFiles(void) const {
+  return filetype::supported() && filetype::registered(filetype::standard());
+}
+
+void SettingsController::setOpenPuzzleFiles(bool v) {
+  if (!filetype::supported())
+    return;
+  const filetype::Place place = filetype::standard();
+  const bool done = v ? filetype::add(place) : filetype::remove(place);
+  emit changed();   // the switch shows what is, whether or not that worked
+  if (!done)
+    emit messageRequested(tr("Puzzle files"), tr("The setting for puzzle files could not be changed."));
+  else if (v && filetype::overruled(place))
+    emit messageRequested(tr("Puzzle files"),
+      tr("Windows still opens puzzle files with the program you chose for them earlier, and lets only you change that.\n\n"
+         "Right-click a puzzle file, then choose Open with, Choose another app, BurrTools and Always."));
 }
 
 void SettingsController::resetSection(const QString & page) {

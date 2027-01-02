@@ -1,5 +1,6 @@
 #!/bin/bash
-# Build the macOS .icns files from a rendered puzzle image.
+# Build the macOS .icns file of BurrTools Legacy from a rendered puzzle image.
+# (BurrTools has its own icon, see design/app-icon/README.md.)
 #
 # The only historical icon art is burricons.ico at 64x64, far short of the
 # 1024x1024 macOS wants, so the icon is a render of an actual puzzle --
@@ -13,12 +14,7 @@
 set -e
 
 # $1 -- the application artwork.
-# $2 -- the document artwork, used for the icon Finder puts on .xmpuzzle
-#       files. Optional: if it is missing the app artwork is used instead,
-#       with a warning, because two identical icons is a real defect rather
-#       than a cosmetic one (see below).
 SRC="${1:-mac/icon-source.png}"
-DOC_SRC="${2:-mac/icon-source-doc.png}"
 OUT_DIR="mac"
 
 if [ ! -f "$SRC" ]; then
@@ -105,28 +101,4 @@ make_icns() {
 
 mkdir -p "$OUT_DIR"
 
-make_icns BurrTools "$SRC"
-
-# The document icon should NOT be the application icon. Finder shows the
-# document icon on every .xmpuzzle file, and the whole point of it is to be
-# distinguishable at a glance from the app that opens them -- conventionally
-# the app artwork on a page/document shape, so a folder of puzzles does not
-# look like a folder of copies of BurrTools.
-#
-# Until that second piece of artwork exists, fall back to the app artwork and
-# say clearly what the fallback costs.
-if [ -f "$DOC_SRC" ]; then
-	make_icns BurrToolsDoc "$DOC_SRC"
-else
-	echo "" >&2
-	echo "warning: $DOC_SRC not found -- falling back to $SRC for the document icon." >&2
-	echo "         BurrTools.icns and BurrToolsDoc.icns will be byte-identical, so" >&2
-	echo "         Finder will show the same picture for the application and for" >&2
-	echo "         every .xmpuzzle file. That is precisely what a document icon is" >&2
-	echo "         supposed to avoid." >&2
-	echo "         To fix: render a document-shaped variant of the artwork (the app" >&2
-	echo "         image inset on a page/document outline) at 1024x1024 and save it" >&2
-	echo "         to ${DOC_SRC}, then re-run this script." >&2
-	echo "" >&2
-	make_icns BurrToolsDoc "$SRC"
-fi
+make_icns BurrToolsLegacy "$SRC"

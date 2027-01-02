@@ -29,9 +29,16 @@ static Version V(unsigned a, unsigned b, unsigned c, bool dev = false) {
   return v;
 }
 
+/* a build made before the release it is numbered for */
+static Version P(unsigned a, unsigned b, unsigned c) {
+  Version v = V(a, b, c, true);
+  v.isPre = true;
+  return v;
+}
+
 static bool is(const std::optional<Version> & got, const Version & want) {
   return got && got->vMajor == want.vMajor && got->vMinor == want.vMinor &&
-         got->vPatch == want.vPatch && got->isDev == want.isDev;
+         got->vPatch == want.vPatch && got->isDev == want.isDev && got->isPre == want.isPre;
 }
 
 TEST_CASE("parseVersion accepts release and git-describe forms", "[update]") {
@@ -42,6 +49,8 @@ TEST_CASE("parseVersion accepts release and git-describe forms", "[update]") {
   CHECK(is(parseVersion("v0.7.1-42-g95009ba5a"), V(0, 7, 1, true)));
   CHECK(is(parseVersion("v0.7.1-dirty"), V(0, 7, 1, true)));
   CHECK(is(parseVersion("v0.7.1-42-g95009ba5a-dirty"), V(0, 7, 1, true)));
+  CHECK(is(parseVersion("v1.0.0-pre-113-g95009ba5a"), P(1, 0, 0)));
+  CHECK(is(parseVersion("v1.0.0-pre-113-g95009ba5a-dirty"), P(1, 0, 0)));
 }
 
 TEST_CASE("parseVersion rejects everything else", "[update]") {
@@ -61,6 +70,12 @@ TEST_CASE("parseVersion rejects everything else", "[update]") {
   CHECK_FALSE(parseVersion("v1.2.3-42-g"));
   CHECK_FALSE(parseVersion("v1.2.3-42-gxyz"));
   CHECK_FALSE(parseVersion("v1.2.3-dirty-dirty"));
+  CHECK_FALSE(parseVersion("v1.2.3-pre"));
+  CHECK_FALSE(parseVersion("v1.2.3-pre-dirty"));
+  CHECK_FALSE(parseVersion("v1.2.3-pre-42"));
+  // no tag in reach: before or after 1.2.3, nobody knows
+  CHECK_FALSE(parseVersion("v1.2.3-0-g95009ba5a"));
+  CHECK_FALSE(parseVersion("v1.2.3-0-g95009ba5a-dirty"));
   CHECK_FALSE(parseVersion("v1.2.3 "));
   CHECK_FALSE(parseVersion("v99999999999.0.0"));
 }
@@ -74,7 +89,17 @@ TEST_CASE("compareVersions orders numerically and ignores isDev", "[update]") {
   CHECK(compareVersions(V(0, 7, 1, true), V(0, 7, 1)) == 0);
 }
 
-TEST_CASE("toString drops the prefix and dev suffix", "[update]") {
+TEST_CASE("compareVersions puts a pre-release build just below its release", "[update]") {
+  CHECK(compareVersions(P(1, 0, 0), V(1, 0, 0)) < 0);
+  CHECK(compareVersions(V(1, 0, 0), P(1, 0, 0)) > 0);
+  CHECK(compareVersions(V(1, 0, 0, true), P(1, 0, 0)) > 0);
+  CHECK(compareVersions(P(1, 0, 0), P(1, 0, 0)) == 0);
+  CHECK(compareVersions(P(1, 0, 0), V(0, 999, 999)) > 0);
+  CHECK(compareVersions(P(1, 0, 0), V(1, 0, 1)) < 0);
+}
+
+TEST_CASE("toString drops the prefix and dev suffix, and says pre", "[update]") {
+  CHECK(toString(P(1, 0, 0)) == "1.0.0-pre");
   CHECK(toString(V(0, 7, 1)) == "0.7.1");
   CHECK(toString(V(1, 10, 0, true)) == "1.10.0");
 }
@@ -216,6 +241,18 @@ TEST_CASE("evaluate: newer, equal and older releases", "[update]") {
     CHECK(evaluate(m, V(0, 7, 1, true), R(0, 7, 1), s) == Outcome::UpToDate);
     CHECK(evaluate(m, V(0, 7, 1, true), R(0, 7, 2), s) == Outcome::UpdateAvailable);
   }
+}
+
+TEST_CASE("evaluate: a build before a release is offered it, one after it is not", "[update]") {
+  const Settings s = S(true, 0);
+  const auto check = [&](const char * installed, const Release & r) {
+    return evaluate(Mode::Manual, parseVersion(installed).value(), r, s);
+  };
+  CHECK(check("v1.0.0-pre-113-gff81d6331", R(1, 0, 0)) == Outcome::UpdateAvailable);
+  CHECK(check("v1.0.0-pre-113-gff81d6331", R(1, 0, 1)) == Outcome::UpdateAvailable);
+  CHECK(check("v1.0.0-pre-113-gff81d6331", R(0, 8, 0)) == Outcome::UpToDate);
+  CHECK(check("v1.0.0-3-gff81d6331", R(1, 0, 0)) == Outcome::UpToDate);
+  CHECK(check("v1.0.0-dirty", R(1, 0, 0)) == Outcome::UpToDate);
 }
 
 TEST_CASE("evaluate: a skipped version silences only auto, and only that version", "[update]") {

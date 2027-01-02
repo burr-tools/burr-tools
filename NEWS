@@ -1,4 +1,4 @@
-------------- Next version (unreleased -- DRAFT)
+------------- Version 1.0.0 (unreleased -- DRAFT)
 
 A new program:
 - burrtools is a new program with a redesigned interface, built with Qt 6. The
@@ -18,6 +18,13 @@ A new program:
   solution list's delete buttons are in its Manage menu; the piece or constraint
   colours are in the 3D view's Display menu.
 - A puzzle file dropped anywhere on the window opens there, or in a new window.
+- A new icon, for the program, its windows and its puzzle files.
+- Help > About says who made BurrTools and what it is built with, and its links
+  open the download page, the licence and the full lists. Help > User guide opens
+  the guide on burr-tools.github.io.
+- File > Settings > Open puzzle files with BurrTools (Windows and Linux): puzzle
+  files open with a double click and have BurrTools's icon. On Linux it also
+  adds BurrTools to the desktop's menu. On macOS the app does this by itself.
 - Only burrtools-legacy has: the Placements browser, Just Count, Add Movement,
   setting the maximum number of holes, the layer below in the 2D grid, Grid
   Scale, linked grid sizes, the red/cyan 3D modes, and editing by dragging in

@@ -23,6 +23,7 @@
 
 #include "app.h"
 #include "earlydevice.h"
+#include "filetype.h"
 #include "pipelinecache.h"
 #include "qmloutlines.h"
 #include "settingscontroller.h"
@@ -46,6 +47,7 @@
 #include <QFileOpenEvent>
 #include <QPointer>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -409,6 +411,16 @@ int main(int argc, char ** argv) {
   QGuiApplication::setApplicationName(QStringLiteral("BurrTools"));
   QGuiApplication::setOrganizationName(QStringLiteral("BurrTools"));
   QGuiApplication::setApplicationDisplayName(QStringLiteral("BurrTools"));
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
+  /* The windows' icon. Windows takes it from the program (burrtools.rc), macOS
+   * from the app bundle. Wayland asks for the desktop file of that name instead,
+   * where one is installed (filetype.cpp can). */
+  QIcon icon;
+  for (const int size : {16, 22, 24, 32, 48, 64, 128, 256})
+    icon.addFile(QStringLiteral(":/burrtools/linux/icons/hicolor/%1x%1/apps/burrtools.png").arg(size), QSize(size, size));
+  QGuiApplication::setWindowIcon(icon);
+  QGuiApplication::setDesktopFileName(QStringLiteral("burrtools"));
+#endif
 #ifdef Q_OS_MACOS
   MacMenuNames macMenuNames;
   QCoreApplication::installTranslator(&macMenuNames);
@@ -502,8 +514,11 @@ int main(int argc, char ** argv) {
      * once the window is up and quiet; never in a scripted run (a
      * screenshot, a command, the gallery, a scratch settings file), which
      * must not reach the network */
-    if (commands.isEmpty() && screenshot.isEmpty() && !gallery && qEnvironmentVariableIsEmpty("BURRTOOLS_QT_SETTINGS"))
+    if (commands.isEmpty() && screenshot.isEmpty() && !gallery && qEnvironmentVariableIsEmpty("BURRTOOLS_QT_SETTINGS")) {
       QTimer::singleShot(2000, &app, [&app] { app.updates()->checkAtLaunch(); });
+      // nor touch the user's file types
+      filetype::describeChosen(filetype::standard());
+    }
     // in the order given, each after the one before has had its animation (360 ms)
     for (qsizetype i = 0; i < commands.size(); i++)
       QTimer::singleShot(300 + int(i) * 450, &app, [&app, command = commands.at(i)] { app.commands()->trigger(command); });

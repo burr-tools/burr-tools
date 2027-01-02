@@ -114,6 +114,12 @@ qtgui_shader_src = custom_target('shaders_embed',
 qtgui_resources = qt6.compile_resources(name: 'burrtools_resources',
   extra_args: qt_rcc_args,
   sources: 'resources/resources.qrc')
+# the icons and files a desktop on Linux or a BSD wants (main.cpp, filetype.cpp)
+if host_machine.system() not in ['windows', 'darwin']
+  qtgui_resources += qt6.compile_resources(name: 'burrtools_linux_resources',
+    extra_args: qt_rcc_args,
+    sources: 'resources/linux.qrc')
+endif
 
 # The menus' Windows 11 frame (popupwindowstyle.cpp) asks the desktop window
 # manager for it.
@@ -124,13 +130,21 @@ if host_machine.system() == 'windows'
   qtgui_platform_deps += [cxx.find_library('d3d11'), cxx.find_library('dxgi')]
   # the system's arrow and pointer size (systempointer.cpp), its reduce motion (systemmotion.cpp)
   qtgui_platform_deps += [cxx.find_library('user32'), cxx.find_library('advapi32')]
+  # Explorer told of the puzzle files' new icon (filetype.cpp)
+  qtgui_platform_deps += cxx.find_library('shell32')
 endif
 # Windows: the manifest naming common controls 6, for the system's task dialog
-# (nativedialogs.cpp), in burrtools and test_qtgui
+# (nativedialogs.cpp), the icons and the version, in burrtools and test_qtgui
 qtgui_win_res = []
 if host_machine.system() == 'windows'
+  # v1.0.0-12-g1234567 -> 1,0,0,0
+  version_numbers = meson.project_version().strip('v').split('-')[0].split('.')
+  version_rc = configuration_data()
+  version_rc.set('BT_VERSION_NUMBERS', ','.join(version_numbers + ['0']))
+  version_rc.set_quoted('BT_VERSION_TEXT', meson.project_version().strip('v'))
+  configure_file(output: 'burrtools_version.h', configuration: version_rc)
   qtgui_win_res = wm.compile_resources('burrtools.rc',
-    depend_files: files('burrtools.manifest'),
+    depend_files: files('burrtools.manifest', 'burrtools.ico', 'burrtools-document.ico'),
     include_directories: include_directories('.'))
 endif
 # the system's arrow and reduce motion on macOS (*_mac.mm); elsewhere the .cpp
@@ -163,6 +177,7 @@ libburr_qtgui = static_library('burr_qtgui', [
     'editorcontroller.cpp',
     'inspectorcontroller.cpp',
     'earlydevice.cpp',
+    'filetype.cpp',
     'iconprovider.cpp',
     'imageexportcontroller.cpp',
     'keyboardcues.cpp',

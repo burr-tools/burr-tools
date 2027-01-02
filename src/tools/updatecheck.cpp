@@ -26,7 +26,7 @@ namespace updatecheck {
 
   std::string toString(const Version & v) {
     return std::to_string(v.vMajor) + "." + std::to_string(v.vMinor) + "." +
-           std::to_string(v.vPatch);
+           std::to_string(v.vPatch) + (v.isPre ? "-pre" : "");
   }
 
   int packVersion(const Version & v) {

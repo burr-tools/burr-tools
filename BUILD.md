@@ -344,6 +344,12 @@ fails if it needs a library other computers may not have.
   libxcb, libwayland-client, fontconfig, FreeType and the C++ runtime stay the
   system's.
 
+**The version** comes from `scripts/version.sh`: the release tag on a tagged
+commit, otherwise the release being worked on (`NEXT` in it) with `-pre` and the
+commits since the last tag. The update check goes by the `-pre`: such a build is
+offered that release once it is out. After a release, raise `NEXT` and start a
+new section in `NEWS`.
+
 `scripts/package-release.sh <dir with burrtools> <dir with the others>` then
 makes the package. In CI the `package-*` jobs of `build-and-release.yml` do all
 this, and a release publishes what they made.

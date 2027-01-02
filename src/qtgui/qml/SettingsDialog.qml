@@ -66,7 +66,9 @@ BtDialog {
             { key: "singleKeyShortcuts", prop: "singleKeyShortcuts", type: "switch", title: qsTr("Single-key shortcuts"),
               desc: qsTr("Letter and number keys without Ctrl or Alt: O and P for orbit and pan, F to fit, E for 3D edit mode, 1–4 for the tools. Turn them off if you type by voice or one key at a time and they get in the way; the buttons and menus do the same.") },
             { key: "checkForUpdates", prop: "checkForUpdates", type: "switch", title: qsTr("Check for updates at launch"),
-              desc: qsTr("At most once a day, ask GitHub whether a newer BurrTools release exists and offer its release notes. Help › Check for updates asks at any time.") }
+              desc: qsTr("At most once a day, ask GitHub whether a newer BurrTools release exists and offer its release notes. Help › Check for updates asks at any time.") },
+            { key: "openPuzzleFiles", prop: "openPuzzleFiles", type: "switch", title: qsTr("Open puzzle files with BurrTools"),
+              desc: qsTr("Puzzle files (.xmpuzzle) open in this copy of BurrTools with a double click, and have its icon. Turn it off before you move or delete the program.") }
         ] },
         { id: "view3d", name: qsTr("3D view"), rows: [
             { key: "viewCube", prop: "showViewCube", type: "switch", title: qsTr("Show view cube"),
@@ -90,7 +92,10 @@ BtDialog {
         ] }
     ]
 
+    // offered on this system, and found by the search (an empty one finds all)
     function rowMatches(row: var): bool {
+        if (row.key === "openPuzzleFiles" && !App.settings.openPuzzleFilesOffered)
+            return false
         const q = root.query.trim().toLowerCase()
         return row.title.toLowerCase().indexOf(q) >= 0 || row.desc.toLowerCase().indexOf(q) >= 0
     }
@@ -346,8 +351,8 @@ BtDialog {
                         delegate: Column {
                             id: pageColumn
                             required property var modelData
-                            readonly property var shown: root.searching ? modelData.rows.filter(r => root.rowMatches(r))
-                                                                        : (root.page === modelData.id ? modelData.rows : [])
+                            readonly property var shown: root.searching || root.page === modelData.id
+                                                        ? modelData.rows.filter(r => root.rowMatches(r)) : []
                             width: parent.width
                             visible: shown.length > 0
                             spacing: 0

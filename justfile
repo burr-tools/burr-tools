@@ -449,7 +449,7 @@ docs:
         echo "on macOS, or 'apt-get install doxygen graphviz' on Debian/Ubuntu." >&2
         exit 1
     fi
-    version=$(git describe --tags --always --dirty 2>/dev/null || echo unknown)
+    version=$(scripts/version.sh)
     if command -v dot >/dev/null 2>&1; then
         have_dot=YES
     else

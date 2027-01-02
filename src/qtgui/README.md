@@ -584,6 +584,15 @@ the network.
   so a save that fails leaves the old file intact (it used to truncate it).
   Since 2026-12-25 this is the library's `puzzle_c::save(path)`, which
   legacy and burrTxt use too.
+- Settings ▸ General ▸ Open puzzle files with BurrTools (Windows and Linux;
+  neither the spec nor legacy has it): `.xmpuzzle` files open with a double
+  click and have the document icon (`filetype.{h,cpp}`). For this user only,
+  off until asked for, and no reset touches it, as it is the system's state
+  and not in the settings file. Where the user has chosen another program in
+  Windows, that choice stays: only they can change it (Open with), and a
+  message says so. Where they chose this program that way, by its file and
+  without the setting, Windows' own type for it has no document icon; the
+  program adds it at its next start (`filetype::describeChosen`).
 - Help ▸ Check for updates, and the same check at launch (at most daily;
   Settings ▸ General ▸ Check for updates at launch), as legacy has since
   #137: the shared rules in `src/tools/updatecheck`, the platform's HTTPS

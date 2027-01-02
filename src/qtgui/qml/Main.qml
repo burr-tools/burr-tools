@@ -1001,6 +1001,11 @@ ApplicationWindow {
     }
 
     Connections {
+        target: App.settings
+        function onMessageRequested(title: string, text: string) { win.showMessage(title, text) }
+    }
+
+    Connections {
         target: App.commands
         function onAboutRequested() { win.showDialog(aboutDialog) }
         function onCommentRequested() { win.showDialog(commentDialog) }

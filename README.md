@@ -1,3 +1,5 @@
+<img src="linux/icons/hicolor/128x128/apps/burrtools.png" width="96" height="96" align="right" alt="">
+
 This repository contains the BurrTools code with some modernisations
 to make it run on modern systems.
 
@@ -134,7 +136,7 @@ Have fun.
 ---
 
 * [Build Instructions](BUILD.md)
-* [User Guide](https://burrtools.sourceforge.net/gui-doc/toc.html) (its
+* [User Guide](https://burr-tools.github.io/guide/) (its
   pictures show the legacy program)
 * [Library documentation](https://burr-tools.github.io/burr-tools/) — the
   Doxygen API reference, regenerated from `master` on every push. Run

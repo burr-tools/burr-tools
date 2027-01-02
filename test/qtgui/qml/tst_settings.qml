@@ -83,6 +83,26 @@ TestCase {
         }
     }
 
+    function test_puzzleFilesAreOfferedWhereTheProgramCanOpenThem() {
+        // never clicked here: it would change the user's own file types (TestFileType has that)
+        const d = openSettings()
+        mouseClick(inside(d, "settings.nav.general"))
+        waitForRendering(d.contentItem)
+        compare(App.settings.openPuzzleFilesOffered, Qt.platform.os !== "osx")
+        const row = findChild(d.contentItem, "settings.row.openPuzzleFiles")
+        compare(row !== null, App.settings.openPuzzleFilesOffered)
+        if (row)
+            compare(inside(d, "settings.openPuzzleFiles").checked, App.settings.openPuzzleFiles)
+
+        // what it cannot do is said over the open settings
+        App.settings.messageRequested("Puzzle files", "chosen earlier")
+        const m = findChild(win, "shell.message")
+        tryCompare(m, "opened", true)
+        verify(d.visible)
+        m.close()
+        tryCompare(m, "visible", false)
+    }
+
     function test_controlsApplyAtOnce() {
         const d = openSettings()
         mouseClick(inside(d, "settings.nav.view3d"))

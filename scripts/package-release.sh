@@ -17,7 +17,7 @@ set -euo pipefail
 QT="${1:?usage: package-release.sh <dir with burrtools> <dir with the others> [output dir]}"
 OTHERS="${2:?usage: package-release.sh <dir with burrtools> <dir with the others> [output dir]}"
 OUT="${3:-artifacts/release}"
-VERSION="${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
+VERSION="${VERSION:-$(scripts/version.sh)}"
 ARCH="$(uname -m)"
 OS="$(uname -s)"
 X=""
@@ -58,6 +58,8 @@ else
   cp -r examples "$DIR/"
   cp README.md COPYING THIRD-PARTY.md "$DIR/"
   cp src/qtgui/resources/fonts/OFL-Selawik.txt "$DIR/"
+  # the licences of what is linked in, which ask for a copy of themselves
+  cp -r licenses "$DIR/"
   if [ -n "$X" ]; then
     rm -f "$OUT/burrtools-$VERSION-windows-$ARCH.zip"
     (cd "$DIR" && zip -qr9 "$OUT/burrtools-$VERSION-windows-$ARCH.zip" ./*)

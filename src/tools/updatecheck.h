@@ -41,7 +41,7 @@ namespace updatecheck {
   using versionnumber::compareVersions;
   using versionnumber::parseVersion;
 
-  /* "X.Y.Z" */
+  /* "X.Y.Z", with "-pre" for a build made before that release */
   std::string toString(const Version & v);
 
   /* A version as one int, for the configuration file, which can only store
