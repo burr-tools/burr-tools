@@ -163,6 +163,27 @@ class TestBurrTools(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             burrtools.load("does_not_exist_xyz.xmpuzzle")
 
+    def test_more_copies_stay_in_their_group(self):
+        # two linked rings that can not come apart, and a cube that comes off.
+        # The file has one ring, in group 1
+        def voxel(x, y, z, state):
+            return f'<voxel x="{x}" y="{y}" z="{z}" type="0">{state}</voxel>'
+        rings = "_____" "_###_" "_____" "###__" "#####" "###__" "_____" "_###_" "_____"
+        xml = ('<?xml version="1.0"?><puzzle version="2"><gridType type="0"/><colors/><shapes>'
+               + voxel(3, 3, 1, "####_####") + voxel(1, 1, 1, "#") + voxel(5, 3, 3, rings)
+               + '</shapes><problems><problem state="0"><shapes>'
+               '<shape id="0" count="1" group="1"/><shape id="1" count="1"/>'
+               '</shapes><result id="2"/><bitmap/></problem></problems><comment/></puzzle>')
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "rings.xmpuzzle")
+            with open(path, "w") as f:
+                f.write(xml)
+            puzzle = burrtools.load(path)
+
+        problem = puzzle.problems[0]
+        problem.set_piece_count(puzzle.shapes[0], 2)
+        self.assertEqual(len(list(problem.solve(disassemble=True))), 1)
+
     def test_create_puzzle_programmatically(self):
         import tempfile
         puzzle = burrtools.Puzzle()

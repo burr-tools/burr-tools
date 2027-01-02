@@ -332,7 +332,11 @@ public:
   void removeShape(unsigned short shapeId);
   /** set the minimum number of times the shape may be used */
   void setShapeMinimum(unsigned int shapeId, unsigned int count);
-  /** set the maximum number of times the shape may be used */
+  /** set the maximum number of times the shape may be used
+   *
+   * The shape's groups follow: one that had a place for every copy still has,
+   * the others are kept within the new maximum.
+   */
   void setShapeMaximum(unsigned int shapeId, unsigned int count);
   /** get the minimum number of times the shape may be used.
    * if the shape is not used in the problem, the function returns 0

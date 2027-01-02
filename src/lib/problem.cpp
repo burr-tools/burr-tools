@@ -730,6 +730,11 @@ void problem_c::setShapeMaximum(unsigned int shape, unsigned int count)
         }
       }
 
+      // a group with a place for every copy keeps having one, the others
+      // can not have more places than there are copies
+      for (auto & g : parts[id]->groups)
+        g.count = (g.count == parts[id]->max) ? count : std::min<unsigned int>(g.count, count);
+
       parts[id]->max = count;
       if (parts[id]->max < parts[id]->min)
         setShapeMinimum(shape, count);
