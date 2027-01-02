@@ -129,7 +129,8 @@ namespace {
   }
 
   /* a key that types or edits in a text field; Enter, Tab and Esc leave it,
-   * and with Ctrl or Command (but for AltGr's characters) it is a shortcut */
+   * and with Ctrl or Command (but for AltGr's characters) it is a shortcut.
+   * On macOS Option types characters too. */
   bool isTyping(const QKeyEvent * e) {
     switch (e->key()) {
       case Qt::Key_Return: case Qt::Key_Enter: case Qt::Key_Tab: case Qt::Key_Backtab: case Qt::Key_Escape:
@@ -141,6 +142,9 @@ namespace {
         break;
     }
     const Qt::KeyboardModifiers m = e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    // a dead key has no text yet: the key's own character tells it from a named one
+    if (m == Qt::AltModifier && btui::currentPlatform() == btui::Platform::Mac)
+      return e->key() < Qt::Key_Escape;
     const bool character = !e->text().isEmpty() && e->text().at(0).isPrint();
     return character && (m == Qt::NoModifier || m == (Qt::ControlModifier | Qt::AltModifier));
   }

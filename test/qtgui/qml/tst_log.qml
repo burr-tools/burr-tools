@@ -672,6 +672,28 @@ TestCase {
         tryCompare(d, "visible", false)
     }
 
+    function test_optionTypesOnMacOS() {
+        if (Qt.platform.os !== "osx")
+            skip("Alt+letter is an access key")
+        watchInputs()
+        const field = renameField()
+        keyClick("a")
+        wait(120)
+        const from = App.log.entries.count
+        // "@" with Option, as on a German keyboard; the test's keys carry the key's own character
+        keyClick("@", Qt.AltModifier)
+        keyClick(Qt.Key_L, Qt.AltModifier)
+        keyClick(Qt.Key_L, Qt.AltModifier | Qt.ShiftModifier)
+        wait(120)
+        for (let i = from - 1; i < App.log.entries.count; i++)
+            verify(/^Typing/.test(value(i, "message")), value(i, "message"))
+        keyClick(Qt.Key_Escape)
+        // where nothing is typed it is a key like another
+        item("entities.viewport.surface").forceActiveFocus()
+        keyClick(Qt.Key_L, Qt.AltModifier)
+        verifyNewest(/L \| no effect: not a shortcut here \| $/)
+    }
+
     function test_theKeysInTheColourRulesLeaveNoLine() {
         for (let i = 0; i < 3; i++)
             App.colours.addColour()
