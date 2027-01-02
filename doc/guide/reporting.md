@@ -253,15 +253,14 @@ For polyhedron based grids there are the following parameters that control the
 shape of the generated pieces. All sizes are in output units (defaults:
 unit size 10, bevel 0.3, offset 0.01, interior chamfers on).
 
-For cube puzzles, bevel and offset start from the play and bevel the
-problem's [rotation moves](#ChRotationMoves) are checked for, converted to
-the unit size: offset = play / 2 · unit size, bevel = bevel · unit size.
-The default play of 0.002 and bevel of 0.03 are exactly the export's
-defaults below, so a puzzle that never turns exports as it always did. They follow the unit size
-until you change one of them, and a line under the parameters says whether
-the exported pieces are the ones the turns were checked for. Export
-Solution to STL uses the solution's problem; Export STL uses the problems
-the shape is a piece of, as long as they agree.
+For cube puzzles whose pieces [may rotate](#ChRotationMoves), the export of a
+solution starts from its problem's play and bevel, converted to the unit
+size: offset = play / 2 · unit size, bevel = bevel · unit size. So a play
+of 0.02 and a bevel of 0.05 give an offset of 0.1 and a bevel of 0.5 at unit
+size 10. The two follow the unit size until you change one of them. A line
+under the parameters says whether the exported pieces are the ones the turns
+were checked for. The export of a single shape starts from the defaults
+below, so check that line there.
 
 - **_Unit Size:_** controls the base length of the created voxels. **_Unit Size Y_** and **_Unit Size Z_** allow different sizes in the other
   directions for non-cubic pieces; leaving them at zero uses the base size

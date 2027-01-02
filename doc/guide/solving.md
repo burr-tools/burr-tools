@@ -89,11 +89,11 @@ consuming check for double solutions. The basic idea behind it is explained
 in the chapter about [Rotation Removal](#ChRotationRemoval2). A use of this
 switch is explained in the [piece generation example](#ChPieceGeneration)
 
-**_Rotation Moves_**, **_Play_**, **_Bevel_**
-:   When checked, the disassembler also lets pieces, or groups of pieces, turn
-by 90 degrees, as many cube puzzles need (cube grids only). *Play* and
-*Bevel* describe the physical pieces the turns must work for, and are saved
-with the problem. See [Rotation Moves](#ChRotationMoves).
+**_Rotation moves_**
+:   When this is not *Off*, the disassembler also lets pieces, or groups of
+pieces, turn by 90 degrees, as many cube puzzles need (cube grids only).
+*Fast*, *Balanced* and *Slow* set how hard it looks for turns. See [Rotation
+Moves](#ChRotationMoves).
 
 **_Sort by_**
 :   This option lets you choose the order in which the solutions are presented
@@ -539,15 +539,30 @@ what item in the piece visibility selector.
 
 BURRTOOLS normally only slides pieces along the grid axes. Many cube
 puzzles, and most of those called TICs, only come apart when a piece, or a
-group of pieces, is turned by 90 degrees. With **_Rotation Moves_** checked
-the disassembler looks for such turns too. They are counted as moves like
-any other, and the animation shows the pieces turning (Figure [Rotation
+group of pieces, is turned by 90 degrees. When the pieces of a problem may
+rotate, the disassembler looks for such turns too. They are counted as moves
+like any other, and the animation shows the pieces turning (Figure [Rotation
 moves](#FigRotationMoves)). Rotation moves are available for puzzles on the
 cube grid only.
 
+This section describes the BURRTOOLS window. The differences in BURRTOOLS
+Legacy are [at its end](#ChRotationLegacy).
+
 <figure id="FigRotationMoves">
-<img src="img/Window_RotationMoves.png" alt="The solver tab with Rotation Moves checked, showing a piece turning out of the cube">
-<figcaption>Figure: A disassembly with rotation moves, the cyan piece turning out</figcaption>
+<img src="img/Window_RotationMoves.png" alt="The Solver tab with the search options open and Rotation search set to Balanced; the 3D view shows a red piece halfway through a turn">
+<figcaption>Figure: A disassembly with rotation moves, the red piece turning</figcaption>
+</figure>
+
+To find disassemblies with turns:
+
+1. On the *Puzzle* tab, open *Movement* in the card on the right and switch on
+   **_Pieces may rotate_** (Figure [Movement](#FigRotationSettings)).
+2. Set **_Play_** and **_Bevel_** to those of your pieces, or keep the defaults.
+3. On the *Solver* tab, choose *Assemblies and disassembly* and press *Start*.
+
+<figure id="FigRotationSettings">
+<img src="img/Window_RotationSettings.png" alt="The Movement section of the Puzzle tab: Pieces may rotate is on, Play and Bevel are both 0.05">
+<figcaption>Figure: The Movement section of the Puzzle tab</figcaption>
 </figure>
 
 ### Play and Bevel {#ChRotationModel}
@@ -560,7 +575,7 @@ both measured in cube sizes (Figure [Play and bevel](#FigRotationModel)):
 
 **_Play_**
 :   The gap between neighbouring cubes. Each cube is 1 − *play* wide and sits
-in the middle of its grid cell.
+in the middle of its grid cell. The smallest play is 0.001.
 
 **_Bevel_**
 :   How far a 45 degree bevel along the cube edges cuts into each face. 0
@@ -572,14 +587,12 @@ means sharp edges.
 </figure>
 
 More play or more bevel only ever take material away, so they can only make
-more turns possible. The defaults, a play of 0.002 and a bevel of 0.03, are
-the STL export's (an offset of 0.01 and a bevel of 0.3 on cubes of 10), made
-for pieces that only slide. **Turns usually need more clearance than that**:
-in measurements on printed TICs, a play around 0.05 with sharp edges, or a
-bevel around 0.1 at a print's play of about 0.01. Set the values of your
-pieces, or let BURRTOOLS find them (see [Optimizing a Solution's
-Turns](#ChOptimizeTurns) and `-M` below). The tooltips of the three controls
-say the same.
+more turns possible. The defaults for pieces that may rotate are a play of
+0.02 and a bevel of 0.05. Some puzzles need more: in measurements on printed
+TICs, a play around 0.05 with sharp edges, or a bevel around 0.1 at a print's
+play of about 0.01. Set the values of your pieces, or let BURRTOOLS measure
+what a disassembly needs (see [Optimizing a Solution's
+Turns](#ChOptimizeTurns)).
 
 For pieces printed with puzzlecad, the values follow from its settings:
 *play* = 2 · `$burr_inset` / `$burr_scale` and *bevel* = `$burr_bevel` /
@@ -587,124 +600,122 @@ For pieces printed with puzzlecad, the values follow from its settings:
 cubes) give a play of 0.0126 and a bevel of 0.032. Printed pieces have little
 play, so they usually need a larger bevel to turn.
 
-Play and bevel are set next to the **_Rotation Moves_** checkbox and stored
-with the problem in the puzzle file. A problem without its own values uses
-the defaults, and the first solve with rotation moves stores the values it
-used, so a saved file always says which pieces its disassemblies are for.
-Changing them is an edit of the problem: solutions already found are kept,
-but the solver state becomes unknown, as after any other change.
+Whether the pieces may rotate, the play and the bevel belong to the problem
+and are saved in the puzzle file. Changing the play or the bevel after a
+solve that looked for turns makes the solver state unknown, as any other
+change of the problem does. With less play or a smaller bevel a turn may
+collide, so the disassemblies that turn pieces are then dropped; BURRTOOLS
+asks first.
 
-The STL export starts from the same values (see [STL
-export](#ChExportingSTL)), and once a problem stores them, the 3D view's STL
-style draws its pieces with them, so what you print and what you see are
-the pieces the turns were checked for.
+The STL export of a solution starts from the same values (see [STL
+export](#ChExportingSTL)), and the 3D view's *Classic* and *STL* styles draw
+the pieces with them. So what you print and what you see are the pieces the
+turns were checked for.
 
-### How Turns Are Found
+### How Hard to Search {#ChRotationSearch}
 
 At each step of a disassembly the disassembler looks at the pieces and
-groups of pieces that cannot slide out, and tries to turn them about every
-grid line they could turn around. For each turn it tries a fixed family of
-motions: a plain quarter turn, and turns combined with small shifts in 16
-directions, from wiggles that move out of the way and back to slides and
-ramps. A turn is accepted only when a motion is *proven* free of collisions
-for the given play and bevel, so every rotation move in a disassembly really
-works for ideal rigid pieces of that shape.
+groups of pieces that cannot slide out, and tries to turn them about the
+grid lines they could turn around. **_Rotation search_**, in the *Search
+options* of the *Solver* tab, sets how much work it puts into each turn:
 
-The checks are precomputed into tables when a solve starts. That takes a
-moment the first time and is reused as long as play and bevel stay the same.
+**_Fast_**
+:   tries a fixed set of motions: a plain quarter turn, and turns combined with
+small shifts, from wiggles that move out of the way and back to slides and
+ramps.
+
+**_Balanced_**
+:   is the default. When none of these motions works, but one would with a
+little more play, a *planner* searches for any other motion that does work.
+
+**_Slow_**
+:   uses the planner for every turn that ends in a free place. This can take
+much longer, and up to about 1 GB of memory.
+
+In every mode a turn is accepted only when a motion is *proven* free of
+collisions for the given play and bevel. So every rotation move in a
+disassembly works for ideal rigid pieces of that shape, and a slower mode
+only ever adds turns.
 
 Not finding a disassembly does not prove that there is none:
 
-- A turn that needs a motion outside the family is missed. The command-line
-  solver can additionally run a *planner* that searches for any motion when
-  the family only just fails (see below). It finds turns that need very
-  little clearance, but makes solving 5 to 40 times slower.
-- Some turns are not tried: groups wider than the precomputed tables,
-  several loosely blocked groups turning together when there are very many
-  of them, and any turn in (parts of) problems with more than 32 pieces. The
-  command-line solver prints a note when this happened.
+- A faster mode may miss a turn that a slower one finds.
+- Some turns are not checked: those about a line more than a few cells away
+  from a turning cube, several groups turning together when very many groups
+  could turn, and any turn in (parts of) problems with more than 32 pieces. In
+  some cases the planner also cannot decide. The activity then says *turns may
+  be missing*.
 - Real pieces flex, wear, and have friction and some wobble; none of that is
-  modelled. The bevel is assumed on every cube edge, also where the pieces
-  are glued from several cubes and have no edge, which makes the model
-  slightly optimistic there.
+  modelled. Every cube is checked as a body of its own, with its own gap and
+  bevel, also where the cubes of a piece are joined and have neither. That
+  makes the model slightly optimistic there.
 
 ### Optimizing a Solution's Turns {#ChOptimizeTurns}
 
-A disassembly found at some play may well work with less. **_Optimize
-Turns_**, next to **_Export Solution to STL_**, measures what the selected
-solution's turns really need: for each turn, the smallest play at which some
-motion still gets the pieces through, at the problem's bevel. It runs in the
-background with a progress bar and can be cancelled; a disassembly with
-several turns can take a while.
+A disassembly found at some play may well work with less. Select a solution
+and choose *Manage* → **_Optimize the turns of this disassembly…_** to measure
+what its turns really need. This runs in the background with a progress bar
+and can be cancelled; a disassembly with several turns can take a while.
 
 <figure id="FigOptimizeTurns">
-<img src="img/Window_OptimizeTurns.png" alt="The Optimize Turns window: this disassembly works at play 0.0616, no motion the planner tries works below 0.0348, with buttons Use play 0.0616, Keep play 0.0810 and Cancel">
-<figcaption>Figure: The play a disassembly needs</figcaption>
+<img src="img/Window_OptimizeTurns.png" alt="The Optimize turns window: at bevel 0.05 the disassembly needs play 0.0320 and no motion the planner tries works below 0.0312; at play 0.05 it needs bevel 0.0090, not below 0.0078; buttons Close and Keep">
+<figcaption>Figure: The play and the bevel a disassembly needs</figcaption>
 </figure>
 
-The result has two values. The disassembly is *proven* to work at the first,
-the tightest play found. Below the second, some turn is impossible for every
-motion the planner tries; the true value lies in between.
+The result says how much play the disassembly needs at the problem's bevel,
+and how much bevel it needs at the problem's play. Each has two values. The
+disassembly is *proven* to work at the first. Below the second, some turn is
+impossible for every motion the planner tries. The true value lies in
+between. The *margin* is how much more the problem has than is needed; if it
+is negative, a turn may not work with the real pieces.
 
-**_Use play …_**
-:   makes the tightest play proven to work the problem's play: the point of
-the optimization, since tighter pieces hold together better. Every turn of
-the disassembly is then planned again for the new play. The other solutions
-were found at the old play, so the solver state becomes unknown, as after
-any change of the problem; solve again to see which of them still come
-apart.
+**_Keep_**
+:   stores the measured values with the solution and gives its turns the
+motions with the most room, which the animation then shows. The *Slider*
+view of the solutions shows the values beside the moves.
 
-**_Keep play …_**
-:   keeps the problem's play. The disassembly still gets the turn motions with
-the most room, which the animation then shows.
+**_Close_**
+:   leaves the solution as it was.
 
-Either way the solution keeps the measured values, and the moves display
-shows them (*play 0.035..0.062*).
+Neither changes the problem's play and bevel. To make tighter pieces, set
+the new values on the *Puzzle* tab and solve again.
 
-### Measuring the Play a Puzzle Needs
+### Rotation Moves on the Command Line
 
-The command-line solver `burrTxt` can answer the questions a designer has
-about turns: how much play or bevel does the puzzle need, and is the copy I
-am going to print good enough? Its options for rotation moves:
+The command-line solver `burrTxt` finds turns too, and with `-P` it measures
+every disassembly it finds. Its options for rotation moves:
 
-`-R`
+`-R`, `-R fast`, `-R balanced`, `-R slow`
 :   Allow rotation moves (with `-d` to disassemble, or `-x` to disassemble the
-solutions in the file again).
+solutions in the file again). Without a mode it is balanced.
 
 `-m play,bevel`
-:   Use this model instead of the one in the file, e.g. `-m 0.0126,0.032` for
-puzzlecad's defaults.
+:   Use these values instead of the ones in the file, e.g. `-m 0.0126,0.032`
+for puzzlecad's defaults.
 
 `-P`
-:   For each disassembly with turns, measure the play it needs, at the
-model's bevel. The result reads *works at play 0.0616, not below 0.0348*:
-every turn is proven possible at the first value, and below the second some
-turn is impossible for every motion the planner can try. The true value lies
-in between. This also replaces each turn's motion by the one with the most
-room, which is the one the animation then shows.
-
-`-M play:lo,hi` and `-M bevel:lo,hi`
-:   Find the smallest play (or bevel) between *lo* and *hi* at which the
-puzzle comes apart at all, keeping the other value as it is, and then solve
-with it. `-M bevel:` is the question for printed puzzles, whose play the
-printer fixes.
-
-`-Q`
-:   Also use the planner during the search (slow, see above).
+:   For each disassembly with turns, print the play it needs, and the bevel it
+needs at the model's play, as *Optimize turns* does.
 
 `-w file`
 :   Write the solved puzzle to *file*, with the solutions found, the play and
-bevel they were found for, and with `-P` the measured play of each
-disassembly. Open it in BURRTOOLS to look at the disassemblies; the moves
-display then also shows the measured play.
+bevel they were found for, and with `-P` the measured values. Open it in
+BURRTOOLS to look at the disassemblies.
 
-For example, to find the bevel a print with puzzlecad's default inset needs,
-and keep the result:
+For example, to check a print with puzzlecad's default inset and a larger
+bevel, and keep the result:
 
 ```bash
-burrTxt -d -R -m 0.0126,0 -M bevel:0,0.2 -P -w mypuzzle-solved.xmpuzzle mypuzzle.xmpuzzle
+burrTxt -d -R -m 0.0126,0.1 -P -w mypuzzle-solved.xmpuzzle mypuzzle.xmpuzzle
 ```
 
-From Python, `problem.solve(disassemble=True, rotation_moves=True)` finds
-rotation moves, and `problem.rotation_model` reads or sets *(play, bevel)*
-(see [Scripting with Python](#ChScripting)).
+From Python, `problem.solve(rotations="balanced")` finds rotation moves, and
+`problem.rotation_model` reads or sets *(play, bevel)* (see [Scripting with
+Python](#ChScripting)).
+
+### Rotation Moves in BURRTOOLS Legacy {#ChRotationLegacy}
+
+BURRTOOLS Legacy has the same functions in other places. The choice
+*Rotation moves* among the solver settings is *Off*, *Fast*, *Balanced* or
+*Slow*, *Play* and *Bevel* are on the tab where the problem is defined, and
+the button *Optimize Turns* is beside the one that exports a solution to STL.

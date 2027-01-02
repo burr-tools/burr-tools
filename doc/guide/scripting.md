@@ -22,14 +22,15 @@ for sol in puzzle.problems[0].solve(disassemble=True):
     print(sol.solution_number, sol.level, sol.moves_text)
 ```
 
-For cube puzzles that need turns, pass `rotation_moves=True`; the play and
-bevel of the pieces (see [Rotation Moves](#ChRotationMoves)) are the
-problem's `rotation_model`, saved with the puzzle:
+For cube puzzles that need turns, pass `rotations="balanced"` (or `"fast"` or
+`"slow"`, see [How Hard to Search](#ChRotationSearch)). The play and bevel of
+the pieces are the problem's `rotation_model`, saved with the puzzle:
 
 ```python
+puzzle = burrtools.load("examples/AAA_most_rotations.xmpuzzle")
 prob = puzzle.problems[0]
-prob.rotation_model = (0.0126, 0.032)   # play, bevel; None for the defaults
-for sol in prob.solve(disassemble=True, rotation_moves=True):
+prob.rotation_model = (0.05, 0.05)   # play, bevel; None for the defaults
+for sol in prob.solve(disassemble=True, rotations="balanced"):
     print(sol.moves_text)
 ```
 
