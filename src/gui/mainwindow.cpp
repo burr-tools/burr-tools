@@ -2303,7 +2303,7 @@ void mainWindow_c::cb_About(void) {
   fl_message("This is BurrTools Legacy, the GUI BurrTools had up to version 0.8.\n"
              "The current one is burrtools; this one gets fixes only.\n"
              "Version %s\n"
-             "BurrTools (c) 2003-2026 by Andreas Röver\n"
+             "BurrTools (c) 2003-2027 by Andreas Röver\n"
              "with contributions from Joe Becker, George Bell, Derek Bosch,\n"
              "Michael Brown, Tom Burns, Bram Cohen, Colin Deisenroth, Barry Downes,\n"
              "Volker Grabsch, Ronald Kint-Bruynseels, Arne Köhn, Carlos Moreno Serrano,\n"

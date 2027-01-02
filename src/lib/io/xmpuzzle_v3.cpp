@@ -2450,7 +2450,7 @@ std::string newerWriterHint(std::string_view start, std::string_view installed)
 std::string envelopeNotice(const Document & doc)
 {
   std::string s =
-      "This puzzle requires BurrTools 0.9 or newer and cannot be opened in this version.\n"
+      "This puzzle requires BurrTools 1.0 or newer and cannot be opened in this version.\n"
       "Please download the latest version from:\n";
   s += releasesUrl;
   s += "\n\n"

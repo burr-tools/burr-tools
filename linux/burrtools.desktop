@@ -5,6 +5,6 @@ Comment=Design and solve interlocking burr puzzles
 Exec=burrtools %f
 Icon=burrtools
 Terminal=false
-Categories=Game;LogicGame;Education;
+Categories=Game;LogicGame;
 MimeType=application/x-burrtools-puzzle;
 StartupWMClass=BurrTools

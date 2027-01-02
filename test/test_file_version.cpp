@@ -188,7 +188,7 @@ TEST_CASE("file version: what only version 3 keeps goes into the v2 envelope", "
     CHECK(std::string(notice.name()) == "comment");
     CHECK(notice.attribute("popup"));
     const std::string n = notice.child_value();
-    CHECK(n.find("requires BurrTools 0.9 or newer") != std::string::npos);
+    CHECK(n.find("requires BurrTools 1.0 or newer") != std::string::npos);
     CHECK(n.find(v3::releasesUrl) != std::string::npos);
     /* the puzzle's comment after the notice, without what FLTK interprets */
     CHECK(n.find("Do not save") < n.find("--- Puzzle description ---\nA 50 puzzle home"));

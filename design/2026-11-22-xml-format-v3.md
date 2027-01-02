@@ -104,7 +104,7 @@ Every `.xmpuzzle` file saved in the new format is gzip-compressed UTF-8 XML 1.0 
 <?xml version="1.0" encoding="UTF-8"?>
 <puzzle version="2">
   <gridType type="0"/>
-  <comment popup="">This puzzle requires BurrTools 0.9 or newer and cannot be opened in this version.
+  <comment popup="">This puzzle requires BurrTools 1.0 or newer and cannot be opened in this version.
 Please download the latest version from:
 https://github.com/burr-tools/burr-tools/releases/
 
@@ -139,7 +139,7 @@ Do not save this file in this older version of BurrTools, or the puzzle data wil
 
 ### 2.3 Reader Dispatch & Versioning Rules
 
-A BurrTools ≥ 0.9 reader handles all inputs through one entry point:
+A BurrTools ≥ 1.0 reader handles all inputs through one entry point:
 
 | Root element | Child / attribute | Action |
 |---|---|---|
@@ -659,7 +659,7 @@ So that the parts that are developed side by side fit together, and nothing in v
 <?xml version="1.0" encoding="UTF-8"?>
 <puzzle version="2">
   <gridType type="0"/>
-  <comment popup="">This puzzle requires BurrTools 0.9 or newer and cannot be opened in this version.
+  <comment popup="">This puzzle requires BurrTools 1.0 or newer and cannot be opened in this version.
 Please download the latest version from:
 https://github.com/burr-tools/burr-tools/releases/
 

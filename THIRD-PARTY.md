@@ -2,8 +2,10 @@
 
 BurrTools itself is free software under the GNU General Public License
 (`COPYING`). The programs contain, linked in or packed with them, the software
-below. The full texts of the Apache and LGPL licences come with every download
-(`Apache-2.0.txt`, `LGPL-2.1.txt`).
+below. The full texts of the Apache and LGPL licences (`Apache-2.0.txt`,
+`LGPL-2.1.txt`) come with the packages and the macOS apps, and are in
+[`licenses`](licenses). `burrTxt` and `burrTxt2` as macOS downloads of their own
+are the programs alone, without the texts.
 
 | Software | Used by | Licence |
 | :--- | :--- | :--- |
