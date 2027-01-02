@@ -293,7 +293,7 @@ void TestLog::removedSolutionsAreNoUndoStep() {
   QVERIFY(f.log()->permanentChange().isEmpty());
   f.solver()->removeSolutions(int(btui::RemoveKind::All));
   QCOMPARE(f.last().category, LogCategory::Solver);
-  QVERIFY2(f.text().contains(QStringLiteral("12")), f.all());
+  QCOMPARE(f.text(), QStringLiteral("12 solutions removed from P1"));
   // an undo now would not bring them back, and the log can say why
   QCOMPARE(f.log()->permanentChange(), f.text());
   // an edit made since is what an undo takes back

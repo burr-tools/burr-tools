@@ -2079,7 +2079,7 @@ void SolverController::removeSolutions(int kind) {
                                           QT_TR_NOOP("all after the selected one"), QT_TR_NOOP("those without a disassembly"),
                                           QT_TR_NOOP("all") };
     logNoUndo(logEvent(btui::LogCategory::Solver,
-                       (gone.size() == 1 ? tr("1 solution removed from %1") : tr("%2 solutions removed from %1").arg(gone.size()))
+                       (gone.size() == 1 ? tr("1 solution removed from %1") : tr("%1 solutions removed from %2").arg(gone.size()))
                          .arg(QString::fromStdString(btui::problemId(m_problem))),
                        { { tr("Removed"), tr(kinds[kind]) },
                          { tr("Left"), QString::number(m_list.all().size()) },
