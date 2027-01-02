@@ -493,7 +493,10 @@ QStringList InputLog::effects(bool * window) const {
     if (const QString s = stateOf(m_in.target); s != m_in.targetState && !(s.isEmpty() && m_in.targetState.isEmpty()))
       out << tr("%1: %2 → %3").arg(m_in.target.title(), m_in.targetState.isEmpty() ? tr("none") : m_in.targetState,
                                    s.isEmpty() ? tr("none") : s);
-  if (out.isEmpty() && (m_in.kind == Input::Typing || fieldEdited()))
+  // text is no window's state, whatever glides or opens meanwhile
+  if (out.isEmpty() && !m_in.target.inLog && fieldEdited())
+    out << tr("text edited");
+  if (out.isEmpty() && m_in.kind == Input::Typing)
     out << tr("text edited");
   if (out.isEmpty() && m_in.window) {
     const QQuickItem * f = m_in.window->activeFocusItem();

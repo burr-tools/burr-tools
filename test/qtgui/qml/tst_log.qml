@@ -650,6 +650,20 @@ TestCase {
         keyClick(Qt.Key_Escape)
     }
 
+    function test_whatIsTypedWhileTheViewTurnsSaysSo() {
+        watchInputs()
+        renameField()
+        wait(120)
+        App.commands.trigger("view.top")
+        verify(App.viewport.animating)
+        keyClick("a")
+        verifyNewest(/^Typing in .* \| text edited \| $/)
+        keyClick(Qt.Key_Escape)
+        tryVerify(() => !App.viewport.animating, 3000)
+        App.commands.trigger("view.home")
+        tryVerify(() => !App.viewport.animating, 3000)
+    }
+
     function test_aClickInAScrolledWindowNamesItsControl() {
         const view = item("shell.scroller")
         win.minimumWidth = 910
