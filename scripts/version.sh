@@ -18,7 +18,7 @@ cd "$(dirname "$0")/.." || exit 1
 
 # no tag in reach, as in a clone without history, still leaves the commit
 described=$(git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --dirty 2>/dev/null) ||
-  described=v0.0.0-0-g$(git rev-parse --short=9 HEAD 2>/dev/null) || {
+  described=v0.0.0-0-g$(git describe --always --dirty --abbrev=9 --exclude '*' 2>/dev/null) || {
     echo "$NEXT-unknown"
     exit 0
   }
