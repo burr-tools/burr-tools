@@ -256,6 +256,39 @@ TEST_CASE("problem: group id 0 and count 0 both register nothing", "[problem][gr
   REQUIRE(f.problem->getNumberOfPartGroups(0) == 0);
 }
 
+TEST_CASE("problem: group counts follow the number of copies", "[problem][group]") {
+  Fixture f = makeFixture(2);
+
+  f.problem->setShapeMaximum(0, 4);
+  f.problem->setPartGroup(0, 1, 4);   // every copy
+  f.problem->setPartGroup(0, 2, 3);   // not every copy
+
+  SECTION("more copies: a group of all of them grows, a limit stays") {
+    f.problem->setShapeMaximum(0, 6);
+    CHECK(f.problem->getPartGroupCount(0, 0) == 6);
+    CHECK(f.problem->getPartGroupCount(0, 1) == 3);
+  }
+
+  SECTION("a minimum above the maximum raises both") {
+    f.problem->setShapeMinimum(0, 6);
+    CHECK(f.problem->getShapeMaximum(0) == 6);
+    CHECK(f.problem->getPartGroupCount(0, 0) == 6);
+    CHECK(f.problem->getPartGroupCount(0, 1) == 3);
+  }
+
+  SECTION("fewer copies: no group has more places than copies") {
+    f.problem->setShapeMaximum(0, 2);
+    CHECK(f.problem->getPartGroupCount(0, 0) == 2);
+    CHECK(f.problem->getPartGroupCount(0, 1) == 2);
+  }
+
+  SECTION("the same maximum changes nothing") {
+    f.problem->setShapeMaximum(0, 4);
+    CHECK(f.problem->getPartGroupCount(0, 0) == 4);
+    CHECK(f.problem->getPartGroupCount(0, 1) == 3);
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* piece count ranges                                                  */
 /* ------------------------------------------------------------------ */

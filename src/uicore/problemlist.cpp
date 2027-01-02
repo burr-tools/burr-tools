@@ -53,23 +53,6 @@ namespace btui {
              (!isGoalShape(p, i, shape) || pieceCount(p, i, shape).inPuzzle());
     }
 
-    /* Keep the group counts within the piece's new copies. A count that
-     * covered every copy keeps doing so, the case the file's short form
-     * (one group for the whole piece) stands for. */
-    void followGroups(problem_c & pr, unsigned shape, int oldMax, int newMax) {
-      if (newMax <= 0)
-        return;
-      const unsigned part = pr.getPartIdForShape(shape);
-      std::vector<std::pair<unsigned short, int>> counts;
-      for (unsigned g = 0; g < pr.getNumberOfPartGroups(part); g++)
-        counts.emplace_back(pr.getPartGroupId(part, g), pr.getPartGroupCount(part, g));
-      for (const auto & [group, count] : counts) {
-        const int now = count == oldMax ? newMax : std::min(count, newMax);
-        if (now != count)
-          pr.setPartGroup(part, group, (unsigned short)now);
-      }
-    }
-
     uint32_t colourPair(unsigned piece, unsigned result) {
       return (piece - 1) << 16 | (result - 1);
     }
@@ -265,15 +248,11 @@ namespace btui {
   bool setPieceCount(puzzle_c & p, int i, int shape, int min, int max) {
     if (!pieceCountChanges(p, i, shape, min, max))
       return false;
-    const PieceCount was = pieceCount(p, i, shape), to = clampedCount(min, max);
-    min = to.min;
-    max = to.max;
+    const PieceCount to = clampedCount(min, max);
     problem_c * pr = p.getProblem(unsigned(i));
-    pr->setShapeMaximum(unsigned(shape), unsigned(max));
-    if (max > 0) {
-      pr->setShapeMinimum(unsigned(shape), unsigned(min));
-      followGroups(*pr, unsigned(shape), was.max, max);
-    }
+    pr->setShapeMaximum(unsigned(shape), unsigned(to.max));   // the groups follow
+    if (to.max > 0)
+      pr->setShapeMinimum(unsigned(shape), unsigned(to.min));
     return true;
   }
 
