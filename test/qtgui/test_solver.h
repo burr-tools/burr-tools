@@ -62,6 +62,11 @@ private slots:
   void anAnalysisThatFindsNothingKeepsATurningDisassembly();
   void aProblemWhosePiecesMayRotateIsSolvedWithTurns();
   void anAnalysisTurnsPiecesWhereTheyMayRotate();
+  void anAnalysisWithTurnsStoresThePiecesItCheckedThemFor();
+  void aContinueAfterPrepareStoresThePiecesItsTurnsAreFor();
+  void aMoreThoroughRotationSearchForgetsWhatCouldNotBeTakenApart();
+  void anAnalysisThatSkippedTurnsGivesNoFinalVerdict();
+  void anErrorWhileTheExplorerSearchesWaitsForItsWorker();
   void theExplorerTurnsPiecesWhereTheyMayRotate();
   void optimizeTurnsMeasuresAndKeepsOnlyWhenAsked();
   void optimizeTurnsRunningLetsTheDocumentGo();

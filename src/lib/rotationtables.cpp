@@ -487,6 +487,8 @@ int rotationContext_c::plannedPath(const std::vector<rotationGeometry::cell_t> &
     std::lock_guard<std::mutex> lock(planMutex);
     auto it = plans.find(key);
     if (it != plans.end()) {
+      if (it->second.undecided)
+        noteSkipped(SKIP_PLANNER);
       const int id = fromHere ? it->second.forward : it->second.backward;
       return (id < 0) ? -1 : (int)family + id;
     }
@@ -513,11 +515,12 @@ int rotationContext_c::plannedPath(const std::vector<rotationGeometry::cell_t> &
   if (!found && stopped())
     return -1;
   /* neither proven: the turn may be possible, and the search skips it */
-  if (verdict.answer == rotationGeometry::TURN_UNDECIDED)
+  const bool undecided = verdict.answer == rotationGeometry::TURN_UNDECIDED;
+  if (undecided)
     noteSkipped(SKIP_PLANNER);
 
   std::lock_guard<std::mutex> lock(planMutex);
-  auto [it, inserted] = plans.try_emplace(key, planned_t{ -1, -1 });
+  auto [it, inserted] = plans.try_emplace(key, planned_t{ -1, -1, undecided });
   if (inserted && found) {
     it->second.forward = (int)plannedPaths.size();
     plannedPaths.push_back(std::make_unique<rotationGeometry::path_t>(path));

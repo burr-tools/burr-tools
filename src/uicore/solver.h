@@ -437,11 +437,13 @@ namespace btui {
     unsigned int assembly = 0;     ///< that solution's assembly number, to check it is still there
     std::unique_ptr<separation_c> tree;
     unsigned int twin = 0;         ///< its SolutionKey's twin when copied: storing needs no key list
+    bool turnsSkipped = false;     ///< turns it might need were not looked for: a null tree is no verdict
   };
   /* what storeAnalysis did */
   struct StoredAnalysis {
     std::vector<unsigned int> assemblies;   ///< the numbers stored, for the list to read again
     int kept = 0;                  ///< found none, but a disassembly (or its level) was stored: kept
+    int open = 0;                  ///< found none and has none, but turns were skipped: not checked still
   };
   /* Stores `results` into the problem's saved solutions, the caller holding
    * its solutions lock: each into the solution it was copied from (the
@@ -450,7 +452,8 @@ namespace btui {
    * None found leaves a stored disassembly, or a level without one, as it is
    * -- the search may lack what found it (turns: FLTK keeps it too) -- and
    * counts it in `kept`; a solution with none is added to `cannot`
-   * (ascending, the verdicts for the solutions analysed replaced). */
+   * (ascending, the verdicts for the solutions analysed replaced), or only
+   * counted in `open` when the search skipped turns. */
   StoredAnalysis storeAnalysis(problem_c & prob, std::vector<AnalysisResult> & results,
                                std::vector<SolutionKey> & cannot);
 

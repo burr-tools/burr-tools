@@ -1285,6 +1285,37 @@ TEST_CASE("fast, balanced and slow find nested sets of turns", "[rotations][disa
   CHECK(apart[1]);
 }
 
+/* A front end that runs one disassembly after another on a context asks
+ * each one whether it skipped turns (takeSkipped). The planner's answers are
+ * kept between them, so a turn left undecided is noted by every search that
+ * meets it, not only by the one that ran the planner. */
+TEST_CASE("every search that meets an undecided turn notes it", "[rotations][disasm]") {
+  const problem_c & problem = *aaa().puzzle->getProblem(0);
+  const assembly_c * assembly = aaa().assemblies[0].get();
+  rotationSettings_t settings = inMode(ROTATION_SLOW);
+  settings.decide.maxBoxes = 1;                 // gives up on every turn
+  std::shared_ptr<rotationContext_c> context = rotationContextFor(problem, settings);
+
+  std::vector<unsigned int> pieces;
+  for (unsigned int i = 0; i < assembly->placementCount(); i++)
+    pieces.push_back(i);
+  uint64_t planned = 0;
+  for (int search = 0; search < 2; search++) {
+    INFO("search " << search);
+    movementAnalysator_c analysator(problem, bttest::settings(), context);
+    std::vector<disassemblerNodePtr> next;
+    analysator.completeFind(makeDisassemblerNode(assembly), pieces, &next);
+    const rotationContext_c::stats_t stats = context->getStats();
+    CHECK(stats.undecided > 0);
+    if (search == 1)
+      CHECK(stats.planned == planned);          // all from the cache
+    planned = stats.planned;
+    CHECK((context->getSkipped() & rotationContext_c::SKIP_PLANNER) != 0);
+    CHECK((context->takeSkipped() & rotationContext_c::SKIP_PLANNER) != 0);
+    CHECK(context->getSkipped() == 0);
+  }
+}
+
 /* A solve torn down while it runs stops its context: the turns handed to
  * the planner are skipped without a run, and none is reported as skipped
  * for a limit. */

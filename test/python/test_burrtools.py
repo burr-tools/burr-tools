@@ -106,6 +106,46 @@ class TestBurrTools(unittest.TestCase):
             self.assertTrue(loaded.rotations)
             self.assertEqual(loaded.rotation_model, (0.02, 0.05))
 
+    def test_solving_with_turns_stores_the_model_it_checks_for(self):
+        puzzle = burrtools.load(self.rotations_path)
+        prob = puzzle.problems[0]
+        self.assertEqual(prob.rotation_model, (0.002, 0.03))
+
+        # no turns looked for: nothing to store
+        list(prob.solve(disassemble=True))
+        list(prob.solve(disassemble=False, rotations="fast"))
+        self.assertFalse(prob.rotations)
+        self.assertEqual(prob.rotation_model, (0.002, 0.03))
+
+        # a mistake in the call starts no solve
+        with self.assertRaises(ValueError):
+            prob.solve(disassemble=True, threads=100000, rotations="fast")
+        self.assertFalse(prob.rotations)
+
+        # there as soon as solve() returns, and the problem's own: it stays
+        # when the pieces slide again, and goes into the file
+        solutions = prob.solve(disassemble=True, rotations="fast")
+        self.assertTrue(prob.rotations)
+        self.assertEqual(prob.rotation_model, (0.02, 0.05))
+        solutions.stop()
+        prob.rotations = False
+        self.assertEqual(prob.rotation_model, (0.02, 0.05))
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = os.path.join(tmp, "solved.xmpuzzle")
+            puzzle.save(saved)
+            self.assertEqual(burrtools.load(saved).problems[0].rotation_model, (0.02, 0.05))
+
+        # a model of the problem's own is kept
+        prob.rotation_model = (0.3, 0.0)
+        prob.solve(disassemble=True, rotations="fast").stop()
+        self.assertEqual(prob.rotation_model, (0.3, 0.0))
+
+    def test_turns_are_not_stored_on_another_grid(self):
+        prisgon = os.path.join(os.path.dirname(__file__), "..", "..", "examples", "Prisgon.xmpuzzle")
+        prob = burrtools.load(prisgon).problems[0]
+        prob.solve(disassemble=True, rotations="fast").stop()
+        self.assertFalse(prob.rotations)
+
     def test_rotations_need_the_cube_grid(self):
         # a file with turns on another grid does not load: the setters refuse
         prisgon = os.path.join(os.path.dirname(__file__), "..", "..", "examples", "Prisgon.xmpuzzle")

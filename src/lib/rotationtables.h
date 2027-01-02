@@ -366,6 +366,10 @@ class rotationContext_c {
     };
     void noteSkipped(skip_e s) { skipped.fetch_or(s, std::memory_order_relaxed); }
     unsigned int getSkipped(void) const { return skipped.load(std::memory_order_relaxed); }
+    /** The limits noted since the last call, forgotten with it: whether the
+     *  disassembly just run may have missed turns, for a front end that runs
+     *  one after the other on this context. No other may run on it meanwhile. */
+    unsigned int takeSkipped(void) { return skipped.exchange(0, std::memory_order_relaxed); }
 
     /** Cut the planner runs short, those in progress and all later ones,
      *  from any thread: for a solve whose results are discarded (a solve
@@ -398,8 +402,10 @@ class rotationContext_c {
     std::shared_future<std::shared_ptr<const rotationGeometry::rotationTables_c>> relaxedFuture;
 
     /* planner results by scene key (see plannedPath): the store indices of
-     * the path seen from the key's side and from the other, -1 for none */
-    struct planned_t { int forward, backward; };
+     * the path seen from the key's side and from the other, -1 for none;
+     * undecided: none because neither answer was proven, which every search
+     * that asks again has to note (SKIP_PLANNER) */
+    struct planned_t { int forward, backward; bool undecided; };
     mutable std::mutex planMutex;
     std::map<std::vector<int>, planned_t> plans;
     std::vector<std::unique_ptr<rotationGeometry::path_t>> plannedPaths;
@@ -501,10 +507,10 @@ rotationGeometry::model_t rotationModelOf(const problem_c & problem);
  *  turn, slideModel when none of them turns, none when they differ. */
 std::optional<rotationGeometry::model_t> shapeRotationModel(const puzzle_c & puzzle, unsigned int shape);
 
-/** A solve that turns pieces stores the model it checks them for when the
- *  problem has none, so that a saved file says which pieces its
+/** A solve or an analysis that turns pieces stores the model it checks them
+ *  for when the problem has none, so that a saved file says which pieces its
  *  disassemblies are for, and marks the problem's pieces as turning
- *  (problem_c::setRotations). The front ends call it before such a solve. */
+ *  (problem_c::setRotations). The front ends call it before they start one. */
 void storeSolveRotationModel(problem_c & problem, const rotationSettings_t & settings);
 
 /** For an STL export dialog: whether the exporter's bevel and offset make

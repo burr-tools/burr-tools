@@ -125,6 +125,7 @@ namespace {
 struct SolverController::Analysis {
   int problem = -1;
   int total = 0;
+  rotationMode_e mode = ROTATION_OFF;       ///< the Rotation search it runs with
   std::atomic<int> done{ 0 };
   std::mutex mutex;
   using Result = btui::AnalysisResult;      ///< a null tree: the search found none
@@ -137,6 +138,7 @@ struct SolverController::Analysis {
   std::atomic<bool> finished{ false };      ///< the worker has returned, or is about to: joining is quick
   bool stopped = false;                     ///< Stop pressed (the GUI thread's)
   int kept = 0;                             ///< found none, a stored disassembly kept (storeAnalysis)
+  int open = 0;                             ///< found none, but turns were skipped (storeAnalysis)
   std::jthread worker;
 };
 
@@ -460,11 +462,18 @@ void SolverController::setOptions(const btui::SolverOptions & o) {
   if (n == m_options)
     return;
   const bool filter = btui::checksDisassembly(n) != btui::checksDisassembly(m_options);
+  /* a more thorough Rotation search tries turns the one before did not: what
+   * that could not take apart is not checked with this one. The modes' turns
+   * are nested, so the verdicts hold for a quicker one */
+  const bool forget = btui::rotationMode(n, rotates()) > btui::rotationMode(m_options, rotates())
+                      && m_cannot.erase(m_problem) > 0;
   m_options = n;
   if (const problem_c * pr = currentProblem())
     m_optionsOf[pr] = m_options;
   emit optionsChanged();
-  if (filter)
+  if (forget)
+    m_analysed.clear();         // every row is read again, not only those analysed since
+  if (filter || forget)
     refreshSolutions(true);     // the list shows only what comes apart, or all
   refreshRun();
   // the tree searches turns as a solve would: another Rotation search, another tree
@@ -579,20 +588,21 @@ void SolverController::run(bool fresh, bool prepareOnly) {
         target->removeAllSolutions();
         for (unsigned i = 0; i < p.getNumberOfShapes(); i++)
           p.getShape(i)->initHotspot();
-        /* a solve with turns stores the model it uses, so the file says
-         * which pieces its disassemblies are for (legacy cb_BtnStart) */
-        if (!prepareOnly && (par.flags & solveThread_c::PAR_ROTATION_MOVES))
-          storeSolveRotationModel(*target, settings->rotation);
       });
       m_cannot.erase(m_problem);
       m_hasSelection = false;
     }
-    /* which rotation search the results come from, so that the Activity
-     * can say when the choice differs; Prepare disassembles nothing, the
-     * Continue after it records its own */
+    /* a run with turns stores the model it uses, so the file says which
+     * pieces its disassemblies are for (legacy cb_BtnStart); and which
+     * rotation search the results come from, so that the Activity can say
+     * when the choice differs. Prepare disassembles nothing, the Continue
+     * after it records its own */
     if (!prepareOnly && disassembles)
       m_doc->editResults([&](puzzle_c & p) {
-        p.getProblem(unsigned(m_problem))->noteSolveRotationMode(btui::rotationMode(m_options, rotates()));
+        problem_c & solved = *p.getProblem(unsigned(m_problem));
+        if (par.flags & solveThread_c::PAR_ROTATION_MOVES)
+          storeSolveRotationModel(solved, settings->rotation);
+        solved.noteSolveRotationMode(btui::rotationMode(m_options, rotates()));
       });
     auto t = std::make_unique<solveThread_c>(*target, par.flags, *settings);
     t->setSortMethod(par.sortMethod);
@@ -1984,8 +1994,15 @@ void SolverController::analyse(const QString & which) {
     const std::optional<solverSettings_t> settings = solverSettings();
     if (!settings)
       return;
+    /* the turns it finds are proven for one play and bevel: the problem
+     * stores them, as for a solve (run). Before the worker, which reads them */
+    if (settings->rotation.mode != ROTATION_OFF && !pr->getRotationModel())
+      m_doc->editResults([&](puzzle_c & p) {
+        storeSolveRotationModel(*p.getProblem(unsigned(m_problem)), settings->rotation);
+      });
     auto a = std::make_unique<Analysis>();
     a->problem = m_problem;
+    a->mode = settings->rotation.mode;
     a->total = int(work.size());
     Analysis * raw = a.get();
     const problem_c * prob = pr;
@@ -2016,8 +2033,10 @@ void SolverController::analyse(const QString & which) {
            * the next node: a null result then is no verdict either */
           if (dis.stopped() || (context && context->stopping()))
             return;
+          // this assembly's own: the context is the worker's alone
+          const bool skipped = context && context->takeSkipped() != 0;
           std::lock_guard<std::mutex> g(raw->mutex);
-          raw->results.push_back({ w.index, w.assembly, std::move(tree), w.twin });
+          raw->results.push_back({ w.index, w.assembly, std::move(tree), w.twin, skipped });
           raw->done++;
         }
       } catch (...) {
@@ -2065,10 +2084,15 @@ void SolverController::finishAnalysis(void) {
       if (unsigned(a.problem) >= p.getNumberOfProblems())
         return;
       problem_c * pr = p.getProblem(unsigned(a.problem));
+      // a more thorough Rotation search chosen meanwhile: it has turns this one leaves out (setOptions)
+      if (btui::rotationMode(optionsFor(a.problem), pr->getRotations()) > a.mode)
+        for (Analysis::Result & r : results)
+          r.turnsSkipped = true;
       auto lock = pr->lockSolutions();
       const btui::StoredAnalysis stored = btui::storeAnalysis(*pr, results, m_cannot[a.problem]);
       m_analysed.insert(m_analysed.end(), stored.assemblies.begin(), stored.assemblies.end());
       a.kept += stored.kept;
+      a.open += stored.open;
       m_analysedProblem = a.problem;
     });
     m_quietResults = false;
@@ -2077,7 +2101,7 @@ void SolverController::finishAnalysis(void) {
     const bool failed = a.failed;
     const int total = a.total, done = a.done.load();
     const bool stopped = a.stopped && done < total;
-    const int kept = a.kept;
+    const int kept = a.kept, open = a.open;
     if (a.worker.joinable())
       a.worker.join();
     m_analysis.reset();
@@ -2093,16 +2117,23 @@ void SolverController::finishAnalysis(void) {
     const QString keptText = kept == 0 ? QString()
       : kept == 1 ? tr("Kept the stored disassembly: this search found none (it may need turns)")
                   : tr("Kept %1 stored disassemblies: this search found none for them (they may need turns)").arg(kept);
+    // none found, but a limit kept turns out of the search: no verdict (not checked still)
+    const QString openText = open == 0 ? QString()
+      : total == 1 ? tr("It did not come apart, but turns may be missing")
+                   : tr("%1 did not come apart, but turns may be missing").arg(open);
     if (failed)
       emit messageRequested(tr("Solver"), tr("The disassembly could not be analysed."));
     else if (kept > 0 && total == 1)
       emit flashRequested(keptText);
-    else if (stopped)
-      emit flashRequested(kept > 0 ? tr("%1 of %2 assemblies analysed. %3").arg(done).arg(total).arg(keptText)
-                                   : tr("%1 of %2 assemblies analysed").arg(done).arg(total));
-    else if (kept > 0)
-      emit flashRequested(tr("%1 assemblies analysed. %2").arg(total).arg(keptText));
-    else
-      emit flashRequested(total == 1 ? tr("1 assembly analysed") : tr("%1 assemblies analysed").arg(total));
+    else {
+      QStringList said;
+      said << (stopped ? tr("%1 of %2 assemblies analysed").arg(done).arg(total)
+               : total == 1 ? tr("1 assembly analysed") : tr("%1 assemblies analysed").arg(total));
+      if (kept > 0)
+        said << keptText;
+      if (open > 0)
+        said << openText;
+      emit flashRequested(said.join(QStringLiteral(". ")));
+    }
   }
 }
