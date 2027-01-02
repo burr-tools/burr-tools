@@ -22,6 +22,7 @@
 
 #include "guarded.h"
 #include "layoutcontroller.h"
+#include "logevent.h"
 #include "puzzlecontroller.h"
 #include "settingscontroller.h"
 #include "theme.h"
@@ -29,6 +30,7 @@
 #include "../uicore/assemblyscene.h"
 #include "../uicore/palette.h"
 #include "../uicore/problemlist.h"
+#include "../uicore/puzzledigest.h"
 
 #include "../lib/assembler.h"
 #include "../lib/assembly.h"
@@ -47,6 +49,7 @@
 #include <cmath>
 #include <set>
 #include <stdexcept>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 
@@ -527,6 +530,130 @@ void SolverController::resetOptions(void) {
   setOptions(o);
 }
 
+// --- the log ------------------------------------------------------------------------------
+
+namespace {
+
+  // a run's own time: a quick one's tenths say more than "0 seconds"
+  QString runTime(qint64 ms) {
+    return ms < 60000 ? SolverController::tr("%1 s").arg(double(ms) / 1000.0, 0, 'f', ms < 1000 ? 2 : 1) : timeWords(double(ms) / 1000.0);
+  }
+
+  QString onOff(bool on) { return on ? SolverController::tr("on") : SolverController::tr("off"); }
+
+  QString rotationSearchName(btui::RotationSearch s) {
+    switch (s) {
+      case btui::RotationSearch::Fast:     return SolverController::tr("fast");
+      case btui::RotationSearch::Balanced: return SolverController::tr("balanced");
+      case btui::RotationSearch::Slow:     return SolverController::tr("slow");
+    }
+    return {};
+  }
+
+  QString sortName(btui::SearchSort s) {
+    switch (s) {
+      case btui::SearchSort::Id:     return SolverController::tr("search order");
+      case btui::SearchSort::Pieces: return SolverController::tr("pieces");
+      case btui::SearchSort::Level:  return SolverController::tr("level");
+      case btui::SearchSort::Moves:  return SolverController::tr("moves");
+    }
+    return {};
+  }
+}
+
+QList<LogLine> SolverController::problemLines(int problem) const {
+  QList<LogLine> out;
+  const puzzle_c & p = m_doc->session().puzzle();
+  out << LogLine{ tr("File"), m_doc->fileName().isEmpty() ? tr("Untitled") : m_doc->filePath() };
+  if (problem < 0 || unsigned(problem) >= p.getNumberOfProblems())
+    return out;
+  const problem_c & pr = *p.getProblem(unsigned(problem));
+  const auto shape = [&p](unsigned s) { return QString::fromStdString(btui::shapeTitle(int(s), p.getShape(s)->getName())); };
+  out << LogLine{ tr("Problem"), QString::fromStdString(btui::problemTitle(problem, pr.getName())) }
+      << LogLine{ tr("Grid type"), m_doc->gridTypeName() };
+  if (pr.resultValid()) {
+    const voxel_c & v = *p.getShape(pr.getResultId());
+    out << LogLine{ tr("Result"), tr("%1: %2 fixed, %3 variable voxels").arg(shape(pr.getResultId()))
+                                    .arg(v.countState(voxel_c::VX_FILLED)).arg(v.countState(voxel_c::VX_VARIABLE)) };
+  }
+  unsigned least = 0, most = 0;
+  QStringList pieces;
+  for (unsigned i = 0; i < pr.getNumberOfParts(); i++) {
+    const unsigned lo = pr.getPartMinimum(i), hi = pr.getPartMaximum(i);
+    least += lo;
+    most += hi;
+    pieces << tr("%1 × %2").arg(shape(pr.getShapeIdOfPart(i)), lo == hi ? QString::number(hi) : tr("%1–%2").arg(lo).arg(hi));
+  }
+  out << LogLine{ tr("Pieces"), tr("%1 of %2 shapes: %3").arg(least == most ? QString::number(most) : tr("%1–%2").arg(least).arg(most))
+                                  .arg(pr.getNumberOfParts()).arg(pieces.join(QStringLiteral(", "))) };
+  if (pr.maxHolesDefined())
+    out << LogLine{ tr("Most holes"), QString::number(pr.getMaxHoles()) };
+  if (!pr.getColorConstraints().empty())
+    out << LogLine{ tr("Colour rules"), QString::number(pr.getColorConstraints().size()) };
+  return out;
+}
+
+QList<LogLine> SolverController::settingsLines(const btui::SolverParameters & par, const solverSettings_t & settings) const {
+  const bool disassembles = btui::checksDisassembly(m_options);
+  const bool turns = settings.rotation.mode != ROTATION_OFF;
+  QList<LogLine> out;
+  out << LogLine{ tr("Search for"), !disassembles ? tr("assemblies")
+                                    : m_options.dropDisassemblies ? tr("assemblies that come apart, their disassemblies not kept")
+                                                                  : tr("assemblies and disassembly") };
+  if (par.flags & solveThread_c::PAR_JUST_COUNT)
+    out << LogLine{ tr("Kept"), tr("only the counts, as the search began") };
+  out << LogLine{ tr("Thorough rotation check"), onOff(m_options.thoroughRotation) }
+      << LogLine{ tr("Sort found solutions by"), sortName(btui::effectiveSort(m_options)) }
+      << LogLine{ tr("Keep every"), QString::number(par.drop) }
+      << LogLine{ tr("Limit"), QString::number(par.limit) }
+      << LogLine{ tr("Pieces may rotate"), rotates() ? tr("yes") : tr("no") };
+  if (turns && disassembles) {
+    out << LogLine{ tr("Rotation search"), rotationSearchName(m_options.rotation) };
+    if (const problem_c * pr = currentProblem()) {
+      const auto m = pr->getRotationModel().value_or(settings.rotation.model);
+      out << LogLine{ tr("Play / bevel"), QString::fromStdString(btui::shortNumber(m.play) + " / " + btui::shortNumber(m.chamfer)) };
+    }
+  }
+  const unsigned threads = settings.threads ? settings.threads : std::thread::hardware_concurrency();
+  out << LogLine{ tr("Worker threads"), m_settings->workerThreads() > 0 ? QString::number(threads) : tr("%1 (automatic)").arg(threads) }
+      << LogLine{ tr("Engine"), !settings.bitParallel ? tr("Dancing Cells")
+                                : settings.avx512() ? tr("bit-parallel, AVX-512")
+                                : settings.avx2() ? tr("bit-parallel, AVX2")
+                                : settings.neon() ? tr("bit-parallel, NEON") : tr("bit-parallel") }
+      << LogLine{ tr("Disassembler"), settings.disassemblerPool ? tr("in parallel") : tr("in order") };
+  return out;
+}
+
+void SolverController::logRunEnd(int problem, const QString & outcome, btui::LogLevel level, const QList<LogLine> & more) {
+  if (m_run.number == 0)
+    return;
+  const QString time = runTime(m_run.clock.elapsed());
+  QList<LogLine> lines;
+  QString found;
+  const puzzle_c & p = m_doc->session().puzzle();
+  if (problem >= 0 && unsigned(problem) < p.getNumberOfProblems()) {
+    const problem_c & pr = *p.getProblem(unsigned(problem));
+    lines << LogLine{ tr("Problem"), QString::fromStdString(btui::problemTitle(problem, pr.getName())) };
+    if (pr.getSolveState() != SS_UNSOLVED && pr.numAssembliesKnown()) {
+      const unsigned long assemblies = pr.getNumAssemblies(), solutions = pr.getNumSolutions();
+      const bool counted = btui::checksDisassembly(optionsFor(problem));
+      found = assemblies == 1 ? tr("1 assembly") : tr("%1 assemblies").arg(assemblies);
+      if (counted)
+        found += QStringLiteral(", ") + (solutions == 1 ? tr("1 solution") : tr("%1 solutions").arg(solutions));
+      lines << LogLine{ tr("Found"), found } << LogLine{ tr("Kept"), QString::number(pr.getNumberOfSavedSolutions()) };
+      // a search continued has more behind it than this run
+      if (const double used = double(pr.getUsedTime()); used > double(m_run.clock.elapsed()) / 1000.0 + 1)
+        lines << LogLine{ tr("Time in all"), timeWords(used) };
+    }
+  }
+  lines << LogLine{ tr("This run"), time } << more;
+  logDetail(m_run.entry, tr("Outcome"), found.isEmpty() ? outcome : tr("%1: %2").arg(outcome, found));
+  logEvent(btui::LogCategory::Solver,
+           found.isEmpty() ? tr("Search %1 %2").arg(m_run.number).arg(outcome) : tr("Search %1 %2: %3 in %4").arg(m_run.number).arg(outcome, found, time),
+           lines, level);
+  m_run.entry = 0;
+}
+
 // --- the run ------------------------------------------------------------------------------
 
 void SolverController::run(bool fresh, bool prepareOnly) {
@@ -612,6 +739,13 @@ void SolverController::run(bool fresh, bool prepareOnly) {
     updateBusy();
     m_poll.start();
     emit announceRequested(prepareOnly ? tr("Preparing the search") : tr("Search started"));
+    m_run.number++;
+    m_run.clock.start();
+    const QString title = QString::fromStdString(btui::problemTitle(m_problem, target->getName()));
+    m_run.entry = logEvent(btui::LogCategory::Solver,
+                           (prepareOnly ? tr("Search %1 prepares %2") : fresh ? tr("Search %1 started on %2") : tr("Search %1 continues %2"))
+                             .arg(m_run.number).arg(title),
+                           problemLines(m_problem) + settingsLines(par, *settings));
     refreshRun();
     refreshSolutions(true);
   });
@@ -623,8 +757,10 @@ void SolverController::resume(void) { run(false, false); }
 
 void SolverController::stop(void) {
   guarded([&] {
-    if (m_thread)
+    if (m_thread) {
       m_thread->stop();
+      logEvent(btui::LogCategory::Solver, tr("Search %1 told to stop").arg(m_run.number));
+    }
     if (m_analysis && !m_analysis->stopped) {
       stopAnalysis();
       emit announceRequested(tr("Stopping the analysis"));
@@ -657,18 +793,27 @@ void SolverController::stopAnalysis(void) {
 }
 
 void SolverController::poll(void) {
+  const LogInBackground background;
   guarded([&] {
     if (m_thread) {
       const unsigned a = m_thread->currentAction();
       if (a == solveThread_c::ACT_ASSERT) {
         const QString what = QString::fromLocal8Bit(m_thread->getAssertException().what());
+        const int problem = m_threadProblem;
         retireThread(true);
+        logRunEnd(problem, tr("failed"), btui::LogLevel::Error, { { tr("Internal error"), what } });
         emit messageRequested(tr("Solver"), tr("Because of an internal error the current puzzle\ncan not be solved\n\n%1").arg(what));
       } else if (a == solveThread_c::ACT_PAUSING || a == solveThread_c::ACT_FINISHED) {
         // read before the thread retires: retiring forgets its problem
         const auto it = m_prepared.find(m_threadProblem);
         const bool prepared = it != m_prepared.end() && it->second;
+        const int problem = m_threadProblem;
         retireThread(true);
+        QList<LogLine> more;
+        if (m_skipped.contains(problem))
+          more << LogLine{ tr("Turns"), tr("some were not checked; the Activity's tooltip says which") };
+        logRunEnd(problem, a == solveThread_c::ACT_FINISHED ? tr("finished") : prepared ? tr("is prepared") : tr("stopped"),
+                  btui::LogLevel::Info, more);
         emit announceRequested(a == solveThread_c::ACT_FINISHED ? tr("Search finished")
                                : prepared ? tr("Search prepared") : tr("Search stopped"));
       } else if (a == solveThread_c::ACT_ERROR) {
@@ -681,6 +826,7 @@ void SolverController::poll(void) {
         const bool reset = err == assembler_c::ERR_CAN_NOT_RESTORE_VERSION ||
                            err == assembler_c::ERR_CAN_NOT_RESTORE_SYNTAX ||
                            err == assembler_c::ERR_CAN_NOT_RESTORE_INTERRUPTED;
+        const int problem = m_threadProblem;
         retireThread(reset);
         QString text;
         int shape = -1;
@@ -718,6 +864,8 @@ void SolverController::poll(void) {
           case assembler_c::ERR_NONE:
             break;
         }
+        logRunEnd(problem, tr("failed"), btui::LogLevel::Error,
+                  { { tr("Reason"), text.isEmpty() ? tr("error %1").arg(int(err)) : text } });
         if (!text.isEmpty())
           emit messageRequested(tr("Solver"), text);
         if (shape >= 0)
@@ -1811,8 +1959,12 @@ void SolverController::optimizeTurns(void) {
     if (rotation.mode == ROTATION_OFF)
       rotation.mode = ROTATION_BALANCED;
     stopPlaying();
-    if (m_optimize->start(m_doc->session().puzzle(), m_problem, m_selected, rotation))
+    if (m_optimize->start(m_doc->session().puzzle(), m_problem, m_selected, rotation)) {
+      logEvent(btui::LogCategory::Solver, tr("Optimize turns started on %1").arg(QString::fromStdString(btui::problemId(m_problem))),
+               QList<LogLine>{ { tr("Assembly"), QString::number(m_selected.assembly) },
+                               { tr("Turns"), QString::number(selectedFacts()->turns) } } + problemLines(m_problem));
       emit optimizeRequested();
+    }
   });
 }
 
@@ -1849,8 +2001,13 @@ void SolverController::keepOptimizedTurns(void) {
     emit selectionChanged();
     if (explorerWasOpen && problem == m_problem)
       toggleExplorer(QStringLiteral("movements"));
-    if (stored)
+    if (stored) {
+      logNoUndo(logEvent(btui::LogCategory::Solver, tr("Optimized turns kept with a solution of %1").arg(QString::fromStdString(btui::problemId(problem))),
+                         { { tr("Assembly"), QString::number(key.assembly) },
+                           { tr("Play measured"), QString::fromStdString(btui::shortNumber(play.upper)) },
+                           { tr("At bevel"), QString::fromStdString(btui::shortNumber(play.bevel)) } }));
       emit flashRequested(tr("The measured play is kept with the solution"));
+    }
   });
 }
 
@@ -1921,6 +2078,15 @@ void SolverController::removeSolutions(int kind) {
     refreshSolutions(true);
     if (selectedGone && !m_list.shown().empty())
       selectRow(btui::rowAfterRemoval(row, above, int(m_list.shown().size())));
+    static const char * const kinds[] = { QT_TR_NOOP("the selected one"), QT_TR_NOOP("all before the selected one"),
+                                          QT_TR_NOOP("all after the selected one"), QT_TR_NOOP("those without a disassembly"),
+                                          QT_TR_NOOP("all") };
+    logNoUndo(logEvent(btui::LogCategory::Solver,
+                       (gone.size() == 1 ? tr("1 solution removed from %1") : tr("%1 solutions removed from %2").arg(gone.size()))
+                         .arg(QString::fromStdString(btui::problemId(m_problem))),
+                       { { tr("Removed"), tr(kinds[kind]) },
+                         { tr("Left"), QString::number(m_list.all().size()) },
+                         { tr("Undo"), tr("does not bring them back") } }));
     emit flashRequested(gone.size() == 1 ? tr("1 solution removed") : tr("%1 solutions removed").arg(gone.size()));
   });
 }
@@ -1941,6 +2107,10 @@ void SolverController::deleteDisassembly(bool all) {
           pr->getSavedSolution(i)->removeDisassembly();
     });
     refreshSolutions(true);
+    logNoUndo(logEvent(btui::LogCategory::Solver,
+                       (all ? tr("Every disassembly of %1 deleted") : tr("A disassembly of %1 deleted"))
+                         .arg(QString::fromStdString(btui::problemId(m_problem))),
+                       { { tr("Undo"), tr("does not bring it back; Analyse finds it again") } }));
     emit flashRequested(all ? tr("Every disassembly deleted") : tr("Disassembly deleted"));
   });
 }
@@ -2028,6 +2198,15 @@ void SolverController::analyse(const QString & which) {
     updateBusy();
     m_poll.start();
     emit announceRequested(analysingText());
+    m_analysisRun.number++;
+    m_analysisRun.clock.start();
+    m_analysisRun.entry = logEvent(btui::LogCategory::Solver,
+        tr("Analysis %1 started: %2 of %3").arg(m_analysisRun.number)
+          .arg(m_analysis->total == 1 ? tr("1 assembly") : tr("%1 assemblies").arg(m_analysis->total),
+               QString::fromStdString(btui::problemTitle(m_problem, pr->getName()))),
+        QList<LogLine>{ { tr("Which"), which == QLatin1String("all") ? tr("every solution")
+                                       : which == QLatin1String("missing") ? tr("those without a disassembly") : tr("the selected solution") } }
+          + problemLines(m_problem) + settingsLines(btui::solverParameters(m_options, rotates()), *settings));
     refreshRun();
   });
 }
@@ -2078,6 +2257,7 @@ void SolverController::finishAnalysis(void) {
     const int total = a.total, done = a.done.load();
     const bool stopped = a.stopped && done < total;
     const int kept = a.kept;
+    const int problem = a.problem;
     if (a.worker.joinable())
       a.worker.join();
     m_analysis.reset();
@@ -2093,6 +2273,16 @@ void SolverController::finishAnalysis(void) {
     const QString keptText = kept == 0 ? QString()
       : kept == 1 ? tr("Kept the stored disassembly: this search found none (it may need turns)")
                   : tr("Kept %1 stored disassemblies: this search found none for them (they may need turns)").arg(kept);
+    {
+      const QString outcome = failed ? tr("failed") : stopped ? tr("stopped") : tr("finished");
+      const QString time = runTime(m_analysisRun.clock.elapsed());
+      logDetail(m_analysisRun.entry, tr("Outcome"), tr("%1: %2 of %3 analysed").arg(outcome).arg(done).arg(total));
+      QList<LogLine> lines{ { tr("Problem"), QString::fromStdString(btui::problemId(problem)) }, { tr("Time"), time } };
+      if (!keptText.isEmpty())
+        lines << LogLine{ tr("Kept"), keptText };
+      logEvent(btui::LogCategory::Solver, tr("Analysis %1 %2: %3 of %4 analysed in %5").arg(m_analysisRun.number).arg(outcome).arg(done).arg(total).arg(time),
+               lines, failed ? btui::LogLevel::Error : btui::LogLevel::Info);
+    }
     if (failed)
       emit messageRequested(tr("Solver"), tr("The disassembly could not be analysed."));
     else if (kept > 0 && total == 1)

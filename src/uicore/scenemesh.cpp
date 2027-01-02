@@ -1005,6 +1005,43 @@ namespace btui {
     return best;
   }
 
+  std::optional<std::uint32_t> cubeOnRay(const voxel_c & shape, Vec3 origin, Vec3 dir) {
+    bt_assert(shape.getGridType()->getType() == gridType_c::GT_BRICKS);
+    const double o[3] = { origin.x, origin.y, origin.z }, d[3] = { dir.x, dir.y, dir.z };
+    const int dims[3] = { int(shape.getX()), int(shape.getY()), int(shape.getZ()) };
+    // where it enters the grid and where it leaves
+    double in = 0, out = 1e30;
+    for (int a = 0; a < 3; a++) {
+      if (std::abs(d[a]) < 1e-12) {
+        if (o[a] < 0 || o[a] > dims[a])
+          return std::nullopt;
+        continue;
+      }
+      const double t0 = -o[a] / d[a], t1 = (dims[a] - o[a]) / d[a];
+      in = std::max(in, std::min(t0, t1));
+      out = std::min(out, std::max(t0, t1));
+    }
+    if (in > out)
+      return std::nullopt;
+    int c[3];
+    double next[3], step[3];             // the ray parameter of the next cell's side, and from one to the next
+    for (int a = 0; a < 3; a++) {
+      c[a] = std::clamp(int(std::floor(o[a] + d[a] * in)), 0, dims[a] - 1);
+      const bool still = std::abs(d[a]) < 1e-12;
+      step[a] = still ? 1e30 : 1 / std::abs(d[a]);
+      next[a] = still ? 1e30 : (c[a] + (d[a] > 0 ? 1 : 0) - o[a]) / d[a];
+    }
+    for (;;) {
+      if (!shape.isEmpty(unsigned(c[0]), unsigned(c[1]), unsigned(c[2])))
+        return std::uint32_t(shape.getIndex(unsigned(c[0]), unsigned(c[1]), unsigned(c[2])));
+      const int a = next[0] <= next[1] && next[0] <= next[2] ? 0 : next[1] <= next[2] ? 1 : 2;
+      c[a] += d[a] > 0 ? 1 : -1;
+      if (c[a] < 0 || c[a] >= dims[a])
+        return std::nullopt;
+      next[a] += step[a];
+    }
+  }
+
   int layerAxis(Plane p) {
     switch (p) {
       case Plane::XY: return 2;

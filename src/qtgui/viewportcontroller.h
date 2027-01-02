@@ -204,6 +204,10 @@ signals:
 
 private:
 
+  /* the face of the selected shape under (x, y), its pick mesh made when an edit left it stale */
+  btui::PickHit faceUnder(float x, float y);
+  btui::Target3d targetAt(float x, float y, Qt::KeyboardModifiers mods, const btui::PickHit & face);
+
   void refreshShape(void);
   void edited(DocumentController::Change change);
   void scheduleMesh(void);

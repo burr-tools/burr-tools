@@ -130,6 +130,11 @@ public:
   bool canUndo(void) const;
   bool canRedo(void) const;
 
+  /** A number naming the step the puzzle stands at: another for each step,
+   *  the same for one that further edits coalesced into, and again after an
+   *  undo and its redo. The log knows an undone edit by it. 0 before reset(). */
+  unsigned long long currentStep(void) const { return snapshots.empty() ? 0 : snapshots[cursor]->serial; }
+
   /** Restore previous snapshot into puzzle. Returns shape selection + tab. */
   undoResult_t undo(puzzle_c * puzzle);
   /** Re-apply the next snapshot. Returns shape selection + tab. */
@@ -257,6 +262,7 @@ private:
     discarded_t discarded;
     size_t keptBytes = 0;                               ///< bytesIn(discarded), as counted in the process's total (recount)
     selection_t before, after;                          ///< the selection around this step (beginStep, endStep)
+    unsigned long long serial = 0;                      ///< currentStep()
 
     snapshot_t(void) : selectedShape(NO_SHAPE), kind(AK_NONE) {}
     ~snapshot_t(void);                                  ///< takes its keptBytes off the total
@@ -286,6 +292,7 @@ private:
   bool stepRecorded;        ///< ... and a step was recorded in between
   selection_t stepBefore;
   unsigned int stepKey;
+  unsigned long long nextSerial = 1;   ///< of the next new step; never used again
   selection_t lastBefore;   ///< the last step's, what the next may coalesce with
   unsigned int lastKey;
 

@@ -236,6 +236,11 @@ namespace btui {
   /* the front-most triangle the ray meets (legacy: smallest depth) */
   PickHit pick(const std::vector<PickTriangle> & mesh, Vec3 origin, Vec3 dir);
 
+  /* The voxel of a cubic grid that a ray from outside meets first, followed
+   * from cell to cell: for a readout at every move of the pointer, which
+   * needs no face, and no pick mesh made anew after each edit. */
+  std::optional<std::uint32_t> cubeOnRay(const voxel_c & shape, Vec3 origin, Vec3 dir);
+
   // --- overlays -------------------------------------------------------------
 
   struct Box { Vec3 min, max; };

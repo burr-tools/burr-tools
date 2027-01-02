@@ -28,6 +28,7 @@
 #include "settingscontroller.h"
 #include "documentcontroller.h"
 #include "iconprovider.h"
+#include "logcontroller.h"
 #include "selfcheck.h"
 #include "theme.h"
 #include "updatecontroller.h"
@@ -425,6 +426,8 @@ int main(int argc, char ** argv) {
   /* BURRTOOLS_QT_SETTINGS names another settings file, so scripted runs
    * (screenshots, CI) never touch the user's own. */
   App app(QString::fromLocal8Bit(qgetenv("BURRTOOLS_QT_SETTINGS")), QString());
+  // from here on Qt's and QML's warnings go into the log as well
+  LogController::captureQtMessages();
   trace.mark("controllers");
 
   QQmlApplicationEngine engine;

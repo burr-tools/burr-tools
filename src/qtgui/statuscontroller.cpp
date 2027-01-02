@@ -46,6 +46,14 @@ void StatusController::setCursorText(const QString & t) {
   emit changed();
 }
 
+void StatusController::setVoxelColour(const QString & name, const QColor & colour) {
+  if (name == m_voxelColourName && colour == m_voxelColour)
+    return;
+  m_voxelColourName = name;
+  m_voxelColour = colour;
+  emit changed();
+}
+
 void StatusController::flash(const QString & text) {
   m_flash = text.toHtmlEscaped();
   m_lastMessage = text;
@@ -53,6 +61,7 @@ void StatusController::flash(const QString & text) {
   m_timer.start();
   emit changed();
   emit announced(text);
+  emit flashed(text);
 }
 
 void StatusController::announce(const QString & text) {

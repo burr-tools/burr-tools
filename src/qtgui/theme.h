@@ -136,6 +136,10 @@ class Theme : public QObject {
   Q_PROPERTY(double cardEdgeLine READ cardEdgeLine NOTIFY changed FINAL)
   Q_PROPERTY(double pieceChip READ pieceChip NOTIFY changed FINAL)
   // a row of the Movements explorer's tree (C19 §5)
+  Q_PROPERTY(double logRow READ logRow NOTIFY changed FINAL)
+  Q_PROPERTY(double logHeight READ logHeight NOTIFY changed FINAL)
+  Q_PROPERTY(double logMinHeight READ logMinHeight NOTIFY changed FINAL)
+  Q_PROPERTY(double logDetails READ logDetails NOTIFY changed FINAL)
   Q_PROPERTY(double movementRow READ movementRow NOTIFY changed FINAL)
   Q_PROPERTY(double solverColNumber READ solverColNumber NOTIFY changed FINAL)
   Q_PROPERTY(double solverColMoves READ solverColMoves NOTIFY changed FINAL)
@@ -279,6 +283,12 @@ public:
   qreal cardEdgeLine(void) const { return dens("cardEdge.1"); }
   qreal pieceChip(void) const { return dens("pieceChip"); }
   qreal movementRow(void) const { return dens("movementRow"); }
+  /* the log's panel: a line, its height until dragged and the least it can be
+   * dragged to, and its details' width */
+  qreal logRow(void) const { return dens("logRow"); }
+  qreal logHeight(void) const { return dens("logPanel.0"); }
+  qreal logMinHeight(void) const { return dens("logPanel.1"); }
+  qreal logDetails(void) const { return dens("logPanel.2"); }
   qreal solverColNumber(void) const { return dens("solverColumns.0"); }
   qreal solverColMoves(void) const { return dens("solverColumns.1"); }
   qreal solverColPieces(void) const { return dens("solverColumns.2"); }

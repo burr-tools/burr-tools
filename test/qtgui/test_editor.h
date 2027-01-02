@@ -23,6 +23,7 @@ private slots:
   void theHoverPreviewIsWhatAClickWouldDo();
   void paintUsesTheDrawingColourAndLeavesEmptyCells();
   void theCursorReadoutNamesThePlanesAxes();
+  void theVoxelUnderThePointerSaysItsColour();
   void gridSizeStepsAndIsBlockedBeforeCuttingVoxels();
   void applyToAllResizesEveryShape();
   void onlyBricksHaveTheXzAndYzPlanes();

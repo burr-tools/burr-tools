@@ -22,6 +22,7 @@
 #define BTQT_STATUSCONTROLLER_H
 
 #include <QObject>
+#include <QColor>
 #include <QString>
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
@@ -39,6 +40,10 @@ class StatusController : public QObject {
    * the text is styled markup (bold ids and counts) */
   Q_PROPERTY(QString text READ text NOTIFY changed FINAL)
   Q_PROPERTY(QString cursorText READ cursorText NOTIFY changed FINAL)
+  /* the colour of the voxel under the pointer: its id ("C3", "Default"), empty
+   * when there is no voxel, and its RGB -- Default's is the shape's own */
+  Q_PROPERTY(QString voxelColourName READ voxelColourName NOTIFY changed FINAL)
+  Q_PROPERTY(QColor voxelColour READ voxelColour NOTIFY changed FINAL)
   Q_PROPERTY(bool flashing READ flashing NOTIFY changed FINAL)
   /* the same for assistive tech: the text without its markup, and the last
    * flash message, kept after the flash itself has gone */
@@ -51,12 +56,15 @@ public:
 
   QString text(void) const { return m_flashing ? m_flash : m_live; }
   const QString & cursorText(void) const { return m_cursor; }
+  const QString & voxelColourName(void) const { return m_voxelColourName; }
+  QColor voxelColour(void) const { return m_voxelColour; }
   bool flashing(void) const { return m_flashing; }
   QString plainText(void) const;
   const QString & lastMessage(void) const { return m_lastMessage; }
 
   void setLiveText(const QString & markup);
   void setCursorText(const QString & t);
+  void setVoxelColour(const QString & name, const QColor & colour);
 
   Q_INVOKABLE void flash(const QString & text);
   /* for assistive tech alone: the screen shows it already */
@@ -81,10 +89,14 @@ signals:
 
   /* a flash began: what the status bar announces to assistive tech */
   void announced(const QString & message);
+  /* a flash alone, not what is only announced: the log keeps it */
+  void flashed(const QString & message);
 
 private:
 
   QString m_live, m_cursor, m_flash;
+  QString m_voxelColourName;
+  QColor m_voxelColour;
   QString m_lastMessage;           ///< the last flash, plain, for assistive tech
   bool m_flashing = false;
   QTimer m_timer;

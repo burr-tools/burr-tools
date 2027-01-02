@@ -21,6 +21,7 @@
 #include "movementscontroller.h"
 
 #include "guarded.h"
+#include "logevent.h"
 #include "settingscontroller.h"
 #include "theme.h"
 
@@ -352,6 +353,7 @@ void MovementsController::startTables(const rotationTablesJob_c & job) {
 }
 
 void MovementsController::tablesBuilt(void) {
+  const LogInBackground background;
   if (!m_build)
     return;
   m_build->worker.join();
@@ -639,8 +641,10 @@ void MovementsController::placeView(void) {
 
 void MovementsController::setNote(const QString & text, bool announce) {
   m_note = text;
-  if (announce && !text.isEmpty())
+  if (announce && !text.isEmpty()) {
     emit announceRequested(text);
+    logEvent(btui::LogCategory::Solver, tr("Movements: %1").arg(text), { { tr("Tree"), title() }, { tr("States"), countsText() } });
+  }
 }
 
 // --- selection, hover and the scene -------------------------------------------------------------
@@ -913,6 +917,7 @@ void MovementsController::waitForSearch(void) {
 }
 
 void MovementsController::stepDone(void) {
+  const LogInBackground background;
   /* most states take microseconds, a trip through the event queue up to a
    * frame: Analyze all takes as many as fit in a slice, and a long one
    * hands back by its call */

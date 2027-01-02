@@ -396,8 +396,22 @@ TestCase {
         const g = item("entities.editor.grid")
         const p = g.cellCentre(2, 1)
         mouseMove(g, p.x, p.y)
-        tryCompare(App.status, "cursorText", "Cursor X2 Y1 · Z0")
+        tryCompare(App.status, "cursorText", "Cursor at (2, 1, 0)")
+        // an empty cell has no colour; a voxel's is there by its id and itself
+        verify(!item("status.voxel").visible)
+        App.colours.addColour()
+        App.colours.select(1)
+        App.editor.tool = EditorController.Fixed
+        mouseClick(g, p.x, p.y)
+        const rgb = App.colours.colourOf(1)
+        tryCompare(App.status, "voxelColourName", "C1")
+        verify(item("status.voxel").visible)
+        verify(Qt.colorEqual(item("status.voxel.swatch").color, rgb))
+        compare(item("status.voxel.name").text, "C1 · " + rgb.toString().toUpperCase())
+        verify(item("status.text").x + item("status.text").width <= item("status.voxel").x)
+        verify(item("status.voxel").x + item("status.voxel").width <= item("status.cursor").x)
         mouseMove(item("entities.editor.tool.fixed"), 5, 5)
         tryCompare(App.status, "cursorText", "")
+        tryVerify(() => !item("status.voxel").visible)
     }
 }

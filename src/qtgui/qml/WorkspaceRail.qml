@@ -31,7 +31,11 @@ Rectangle {
         color: Theme.line
     }
 
+    /* what its buttons need: the log panel below leaves it this much */
+    readonly property real contentHeight: buttons.y + buttons.height + 10
+
     Column {
+        id: buttons
         anchors { top: parent.top; topMargin: 10; horizontalCenter: parent.horizontalCenter }
         spacing: 6
 

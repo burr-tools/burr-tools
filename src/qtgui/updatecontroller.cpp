@@ -19,6 +19,7 @@
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 #include "updatecontroller.h"
+#include "logevent.h"
 #include "settingscontroller.h"
 
 #include "../tools/httpget.h"
@@ -151,6 +152,7 @@ void UpdateController::start(bool manual) {
 }
 
 void UpdateController::poll(void) {
+  const LogInBackground background;
   if (!m_inFlight || !m_inFlight->done.load(std::memory_order_acquire))
     return;
   m_poll.stop();

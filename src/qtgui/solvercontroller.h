@@ -23,6 +23,7 @@
 
 #include "documentcontroller.h"
 #include "movementscontroller.h"
+#include "logevent.h"
 #include "optimizecontroller.h"
 #include "rowsmodel.h"
 
@@ -257,6 +258,9 @@ public:
   void setView(const QString & v);
   int sortKey(void) const { return int(m_sortShown.key); }
   bool sortDescending(void) const { return m_sortShown.descending; }
+  /* the sort as last chosen, for the log: the one in effect changes by
+   * itself as a search finds the first level */
+  btui::ListSort sortChosen(void) const { return m_sort; }
   bool levelSortable(void) const { return btui::listKeyAvailable(m_list.all(), btui::ListKey::Level); }
   int selectedRow(void) const { return m_row; }
   int selectedNumber(void) const;
@@ -401,6 +405,10 @@ private:
   void refreshSolutions(bool force);
   /* searched: a search of this problem put solutions into the list */
   void refreshSelection(bool searched);
+  /* what a run works on, and with what settings, for the log */
+  QList<LogLine> problemLines(int problem) const;
+  QList<LogLine> settingsLines(const btui::SolverParameters & par, const solverSettings_t & settings) const;
+  void logRunEnd(int problem, const QString & outcome, btui::LogLevel level, const QList<LogLine> & more = {});
   /* the thread has ended; `results` when it may have changed the problem
    * (stopped or finished), so the file reads unsaved */
   void retireThread(bool results);
@@ -471,6 +479,14 @@ private:
 
   std::unique_ptr<solveThread_c> m_thread;
   int m_threadProblem = -1;
+  /* the search or analysis going on, for the log: its number this session,
+   * its entry there, which learns how it ended, and when it began */
+  struct LoggedRun {
+    int number = 0;
+    int entry = 0;
+    QElapsedTimer clock;
+  };
+  LoggedRun m_run, m_analysisRun;
   std::map<int, bool> m_prepared;                   ///< the last run of a problem was Prepare
   std::map<int, std::vector<btui::SolutionKey>> m_cannot;   ///< per problem: solutions found not to come apart, ascending
   QTimer m_poll;

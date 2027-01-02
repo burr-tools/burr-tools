@@ -28,6 +28,7 @@
 #include "updatecontroller.h"
 #include "test_editor.h"
 #include "test_inspector.h"
+#include "test_log.h"
 #include "test_voxeltypes.h"
 #include "test_puzzle.h"
 #include "test_builds.h"
@@ -366,7 +367,7 @@ private slots:
                           "CollapsedProblems.qml", "CollapsedSections.qml", "PuzzleLeftCard.qml", "PuzzleRightCard.qml",
                           "SolverLeftCard.qml", "SolverRightCard.qml", "MovementsPanel.qml", "SolverPlayer.qml",
                           "ViewportCard.qml", "VoxelEditorCard.qml", "ColourFooter.qml", "Inspector.qml", "StatusBar.qml",
-                          "AppMenuBar.qml", "DisplayMenu.qml" };
+                          "AppMenuBar.qml", "DisplayMenu.qml", "LogPanel.qml" };
     for (const QString & f : dir.entryList({ QStringLiteral("*Dialog.qml") }))
       if (f != QLatin1String("BtDialog.qml"))     // the frame the dialogs share
         files << f;
@@ -3324,16 +3325,16 @@ private slots:
   }
 
   void theCursorReadoutShowsWhatItIsGiven() {
-    // C10's cursor readout ("Cursor X1 Y2 · Z0"); the 2D grid feeds it (P4)
+    // C10's cursor readout ("Cursor at (1, 2, 0)"); the 2D grid feeds it (P4)
     StatusController s;
     QSignalSpy changed(&s, &StatusController::changed);
-    s.setCursorText(QStringLiteral("Cursor X1 Y2 · Z0"));
-    QCOMPARE(s.cursorText(), QStringLiteral("Cursor X1 Y2 · Z0"));
+    s.setCursorText(QStringLiteral("Cursor at (1, 2, 0)"));
+    QCOMPARE(s.cursorText(), QStringLiteral("Cursor at (1, 2, 0)"));
     QCOMPARE(changed.count(), 1);
-    s.setCursorText(QStringLiteral("Cursor X1 Y2 · Z0"));    // the same: nothing to tell
+    s.setCursorText(QStringLiteral("Cursor at (1, 2, 0)"));    // the same: nothing to tell
     QCOMPARE(changed.count(), 1);
     s.flash(QStringLiteral("Saved"));                                 // a flash leaves it alone
-    QCOMPARE(s.cursorText(), QStringLiteral("Cursor X1 Y2 · Z0"));
+    QCOMPARE(s.cursorText(), QStringLiteral("Cursor at (1, 2, 0)"));
     s.setCursorText(QString());
     QVERIFY(s.cursorText().isEmpty());
   }
@@ -4406,6 +4407,7 @@ int main(int argc, char ** argv) {
   run(TestPuzzle());
   run(TestBuilds());
   run(TestSolver());
+  run(TestLog());
   run(TestViewCubePaint());
   run(TestViewInput());
   run(TestRender());
