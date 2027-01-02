@@ -49,7 +49,7 @@ namespace versionnumber {
     }
 
     /* The git describe suffix: "-N-gHASH", then optionally "-dirty"; or
-     * just "-dirty".
+     * just "-dirty". N is above 0: on the tag git describe gives the tag.
      */
     bool devSuffix(std::string_view rest) {
       if (rest == "-dirty") return true;
@@ -59,7 +59,7 @@ namespace versionnumber {
       pos++;
       size_t start = pos;
       while (pos < rest.size() && isDigit(rest[pos])) pos++;
-      if (pos == start) return false;
+      if (rest.substr(start, pos - start).find_first_not_of('0') == rest.npos) return false;
 
       if (rest.substr(pos, 2) != "-g") return false;
       pos += 2;
@@ -87,6 +87,11 @@ namespace versionnumber {
 
     std::string_view rest = s.substr(pos);
     if (rest.empty()) return v;
+    if (rest.substr(0, 5) == "-pre-") {
+      rest.remove_prefix(4);
+      if (rest == "-dirty") return std::nullopt;
+      v.isPre = true;
+    }
     if (!devSuffix(rest)) return std::nullopt;
     v.isDev = true;
     return v;
@@ -96,6 +101,7 @@ namespace versionnumber {
     if (a.vMajor != b.vMajor) return a.vMajor < b.vMajor ? -1 : 1;
     if (a.vMinor != b.vMinor) return a.vMinor < b.vMinor ? -1 : 1;
     if (a.vPatch != b.vPatch) return a.vPatch < b.vPatch ? -1 : 1;
+    if (a.isPre != b.isPre) return a.isPre ? -1 : 1;
     return 0;
   }
 }

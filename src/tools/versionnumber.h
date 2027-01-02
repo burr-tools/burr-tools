@@ -24,7 +24,7 @@
 #include <optional>
 #include <string_view>
 
-/* BurrTools' version strings, as git describe makes them. Used by the update
+/* BurrTools' version strings, as scripts/version.sh makes them. Used by the update
  * check and, for the program that wrote a file, by the puzzle reader.
  */
 namespace versionnumber {
@@ -35,6 +35,7 @@ namespace versionnumber {
     unsigned vMinor = 0;
     unsigned vPatch = 0;
     bool isDev = false;   ///< commits past the tag, or a dirty worktree
+    bool isPre = false;   ///< a dev build made before this release, on the way to it
   };
 
   /* Components are capped so packVersion() fits a 32-bit int. */
@@ -42,13 +43,16 @@ namespace versionnumber {
 
   /* Accepts "X.Y.Z" with an optional leading "v", optionally followed by
    * git describe's "-N-gHASH" and/or "-dirty" (either makes it a dev
-   * version). Anything else -- "temp-64-bit", "0.8.0-unknown", a bare
-   * hash -- has no comparable version and yields nullopt.
+   * version). "-pre" before "-N-gHASH" is a build made before X.Y.Z
+   * (scripts/version.sh). Anything else -- "temp-64-bit", "0.8.0-unknown",
+   * a bare hash, or "-0-gHASH", which says no tag was in reach and so not
+   * whether X.Y.Z was out -- has no comparable version and yields nullopt.
    */
   std::optional<Version> parseVersion(std::string_view s);
 
-  /* <0, 0, >0 by (major, minor, patch). isDev does not participate: a dev
-   * build is compared as the release it was built from.
+  /* <0, 0, >0 by (major, minor, patch), then isPre, which ranks a build
+   * just below the release it was made before. isDev does not participate:
+   * any other dev build is compared as the release it was built from.
    */
   int compareVersions(const Version & a, const Version & b);
 }

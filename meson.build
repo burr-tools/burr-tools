@@ -409,8 +409,7 @@ inc = include_directories('src')
 
 # The version scripts/version.sh gave at configure time, for the About box and
 # the update check, and for the files it saves. Like the project version itself,
-# it refreshes on
-# reconfigure, not on every commit.
+# it refreshes on reconfigure, not on every commit.
 version_conf = configuration_data()
 version_conf.set_quoted('BURRTOOLS_VERSION', meson.project_version())
 version_h = configure_file(output: 'version.h', configuration: version_conf)

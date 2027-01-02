@@ -3,12 +3,17 @@
 # named after and the update check compares.
 #
 #   on a release tag (v1.0.0)    the tag
-#   between releases             v<NEXT>-<commits since the last tag>-g<commit>,
-#                                the form git describe has, for the release
-#                                being worked on; "-dirty" with local changes
+#   before the release NEXT      v<NEXT>-pre-<commits since the last tag>-g<commit>
+#   after the last release       <tag>-<commits since it>-g<commit>, the form
+#                                git describe has, until NEXT is raised
+#   no tag in reach              v<NEXT>-0-g<commit>: before or after is unknown
+#   local changes                "-dirty" after any of these
 #   without git (an archive)     <NEXT>-unknown
 #
 # usage: scripts/version.sh      (meson.build and the packaging scripts do)
+
+# The update check (src/tools/versionnumber.h) reads these forms: a "-pre" build
+# is offered the release it came before, one after it is not.
 
 # The release being worked on. Raise it when work on the next one starts; a
 # tag that is newer wins.
@@ -28,4 +33,8 @@ case "${described#"$tag"}" in
   '' | -dirty) echo "$described"; exit 0 ;;
 esac
 newer=$({ echo "$tag"; echo "v$NEXT"; } | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -n 1)
-echo "$newer${described#"$tag"}"
+case "$tag" in
+  "$newer" | v0.0.0) pre= ;;
+  *) pre=-pre ;;
+esac
+echo "$newer$pre${described#"$tag"}"
