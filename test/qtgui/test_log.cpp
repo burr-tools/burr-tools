@@ -224,6 +224,30 @@ void TestLog::anUndoDuringAStrokeSaysSo() {
   QCOMPARE(f.text(), QStringLiteral("S1: +1 fixed voxel (Default) at (2, 2, 0)"));
 }
 
+void TestLog::aRedoDuringAStrokeLogsTheStroke() {
+  // it ends the stroke, which is an edit of its own: nothing is left to do again
+  LogFixture f;
+  f.app->shapes()->addShape();
+  const unsigned long long added = f.last().id;
+  f.app->shapes()->select(0);
+  EditorController * e = f.app->editor();
+  QVERIFY(e->press(0, 0, false, Qt::NoModifier));
+  e->release();
+  f.app->document()->undo();
+  const size_t n = f.entries().size();
+  QVERIFY(e->press(1, 1, false, Qt::NoModifier));
+  f.app->document()->redo();
+  e->release();
+  QCOMPARE(f.entries().size(), n + 1);
+  QCOMPARE(f.text(), QStringLiteral("S1: +1 fixed voxel (Default) at (1, 1, 0)"));
+  QVERIFY2(!f.log()->log().find(added)->undone, f.all());
+  // and it is the edit an undo takes back
+  const unsigned long long stroke = f.last().id;
+  f.app->document()->undo();
+  QCOMPARE(f.text(), QStringLiteral("Undo: S1: +1 fixed voxel (Default) at (1, 1, 0)"));
+  QVERIFY(f.log()->log().find(stroke)->undone);
+}
+
 void TestLog::problemEditsArePuzzleEntries() {
   LogFixture f;
   f.app->shapes()->addShape();

@@ -35,6 +35,7 @@ private slots:
   void oneUndoStepIsOneEntry();
   void undoAndRedoNameTheEdit();
   void anUndoDuringAStrokeSaysSo();
+  void aRedoDuringAStrokeLogsTheStroke();
   void problemEditsArePuzzleEntries();
   void aRunLeavesItsSettingsAndItsOutcome();
   void aStoppedRunSaysSo();

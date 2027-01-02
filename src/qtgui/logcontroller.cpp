@@ -619,11 +619,16 @@ void LogController::logEdit(const btui::PuzzleDiff & d, unsigned long long step,
 }
 
 void LogController::historyApplied(void) {
+  // a redo during a stroke ends it first: the stroke is a new step, and nothing is left to do again
+  if (const unsigned long long now = m_doc->session().currentStep(); m_strokePending && now > m_step && !m_steps.contains(now)) {
+    settleStroke();
+    return;
+  }
   const bool stroke = std::exchange(m_strokePending, false);
   btui::PuzzleDigest next = btui::digestOf(m_doc->session().puzzle(), &m_now);
   const unsigned long long step = m_doc->session().currentStep();
-  // a step's number is higher than those before it
-  const bool back = stroke || step < m_step;
+  // a step's number is higher than those before it; an undone stroke's is gone
+  const bool back = step < m_step || (stroke && step == m_step);
   const auto it = m_steps.find(back ? m_step : step);
   const btui::PuzzleDiff d = btui::diffOf(m_now, next);
 
