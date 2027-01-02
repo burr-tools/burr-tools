@@ -20,6 +20,7 @@ private slots:
   void theSolverEndsOnTheSolutionOneReadAtOnceSelects_data();
   void theSolverEndsOnTheSolutionOneReadAtOnceSelects();
   void aSolutionChosenWhileItIsReadStays();
+  void aVersion3FileShowsWholeWithItsSettings();
   void anotherDocumentStopsTheReading();
   void quittingWhileItIsReadAsksNothing();
   void aFileCutShortIsKeptButNotSavedOver();

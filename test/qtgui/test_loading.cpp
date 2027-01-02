@@ -431,6 +431,39 @@ void TestLoading::aSolutionChosenWhileItIsReadStays() {
   }
 }
 
+void TestLoading::aVersion3FileShowsWholeWithItsSettings() {
+  // nothing of it shows before all of it can: its pieces' play and bevel are there from the first look
+  const QString file = QStringLiteral("test/data/turning-disassembly.xmpuzzle");
+  Fixture whole;
+  whole.app->layout()->setWorkspace(LayoutController::Solver);
+  QVERIFY(whole.doc()->loadPath(file));
+  QVERIFY(!whole.doc()->readOnly());
+  QVERIFY(whole.solver()->rotates());
+
+  Fixture f;
+  f.app->layout()->setWorkspace(LayoutController::Solver);
+  QVERIFY(f.doc()->loadPath(kSolvable));
+  f.hold();
+  QVERIFY(f.doc()->loadPath(file));
+  QVERIFY(f.doc()->readOnly() && !f.doc()->reading());
+  QCOMPARE(f.doc()->fileName(), QStringLiteral("PelikanBurr.xmpuzzle"));
+  QVERIFY(f.step([&] { return f.doc()->reading(); }));
+  QCOMPARE(textOf(f.puzzle()), textOf(whole.puzzle()));
+  const auto same = [&] {
+    QCOMPARE(f.solver()->problem(), 0);
+    QVERIFY(f.solver()->rotates());
+    QCOMPARE(f.solver()->rotationSearch(), whole.solver()->rotationSearch());
+    QCOMPARE(f.solver()->disassemble(), whole.solver()->disassemble());
+    QCOMPARE(f.solver()->shownCount(), whole.solver()->shownCount());
+    QCOMPARE(f.solver()->selectedNumber(), whole.solver()->selectedNumber());
+  };
+  same();
+  f.solver()->setLimit(7);                       // an option chosen before the end takes nothing away
+  QVERIFY(f.finish());
+  same();
+  QVERIFY(!f.doc()->modified() && !f.doc()->incomplete());
+}
+
 void TestLoading::anotherDocumentStopsTheReading() {
   for (const bool shown : { false, true }) {
     Fixture f;

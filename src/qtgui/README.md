@@ -1516,7 +1516,8 @@ Changed after the review of 2026-11-13 (the review's items, all fixed):
   `DocumentSession::beginOpen`; a word from the reader's thread, or a 100 ms
   poll, makes `DocumentController::continueLoading` put in what is there, 8 ms
   at a time. The shapes come first, then each problem with its solutions
-  behind it.
+  behind it. A version 3 puzzle shows only when all of it is in, the
+  document before it until then, but the window does not wait for it either.
   - **Until all of it is in, the document is read only**
     (`DocumentController::readOnly`, part of `busy`): no edit of a piece or a
     problem, no undo, comment, convert or save, no Prepare, Start or Continue,

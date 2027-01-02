@@ -1234,7 +1234,7 @@ TEST_CASE("a large file's broken solutions are left out, and counted", "[ui][doc
 TEST_CASE("a large file that is no puzzle leaves the document as it is", "[ui][document][staged][parallel]") {
   TempDir dir;
   const auto file = dir.path / "other.xmpuzzle";
-  writeText(file, "<puzzle version=\"9\"><problems/></puzzle>");
+  writeText(file, "<puzzle><problems/></puzzle>");
   DocumentSession d;
   REQUIRE(d.load("examples/PelikanBurr.xmpuzzle").ok);
   d.setStageFrom(0, 0);
@@ -1347,4 +1347,65 @@ TEST_CASE("a large file cut short keeps what was read, and is not saved over", "
   d.newDocument(gridType_c::GT_BRICKS);
   CHECK_FALSE(d.incomplete());
   CHECK(textOf(file) == text);
+}
+
+TEST_CASE("a large version 3 file is shown whole, as load() has it", "[ui][document][staged][parallel]") {
+  TempDir dir;
+  const auto burrs = dir.path / "burrs.xmpuzzle";
+  {
+    DocumentSession d;
+    REQUIRE(d.load(kBurrs).ok);
+    std::ofstream out(burrs, std::ios::binary);
+    d.puzzle().save(out, puzzleSaveFormat_e::V3);
+  }
+  for (const auto & file : { std::filesystem::path("test/data/turning-disassembly.xmpuzzle"), burrs })
+    for (unsigned threads : { 0, 1, 4 }) {
+      INFO(file << ", " << threads << " threads");
+      DocumentSession whole, d;
+      REQUIRE(whole.load(file).ok);
+      REQUIRE(d.load("examples/PelikanBurr.xmpuzzle").ok);
+      d.setStageFrom(0, 0);
+      d.setLoadThreads(threads);
+      REQUIRE(d.beginLoad(file).opening);
+      CHECK(d.loadPhase() == LoadPhase::Opening);
+      CHECK(d.fileName().filename() == "PelikanBurr.xmpuzzle");
+
+      auto s = loadUntil(d, [](const auto & s) { return s.shown; }, std::chrono::microseconds(0));
+      REQUIRE(s.shown);
+      CHECK(d.fileName() == file);
+      CHECK(savedOf(d.puzzle()) == savedOf(whole.puzzle()));
+      if (!s.done)
+        s = loadToEnd(d);
+      CHECK(s.error.empty());
+      CHECK_FALSE(d.readOnly());
+      CHECK_FALSE(d.incomplete());
+      CHECK_FALSE(d.isModified());
+      CHECK_FALSE(d.canUndo());
+      CHECK(savedText(d.puzzle()) == savedText(whole.puzzle()));
+    }
+
+  // given up while it opens
+  DocumentSession d;
+  REQUIRE(d.load("examples/PelikanBurr.xmpuzzle").ok);
+  d.setStageFrom(0, 0);
+  REQUIRE(d.beginLoad(burrs).opening);
+  d.cancelLoad();
+  CHECK_FALSE(d.readOnly());
+  CHECK(d.fileName().filename() == "PelikanBurr.xmpuzzle");
+}
+
+TEST_CASE("a large file of another format version is refused with a plain message", "[ui][document][staged][parallel]") {
+  TempDir dir;
+  const auto file = dir.path / "later.xmpuzzle";
+  writeText(file, v3File("4", "1.2.0"));
+  DocumentSession d;
+  REQUIRE(d.load("examples/PelikanBurr.xmpuzzle").ok);
+  const std::string plain = DocumentSession().load(file).error;
+  d.setStageFrom(0, 0);
+  REQUIRE(d.beginLoad(file).opening);
+  const auto s = loadToEnd(d);
+  CHECK(s.error.find("This puzzle file was created by BurrTools 1.2.0 in file format version 4") == 0);
+  CHECK(s.error == plain);
+  CHECK_FALSE(s.shown);
+  CHECK(d.fileName().filename() == "PelikanBurr.xmpuzzle");
 }

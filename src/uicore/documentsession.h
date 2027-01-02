@@ -128,7 +128,8 @@ namespace btui {
        * `wake` is called on another one when continueLoad() has something
        * to do, and must do no more than say so to the caller's thread.
        *
-       * A file smaller than setStageFrom() says loads at once, as load(). */
+       * A version 3 puzzle is shown only when all of it is in. A file smaller
+       * than setStageFrom() says loads at once, as load(). */
       enum class LoadPhase { None, Opening, Reading };
       LoadResult beginLoad(const std::filesystem::path & file, std::function<void()> wake = {});
       /* ... of a file as open() takes it: a PuzzleSolver3D file is imported */

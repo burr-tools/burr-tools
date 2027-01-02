@@ -1,16 +1,15 @@
 # Incremental Loading of Large Puzzle Files: the API Contract
 
 **Date:** 2026-12-07
-**Revised:** 2026-12-27, for the parser as it landed on master (next section).
+**Revised:** 2026-12-27, for the parser as it landed on master; 2027-01-02,
+for the version 3 format and version 2 without rotation data.
 **Status:** Agreed 2026-12-07, decisions D1–D5 taken (end of this
 document). Built 2026-12-28 ("As built" below): the library
 (`src/lib/puzzlereader.{h,cpp}`), the document session
 (`btui::DocumentSession::beginLoad` / `continueLoad`), and on
-`feat/staged-loading-qt`, on top of #252, the Qt GUI
-(`DocumentController::continueLoading`).
-**Branch:** `feat/staged-loading`, rebased on master 66d59565 on 2026-12-27:
-#232 (compact solution storage), #233 (pugixml), #234 (solutions in chunks),
-#235 (zlib-ng), #243 (saving), #216, #246 and #247 (the Qt GUI) are in.
+`feat/staged-loading-qt`, the Qt GUI (`DocumentController::continueLoading`).
+**Branch:** `feat/staged-loading-qt`, rebased on master 9fab8220 on
+2027-01-02: #252 (the Qt GUI as `burrtools`) and version 3 files are in.
 **Scope:** `src/lib` (a reader, `puzzle_c` / `problem_c` loading split in
 two), `src/tools/gzstream` (its compressed offset), `src/uicore`
 (`DocumentSession`'s loading phases), `src/qtgui` (the read-only document,
@@ -72,6 +71,18 @@ What differs from the text below, which is the contract as it was agreed:
   both.
 * **The document replaced is freed on a thread** when it holds more than
   1,000 solutions: `e-copy`'s took 0.8 s of the owner's.
+* **A version 3 file** (`<puzzle version="3">`, as the root or in the version
+  2 envelope; `src/lib/io/xmpuzzle_v3.h`) stages like any other, but is shown
+  only when all of it is in. The cutter finds the puzzle's tag and hands what
+  it has read, and the stream, to `v3::loadStreaming`; the finished puzzle is
+  the `SHELL` event, then come `PUZZLE_END` and `DONE`. So files and standard
+  input take one path, and nothing is read twice. `v3::detect` cannot tell
+  from a file's start: it takes text that breaks off for version 2. Each read
+  of the stream still goes through the reader, so a stop ends the loading at
+  the next one (a stop while the puzzle is put together, after the last read,
+  waits for that) and the progress counts. A file of a later version is
+  refused with that reader's message, which a front end shows as it is
+  (`event_t::plain`).
 * A file without a `<gridType>` now has cubes from `<problems>` on too, not
   only from `<shapes>`; one that comes after either is refused.
 
@@ -144,12 +155,12 @@ bounds):
 * The baseline's memory is settled: 1.26 GB on fourth cut, 633–646 MB here,
   against 598 MB for the whole load.
 
-**The file format.** #236 (version 3 inside a version 2 envelope) puts the
-puzzle one element deeper, behind an outer `<gridType>` and `<comment>`;
-#244/#242 is another version 3 altogether. Neither is on master. The reader
-takes the depth of the puzzle's element as a value and makes `SHELL` from
-that element, so #236 is a small change here; the other would need a reader
-of its own.
+**The file format.** Version 3 (#236, then 7ba5c726a) has an element layout
+of its own, inside a version 2 envelope or as the root, so cutting it into
+problems and batches needs more than a deeper start. The reader recognises it
+and leaves it to version 3's streaming reader, which gives the puzzle whole
+("As built" above). Cutting it can come later: a problem's settings stand in
+front of its solutions there, so `PROBLEM` and `SOLUTIONS` would fit it.
 
 **The Qt GUI** (step 6) is no longer waiting for fourth cut, which is in. It
 goes on top of #252, which changes the same open path (files dropped on the
@@ -233,7 +244,7 @@ on a thread of its own, and hands out events in the file's order:
 
 | Event | Carries | When |
 |---|---|---|
-| `SHELL` | the puzzle: grid type, colours, shapes, no problems | at `<problems>` (or the end, for a puzzle without) |
+| `SHELL` | the puzzle: grid type, colours, shapes, no problems; a version 3 puzzle complete | at `<problems>` (or the end, for a puzzle without, or of version 3) |
 | `PROBLEM k` | `problem_c`, everything in front of its `<solutions>` | at problem k's `<solutions>`, or its `</problem>` |
 | `SOLUTIONS k` | a batch of parsed solutions (about 512 KiB of XML), the ones that did not parse counted | as each batch is parsed, in order |
 | `PROBLEM_END k` | its stashed assemblies; `apply` runs the end-of-problem checks and derives the rotation settings from the solutions (`adoptPuzzleRotationModel`) | at `</problem>` |
@@ -393,6 +404,7 @@ tags, several `<solutions>` in one problem) and the round-trip suite, at
 | malformed XML in front of the first `<solutions>` | error | `FAILED` before `SHELL`: the previous document stays, the message says why |
 | malformed XML later (a cut-off file, a broken later problem) | error | `FAILED` after the document was shown: what was read stays, `incomplete()`, Save disabled, Save As allowed (D1) |
 | a solution that does not parse | error | left out, counted (`skipped`), the rest read; a save writes the puzzle without it, as the message says |
+| anything in a version 3 file | error | `FAILED` before `SHELL` |
 | a document type declaration | error above 2 MiB of XML, ignored below | `FAILED` before `SHELL` |
 | turns off the cube grid | error | `FAILED`; the solutions before them stay (D1) |
 | a file cut short, or a check that fails, after `SHELL` | error | the problem cut short gets its rotation settings from the solutions read |

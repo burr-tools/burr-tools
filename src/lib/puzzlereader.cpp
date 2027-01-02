@@ -41,6 +41,7 @@
 #include <functional>
 #include <istream>
 #include <mutex>
+#include <streambuf>
 #include <string_view>
 #include <system_error>
 #include <thread>
@@ -282,16 +283,6 @@ namespace {
     virtual void willRead(void) {}
     virtual void didRead(size_t) {}
 
-    /* The puzzle is a version 3 one, which has a reader of its own: `start`
-     * is the text up to its tag and what was read behind it, `in` has the
-     * rest. Called once, before any event, and instead of them */
-    virtual void handOver(std::string && start, std::istream & in) {
-      (void)start;
-      (void)in;
-      throw xmlParserException_c("a version 3 puzzle is not read in parts");
-    }
-    size_t batchSize(void) const { return batchBytes; }
-
     /* to the end of the stream, DONE the last event. Throws
      * xmlParserException_c for what is wrong with the file */
     void run(std::istream & in, std::vector<char> && head);
@@ -312,6 +303,46 @@ namespace {
     }
 
   private:
+
+    /* The rest of the stream for the version 3 reader: each read of it is
+     * told as the cutter's own are, so a stop ends it, and the progress
+     * counts it. What is thrown in here the reader sees as a stream that
+     * went bad. */
+    class rest_c : public std::streambuf {
+
+    public:
+
+      rest_c(cutter_c & c, std::istream & s) : cutter(c), in(s), bytes(kRead) {}
+
+    protected:
+
+      int_type underflow() override {
+        if (cutter.eof)
+          return traits_type::eof();
+        cutter.willRead();
+        in.read(bytes.data(), std::streamsize(bytes.size()));
+        const size_t got = size_t(in.gcount());
+        if (in.bad())
+          throw xmlParserException_c("stream read error");
+        cutter.eof = got == 0 || in.eof();
+        cutter.damaged = cutter.eof && gzDataDamaged(in);
+        cutter.didRead(got);
+        if (got == 0)
+          return traits_type::eof();
+        setg(bytes.data(), bytes.data(), bytes.data() + got);
+        return traits_type::to_int_type(bytes[0]);
+      }
+
+    private:
+
+      cutter_c & cutter;
+      std::istream & in;
+      std::vector<char> bytes;
+    };
+
+    /* p is at a version 3 puzzle's tag: it has a reader of its own, which
+     * takes the rest of the stream, and the puzzle comes whole, as SHELL */
+    void handOver(std::istream & in);
 
     /* one step: past a piece of markup, or a solution. False when it needs
      * more of the file than the buffer has */
@@ -420,11 +451,7 @@ namespace {
       if (inside ? stepInside() : stepOutside()) {
         if (!v3Found)
           continue;
-        if (!eof)
-          refill(in);              // so `start` has the writer's name, for an error to say
-        flush();
-        puzzleText.append(buf.data() + p, end - p);
-        handOver(std::move(puzzleText), in);
+        handOver(in);
         return;
       }
       if (eof)
@@ -432,6 +459,33 @@ namespace {
       refill(in);
     }
     finish();
+  }
+
+  void cutter_c::handOver(std::istream & in) {
+    if (!eof)
+      refill(in);                  // so `start` has the writer's name, for an error to say
+    flush();
+    std::string start = std::move(puzzleText);
+    start.append(buf.data() + p, end - p);
+    buf = std::vector<char>();
+
+    rest_c buffer(*this, in);
+    std::istream rest(&buffer);
+    std::unique_ptr<puzzle_c> whole;
+    try {
+      whole = puzzle_c::loadV3Rest(start, rest, batchBytes);
+    } catch (const std::exception &) {
+      if (!damaged)
+        throw;
+    }
+    if (damaged)                   // even with all the text there: it may be wrong
+      throw xmlParserException_c("the compressed data is damaged");
+
+    event_t e(kind_e::SHELL);
+    e.shell = std::move(whole);
+    send(std::move(e), 0);
+    send(event_t(kind_e::PUZZLE_END), 0);
+    send(event_t(kind_e::DONE), 0);
   }
 
   bool cutter_c::stepOutside(void) {
@@ -779,10 +833,6 @@ namespace {
       }
     }
 
-    void handOver(std::string && start, std::istream & in) override {
-      puzzle = puzzle_c::loadV3Rest(start, in, batchSize());
-    }
-
     void emitBatch(batch_t && b) override {
       event_t e(kind_e::SOLUTIONS);
       e.problem = b.problem;
@@ -1005,10 +1055,14 @@ private:
   /* the reader's thread */
   void cut(void) {
     std::string why;
+    bool plain = false;
     try {
       run(*in, {});
     } catch (const stopped_t &) {
       // stopped, or a parser failed, which has its own event
+    } catch (const newerFormatException_c & x) {
+      why = x.what();
+      plain = true;
     } catch (const std::exception & x) {
       why = x.what();
     } catch (...) {
@@ -1016,7 +1070,9 @@ private:
     }
     if (!why.empty())
       try {
-        send(failure(why), 0);
+        event_t e = failure(why);
+        e.plain = plain;
+        send(std::move(e), 0);
       } catch (...) {
       }
     {

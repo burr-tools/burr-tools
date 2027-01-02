@@ -2,6 +2,7 @@
 #include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "lib/io/xmpuzzle_v3_bridge.h"
 #include "lib/problem.h"
 #include "lib/puzzle.h"
 #include "lib/puzzlereader.h"
@@ -51,6 +52,12 @@ namespace {
     return out.str();
   }
 
+  std::string savedV3(const puzzle_c & p, v3::Envelope envelope = v3::Envelope::V2) {
+    std::ostringstream out;
+    v3::writeV3(p, out, envelope);
+    return out.str();
+  }
+
   /* all of the text parsed at once */
   std::unique_ptr<puzzle_c> whole(const std::string & text) {
     std::istringstream in(text);
@@ -75,6 +82,7 @@ namespace {
     std::string error;
     bool nothing = false;
     bool afterShell = false;
+    bool plain = false;
     bool ended = false;
 
     void apply(event_t & e) {
@@ -92,6 +100,7 @@ namespace {
         error = e.error;
         nothing = e.nothing;
         afterShell = e.afterShell;
+        plain = e.plain;
       }
       ended = e.kind == kind_e::DONE || e.kind == kind_e::FAILED;
     }
@@ -512,8 +521,10 @@ TEST_CASE("puzzle reader: damaged compressed data is said to be that", "[puzzler
   std::filesystem::create_directory(dir);
   const auto file = dir / "damaged.xmpuzzle";
   // white space behind the puzzle: the check sum is met long after its end
-  const std::string text = manySolutions();
-  for (size_t tail : { size_t(0), size_t(700 * 1000) }) {
+  const std::string burrs = manySolutions(), burrsV3 = savedV3(*whole(burrs));
+  for (const auto & [text, tail] : { std::pair(burrs, size_t(0)), std::pair(burrs, size_t(700 * 1000)),
+                                     std::pair(burrsV3, size_t(0)), std::pair(burrsV3, size_t(700 * 1000)) }) {
+    const bool isV3 = text == burrsV3;               // shows nothing before its end
     {
       ogzstream out(file);
       out << text << std::string(tail, ' ');
@@ -537,8 +548,8 @@ TEST_CASE("puzzle reader: damaged compressed data is said to be that", "[puzzler
       document d;
       readInto(r, d);
       CHECK_THAT(d.error, says);
-      CHECK(d.afterShell);
-      CHECK(d.solutions() > 0);
+      CHECK(d.afterShell == !isV3);
+      CHECK((d.solutions() > 0) == !isV3);
     }
   }
   std::filesystem::remove_all(dir);
@@ -659,4 +670,96 @@ TEST_CASE("puzzle reader: a comment, or a solution, larger than its buffer", "[p
     if (n++ % 7 == 0)
       text.insert(at, "<!-- </solution> -->");
   checkSame(text);
+}
+
+/* A version 3 puzzle has a reader of its own, which the cutter hands the
+ * stream to: the puzzle comes whole, in one event. */
+TEST_CASE("puzzle reader: a version 3 puzzle comes whole", "[puzzlereader][v3][parallel]") {
+  const auto burrs = whole(sixPieceBurrs());
+  auto commented = whole(sixPieceBurrs());
+  // the envelope repeats it in front of the puzzle: longer than a buffer
+  commented->setComment(std::string(700 * 1000, 'c'));
+  for (const std::string & text : { savedV3(*burrs), savedV3(*burrs, v3::Envelope::Standalone), savedV3(*commented),
+                                    gunzip("test/data/turning-disassembly.xmpuzzle") }) {
+    const std::string want = savedV3(*whole(text));
+    for (auto [threads, batch] : kWays) {
+      INFO(threads << " threads, batches of " << batch);
+      const document d = read(text, threads, batch);
+      CHECK(d.error == "");
+      CHECK(d.kinds == std::vector<kind_e>{ kind_e::SHELL, kind_e::PUZZLE_END, kind_e::DONE });
+      REQUIRE(d.puzzle);
+      CHECK(savedV3(*d.puzzle) == want);
+    }
+    for (size_t threshold : { size_t(1), size_t(1000) }) {
+      std::istringstream in(text);
+      CHECK(savedV3(*puzzle_c::load(in, threshold)) == want);
+    }
+  }
+}
+
+TEST_CASE("puzzle reader: a version 3 puzzle that does not load shows nothing", "[puzzlereader][v3][parallel]") {
+  const std::string text = gunzip("test/data/turning-disassembly.xmpuzzle");
+  for (size_t part = 1; part < 20; part++) {
+    INFO(part << " twentieths of the file");
+    const document d = read(text.substr(0, text.size() * part / 20), part % 3);
+    CHECK(d.kinds.back() == kind_e::FAILED);
+    CHECK_FALSE(d.error.empty());
+    CHECK_FALSE(d.plain);
+  }
+
+  // a later version's message is for users as it is
+  std::string later = text;
+  const size_t at = later.find("<puzzle version=\"3\"");
+  REQUIRE(at != std::string::npos);
+  later[at + 17] = '4';
+  const document refused = read(later, 2);
+  CHECK(refused.kinds == std::vector<kind_e>{ kind_e::FAILED });
+  CHECK(refused.plain);
+  CHECK_FALSE(refused.afterShell);
+  CHECK(refused.error == whyNotWhole(later));
+
+  // behind the envelope's own problems it is too late to show it
+  const document behind = read(puzzleOf(kGrid + kShapes + "<problems/><puzzle version=\"3\"/>"));
+  CHECK(behind.kinds.back() == kind_e::FAILED);
+  CHECK_THAT(behind.error, Catch::Matchers::ContainsSubstring("must come before the problems"));
+}
+
+TEST_CASE("puzzle reader: reading a version 3 puzzle stops, and says how far it is", "[puzzlereader][v3][stop][parallel]") {
+  const std::string text = savedV3(*whole(manySolutions()));
+  {
+    const std::chrono::milliseconds pause(20);
+    REQUIRE(text.size() / 4096 * 20 > 8000);         // many seconds to its end
+    puzzleReader_c r(std::make_unique<slowStream>(text, pause), with(2, 4096));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    REQUIRE_FALSE(r.finished());
+    const auto t0 = std::chrono::steady_clock::now();
+    r.stop();
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(4));
+    CHECK(r.finished());
+    CHECK_FALSE(r.ready());
+  }
+
+  // bytes that do not come
+  std::promise<void> letGo, gone;
+  std::atomic<int> told{0};
+  auto in = std::make_unique<stalledStream>(text.substr(0, text.size() / 2), letGo.get_future().share(), gone);
+  const std::atomic<bool> & waits = in->buf.waits;
+  options_t o = with(1, 4096);
+  o.fileBytes = text.size();
+  o.ready = [&] { told++; };
+  {
+    puzzleReader_c r(std::move(in), o);
+    const auto until = std::chrono::steady_clock::now() + kPatience;
+    while (!waits && !r.finished() && std::chrono::steady_clock::now() < until)
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    REQUIRE(waits);
+    CHECK(r.progress() > 0.3);
+    CHECK(r.progress() < 0.6);
+    const auto t0 = std::chrono::steady_clock::now();
+    r.stop();
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(4));
+  }
+  letGo.set_value();
+  REQUIRE(gone.get_future().wait_for(kPatience) == std::future_status::ready);
+  CHECK(told == 0);
 }

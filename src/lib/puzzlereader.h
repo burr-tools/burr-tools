@@ -44,6 +44,11 @@
  * several problems, problem k+1 comes after problem k's last solution, as
  * the file holds it.
  *
+ * A version 3 puzzle (io/xmpuzzle_v3.h) has a reader of its own, which takes
+ * over where its tag is found. It is not cut: the puzzle comes whole, its
+ * problems and solutions in the SHELL event, with PUZZLE_END and DONE behind
+ * it, and nothing shows before.
+ *
  * Applying every event of a file, in order, gives the puzzle loading it
  * whole gives, and a file that does not load whole gives FAILED. The one
  * exception is a solution that does not parse: it is left out and counted
@@ -108,7 +113,8 @@ namespace puzzleReader {
      * problem's index, in file order */
     unsigned problem = 0;
 
-    /* SHELL: the puzzle, no problems in it yet */
+    /* SHELL: the puzzle, no problems in it yet, but for a version 3 one,
+     * which is complete */
     std::unique_ptr<puzzle_c> shell;
     /* PROBLEM: made for the shell */
     std::unique_ptr<problem_c> definition;
@@ -130,6 +136,9 @@ namespace puzzleReader {
     std::optional<rotationGeometry::model_t> puzzleModel;
     /* FAILED: what is wrong with the file */
     std::string error;
+    /* FAILED: `error` is a message for users as it is
+     * (newerFormatException_c), not what is wrong in the XML */
+    bool plain = false;
     /* FAILED: there was nothing at all to read, not one byte */
     bool nothing = false;
     /* FAILED: SHELL was made before it, so a document holds what was read */

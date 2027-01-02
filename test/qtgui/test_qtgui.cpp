@@ -1663,6 +1663,23 @@ private slots:
     QVERIFY(d->windowTitle().contains(QStringLiteral("Untitled")));
   }
 
+  void aDashReadsAVersion3PuzzleToo() {
+    StdinFrom in("test/data/turning-disassembly.xmpuzzle");
+    Fixture f;
+    f.make();
+    DocumentController * d = f.app->document();
+    QSignalSpy msg(d, &DocumentController::messageRequested);
+    d->setStartupFiles({ QStringLiteral("-") });
+    d->loadStartupFiles();
+    QTRY_VERIFY(!d->readOnly());
+    QVERIFY(d->startupFileLoaded());
+    QVERIFY(d->fileName().isEmpty());
+    QVERIFY(d->modified());
+    QCOMPARE(d->session().puzzle().getNumberOfProblems(), 1u);
+    QCOMPARE(d->session().puzzle().getProblem(0)->getNumberOfSavedSolutions(), 1u);
+    QCOMPARE(msg.count(), 0);
+  }
+
   void aDashWithNothingOnStandardInputSaysSoAndTheNextFileLoads() {
     QTemporaryFile empty;
     QVERIFY(empty.open());
