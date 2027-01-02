@@ -19,8 +19,8 @@ against burrs of known reputation (§6, D3).
 - Within 10 % of the move count it is not said: "17 moves".
 - An assembly that does not come apart, everything searched: "Does not come
   apart. Deepest move 12, feels like 30", the effort to get to that deepest
-  position. If the search ended first: "No way apart found. Deepest move so far
-  12, feels like 30": there may be one.
+  position. If the search ended first, or had to skip turns: "No way apart found.
+  Deepest move so far 12, feels like 30": there may be one.
 
 ## 2. What others use
 

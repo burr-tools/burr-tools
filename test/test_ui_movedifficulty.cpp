@@ -23,10 +23,13 @@
 
 #include "test_helpers.h"
 
+#include "lib/assembly.h"
+#include "lib/gridtype.h"
 #include "lib/problem.h"
 #include "lib/puzzle.h"
 #include "lib/rotationtables.h"
 #include "lib/solution.h"
+#include "lib/voxel.h"
 #include "uicore/movedifficulty.h"
 #include "uicore/movementtree.h"
 
@@ -269,6 +272,46 @@ TEST_CASE("an assembly that does not come apart is rated to its deepest move", "
   // without the stored disassembly the part that stays together counts
   CHECK_FALSE(d->apart);
   CHECK(d->moves() == 19);
+}
+
+TEST_CASE("a rating that had to skip turns is not complete", "[ui][difficulty][rotations]") {
+  /* two links of a chain, each a frame of 4 x 4 with one side through the
+   * other's hole: they slide and turn a little and never come apart */
+  auto p = std::make_unique<puzzle_c>(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+  const unsigned result = p->addShape(6, 4, 4), flat = p->addShape(4, 4, 1), upright = p->addShape(4, 1, 4);
+  for (unsigned a = 0; a < 4; a++)
+    for (unsigned b = 0; b < 4; b++)
+      if (a == 0 || a == 3 || b == 0 || b == 3) {
+        p->getShape(flat)->set(a, b, 0, voxel_c::VX_FILLED);
+        p->getShape(upright)->set(a, 0, b, voxel_c::VX_FILLED);
+        p->getShape(result)->set(a, b, 1, voxel_c::VX_FILLED);
+        p->getShape(result)->set(a + 2, 1, b, voxel_c::VX_FILLED);
+      }
+  problem_c & prob = *p->getProblem(p->addProblem());
+  prob.setResultId(result);
+  prob.setShapeMaximum(flat, 1);
+  prob.setShapeMaximum(upright, 1);
+  assembly_c assembly(p->getGridType());
+  assembly.addPlacement(0, 0, 0, 1);
+  assembly.addPlacement(0, 2, 1, 0);
+
+  solverSettings_t settings = bttest::settings();
+  const auto rated = [&](std::shared_ptr<rotationContext_c> context) {
+    const auto d = MoveDifficulty(std::make_unique<MovementTree>(prob, assembly, nullptr, settings, 20, context)).run();
+    REQUIRE(d);
+    CHECK_FALSE(d->apart);
+    return d->complete();
+  };
+  CHECK(rated(nullptr));                       // only slid
+  settings.rotation.mode = ROTATION_SLOW;
+  const std::shared_ptr<rotationContext_c> all = rotationContextFor(prob, settings.rotation);
+  CHECK(rated(all));
+  CHECK(all->getSkipped() == 0);
+  // the planner gives up at once: a turn left undecided may be the way apart
+  settings.rotation.decide.maxBoxes = 1;
+  const std::shared_ptr<rotationContext_c> some = rotationContextFor(prob, settings.rotation);
+  CHECK_FALSE(rated(some));
+  CHECK(some->getSkipped() == rotationContext_c::SKIP_PLANNER);
 }
 
 /* what a rating of the examples says and takes */

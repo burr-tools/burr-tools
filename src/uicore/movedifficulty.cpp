@@ -612,6 +612,10 @@ namespace btui {
     }
     if (dropped())
       return std::nullopt;
+    /* a turn skipped may be a way out, or a wrong way, that no search saw */
+    if (m_tree->turnsSkipped())
+      for (solutionDifficulty_t::stage_t & s : d.stages)
+        s.complete = false;
     return d;
   }
 

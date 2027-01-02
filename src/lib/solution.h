@@ -67,7 +67,7 @@ struct solutionDifficulty_t {
     double expected = 0;         ///< the moves of someone who has to find the way; at least `moves`
     double choices = 0;          ///< how many moves to choose from at a step of the shortest way, on average
     unsigned int positions = 0;  ///< the states whose moves were looked for
-    bool complete = false;       ///< every state was; else wrong ways may be missing
+    bool complete = false;       ///< every state was, and no turn was skipped; else ways may be missing
     bool operator==(const stage_t &) const = default;
   };
   bool apart = false;            ///< every stage ends with something out

@@ -1265,7 +1265,8 @@ QString MovementsController::ratingDetail(void) const {
                .arg(int(std::lround(s.choices)));
   }
   if (!d.complete())
-    lines << tr("Not every position was searched: it may be harder");
+    lines << (d.turns ? tr("Not every position or turn was searched: it may be harder")
+                      : tr("Not every position was searched: it may be harder"));
   return lines.join(QLatin1Char('\n'));
 }
 

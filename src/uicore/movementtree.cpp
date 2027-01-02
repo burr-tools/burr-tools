@@ -1420,6 +1420,11 @@ namespace btui {
     return m_analysator->getRotationContext() != nullptr;
   }
 
+  bool MovementTree::turnsSkipped(void) const {
+    const rotationContext_c * rc = m_analysator->getRotationContext();
+    return rc && rc->getSkipped() != 0;
+  }
+
   void MovementTree::positions(int id, MovePositions & out) const {
     out.at.assign(m_pieceCount, {});
     out.turning.clear();

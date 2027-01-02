@@ -408,6 +408,9 @@ namespace btui {
     void moveAt(int id, float t, MovePositions & out) const;
     /* whether the moves include turns */
     bool turns(void) const;
+    /* whether its rotation context skipped turns (rotationContext_c::getSkipped),
+     * in this tree or another that shares it: a move may be missing */
+    bool turnsSkipped(void) const;
 
   private:
 
