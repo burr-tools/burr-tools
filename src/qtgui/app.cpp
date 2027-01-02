@@ -202,8 +202,10 @@ App::App(const QString & settingsFile, const QString & legacySettingsFile, QObje
  * path, an error for each file -- a detail of it, as of a message box. */
 static void logExportFailure(const QString & text, const QString & why) {
   const QString line = why.section(QLatin1Char('\n'), 0, 0, QString::SectionSkipEmpty);
-  logEvent(btui::LogCategory::File, text.arg(line), line == why ? QList<LogLine>() : QList<LogLine>{ { App::tr("Message"), why } },
-           btui::LogLevel::Error);
+  QList<LogLine> details;
+  if (line != why)
+    details << LogLine{ App::tr("Message"), why };
+  logEvent(btui::LogCategory::File, text.arg(line), details, btui::LogLevel::Error);
 }
 
 /* What the log hears besides the document's edits, which it follows itself,
