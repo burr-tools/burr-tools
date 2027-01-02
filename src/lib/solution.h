@@ -175,6 +175,7 @@ public:
    *  (expected below the moves, not finite). No change of changeCount(): it
    *  moves nothing in a list */
   void setDifficulty(solutionDifficulty_t d);
+  void clearDifficulty(void) { difficulty.reset(); }
 
   /** about how many bytes this solution, its assembly and its disassembly take in memory */
   size_t memoryBytes(void) const;

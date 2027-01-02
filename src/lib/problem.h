@@ -449,7 +449,8 @@ public:
    *  or a smaller bevel, which adds material) the disassemblies that turn
    *  are dropped (their assemblies stay): their turns were only proven for
    *  the old pieces. A disassembly kept only as information cannot tell
-   *  whether it turns and stays. */
+   *  whether it turns and stays. A difficulty rated with turns goes either
+   *  way: it counted the old pieces' turns. */
   void piecesChanged(bool tighter);
   /** whether piecesChanged drops this problem's search state: it has one
    *  (solving or solved) and it was not found with rotation moves off, or

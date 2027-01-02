@@ -1200,11 +1200,15 @@ void problem_c::sortSolutions(int by) {
 
 void problem_c::piecesChanged(bool tighter)
 {
-  if (tighter) {
+  {
     auto guard = lockSolutions();
-    for (auto & s : solutions)
-      if (s->getDisassembly() && s->getDisassembly()->sumRotations() > 0)
+    for (auto & s : solutions) {
+      if (tighter && s->getDisassembly() && s->getDisassembly()->sumRotations() > 0)
         s->setDisassembly(nullptr);
+      /* more play can add turns to choose from, less can take some away */
+      if (s->getDifficulty() && s->getDifficulty()->turns)
+        s->clearDifficulty();
+    }
   }
   if (searchDependsOnRotationModel())
     makeUnknown();

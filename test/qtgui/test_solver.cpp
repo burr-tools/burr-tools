@@ -2116,6 +2116,26 @@ void TestSolver::theExplorerTurnsPiecesWhereTheyMayRotate() {
   QVERIFY(QTest::qWaitFor(turning, 2000));
   QVERIFY(QTest::qWaitFor([&] { return !turning(); }, 2000));
 
+  // other play: a rating made with the old is gone
+  const solutionDifficulty_t rated = { true, true, { { 10, 12.5, 4, 87, true } } };
+  s->closeExplorer();
+  app.document()->editResults([&](puzzle_c & p) { p.getProblem(0)->getSavedSolution(0)->setDifficulty(rated); });
+  s->toggleExplorer(QStringLiteral("movements"));
+  QVERIFY(QTest::qWaitFor([&] { return m->active(); }, kSolveTimeout));
+  QVERIFY(!m->ratingText().isEmpty());
+  app.puzzle()->refresh();
+  const problem_c & pr = *app.document()->session().puzzle().getProblem(0);
+  const rotationGeometry::model_t model = rotationModelOf(pr);
+  app.puzzle()->setRotationModel(model.play * 2, model.chamfer);
+  app.puzzle()->confirmRotationModel();
+  QCOMPARE(rotationModelOf(pr).play, model.play * 2);
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly() != nullptr);
+  QVERIFY(!pr.getSavedSolution(0)->getDifficulty());
+  QVERIFY(s->explorer().isEmpty());                // an edit closes it
+  s->toggleExplorer(QStringLiteral("movements"));
+  QVERIFY(QTest::qWaitFor([&] { return m->active(); }, kSolveTimeout));
+  QVERIFY2(m->ratingText().isEmpty(), qPrintable(m->ratingText()));
+
   // pieces that only slide: the tree follows the path up to its first turn
   s->closeExplorer();
   app.puzzle()->refresh();

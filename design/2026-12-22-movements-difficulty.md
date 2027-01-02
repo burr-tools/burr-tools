@@ -191,7 +191,8 @@ then.
 
 `expected` is the effort; "feels like" is not stored, so its scale can change.
 `turns` says whether the pieces could turn: a rating is shown only while that is
-still so. A new disassembly drops the rating. BurrTools 0.8 skips the element
+still so. A new disassembly drops the rating, and so does other play or bevel
+when the pieces could turn. BurrTools 0.8 skips the element
 when it opens the file and leaves it out when it saves.
 
 ## Sources

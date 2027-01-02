@@ -1098,6 +1098,37 @@ TEST_CASE("solution: how hard it is to take apart goes with its disassembly", "[
   CHECK_FALSE(s->getDifficulty());
 }
 
+TEST_CASE("solution: other play or bevel drops a difficulty rated with turns", "[problem][difficulty][rotations]") {
+  const rotationGeometry::model_t model = { 0.05, 0.04 };
+  for (const auto & [other, changes] : { std::pair{ rotationGeometry::model_t{ 0.06, 0.04 }, true },    // more play
+                                         { { 0.05, 0.05 }, true },                                      // more bevel
+                                         { { 0.04, 0.04 }, true },
+                                         { { 0.05, 0.03 }, true },
+                                         { model, false } }) {
+    INFO("play " << other.play << ", bevel " << other.chamfer);
+    SolvingFixture f = makeSolvingFixture(1, 1);
+    const gridType_c & gt = *f.puzzle->getGridType();
+    f.problem->addSolution(assemblyAtX(gt, { 0, 1 }));
+    f.problem->addSolution(assemblyAtX(gt, { 3, 0 }));
+    f.problem->setRotations(true);
+    f.problem->setRotationModel(model);
+    const solutionDifficulty_t turned = { false, true, { { 3, 4.5, 2, 5, true } } };
+    const solutionDifficulty_t slid = { false, false, { { 3, 4.5, 2, 5, true } } };
+    f.problem->getSavedSolution(0)->setDifficulty(turned);
+    f.problem->getSavedSolution(1)->setDifficulty(slid);
+    f.problem->setRotationModel(other);
+    CHECK(f.problem->getSavedSolution(0)->getDifficulty().has_value() != changes);
+    // slides are the same with any play
+    CHECK(f.problem->getSavedSolution(1)->getDifficulty() == slid);
+
+    // back to the default, other pieces again
+    f.problem->getSavedSolution(0)->setDifficulty(turned);
+    f.problem->clearRotationModel();
+    CHECK_FALSE(f.problem->getSavedSolution(0)->getDifficulty());
+    CHECK(f.problem->getSavedSolution(1)->getDifficulty() == slid);
+  }
+}
+
 TEST_CASE("solution: the measured play is saved with the solution", "[problem][rotations]") {
   SolvingFixture f = makeSolvingFixture(1, 1);
   const gridType_c & gt = *f.puzzle->getGridType();
