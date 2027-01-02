@@ -106,9 +106,14 @@ namespace {
     }
   }
 
-  /* The innermost visible item under a point, topmost first. The popups'
-   * layer is none: it lies over the whole window while one shows, a tooltip
-   * too, and lets what is beside them have the click. */
+  /* Lies over the whole window and lets what is under it have the click: the
+   * popups' layer, there while one shows, a tooltip too; the area a file is
+   * dropped on. */
+  bool letsClicksThrough(const QQuickItem * item) {
+    return item->inherits("QQuickOverlay") || item->inherits("QQuickDropArea");
+  }
+
+  // the innermost visible item under a point, topmost first
   QQuickItem * innermost(QQuickItem * item, const QPointF & scene) {
     if (!item->isVisible() || item->opacity() <= 0)
       return nullptr;
@@ -120,7 +125,7 @@ namespace {
     for (auto it = children.crbegin(); it != children.crend(); ++it)
       if (QQuickItem * found = innermost(*it, scene))
         return found;
-    return inside && item->width() > 0 && item->height() > 0 && !item->inherits("QQuickOverlay") ? item : nullptr;
+    return inside && item->width() > 0 && item->height() > 0 && !letsClicksThrough(item) ? item : nullptr;
   }
 
   // a text field: its keys are typing

@@ -22,7 +22,7 @@ TestCase {
     readonly property int kMessages: 5
 
     function init() {
-        failOnWarning(/^(?!No QRhi found for window|This plugin does not support grabbing the keyboard|QUnifiedTimer::stopAnimationDriver: driver is not running).*/)
+        failOnWarning(/^(?!No QRhi found for window|This plugin does not support grabbing the keyboard|This plugin does not support propagateSizeHints|QUnifiedTimer::stopAnimationDriver: driver is not running).*/)
         App.layout.workspace = LayoutController.Entities
         App.layout.leftCollapsed = false
         App.layout.rightCollapsed = false
@@ -648,6 +648,25 @@ TestCase {
         keyClick(Qt.Key_F9)
         verifyNewest(/^F9 \| no effect: not a shortcut here \| $/)
         keyClick(Qt.Key_Escape)
+    }
+
+    function test_aClickInAScrolledWindowNamesItsControl() {
+        const view = item("shell.scroller")
+        win.minimumWidth = 910
+        win.minimumHeight = 432
+        win.width = 910
+        win.height = 432
+        waitForRendering(win.contentItem)
+        tryVerify(() => view.scrollsY, 2000)
+        view.contentY = 5
+        view.contentX = 40
+        const button = item("entities.shapes.new")
+        const at = button.mapToItem(view, 0, 0)
+        verify(at.x >= 0 && at.y >= 0, "in sight, at " + at.x + ", " + at.y)
+        mouseClick(button)
+        openLog()
+        App.log.pickCategory(tc.kEntities, false)
+        verifyNewest(/^Shape S2 added \|  \| Click on “.*New.*”$/)
     }
 
     function test_theKeysInTheCommentEditSaySo() {
