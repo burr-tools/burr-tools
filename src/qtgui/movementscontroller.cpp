@@ -999,16 +999,14 @@ bool MovementsController::takeStep(void) {
     return true;
   });
   if (!ok && m_stepping) {
-    // an internal error was reported: the search ends there
-    if (m_tree) {
-      m_tree->dropSearch();
-      m_tree->stopAll();
-    }
-    if (m_context)
-      m_context->resume();
+    /* an internal error was reported: the search ends there. The worker may
+     * be on the next state already (runStep() comes before the rows and the
+     * signals, which can throw too), and it reads the search dropped here:
+     * it gives up first */
     m_one = -1;
-    m_stepping = m_stopping = false;
-    emit busyChanged();
+    waitForSearch();
+    if (m_tree)
+      m_tree->stopAll();
     emit changed();
   }
   return m_stepping;

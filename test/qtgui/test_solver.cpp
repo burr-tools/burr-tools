@@ -30,6 +30,7 @@
 
 #include <QAbstractItemModelTester>
 #include <QDir>
+#include <QFile>
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QElapsedTimer>
@@ -39,9 +40,11 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <new>
 #include <optional>
 #include <sstream>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -2198,6 +2201,53 @@ void TestSolver::anAnalysisThatSkippedTurnsGivesNoFinalVerdict() {
   s->analyse(QStringLiteral("all"));
   QVERIFY(QTest::qWaitFor([&] { return !s->analysing(); }, kSolveTimeout));
   QCOMPARE(s->selectedDa(), int(btui::DaState::Cannot));
+}
+
+void TestSolver::anErrorWhileTheExplorerSearchesWaitsForItsWorker() {
+  /* Analyze all posts the next state to the worker, then tells the views: an
+   * exception from one of them ends the search, whose memory the worker uses
+   * until it has given up. Slow: a state takes long enough for the worker to
+   * be in the midst of one. Memory freed too early shows under a memory
+   * checker (ASan, libgmalloc) and only now and then without one. */
+  QTemporaryDir dir;
+  // the error's rescue file goes beside the puzzle
+  const QString path = dir.filePath(QStringLiteral("turning.xmpuzzle"));
+  QVERIFY(QFile::copy(QStringLiteral("test/data/turning-disassembly.xmpuzzle"), path));
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(path));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  s->setRotationSearch(int(btui::RotationSearch::Slow));
+  s->selectRow(0);
+  MovementsController * m = s->movements();
+  s->toggleExplorer(QStringLiteral("movements"));
+  QVERIFY(QTest::qWaitFor([&] { return m->active(); }, kSolveTimeout));
+
+  QSignalSpy reported(&app, &App::internalError);
+  bool fail = false;
+  connect(m, &MovementsController::changed, this, [&] {
+    if (std::exchange(fail, false))
+      throw std::bad_alloc();
+  });
+  for (int round = 1; round <= 3; round++) {
+    m->analyzeAll();
+    QVERIFY(m->busy());
+    fail = true;
+    QVERIFY(QTest::qWaitFor([&] { return reported.count() == round; }, kSolveTimeout));
+    QVERIFY(!m->busy());
+    QVERIFY(!app.document()->busy());
+    QVERIFY(m->active());
+  }
+
+  // the tree goes on: what is left of it is searched as before
+  m->analyzeAll();
+  QVERIFY(m->busy());
+  m->analyzeAll();                                 // Stop
+  QVERIFY(settled(m));
+  QCOMPARE(reported.count(), 3);
+  s->closeExplorer();
 }
 
 void TestSolver::theMovesSayTheTurnsAndThePlay() {

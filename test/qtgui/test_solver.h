@@ -66,6 +66,7 @@ private slots:
   void aContinueAfterPrepareStoresThePiecesItsTurnsAreFor();
   void aMoreThoroughRotationSearchForgetsWhatCouldNotBeTakenApart();
   void anAnalysisThatSkippedTurnsGivesNoFinalVerdict();
+  void anErrorWhileTheExplorerSearchesWaitsForItsWorker();
   void theExplorerTurnsPiecesWhereTheyMayRotate();
   void optimizeTurnsMeasuresAndKeepsOnlyWhenAsked();
   void optimizeTurnsRunningLetsTheDocumentGo();
