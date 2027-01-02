@@ -323,7 +323,8 @@ namespace btui {
 
       /* The history holds no solutions but the solve records a step keeps
        * (keepDiscarded), so undo cannot bring other lost ones back: the file
-       * still has them, and an undo to the save must not read clean. The
+       * still has them, and an undo to the save must not read clean. So with
+       * a solution's difficulty, which other play or bevel drops. The
        * records the history or an open stroke keeps count as held. */
       long solutionsHeld(void) const;
       void noteSolutionsLost(long heldBefore);

@@ -15,6 +15,7 @@
 #include "../lib/problem.h"
 #include "../lib/puzzle.h"
 #include "../lib/rotationtables.h"
+#include "../lib/solution.h"
 #include "../lib/voxel.h"
 
 #include <algorithm>
@@ -758,7 +759,9 @@ puzzleHistory_c::keep_e puzzleHistory_c::keepDiscarded(discarded_t && d) {
 long puzzleHistory_c::solutionsIn(const discarded_t & d) {
   long held = 0;
   for (const auto & kept : d)
-    held += long(kept.second.solutions.size()) + (kept.second.solveState == SS_UNSOLVED ? 0 : 1);
+    held += long(kept.second.solutions.size()) + (kept.second.solveState == SS_UNSOLVED ? 0 : 1) +
+            std::count_if(kept.second.solutions.begin(), kept.second.solutions.end(),
+                          [](const auto & s) { return s->getDifficulty().has_value(); });
   return held;
 }
 

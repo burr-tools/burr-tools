@@ -664,6 +664,8 @@ public:
   unsigned long getUsedTime(void) const { bt_assert(solveState.load() != SS_UNSOLVED); return usedTime.load(); }
   /** get number of solutions that were stored */
   unsigned int getNumberOfSavedSolutions(void) const { return solutions.size(); }
+  /** how many of them have a difficulty (solution_c::getDifficulty) */
+  unsigned int getNumberOfRatedSolutions(void) const;
 
   /** A front end starts a solver run that disassembles, with this rotation
    *  mode (ROTATION_OFF without rotation moves). The first run of a fresh

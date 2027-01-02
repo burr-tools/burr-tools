@@ -1225,6 +1225,12 @@ void problem_c::dropTurnDifficulties(void)
       s->clearDifficulty();
 }
 
+unsigned int problem_c::getNumberOfRatedSolutions(void) const
+{
+  auto guard = lockSolutions();
+  return std::count_if(solutions.begin(), solutions.end(), [](const auto & s) { return s->getDifficulty().has_value(); });
+}
+
 void problem_c::setRotations(bool on)
 {
   const rotationGeometry::model_t now = rotationModelOf(*this);

@@ -467,10 +467,11 @@ void mainWindow_c::cb_RotationModel(void) {
      * unknown, and tighter ones drop the disassemblies that turn, which
      * the animation may still point into */
     disassemble.reset();
+    const unsigned int rated = pr->getNumberOfRatedSolutions();
     pr->setRotationModel(model);
     puzzleHistory->record(puzzle.get(), puzzleHistory_c::AK_PROBLEM_STRUCTURAL);
     /* undo restores the model, not what it dropped: never back to saved */
-    if (!lost.empty())
+    if (!lost.empty() || pr->getNumberOfRatedSolutions() < rated)
       puzzleHistory->markModified();
     /* the views' STL style draws the pieces of this model */
     activateProblem(problemSelector->getSelection());
@@ -1740,6 +1741,15 @@ void mainWindow_c::cb_3dClick(void) {
   }
 }
 
+/* the solutions with a difficulty: other play or bevel drops it, and the
+ * history does not bring it back, so the puzzle is never back to saved */
+static unsigned int ratedSolutions(const puzzle_c & p) {
+  unsigned int n = 0;
+  for (unsigned int i = 0; i < p.getNumberOfProblems(); i++)
+    n += p.getProblem(i)->getNumberOfRatedSolutions();
+  return n;
+}
+
 void cb_Undo_stub(Fl_Widget* /*o*/, void* v) { static_cast<mainWindow_c*>(v)->cb_Undo(); }
 void mainWindow_c::cb_Undo(void) {
   if (!puzzleHistory->canUndo() || assmThread) return;
@@ -1747,7 +1757,10 @@ void mainWindow_c::cb_Undo(void) {
   /* restoring a tighter rotation model drops turning disassemblies that the
    * animation may still point into */
   disassemble.reset();
+  const unsigned int rated = ratedSolutions(*puzzle);
   auto res = puzzleHistory->undo(puzzle.get());
+  if (ratedSolutions(*puzzle) < rated)
+    puzzleHistory->markModified();
   applyHistoryRestore((unsigned int)res.tab, res.selectedShape);
 }
 
@@ -1756,7 +1769,10 @@ void mainWindow_c::cb_Redo(void) {
   if (!puzzleHistory->canRedo() || assmThread) return;
   if (!confirmHistoryDrop(true)) return;
   disassemble.reset();
+  const unsigned int rated = ratedSolutions(*puzzle);
   auto res = puzzleHistory->redo(puzzle.get());
+  if (ratedSolutions(*puzzle) < rated)
+    puzzleHistory->markModified();
   applyHistoryRestore((unsigned int)res.tab, res.selectedShape);
 }
 

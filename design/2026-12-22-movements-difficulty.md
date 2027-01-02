@@ -193,7 +193,8 @@ then.
 `turns` says whether the pieces could turn: a rating is shown only while that is
 still so. A new disassembly drops the rating, and so does other play or bevel
 when the pieces could turn -- also the default's, which changes with whether
-they may. Only the version 3 format has it
+they may. Undo does not bring it back, and the puzzle then stays unsaved. Only
+the version 3 format has it
 ([2026-11-22-xml-format-v3.md](2026-11-22-xml-format-v3.md) §3.9), so a puzzle
 with a rating is saved as version 3, which BurrTools 0.8 does not open.
 

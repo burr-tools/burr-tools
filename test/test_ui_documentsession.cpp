@@ -8,6 +8,7 @@
 
 #include "../src/lib/problem.h"
 #include "../src/lib/puzzle.h"
+#include "../src/lib/solution.h"
 #include "../src/lib/voxel.h"
 #include "../src/tools/gzstream.h"
 
@@ -826,6 +827,75 @@ TEST_CASE("an undo back to the save reads clean when the solutions a voxel edit 
   d.undo();
   CHECK(solved(d, 0) == f.before);
   CHECK_FALSE(d.isModified());
+}
+
+TEST_CASE("an undo back to the save reads as unsaved when a difficulty went on the way", "[ui][document][difficulty]") {
+  TempDir dir;
+  DocumentSession d;
+  REQUIRE(d.load("test/data/turning-disassembly.xmpuzzle").ok);
+  const auto rated = [&] { return d.puzzle().getProblem(0)->getSavedSolution(0)->getDifficulty().has_value(); };
+  const unsigned int used = d.puzzle().getProblem(0)->getShapeIdOfPart(0);
+  const auto edit = [&](auto f) {
+    d.edit(puzzleHistory_c::AK_PROBLEM_STRUCTURAL, puzzleHistory_c::NO_SHAPE, [&](puzzle_c & p) {
+      f(*p.getProblem(0));
+      return true;
+    });
+  };
+  // a rating with turns of the first solution, saved; `stored` with a model of the problem's own
+  const auto rateAndSave = [&](bool stored) {
+    edit([&](problem_c & pr) {
+      pr.setRotations(true);
+      if (stored)
+        pr.setRotationModel({ 0.05, 0.05 });
+      else
+        pr.clearRotationModel();
+    });
+    d.editWithoutUndo([](puzzle_c & p) {
+      p.getProblem(0)->getSavedSolution(0)->setDifficulty({ true, true, { { 10, 12.5, 4, 87, true } } });
+    });
+    REQUIRE(d.saveAs(dir.path / "rated.xmpuzzle"));
+    REQUIRE(rated());
+    REQUIRE_FALSE(d.isModified());
+  };
+
+  SECTION("by more play") {
+    rateAndSave(true);
+    edit([](problem_c & pr) { pr.setRotationModel({ 0.06, 0.05 }); });
+    CHECK_FALSE(rated());
+    d.undo();
+    CHECK(d.puzzle().getProblem(0)->getRotationModel()->play == 0.05);
+    CHECK_FALSE(rated());
+    CHECK(d.isModified());
+  }
+  SECTION("by the default play, which goes with whether the pieces turn") {
+    rateAndSave(false);
+    edit([](problem_c & pr) { pr.setRotations(false); });
+    CHECK_FALSE(rated());
+    d.undo();
+    CHECK_FALSE(rated());
+    CHECK(d.isModified());
+  }
+  SECTION("by the undo itself: the redo reads as unsaved") {
+    edit([](problem_c & pr) { pr.setRotationModel({ 0.04, 0.05 }); });
+    rateAndSave(true);
+    d.undo();
+    CHECK_FALSE(rated());
+    d.redo();
+    CHECK_FALSE(rated());
+    CHECK(d.isModified());
+  }
+  SECTION("not when it stays, or comes back with its solution") {
+    rateAndSave(true);
+    edit([](problem_c & pr) { pr.setRotations(false); });
+    d.undo();
+    CHECK(rated());
+    CHECK_FALSE(d.isModified());
+    d.editVoxels(puzzleHistory_c::AK_ENTITIES_CLICK_3D, used, { used }, flip(used));
+    REQUIRE(unsolved(d, 0));
+    d.undo();
+    CHECK(rated());
+    CHECK_FALSE(d.isModified());
+  }
 }
 
 // --- the memory the kept solutions take ---------------------------------------
