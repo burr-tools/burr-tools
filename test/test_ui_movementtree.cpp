@@ -639,6 +639,81 @@ TEST_CASE("the stored disassembly's way is analyzed to its end past Analyze all'
   CHECK(u->deepest().end == u->nodeForStep(u->solutionMoves()));
 }
 
+TEST_CASE("the stored disassembly's way ends where it leaves a group together", "[ui][movements]") {
+  // the last four pieces of CubeInCage stay together, and can still move
+  const std::unique_ptr<puzzle_c> p = puzzle_c::load("examples/CubeInCage.xmpuzzle");
+  REQUIRE(p);
+  for (int runs = 0; runs <= 2; runs++) {
+    INFO("after Analyze all " << runs << " times");
+    auto t = treeOf(*p->getProblem(0));
+    for (int i = 0; i < runs; i++)
+      analyzeAll(*t, 100000);
+    REQUIRE(t->followSolution());
+    while (t->startPath() && t->analyzeNext()) {}
+    REQUIRE(t->solutionMoves() == 16);
+    REQUIRE(longest(*t, MovementTree::root) > 16);
+    const MovementTree::Deepest d = t->pruneToDeepest();
+    CHECK(d.moves == 16);
+    CHECK_FALSE(d.apart);
+    CHECK(d.end == t->nodeForStep(16));
+    for (int id : d.nodes)
+      CHECK(t->node(id).onPath);
+  }
+}
+
+namespace {
+  /* `s` with one part of its first removal into two left together: the
+   * removed one or the part left */
+  std::unique_ptr<separation_c> keptTogether(const separation_c & s, bool removed, bool & done) {
+    const bool here = !done && s.getRemoved() && s.getLeft();
+    done = done || here;
+    std::unique_ptr<separation_c> r, l;
+    if (s.getRemoved() && !(here && removed))
+      r = keptTogether(*s.getRemoved(), removed, done);
+    if (s.getLeft() && !(here && !removed))
+      l = keptTogether(*s.getLeft(), removed, done);
+    auto out = std::make_unique<separation_c>(std::move(r), std::move(l), s.getPieces());
+    std::vector<state_c> states;
+    for (unsigned i = 0; i <= s.getMoves(); i++)
+      states.emplace_back(s.getState(i), s.getPieceNumber());
+    out->addstates(std::move(states));
+    return out;
+  }
+}
+
+TEST_CASE("the stored disassembly's way adds no moves in a split's part that stays together", "[ui][movements]") {
+  const problem_c & prob = pelikan();
+  const solution_c * s = prob.getSavedSolution(0);
+  for (const bool removed : { true, false }) {
+    INFO((removed ? "the part removed" : "the part left") << " stays together");
+    bool done = false;
+    const auto sep = keptTogether(*s->getDisassembly(), removed, done);
+    REQUIRE(done);
+    MovementTree t(prob, *s->getAssembly(), sep.get(), bttest::settings(), 20);
+    REQUIRE(t.solutionMoves() < int(s->getDisassembly()->sumMoves()));
+    REQUIRE(t.followSolution());
+    while (t.startPath() && t.analyzeNext()) {}
+    const MovementTree::Deepest d = t.pruneToDeepest();
+    CHECK(d.moves == t.solutionMoves());
+    CHECK_FALSE(d.apart);
+    CHECK(d.end == t.nodeForStep(t.solutionMoves()));
+    int together = 0, moves = 0;
+    for (int id : d.nodes) {
+      const MoveNode & n = t.node(id);
+      moves += n.kind == MoveKind::Move || n.kind == MoveKind::Removal ? 1 : 0;
+      if (n.onPath)
+        continue;
+      // only the part itself, its moves beside the way
+      together++;
+      CHECK(n.kind == MoveKind::Part);
+      CHECK(n.analyzed);
+      CHECK_FALSE(n.children.empty());
+    }
+    CHECK(together == 1);
+    CHECK(moves == d.moves);
+  }
+}
+
 TEST_CASE("Analyze all goes breadth first until nothing is left or the budget is reached", "[ui][movements]") {
   auto t = treeOf(pelikan());
   t->startAll(MovementTree::root, 40);

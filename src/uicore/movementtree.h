@@ -356,7 +356,9 @@ namespace btui {
      * other as the player takes them, so their moves add up. Of ways of as
      * many moves, one that takes every piece apart, then the first. The
      * stored disassembly's, with all its moves in the tree, comes before any
-     * other: a longer one only makes a detour or ends in a dead end. */
+     * other: a longer one only makes a detour or ends in a dead end. It ends
+     * where the disassembly does, though pieces that stay together may move
+     * on. */
     struct Deepest {
       std::vector<int> nodes;   ///< the way's, from the assembly down; both parts' of a split
       int end = root;           ///< its last move, as the player takes them

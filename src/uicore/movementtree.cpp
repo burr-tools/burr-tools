@@ -1082,10 +1082,13 @@ namespace btui {
       } else {
         w.apart = n.done;
         w.onPath = n.onPath;
+        /* the stored disassembly's way goes on along itself only, and ends
+         * with it: the moves of pieces it leaves together, all of them or a
+         * split's part, are none of its */
+        const bool stored = solved && (n.onPath || (n.kind == MoveKind::Part && m_nodes[size_t(n.parent)].onPath));
         bool first = true;
         for (int c : n.children)
-          if (in[size_t(c)] && (first || (solved && way[size_t(c)].onPath != w.onPath ? way[size_t(c)].onPath
-                                                                                     : way[size_t(c)].betterThan(w)))) {
+          if (in[size_t(c)] && !(stored && !m_nodes[size_t(c)].onPath) && (first || way[size_t(c)].betterThan(w))) {
             w = way[size_t(c)];
             w.next = c;
             first = false;
@@ -1111,7 +1114,7 @@ namespace btui {
         d.end = id;
       if (way[size_t(id)].next >= 0)
         todo.push_back(way[size_t(id)].next);
-      else if (n.kind == MoveKind::Removal)
+      else if (n.kind == MoveKind::Removal && !n.children.empty() && m_nodes[size_t(n.children.front())].kind == MoveKind::Part)
         todo.insert(todo.end(), n.children.rbegin(), n.children.rend());
     }
     return d;

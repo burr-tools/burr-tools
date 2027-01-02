@@ -279,7 +279,8 @@ finds the longest way through the tree and prunes to it.
   Analyze all found was taken: 59 of PelikanBurr's 108 moves with 20,000 rows,
   and 109 moves with 250,000 -- in the last split a piece slid once before it
   came out, though it could at once. A longer way than the solution's is such a
-  detour, or a dead end.
+  detour, or a dead end. The way ends where the disassembly does: pieces it
+  leaves together (a problem's groups) add no moves, though they can move.
 - **Without one, and not analyzed yet:** Analyze all runs from the assembly
   first, as far as it goes at first (§10); Stop ends it and leaves the tree as it is,
   unpruned. A tree with moves in it already is taken as it is.
