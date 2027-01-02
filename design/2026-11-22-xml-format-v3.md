@@ -167,7 +167,7 @@ The v3 `<puzzle version="3">` versions the **entire** file — both the puzzle d
 ### 2.4 Write Policy
 
 - **Phased rollout on `master` (current):**
-  - **Default Save (`puzzleSaveFormat_e::Auto`, `puzzle_c::save(path)`):** Writes v3 inside the v2 compatibility envelope **when the puzzle holds what v2 cannot keep** (`needsV3`): a paused search, on any grid (v2 has no place for its `<solverSettings>`, and it could not go on as it was started); on `bricks`, a problem whose pieces may turn (`rotations`), that has its own play and bevel, or whose search used turns; rotation moves (in a disassembly, or counted in a summary); or a measured clearance. As every loaded v3 problem on `bricks` has its own play and bevel, such a puzzle stays v3. All other puzzles (across all five grids of section 3.3) continue saving as plain v2 for now.
+  - **Default Save (`puzzleSaveFormat_e::Auto`, `puzzle_c::save(path)`):** Writes v3 inside the v2 compatibility envelope **when the puzzle holds what v2 cannot keep** (`needsV3`): a paused search, on any grid (v2 has no place for its `<solverSettings>`, and it could not go on as it was started); on `bricks`, a problem whose pieces may turn (`rotations`), that has its own play and bevel, or whose search used turns; rotation moves (in a disassembly, or counted in a summary); a measured clearance; or a difficulty. As every loaded v3 problem on `bricks` has its own play and bevel, such a puzzle stays v3. All other puzzles (across all five grids of section 3.3) continue saving as plain v2 for now.
   - **Explicit Save as v3 (`puzzleSaveFormat_e::V3` and `burrTxt -w <file> --v3`):** Forces writing v3 inside the v2 compatibility envelope for **any** puzzle, on every grid of section 3.3, allowing full end-to-end testing before v3 becomes the default.
 - **Future default:** Once v3 has been exercised across all puzzle types, flip default Save to always write v3-in-v2 with an optional explicit *Legacy v2* export where compatible.
 
@@ -530,14 +530,22 @@ Using symbolic names instead of integer table indices eliminates all dependence 
   </clearance>
   <assembly> ... </assembly>
   <disassembly> ... </disassembly>          <!-- mutually exclusive with <disassemblySummary> -->
+  <difficulty apart="true" turns="false">
+    <stage moves="98" expected="3617.25" choices="13.08" positions="20000" complete="false"/>
+    <stage moves="10" expected="12.5" choices="4" positions="87" complete="true"/>
+  </difficulty>
 </solution>
 ```
 
 - `assemblySeq`, `solutionSeq`: optional **1-based** 64-bit unsigned discovery numbers (`>= 1`; omitted if unset).
-- Child order: `<clearance>?`, `<assembly>`, `(<disassembly> | <disassemblySummary>)?` (so `<assembly>` placed-piece IDs are always defined before `<disassembly>` references them).
+- Child order: `<clearance>?`, `<assembly>`, `(<disassembly> | <disassemblySummary>)?`, `<difficulty>?` (so `<assembly>` placed-piece IDs are always defined before `<disassembly>` references them).
 - `<clearance>` (optional): physical feasibility interval bounds for this solution. Contains `<play>?` and `<bevel>?` (at least one required when `<clearance>` is present):
   - `<play lower="…" upper="…" atBevel="…"/>`: disassemblable at play `upper`, infeasible below `lower`, evaluated at bevel `atBevel`. Validates `0 <= lower <= upper < 1` and `atBevel >= 0`.
   - `<bevel lower="…" upper="…" atPlay="…"/>`: disassemblable at bevel `upper`, infeasible below `lower`, evaluated at play `atPlay`. Validates `0 <= lower <= upper < 0.5` and `0 < atPlay < 1`.
+- `<difficulty>` (optional): how hard the assembly is to take apart, as a program rated it ([2026-12-22-movements-difficulty.md](2026-12-22-movements-difficulty.md)). It needs no disassembly, and belongs to the one in the file when there is one. `apart`: every stage ends with something out. `turns`: the pieces could turn, so the rating is also of the problem's play and bevel. It has one `<stage>` or more, each up to the next piece or group out, in the order of the disassembly:
+  - `moves`: the shortest way; `expected`: the moves of someone who has to find it. Validates `expected >= moves`.
+  - `choices`: how many moves there are to choose from at a step of the shortest way, on average. Validates `choices >= 0`.
+  - `positions`: how many positions were searched; `complete`: that was everything.
 - At most one of `<disassembly>` or `<disassemblySummary>` may appear:
   - Omitting both means disassembly was not computed or not stored.
   - An empty `<disassembly/>` or `<disassemblySummary/>` denotes a verified **0-move** disassembly (valid only when the assembly contains a single placed piece or all placed pieces belong to one indivisible `<group>` of the `<goal>`).

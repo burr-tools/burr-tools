@@ -10,9 +10,13 @@ AbstractButton {
     property bool primary: false
     property bool danger: false
     property bool small: false
+    // the space beside the words, and the least width: less where a row is tight
+    property real side: 12
+    property real minWidth: 64
+    readonly property real wordsWidth: label.implicitWidth
 
     implicitHeight: small ? 26 : Theme.button
-    implicitWidth: Math.max(64, label.implicitWidth + 24)
+    implicitWidth: Math.max(root.minWidth, label.implicitWidth + 2 * root.side)
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     Accessible.name: text

@@ -58,8 +58,15 @@ QList<MoveLinesItem::Bar> MoveLinesItem::bars(void) const {
   for (qsizetype i = 0; i + 4 < m_lines.size(); i += 5) {
     const double x = m_first + m_lines[i] * m_gap;
     const int above = m_lines[i + 1], below = m_lines[i + 2], elbowTo = m_lines[i + 3];
+    if (x - 1 > m_seenTo || std::max(x, m_first + elbowTo * m_gap) + 1 < m_seenFrom)
+      continue;
     const auto wide = [](int kind) { return kind == 2 ? 2.0 : 1.0; };
     const auto colour = [this](int kind) { return kind == 2 ? m_pathColor : m_color; };
+    // most are trunks that only pass
+    if (above > 0 && above == below && elbowTo < 0) {
+      out.append({ QRectF(x - wide(above) / 2, 0, wide(above), h), colour(above) });
+      continue;
+    }
     if (above > 0)
       out.append({ QRectF(x - wide(above) / 2, 0, wide(above), middle + (elbowTo >= 0 ? wide(above) / 2 : 0)),
                    colour(above) });

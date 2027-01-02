@@ -43,6 +43,7 @@ private slots:
   void keyedRowsInsertAndRemoveWhereTheyStand();
   void keyedRowsOutOfOrderFallBackToPositions();
   void rowsGoAndComeAtTheirPlaces();
+  void lazyRowsAreMadeWhenAskedFor();
 };
 
 #endif

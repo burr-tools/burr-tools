@@ -1073,6 +1073,141 @@ TEST_CASE("undo: only a restore that changes a problem's pieces takes its search
   }
 }
 
+TEST_CASE("solution: how hard it is to take apart is saved with it, and goes with its disassembly", "[problem][difficulty]") {
+  SolvingFixture f = makeSolvingFixture(1, 1);
+  const gridType_c & gt = *f.puzzle->getGridType();
+  f.problem->addSolution(assemblyAtX(gt, { 0, 1 }));
+  f.problem->addSolution(assemblyAtX(gt, { 3, 0 }));
+  f.problem->finishedSolving();
+
+  solution_c * s = f.problem->getSavedSolution(0);
+  CHECK_FALSE(s->getDifficulty());
+  CHECK_THROWS(s->setDifficulty({}));                                              // no stage
+  CHECK_THROWS(s->setDifficulty({ true, false, { { 10, 9.5, 2, 5, true } } }));    // fewer moves than the shortest way
+  CHECK_FALSE(s->getDifficulty());
+  const solutionDifficulty_t d = { true, false, { { 98, 3617.25, 13.08, 20000, false }, { 10, 12.5, 4, 87, true } } };
+  CHECK(d.moves() == 108);
+  CHECK(d.expected() == 3629.75);
+  CHECK_FALSE(d.complete());
+  const uint64_t changes = solution_c::changeCount();
+  s->setDifficulty(d);
+  CHECK(solution_c::changeCount() == changes);      // no list is sorted by it
+
+  /* only v3 keeps it */
+  CHECK(f.puzzle->needsV3());
+  auto p = reloadEdited(*f.puzzle, [](std::string & text) {
+    CHECK(text.find("<puzzle version=\"3\">") != std::string::npos);
+  });
+  const problem_c * pr = p->getProblem(0);
+  REQUIRE(pr->getNumberOfSavedSolutions() == 2);
+  REQUIRE(pr->getSavedSolution(0)->getDifficulty());
+  CHECK(*pr->getSavedSolution(0)->getDifficulty() == d);
+  CHECK_FALSE(pr->getSavedSolution(1)->getDifficulty());
+
+  /* one made with turns, no stage complete, numbers no decimal says exactly */
+  const solutionDifficulty_t turned = { false, true, { { 0, 0, 0, 1, false }, { 3, 10.0 / 3, 0.1, 4294967295u, false } } };
+  p->getProblem(0)->setRotations(true);
+  p->getProblem(0)->setRotationModel({ 0.05, 0.04 });
+  p->getProblem(0)->getSavedSolution(1)->setDifficulty(turned);
+  auto q = reloadEdited(*p, [](std::string &) {});
+  REQUIRE(q->getProblem(0)->getSavedSolution(1)->getDifficulty());
+  CHECK(*q->getProblem(0)->getSavedSolution(1)->getDifficulty() == turned);
+
+  /* in a file, all its numbers, valid, and nothing else */
+  for (auto [from, to] : { std::pair{ " choices=\"13.08\"", "" },
+                           { "expected=\"3617.25\"", "expected=\"97\"" },
+                           { "expected=\"3617.25\"", "expected=\"nan\"" },
+                           { "choices=\"13.08\"", "choices=\"-1\"" },
+                           { "moves=\"98\"", "moves=\"-98\"" },
+                           { "apart=\"true\"", "apart=\"1\"" },
+                           { " turns=\"false\"", "" },
+                           { "<difficulty ", "<difficulty more=\"1\" " } }) {
+    INFO(from << " -> " << to);
+    CHECK_THROWS(reloadEdited(*f.puzzle, [&](std::string & text) { replaceOnce(text, from, to); }));
+  }
+  CHECK_THROWS(reloadEdited(*f.puzzle, [](std::string & text) {      // no stage
+    const size_t at = text.find("<stage "), end = text.find("</difficulty>");
+    REQUIRE(end != std::string::npos);
+    text.erase(at, end - at);
+  }));
+
+  /* a new disassembly drops it: it was another way */
+  s->setDisassembly(std::unique_ptr<separation_c>());
+  CHECK_FALSE(s->getDifficulty());
+}
+
+TEST_CASE("solution: other play or bevel drops a difficulty rated with turns", "[problem][difficulty][rotations]") {
+  const rotationGeometry::model_t model = { 0.05, 0.04 };
+  for (const auto & [other, changes] : { std::pair{ rotationGeometry::model_t{ 0.06, 0.04 }, true },    // more play
+                                         { { 0.05, 0.05 }, true },                                      // more bevel
+                                         { { 0.04, 0.04 }, true },
+                                         { { 0.05, 0.03 }, true },
+                                         { model, false } }) {
+    INFO("play " << other.play << ", bevel " << other.chamfer);
+    SolvingFixture f = makeSolvingFixture(1, 1);
+    const gridType_c & gt = *f.puzzle->getGridType();
+    f.problem->addSolution(assemblyAtX(gt, { 0, 1 }));
+    f.problem->addSolution(assemblyAtX(gt, { 3, 0 }));
+    f.problem->setRotations(true);
+    f.problem->setRotationModel(model);
+    const solutionDifficulty_t turned = { false, true, { { 3, 4.5, 2, 5, true } } };
+    const solutionDifficulty_t slid = { false, false, { { 3, 4.5, 2, 5, true } } };
+    f.problem->getSavedSolution(0)->setDifficulty(turned);
+    f.problem->getSavedSolution(1)->setDifficulty(slid);
+    f.problem->setRotationModel(other);
+    CHECK(f.problem->getSavedSolution(0)->getDifficulty().has_value() != changes);
+    // slides are the same with any play
+    CHECK(f.problem->getSavedSolution(1)->getDifficulty() == slid);
+
+    // back to the default, other pieces again
+    f.problem->getSavedSolution(0)->setDifficulty(turned);
+    f.problem->clearRotationModel();
+    CHECK_FALSE(f.problem->getSavedSolution(0)->getDifficulty());
+    CHECK(f.problem->getSavedSolution(1)->getDifficulty() == slid);
+  }
+}
+
+TEST_CASE("solution: a difficulty rated with turns goes whichever call changes the play or bevel in effect",
+          "[problem][difficulty][rotations]") {
+  SolvingFixture f = makeSolvingFixture(1, 1);
+  const gridType_c & gt = *f.puzzle->getGridType();
+  f.problem->addSolution(assemblyAtX(gt, { 0, 1 }));
+  f.problem->addSolution(assemblyAtX(gt, { 3, 0 }));
+  problem_c & pr = *f.problem;
+  const solutionDifficulty_t turned = { false, true, { { 3, 4.5, 2, 5, true } } };
+  const solutionDifficulty_t slid = { false, false, { { 3, 4.5, 2, 5, true } } };
+  pr.getSavedSolution(1)->setDifficulty(slid);
+  const auto rated = [&] { return pr.getSavedSolution(0)->getDifficulty().has_value(); };
+  REQUIRE(defaultRotationModel(true).play != defaultRotationModel(false).play);
+
+  SECTION("no model stored: turns off, the default of then stored, turns on") {
+    pr.setRotations(true);
+    pr.getSavedSolution(0)->setDifficulty(turned);
+    pr.setRotations(false);
+    pr.setRotationModel(defaultRotationModel(false));
+    pr.setRotations(true);
+    CHECK_FALSE(rated());
+  }
+  SECTION("a model stored: turns off and on change no pieces") {
+    pr.setRotations(true);
+    pr.setRotationModel({ 0.05, 0.04 });
+    pr.getSavedSolution(0)->setDifficulty(turned);
+    pr.setRotations(false);
+    pr.setRotations(true);
+    CHECK(rated());
+  }
+  SECTION("a model adopted") {
+    pr.setRotations(true);
+    pr.getSavedSolution(0)->setDifficulty(turned);
+    pr.adoptRotationModel(defaultRotationModel(true));       // stored, but the same
+    CHECK(rated());
+    pr.adoptRotationModel(rotationGeometry::model_t{ 0.05, 0.04 });
+    CHECK_FALSE(rated());
+  }
+  // slides are the same with any play
+  CHECK(pr.getSavedSolution(1)->getDifficulty() == slid);
+}
+
 TEST_CASE("solution: the measured play is saved with the solution", "[problem][rotations]") {
   SolvingFixture f = makeSolvingFixture(1, 1);
   const gridType_c & gt = *f.puzzle->getGridType();

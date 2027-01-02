@@ -165,6 +165,7 @@ Document featureDocument(void)
   second.moves.emplace_back(Slide{{"p3"}, {0, 1, 0}});
   second.exit = Exit{{"p3"}, {0, 0, -1}};
   a.disassembly = Disassembly{{first, second}};
+  a.difficulty = Difficulty{true, true, {{98, 3617.25, 13.08, 20000, false}, {10, 12.5, 4, 87, true}}};
   p.solutions.push_back(a);
 
   /* no disassembly known */

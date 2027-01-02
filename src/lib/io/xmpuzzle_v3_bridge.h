@@ -60,7 +60,8 @@ std::unique_ptr<puzzle_c> loadStreaming(std::string_view initial, std::istream &
 /** Whether the puzzle has something only a v3 file keeps (the trigger of
  *  puzzleSaveFormat_e::Auto): a paused search, whose settings v2 has no
  *  place for; on the cube grid a problem whose pieces may rotate, that has its own play and bevel, or that was searched with turns;
- *  turns in a disassembly or its summary; a measured clearance. */
+ *  turns in a disassembly or its summary; a measured clearance; a
+ *  difficulty. */
 bool needsV3(const puzzle_c & puzzle);
 
 /** Grants the bridge access to the solver classes' internals: their state

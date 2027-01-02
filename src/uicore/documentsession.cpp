@@ -323,7 +323,8 @@ namespace btui {
     long held = 0;
     for (unsigned int i = 0; i < puz->getNumberOfProblems(); i++) {
       const problem_c * pr = puz->getProblem(i);
-      held += long(pr->getNumberOfSavedSolutions()) + (pr->getSolveState() == SS_UNSOLVED ? 0 : 1);
+      held += long(pr->getNumberOfSavedSolutions()) + (pr->getSolveState() == SS_UNSOLVED ? 0 : 1) +
+              pr->getNumberOfRatedSolutions();
     }
     return held + hist->solutionsKept() + puzzleHistory_c::solutionsIn(strokeLost);
   }

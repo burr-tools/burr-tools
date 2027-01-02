@@ -1652,6 +1652,12 @@ Solution ToV3::convertSolution(const solution_c & sol, const std::vector<PieceIn
       throw FormatError("a corrupt disassembly summary");
     s.summary = std::move(sum);
   }
+  if (const auto & d = sol.getDifficulty()) {
+    Difficulty k{d->apart, d->turns, {}};
+    for (const solutionDifficulty_t::stage_t & x : d->stages)
+      k.stages.push_back({x.moves, x.expected, x.choices, x.positions, x.complete});
+    s.difficulty = std::move(k);
+  }
   return s;
 }
 
@@ -2302,6 +2308,12 @@ std::unique_ptr<solution_c> FromV3::convertSolution(const Problem & p, size_t pr
       throw FormatError(std::string("a clearance this BurrTools refuses: ") + e.what());
     }
   }
+  if (sol.difficulty) {
+    solutionDifficulty_t d{sol.difficulty->apart, sol.difficulty->turns, {}};
+    for (const DifficultyStage & k : sol.difficulty->stages)
+      d.stages.push_back({k.moves, k.expected, k.choices, k.positions, k.complete});
+    s->setDifficulty(std::move(d));
+  }
   return s;
 }
 
@@ -2505,7 +2517,7 @@ bool needsV3(const puzzle_c & puzzle)
       return true;
     for (unsigned int s = 0; s < pr.getNumberOfSavedSolutions(); s++) {
       const solution_c * sol = pr.getSavedSolution(s);
-      if (sol->getPlay() || hasRotationData(sol->getDisassembly()))
+      if (sol->getPlay() || sol->getDifficulty() || hasRotationData(sol->getDisassembly()))
         return true;
       if (const auto * info = dynamic_cast<const separationInfo_c *>(sol->getDisassemblyInfo()))
         if (info->hasTurns())

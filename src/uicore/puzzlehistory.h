@@ -165,7 +165,8 @@ public:
   keep_e keepDiscarded(discarded_t && d);
 
   /** What the records hold, counted as DocumentSession counts a problem's:
-   *  its saved solutions, and one for a search state past unsolved. */
+   *  its saved solutions, one more for each that is rated (getDifficulty),
+   *  and one for a search state past unsolved. */
   static long solutionsIn(const discarded_t & d);
   /** The same over every step's kept records: an undo or redo moves them
    *  between the steps and the problems, and loses none. */

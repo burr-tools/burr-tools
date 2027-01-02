@@ -1151,6 +1151,22 @@ Solution Reader::solution(pugi::xml_node n)
     dc.end();
     s.summary = std::move(sum);
   }
+  if (auto d = c.opt("difficulty")) {
+    attrs(d, {"apart", "turns"});
+    Difficulty k;
+    k.apart = boolean(d, "apart", req(d, "apart"));
+    k.turns = boolean(d, "turns", req(d, "turns"));
+    Children dc(*this, d);
+    for (auto x : dc.many("stage")) {
+      attrs(x, {"moves", "expected", "choices", "positions", "complete"});
+      k.stages.push_back({uint32(x, "moves", req(x, "moves")), number(x, "expected", req(x, "expected")),
+                          number(x, "choices", req(x, "choices")), uint32(x, "positions", req(x, "positions")),
+                          boolean(x, "complete", req(x, "complete"))});
+      Children(*this, x).end();
+    }
+    dc.end();
+    s.difficulty = std::move(k);
+  }
   c.end();
   return s;
 }
@@ -1701,6 +1717,13 @@ void Validator::validateSolution(const Problem & p, const Solution & s, size_t s
         bv && !(std::isfinite(bv->lower) && std::isfinite(bv->upper) && std::isfinite(bv->atPlay) &&
                 0 <= bv->lower && bv->lower <= bv->upper && bv->upper < 0.5 && bv->atPlay > 0 && bv->atPlay < 1))
       fail(sctx, "<bevel> needs 0 <= lower <= upper < 0.5 and 0 < atPlay < 1");
+  }
+  if (s.difficulty) {
+    if (s.difficulty->stages.empty())
+      fail(sctx, "<difficulty> needs a <stage>");
+    for (const DifficultyStage & k : s.difficulty->stages)
+      if (!(std::isfinite(k.expected) && k.expected >= k.moves && std::isfinite(k.choices) && k.choices >= 0))
+        fail(sctx, "a <stage> needs expected >= moves and choices >= 0");
   }
   assembly(p, s.assembly, sctx);
   if (s.disassembly && s.summary)
@@ -2268,6 +2291,19 @@ void Writer::solution(pugi::xml_node parent, const Solution & s)
   } else if (s.summary) {
     auto d = x.append_child("disassemblySummary");
     summary(d, s.summary->exits);
+  }
+  if (s.difficulty) {
+    auto d = x.append_child("difficulty");
+    attr(d, "apart", s.difficulty->apart ? "true" : "false");
+    attr(d, "turns", s.difficulty->turns ? "true" : "false");
+    for (const DifficultyStage & k : s.difficulty->stages) {
+      auto e = d.append_child("stage");
+      attr(e, "moves", std::to_string(k.moves));
+      attr(e, "expected", fmtDouble(k.expected));
+      attr(e, "choices", fmtDouble(k.choices));
+      attr(e, "positions", std::to_string(k.positions));
+      attr(e, "complete", k.complete ? "true" : "false");
+    }
   }
 }
 

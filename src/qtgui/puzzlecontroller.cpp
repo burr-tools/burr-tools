@@ -773,7 +773,8 @@ void PuzzleController::clearHoleLimit(void) {
 
 /* Whether pieces may rotate changes how the problem is solved from now on,
  * not what it holds: its solutions stay (those found with turns are as
- * sound without them), so the edit is a plain one. */
+ * sound without them), so the edit is a plain one. Only a difficulty rated
+ * for the default play and bevel goes, as those change with it. */
 void PuzzleController::setRotation(bool on) {
   const int problem = m_problem;
   if (apply([=](puzzle_c & p) { return btui::setRotations(p, problem, on); }))

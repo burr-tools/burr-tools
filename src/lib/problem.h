@@ -449,8 +449,11 @@ public:
    *  or a smaller bevel, which adds material) the disassemblies that turn
    *  are dropped (their assemblies stay): their turns were only proven for
    *  the old pieces. A disassembly kept only as information cannot tell
-   *  whether it turns and stays. */
+   *  whether it turns and stays. A difficulty rated with turns goes either
+   *  way: it counted the old pieces' turns. */
   void piecesChanged(bool tighter);
+  /** drop the difficulties rated with turns */
+  void dropTurnDifficulties(void);
   /** whether piecesChanged drops this problem's search state: it has one
    *  (solving or solved) and it was not found with rotation moves off, or
    *  which mode found it is unknown (a file without the problem's
@@ -462,7 +465,10 @@ public:
    *  whenever it is asked to (rotationContextFor), as burrTxt -R and
    *  Python's solve(rotations=...) do. Cube grids only. */
   bool getRotations(void) const { return rotations; }
-  void setRotations(bool on) { rotations = on; }
+  /** Keeps the solutions and the search: turns found stay sound without
+   *  them. Where no model is stored the default play and bevel change with
+   *  it (defaultRotationModel), and a difficulty rated with turns goes. */
+  void setRotations(bool on);
 
   /** The pieces' play and bevel (rotationGeometry::model_t) the turns are
    *  checked for, unset for the default (rotationSettings_t::model, see
@@ -477,8 +483,9 @@ public:
   /** back to the default model, an edit like setRotationModel */
   void clearRotationModel(void);
   /** the model as loaded or restored, without piecesChanged: for the file
-   *  loader and the undo history's snapshots */
-  void adoptRotationModel(const std::optional<rotationGeometry::model_t> & model) { rotationModel = model; }
+   *  loader and the undo history's snapshots. A difficulty rated with turns
+   *  for another model goes all the same. */
+  void adoptRotationModel(const std::optional<rotationGeometry::model_t> & model);
   /** how many disassemblies setRotationModel(model) drops: those that turn,
    *  when the model is tighter */
   unsigned int droppedByRotationModel(const rotationGeometry::model_t & model) const;
@@ -657,6 +664,8 @@ public:
   unsigned long getUsedTime(void) const { bt_assert(solveState.load() != SS_UNSOLVED); return usedTime.load(); }
   /** get number of solutions that were stored */
   unsigned int getNumberOfSavedSolutions(void) const { return solutions.size(); }
+  /** how many of them have a difficulty (solution_c::getDifficulty) */
+  unsigned int getNumberOfRatedSolutions(void) const;
 
   /** A front end starts a solver run that disassembles, with this rotation
    *  mode (ROTATION_OFF without rotation moves). The first run of a fresh

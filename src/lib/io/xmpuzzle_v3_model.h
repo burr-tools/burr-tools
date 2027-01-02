@@ -304,6 +304,22 @@ struct DisassemblySummary {
   std::vector<SummaryExit> exits;   ///< empty: a 0-move disassembly
 };
 
+/** One stage of a Difficulty: up to the next piece or group out. */
+struct DifficultyStage {
+  unsigned int moves = 0;              ///< the shortest way
+  double expected = 0;                 ///< the moves of someone who has to find it; at least `moves`
+  double choices = 0;                  ///< to choose from at a step of it, on average
+  unsigned int positions = 0;          ///< searched
+  bool complete = false;               ///< everything was searched
+};
+
+/** How hard the assembly is to take apart. */
+struct Difficulty {
+  bool apart = false;                  ///< every stage ends with something out
+  bool turns = false;                  ///< the pieces could turn
+  std::vector<DifficultyStage> stages; ///< at least one
+};
+
 struct Solution {
   std::optional<std::uint64_t> assemblySeq;
   std::optional<std::uint64_t> solutionSeq;
@@ -312,6 +328,7 @@ struct Solution {
   /** at most one of the two */
   std::optional<Disassembly> disassembly;
   std::optional<DisassemblySummary> summary;
+  std::optional<Difficulty> difficulty;
 };
 
 /** The one problem type of version 3: the pieces make a shape and are then

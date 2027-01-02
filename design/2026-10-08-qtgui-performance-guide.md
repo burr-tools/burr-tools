@@ -5,7 +5,8 @@
 is reworked and measured on Windows; macOS and Linux have a plan (below).
 Rendering and interaction: P1, P2.2, P2.4, P2.5, P2.7 and the cheap half of
 P2.1 are done; the rest of P2 (P2.1's cheaper sort, P2.3, P2.6) and P3 is
-open. The checks under "Measuring" exist.
+open. "The frame budget" says what may still miss a frame. The checks under
+"Measuring" exist.
 **Scope:** `src/qtgui`, `src/uicore`, the QML module `BurrTools.Ui`.
 
 How to use this guide: measure first ("Measuring"); the start-up section
@@ -392,11 +393,29 @@ Qt CI job builds with `-Ddxbc=enabled`, so its build has DXBC and its D3D11
 `TestRender::theShadersCarryEveryGraphicsApi` (DXBC exactly when the build
 says so). Qt Quick's own shaders stay as the Qt build packaged them.
 
+### The frame budget: what can still miss a frame
+
+At 60 Hz a frame has 16.7 ms, at 144 Hz 6.9 ms. After P2.2 the usual sizes
+fit with room; these do not, or not on a slow machine. In the order they are
+worth doing:
+
+| | What misses | Today | Way out |
+| :--- | :--- | ---: | :--- |
+| 1 | A shape's mesh, built on the GUI thread | 10–13 ms at 50³, growing with the shape | Build it on a worker and keep showing the last one (P3, "Meshes built off the GUI thread"). The only way that bounds the frame for any size; the picture is then a frame or two behind the stroke for large shapes. |
+| 2 | The same, for a stroke | all of the shape for one cell | Rebuild only the layers (or 8³ blocks) the stroke touched. Makes a stroke's cost independent of the shape, on any thread. |
+| 3 | Sorting translucent triangles while the view turns | 5.35 ms at 80k triangles | P2.1's cheaper sort. |
+| 4 | Laying out the Movements tree's rows | 70–100 ms at 20,000 rows, paced to every 150 ms or more | Insert the new rows instead of making the list again. |
+| 5 | Animation steps off the display's beat | a 16 ms timer | P2.3. Not slow, but uneven. |
+| 6 | Uploading the vertices | 64 B each | Indexed, smaller vertices (P3), and for the Solver a transform per piece on the GPU: a moved piece then uploads a matrix, not its vertices. |
+
+No 1 is what a promise of "never" needs: every other item lowers the cost,
+only that one takes it off the frame.
+
 ### P3 — later
 
 | Item | Where | Problem | Approach |
 | :--- | :--- | :--- | :--- |
-| Indexed, smaller vertices | `uicore/scenemesh`, `scenerenderer` | Plain triangles at 56 B per vertex: ~336 B per square face. | An index buffer (−26 %); `Half`/`UNormByte` formats for normal, cell and edge (56 → ~40 B). |
+| Indexed, smaller vertices | `uicore/scenemesh`, `scenerenderer` | Plain triangles at 64 B per vertex: ~384 B per square face. | An index buffer (−26 %); `Half`/`UNormByte` formats for normal, cell and edge (64 → ~40 B). |
 | Meshes built off the GUI thread | `ViewportController::buildMesh` | Large shapes block the window while building; at start-up the mesh follows the workspace (~50 ms of app ready). | `QtConcurrent` with the revision as the result's key; the view keeps the last mesh meanwhile. |
 | Finer change signals | `SettingsController`, `Theme` | One `changed` for 15+ settings and the whole theme: every binding re-evaluates on any change. | A signal per property (or per group: view, theme, general). |
 | A command model | `CommandMenu.qml`, `CommandController` | Every menu item's enabled/checked binds to one global revision: any change re-evaluates ~80 bindings. | A `QAbstractListModel` of commands (or one QObject per command) with its own change signals. |

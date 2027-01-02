@@ -31,6 +31,7 @@
 #include <stdlib.h>
 
 #include <atomic>
+#include <cmath>
 
 namespace {
 
@@ -41,6 +42,13 @@ bool validPlay(const solutionPlay_t & p) {
   return p.lower >= 0 && p.lower <= p.upper && p.upper < 1 && p.bevel >= 0 &&
          (!p.hasBevel || (p.bevelLower >= 0 && p.bevelLower <= p.bevelUpper && p.bevelUpper < 0.5 &&
                           p.bevelPlay > 0 && p.bevelPlay < 1));
+}
+
+bool validDifficulty(const solutionDifficulty_t & d) {
+  for (const solutionDifficulty_t::stage_t & s : d.stages)
+    if (!std::isfinite(s.expected) || s.expected < s.moves || !std::isfinite(s.choices) || s.choices < 0)
+      return false;
+  return !d.stages.empty();
 }
 
 }
@@ -199,6 +207,7 @@ void solution_c::setDisassembly(separation_c * sep)
   tree.reset(sep);
   treeInfo.reset();
   play.reset();
+  difficulty.reset();
 }
 
 void solution_c::setDisassembly(std::unique_ptr<separation_c> sep)
@@ -207,6 +216,7 @@ void solution_c::setDisassembly(std::unique_ptr<separation_c> sep)
   tree = std::move(sep);
   treeInfo.reset();
   play.reset();
+  difficulty.reset();
 }
 
 void solution_c::setPlay(const solutionPlay_t & p)
@@ -217,6 +227,37 @@ void solution_c::setPlay(const solutionPlay_t & p)
   play = p;
 }
 
+unsigned int solutionDifficulty_t::moves(void) const {
+  unsigned int n = 0;
+  for (const stage_t & s : stages)
+    n += s.moves;
+  return n;
+}
+
+double solutionDifficulty_t::expected(void) const {
+  double n = 0;
+  for (const stage_t & s : stages)
+    n += s.expected;
+  return n;
+}
+
+bool solutionDifficulty_t::complete(void) const {
+  for (const stage_t & s : stages)
+    if (!s.complete)
+      return false;
+  return !stages.empty();
+}
+
+double solutionDifficulty_t::feelsLike(unsigned int moves, double expected) {
+  return moves == 0 ? 0 : moves * (1 + std::log10(expected / moves));
+}
+
+void solution_c::setDifficulty(solutionDifficulty_t d)
+{
+  if (!validDifficulty(d))
+    bt_te("solution_c::setDifficulty: needs a stage, and expected at least the moves in each");
+  difficulty = std::move(d);
+}
 
 void solution_c::removePieces(unsigned int start, unsigned int count)
 {
@@ -242,5 +283,6 @@ size_t solution_c::memoryBytes(void) const {
   if (assembly) bytes += assembly->memoryBytes();
   if (tree) bytes += tree->memoryBytes();
   if (treeInfo) bytes += treeInfo->memoryBytes();
+  if (difficulty) bytes += difficulty->stages.capacity() * sizeof(solutionDifficulty_t::stage_t);
   return bytes;
 }

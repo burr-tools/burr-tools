@@ -26,6 +26,8 @@
 #include <QQuickItem>
 #include <QtQml/qqmlregistration.h>
 
+#include <limits>
+
 /* A row's lines in the Movements tree, all of them in one item: the tree's,
  * from a state to its moves (`lines`), or the loops' arrows in their lanes
  * (`loops`); btui::MoveLine and MoveLoopLine flattened, five numbers each, as
@@ -45,6 +47,10 @@ class MoveLinesItem : public QQuickItem {
   /* the first column's or lane's centre, and from one to the next */
   Q_PROPERTY(double first READ first WRITE setFirst NOTIFY changed FINAL)
   Q_PROPERTY(double gap READ gap WRITE setGap NOTIFY changed FINAL)
+  /* what of the lines can be seen, from `seenFrom` to `seenTo` in the item: a deep
+   * tree is several cards wide, and what is beside the card is not drawn */
+  Q_PROPERTY(double seenFrom READ seenFrom WRITE setSeenFrom NOTIFY changed FINAL)
+  Q_PROPERTY(double seenTo READ seenTo WRITE setSeenTo NOTIFY changed FINAL)
   Q_PROPERTY(QColor color READ color WRITE setColor NOTIFY changed FINAL)
   Q_PROPERTY(QColor pathColor READ pathColor WRITE setPathColor NOTIFY changed FINAL)
   /* the loop drawn strong; the others are faint */
@@ -62,6 +68,10 @@ public:
   void setFirst(double v) { set(m_first, v); }
   double gap(void) const { return m_gap; }
   void setGap(double v) { set(m_gap, v); }
+  double seenFrom(void) const { return m_seenFrom; }
+  void setSeenFrom(double v) { set(m_seenFrom, v); }
+  double seenTo(void) const { return m_seenTo; }
+  void setSeenTo(double v) { set(m_seenTo, v); }
   QColor color(void) const { return m_color; }
   void setColor(const QColor & v) { set(m_color, v); }
   QColor pathColor(void) const { return m_pathColor; }
@@ -99,6 +109,7 @@ private:
 
   QList<int> m_lines, m_loops;
   double m_first = 0, m_gap = 0;
+  double m_seenFrom = 0, m_seenTo = std::numeric_limits<double>::infinity();
   QColor m_color, m_pathColor;
   int m_litLoop = -1;
 };
