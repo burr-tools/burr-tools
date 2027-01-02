@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 312" width="460" height="312" font-family="system-ui, sans-serif" font-size="14">
+<title>Play and bevel of the cubes</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>
+<rect x="30" y="56" width="200" height="200" fill="none" stroke="#7d7461" stroke-dasharray="5 5"/>
+<rect x="230" y="56" width="200" height="200" fill="none" stroke="#7d7461" stroke-dasharray="5 5"/>
+<polygon points="84.0,78.0 176.0,78.0 208.0,110.0 208.0,202.0 176.0,234.0 84.0,234.0 52.0,202.0 52.0,110.0" fill="#3a3226" stroke="#f2ead9" stroke-width="2"/>
+<polygon points="284.0,78.0 376.0,78.0 408.0,110.0 408.0,202.0 376.0,234.0 284.0,234.0 252.0,202.0 252.0,110.0" fill="#3a3226" stroke="#f2ead9" stroke-width="2"/>
+<line x1="209.0" y1="156.0" x2="251.0" y2="156.0" stroke="#f0a832" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="230" y="146.0" fill="#f0a832" text-anchor="middle">play</text>
+<line x1="176.0" y1="66.0" x2="208.0" y2="66.0" stroke="#f0a832" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<line x1="176.0" y1="60.0" x2="176.0" y2="75.0" stroke="#f0a832"/>
+<line x1="208.0" y1="60.0" x2="208.0" y2="110.0" stroke="#f0a832" stroke-dasharray="3 3"/>
+<text x="192.0" y="56.0" fill="#f0a832" text-anchor="middle">bevel</text>
+<line x1="30" y1="274" x2="230" y2="274" stroke="#b3a78e" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="130.0" y="296" fill="#b3a78e" text-anchor="middle">grid cell = 1 cube size</text>
+<text x="330.0" y="296" fill="#7d7461" text-anchor="middle">(play and bevel enlarged)</text>
+</svg>
