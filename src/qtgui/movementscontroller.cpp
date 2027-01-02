@@ -353,6 +353,7 @@ void MovementsController::startTables(const rotationTablesJob_c & job) {
 }
 
 void MovementsController::tablesBuilt(void) {
+  const LogInBackground background;
   if (!m_build)
     return;
   m_build->worker.join();
@@ -916,6 +917,7 @@ void MovementsController::waitForSearch(void) {
 }
 
 void MovementsController::stepDone(void) {
+  const LogInBackground background;
   /* most states take microseconds, a trip through the event queue up to a
    * frame: Analyze all takes as many as fit in a slice, and a long one
    * hands back by its call */

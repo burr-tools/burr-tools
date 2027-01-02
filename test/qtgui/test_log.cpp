@@ -672,6 +672,33 @@ void TestLog::whatAnInputDidTakesItsDetails() {
   QVERIFY2(f.last().source.empty() && !f.last().byInput, f.all());
 }
 
+void TestLog::whatEndsByItselfNamesNoInput() {
+  // a search and an analysis that end while a button is held
+  InputFixture f;
+  f.loadBurr();
+  f.app->inputLog()->flush();
+  const int inputs = f.inputs();
+  const auto endsDuringAPress = [&](const char * words) {
+    f.press();
+    QVERIFY(QTest::qWaitFor([&] { return !f.app->document()->busy(); }, kTimeout));
+    f.release();
+    const LogEntry * e = f.entry(words);
+    QVERIFY2(e, f.all());
+    QVERIFY2(e->source.empty() && !e->byInput, f.all());
+    QCOMPARE(f.inputs(), inputs);
+  };
+  f.solver()->setDisassemble(false);
+  f.solver()->start();
+  QVERIFY(f.solver()->solving());
+  endsDuringAPress("Search 1 finished");
+  f.solver()->analyse(QStringLiteral("all"));
+  QVERIFY(f.app->document()->busy());
+  endsDuringAPress("Analysis 1 finished");
+  // what the input itself does is still its
+  f.click([&] { f.app->shapes()->addShape(); });
+  QCOMPARE(QString::fromStdString(f.last().source), QStringLiteral("Click"));
+}
+
 void TestLog::theSameRefusalAgainIsCounted() {
   InputFixture f;
   const int inputs = f.inputs();

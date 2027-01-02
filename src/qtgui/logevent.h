@@ -44,4 +44,19 @@ void logDetail(int entry, const QString & name, const QString & value);
  * next undo, which takes back something else or nothing, says so. */
 void logNoUndo(int entry);
 
+class LogController;
+
+/* While one lives, what is logged names no input as its cause: for what
+ * goes on by itself and ends whenever it does -- a search, an export -- at a
+ * timer or a worker's call, whatever is pressed then. */
+class LogInBackground {
+public:
+  LogInBackground();
+  ~LogInBackground();
+  LogInBackground(const LogInBackground &) = delete;
+  LogInBackground & operator=(const LogInBackground &) = delete;
+private:
+  LogController * m_log;
+};
+
 #endif

@@ -791,6 +791,7 @@ void SolverController::stopAnalysis(void) {
 }
 
 void SolverController::poll(void) {
+  const LogInBackground background;
   guarded([&] {
     if (m_thread) {
       const unsigned a = m_thread->currentAction();

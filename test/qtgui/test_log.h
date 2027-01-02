@@ -58,6 +58,7 @@ private slots:
   void theListFollowsTheLog();
   void aFullLogKeepsItsListAndSelection();
   void whatAnInputDidTakesItsDetails();
+  void whatEndsByItselfNamesNoInput();
   void theSameRefusalAgainIsCounted();
   void anErrorNamesTheInput();
   void aSecondInputTakesOverTheEditItAddsTo();

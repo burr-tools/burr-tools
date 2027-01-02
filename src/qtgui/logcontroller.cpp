@@ -92,6 +92,16 @@ void logNoUndo(int entry) {
     log->noUndo((unsigned long long)(entry));
 }
 
+LogInBackground::LogInBackground() : m_log(theLog()) {
+  if (m_log)
+    m_log->setInBackground(true);
+}
+
+LogInBackground::~LogInBackground() {
+  if (m_log)
+    m_log->setInBackground(false);
+}
+
 // --- the model --------------------------------------------------------------------
 
 LogModel::LogModel(const btui::EventLog & log, QObject * parent) : QAbstractListModel(parent), m_log(log) {}
@@ -401,8 +411,8 @@ bool LogController::copyShown(void) {
 unsigned long long LogController::add(LogEntry e) {
   e.timeMs = QDateTime::currentMSecsSinceEpoch();
   const bool input = e.category == LogCategory::Input;
-  if (e.source.empty() && !input && !m_cause.isEmpty()) {
-    e.source = m_cause.toStdString();
+  if (e.source.empty() && !input && !cause().isEmpty()) {
+    e.source = cause().toStdString();
     e.byInput = true;
   }
   const bool byInput = e.byInput;
@@ -503,7 +513,7 @@ void LogController::refused(const QString & text) {
   e.category = LogCategory::Messages;
   e.level = LogLevel::Warning;
   e.text = text.toStdString();
-  if (m_cause.isEmpty())
+  if (cause().isEmpty())
     e.source = refusedSource().toStdString();
   add(std::move(e));
 }
@@ -512,7 +522,7 @@ void LogController::internalError(const std::exception & e, const QString & resc
   LogEntry l;
   l.category = LogCategory::Messages;
   l.level = LogLevel::Error;
-  if (m_cause.isEmpty())
+  if (cause().isEmpty())
     l.source = tr("Internal error").toStdString();
   const std::string what = QString::fromLocal8Bit(e.what()).toStdString();
   l.text = tr("Internal error: %1").arg(q(what).section(QLatin1Char('\n'), 0, 0)).toStdString();
@@ -597,13 +607,13 @@ void LogController::logEdit(const btui::PuzzleDiff & d, unsigned long long step,
     if (amend(s.entry, [&](LogEntry & e) {
           fill(e);
           e.timeMs = now;
-          if (!m_cause.isEmpty()) {
-            e.source = m_cause.toStdString();
+          if (!cause().isEmpty()) {
+            e.source = cause().toStdString();
             e.byInput = true;
           }
         })) {
       s.text = m_log.find(s.entry)->text;
-      if (!m_cause.isEmpty())
+      if (!cause().isEmpty())
         m_effects.push_back(s.entry);
       setFresh(s.entry);
       return;

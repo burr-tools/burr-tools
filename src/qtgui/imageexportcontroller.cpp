@@ -24,6 +24,7 @@
 #include "documentcontroller.h"
 #include "guarded.h"
 #include "localpath.h"
+#include "logevent.h"
 #include "offscreenrenderer.h"
 #include "pipelinecache.h"
 #include "settingscontroller.h"
@@ -528,6 +529,7 @@ void ImageExportController::stop(const QString & text) {
 }
 
 void ImageExportController::step(void) {
+  const LogInBackground background;
   try {
     if (m_phase == Phase::Measure) {
       const QImage img = drawPicture(m_jobs[m_next], kMeasureHeight, 1);

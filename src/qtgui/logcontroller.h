@@ -199,6 +199,8 @@ public:
   /* what the edits from now on came from: the key or click being handled
    * (InputLog); empty outside one */
   void setCause(const QString & cause) { m_cause = cause; }
+  /* ... and nothing of it while this is on (LogInBackground); nests */
+  void setInBackground(bool on) { m_background += on ? 1 : -1; }
   /* the entries made or changed from here on that the cause is the source
    * of: what an input did. takeEffects() hands them over and starts anew. */
   std::vector<unsigned long long> takeEffects(void);
@@ -227,6 +229,7 @@ signals:
 
 private:
 
+  QString cause(void) const { return m_background > 0 ? QString() : m_cause; }
   void refreshCounts(void);
   void refreshDetails(void);
   void applyFilter(const btui::LogFilter & f);
@@ -271,6 +274,7 @@ private:
   unsigned long long m_fresh = 0;
   unsigned long long m_permanent = 0;
   QString m_cause;
+  int m_background = 0;
   std::vector<unsigned long long> m_effects;
 };
 

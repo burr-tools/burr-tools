@@ -87,6 +87,9 @@ can reach without knowing `App`.
   as the window calls it ("Shapes › S3 › Rename", `btui::controlPlace`): the
   names in the code are never shown. A click on no control, with no
   effect, leaves no line.
+- What ends by itself -- a search, an analysis, Movements, an image export, a
+  check for updates -- names no input, whatever is pressed meanwhile
+  (`LogInBackground`).
 - The same entry again, right after, is counted (×3), not repeated.
 - 20 000 entries are kept, in memory only; then the oldest inputs go first.
 - A warning raised by the panel's own QML is not logged, and Qt's messages are
