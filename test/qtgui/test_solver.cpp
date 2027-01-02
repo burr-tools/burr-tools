@@ -36,8 +36,10 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 
@@ -1998,6 +2000,93 @@ void TestSolver::anAnalysisTurnsPiecesWhereTheyMayRotate() {
   QVERIFY(pr.getSavedSolution(0)->getDisassembly() != nullptr);
   QVERIFY(pr.getSavedSolution(0)->getDisassembly()->sumRotations() > 0);
   QCOMPARE(s->playerState(), int(SolverController::Playable));
+}
+
+namespace {
+  /* a copy of the turning file whose problem stores no play and bevel and
+   * whose pieces only slide, its assembly kept without its disassembly */
+  QString slidingCopy(const QTemporaryDir & dir) {
+    const QString path = dir.filePath(QStringLiteral("sliding.xmpuzzle"));
+    const auto p = puzzle_c::load("test/data/turning-disassembly.xmpuzzle");
+    problem_c & pr = *p->getProblem(0);
+    pr.getSavedSolution(0)->setDisassembly(nullptr);
+    pr.setRotations(false);
+    pr.adoptRotationModel(std::nullopt);
+    p->save(std::filesystem::path(path.toStdString()));
+    return path;
+  }
+}
+
+void TestSolver::anAnalysisWithTurnsStoresThePiecesItCheckedThemFor() {
+  /* the turns an analysis finds are proven for one play and bevel: the
+   * problem stores them, as a solve's does, so that the file names them and
+   * an undo that makes the pieces slide again asks, and drops, what turns */
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(slidingCopy(dir)));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  DocumentController * d = app.document();
+  s->selectProblem(0);
+  const problem_c & pr = *d->session().puzzle().getProblem(0);
+  QVERIFY(!pr.getRotationModel());
+
+  // an analysis that only slides says nothing of the pieces
+  s->selectRow(0);
+  s->analyse(QStringLiteral("current"));
+  QVERIFY(QTest::qWaitFor([&] { return !s->analysing(); }, kSolveTimeout));
+  QVERIFY(!pr.getRotationModel());
+  QVERIFY(!pr.getRotations());
+
+  app.puzzle()->refresh();
+  app.puzzle()->setRotation(true);
+  QVERIFY(s->rotates());
+  s->setDisassemble(false);                       // the list shows it, apart or not
+  s->selectRow(0);
+  s->analyse(QStringLiteral("current"));
+  QVERIFY(QTest::qWaitFor([&] { return !s->analysing(); }, kSolveTimeout));
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly() != nullptr);
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly()->sumRotations() > 0);
+  QVERIFY(pr.getRotationModel());
+  QCOMPARE(pr.getRotationModel()->play, turnModel.play);
+  QCOMPARE(pr.getRotationModel()->chamfer, turnModel.chamfer);
+
+  QSignalSpy asked(d, &DocumentController::turnsDropRequested);
+  d->undo();
+  QCOMPARE(asked.count(), 1);
+  QCOMPARE(asked.last().at(0).toString(), QStringLiteral("Drop 1 disassembly?"));
+  QVERIFY(pr.getRotations());                     // nothing yet
+  d->resolveTurnsDrop(true);
+  QVERIFY(!pr.getRotations());
+  QCOMPARE(rotationModelOf(pr).play, slideModel.play);
+  QVERIFY(pr.getSavedSolution(0)->getDisassembly() == nullptr);
+}
+
+void TestSolver::aContinueAfterPrepareStoresThePiecesItsTurnsAreFor() {
+  // Prepare disassembles nothing and stores none; the Continue after it does
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(slidingCopy(dir)));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  app.puzzle()->refresh();
+  app.puzzle()->setRotation(true);
+  const problem_c & pr = *app.document()->session().puzzle().getProblem(0);
+  s->setDisassemble(true);
+  s->prepare();
+  QVERIFY(QTest::qWaitFor([&] { return !s->solving(); }, kSolveTimeout));
+  QVERIFY(s->canContinue());
+  QVERIFY(!pr.getRotationModel());
+  s->resume();
+  QVERIFY(s->solving());
+  QVERIFY(QTest::qWaitFor([&] { return !s->solving(); }, kSolveTimeout));
+  QCOMPARE(pr.getSolveState(), SS_SOLVED);
+  QVERIFY(pr.getRotationModel());
+  QCOMPARE(pr.getRotationModel()->play, turnModel.play);
+  QCOMPARE(pr.getRotationModel()->chamfer, turnModel.chamfer);
 }
 
 void TestSolver::theMovesSayTheTurnsAndThePlay() {

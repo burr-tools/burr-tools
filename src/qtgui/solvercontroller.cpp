@@ -579,20 +579,21 @@ void SolverController::run(bool fresh, bool prepareOnly) {
         target->removeAllSolutions();
         for (unsigned i = 0; i < p.getNumberOfShapes(); i++)
           p.getShape(i)->initHotspot();
-        /* a solve with turns stores the model it uses, so the file says
-         * which pieces its disassemblies are for (legacy cb_BtnStart) */
-        if (!prepareOnly && (par.flags & solveThread_c::PAR_ROTATION_MOVES))
-          storeSolveRotationModel(*target, settings->rotation);
       });
       m_cannot.erase(m_problem);
       m_hasSelection = false;
     }
-    /* which rotation search the results come from, so that the Activity
-     * can say when the choice differs; Prepare disassembles nothing, the
-     * Continue after it records its own */
+    /* a run with turns stores the model it uses, so the file says which
+     * pieces its disassemblies are for (legacy cb_BtnStart); and which
+     * rotation search the results come from, so that the Activity can say
+     * when the choice differs. Prepare disassembles nothing, the Continue
+     * after it records its own */
     if (!prepareOnly && disassembles)
       m_doc->editResults([&](puzzle_c & p) {
-        p.getProblem(unsigned(m_problem))->noteSolveRotationMode(btui::rotationMode(m_options, rotates()));
+        problem_c & solved = *p.getProblem(unsigned(m_problem));
+        if (par.flags & solveThread_c::PAR_ROTATION_MOVES)
+          storeSolveRotationModel(solved, settings->rotation);
+        solved.noteSolveRotationMode(btui::rotationMode(m_options, rotates()));
       });
     auto t = std::make_unique<solveThread_c>(*target, par.flags, *settings);
     t->setSortMethod(par.sortMethod);
@@ -1984,6 +1985,12 @@ void SolverController::analyse(const QString & which) {
     const std::optional<solverSettings_t> settings = solverSettings();
     if (!settings)
       return;
+    /* the turns it finds are proven for one play and bevel: the problem
+     * stores them, as for a solve (run). Before the worker, which reads them */
+    if (settings->rotation.mode != ROTATION_OFF && !pr->getRotationModel())
+      m_doc->editResults([&](puzzle_c & p) {
+        storeSolveRotationModel(*p.getProblem(unsigned(m_problem)), settings->rotation);
+      });
     auto a = std::make_unique<Analysis>();
     a->problem = m_problem;
     a->total = int(work.size());

@@ -501,10 +501,10 @@ rotationGeometry::model_t rotationModelOf(const problem_c & problem);
  *  turn, slideModel when none of them turns, none when they differ. */
 std::optional<rotationGeometry::model_t> shapeRotationModel(const puzzle_c & puzzle, unsigned int shape);
 
-/** A solve that turns pieces stores the model it checks them for when the
- *  problem has none, so that a saved file says which pieces its
+/** A solve or an analysis that turns pieces stores the model it checks them
+ *  for when the problem has none, so that a saved file says which pieces its
  *  disassemblies are for, and marks the problem's pieces as turning
- *  (problem_c::setRotations). The front ends call it before such a solve. */
+ *  (problem_c::setRotations). The front ends call it before they start one. */
 void storeSolveRotationModel(problem_c & problem, const rotationSettings_t & settings);
 
 /** For an STL export dialog: whether the exporter's bevel and offset make
