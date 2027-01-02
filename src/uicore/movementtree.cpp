@@ -1155,6 +1155,13 @@ namespace btui {
     return d;
   }
 
+  bool MovementTree::complete(void) const {
+    for (int id = 0; id < idLimit(); id++)
+      if (isState(id) && !m_nodes[size_t(id)].analyzed)
+        return false;
+    return true;
+  }
+
   // --- the stored disassembly ---------------------------------------------------------------------
 
   std::string separationText(const separation_c & s) {

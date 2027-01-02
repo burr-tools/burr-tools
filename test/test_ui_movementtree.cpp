@@ -714,6 +714,29 @@ TEST_CASE("the stored disassembly's way adds no moves in a split's part that sta
   }
 }
 
+TEST_CASE("a tree is complete once every state's moves were looked for", "[ui][movements]") {
+  auto t = turningTree(false);                 // some fifty nodes
+  CHECK_FALSE(t->complete());
+  t->analyze(MovementTree::root);
+  CHECK(t->explored());
+  CHECK_FALSE(t->complete());                  // the moves' own are not known
+  t->startAll(MovementTree::root);
+  REQUIRE(t->analyzeNext());
+  REQUIRE(t->analyzeNext());
+  t->stopAll();
+  CHECK_FALSE(t->budgetReached());
+  CHECK_FALSE(t->stoppedAtRemovals());
+  CHECK_FALSE(t->complete());                  // stopped part way
+  for (int run = 0; run < 2; run++)
+    analyzeAll(*t, 5000);
+  REQUIRE_FALSE(t->budgetReached());
+  CHECK(t->complete());
+  int removed = 0;
+  t->pruneToDeepest(&removed);
+  REQUIRE(removed > 0);
+  CHECK_FALSE(t->complete());                  // what went is to be found again
+}
+
 TEST_CASE("Analyze all goes breadth first until nothing is left or the budget is reached", "[ui][movements]") {
   auto t = treeOf(pelikan());
   t->startAll(MovementTree::root, 40);

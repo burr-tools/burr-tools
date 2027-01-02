@@ -373,6 +373,8 @@ namespace btui {
     Deepest pruneToDeepest(int * removed = nullptr);
     /* whether a state's moves were ever looked for in this tree */
     bool explored(void) const { return m_explored; }
+    /* whether every state's moves were: no way is missing */
+    bool complete(void) const;
 
     // --- the stored disassembly -----------------------------------------------------------
     /* whether `solution` is the one the tree marks (null: none), move for

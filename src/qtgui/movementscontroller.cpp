@@ -1114,10 +1114,13 @@ void MovementsController::deepest(void) {
 }
 
 void MovementsController::showDeepest(void) {
-  // before pruneToDeepest: it ends the run
-  const bool partly = m_tree->budgetReached() || m_tree->stoppedAtRemovals();
+  // before pruneToDeepest: what it cuts is to be analyzed again
+  const bool complete = m_tree->complete();
   int removed = 0;
   const btui::MovementTree::Deepest d = m_tree->pruneToDeepest(&removed);
+  // the stored disassembly's is the deepest, whatever else was explored
+  const btui::MoveNode & end = m_tree->node(d.end);
+  const bool partly = !complete && !(end.onPath && end.step == m_tree->solutionMoves());
   refreshRows();
   const QString moves = d.moves == 1 ? tr("1 move") : tr("%1 moves").arg(d.moves);
   const QString found = d.moves == 0 ? tr("No move from the assembly was found")

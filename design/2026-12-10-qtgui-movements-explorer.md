@@ -286,8 +286,9 @@ finds the longest way through the tree and prunes to it.
   unpruned. A tree with moves in it already is taken as it is.
 - **How deep is "deep".** Analyze all goes breadth first, so every state sits
   at its least number of moves from the assembly: the deepest way is the one to
-  the state farthest from it, not the longest walk one could make. If the tree
-  stopped at its limit the note says "of what was explored".
+  the state farthest from it, not the longest walk one could make. If a state
+  was not analyzed (a limit, Stop, Analyze alone, a prune) the note says "of what
+  was explored", but for the stored disassembly's way.
 - **After a prune** a loop's state may be left only by the long way round. Such
   a move remembers how near the state was (`MoveNode::nearer`): Deepest does
   not go on from it until it is analyzed, and a shorter way found to it takes

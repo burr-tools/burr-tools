@@ -747,12 +747,31 @@ void TestSolver::theExplorerKeepsTheDeepestPathAndItsMoves() {
   // from what was found
   m->deepest();
   QVERIFY(settled(m));
-  QVERIFY2(m->note().startsWith(QStringLiteral("Deepest path")), qPrintable(m->note()));
+  QVERIFY2(m->note().startsWith(QStringLiteral("Deepest path of what was explored: ")), qPrintable(m->note()));
   QVERIFY(m->note().contains(QStringLiteral("below the other moves")));
   QVERIFY(m->selectedRow() > 0);
   // off with the single-key shortcuts, as P
   f.app->settings()->setSingleKeyShortcuts(false);
   QVERIFY(!m->key(Qt::Key_P, true));
+
+  // after one Analyze, too
+  s->closeExplorer();
+  s->toggleExplorer(QStringLiteral("movements"));
+  m->analyze();
+  QVERIFY(settled(m));
+  m->deepest();
+  QVERIFY(settled(m));
+  QVERIFY2(m->note().startsWith(QStringLiteral("Deepest path of what was explored: 1 move")), qPrintable(m->note()));
+
+  /* a stored disassembly's is the deepest whatever else was explored, also
+   * one that leaves a group of pieces together */
+  s->closeExplorer();
+  QVERIFY(f.app->document()->loadPath(QStringLiteral("examples/CubeInCage.xmpuzzle")));
+  s->toggleExplorer(QStringLiteral("movements"));
+  m->deepest();
+  QVERIFY(settled(m));
+  QCOMPARE(m->selectedLabel(), QStringLiteral("Step 16"));
+  QVERIFY2(m->note().startsWith(QStringLiteral("Deepest path: 16 moves")), qPrintable(m->note()));
 }
 
 void TestSolver::rateSaysWhatTheMovesFeelLikeAndKeepsItWithTheSolution() {
