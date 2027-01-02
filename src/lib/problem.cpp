@@ -1198,20 +1198,47 @@ void problem_c::sortSolutions(int by) {
   }
 }
 
+static bool sameModel(const rotationGeometry::model_t & a, const rotationGeometry::model_t & b)
+{
+  return a.play == b.play && a.chamfer == b.chamfer;
+}
+
 void problem_c::piecesChanged(bool tighter)
 {
-  {
+  if (tighter) {
     auto guard = lockSolutions();
-    for (auto & s : solutions) {
-      if (tighter && s->getDisassembly() && s->getDisassembly()->sumRotations() > 0)
+    for (auto & s : solutions)
+      if (s->getDisassembly() && s->getDisassembly()->sumRotations() > 0)
         s->setDisassembly(nullptr);
-      /* more play can add turns to choose from, less can take some away */
-      if (s->getDifficulty() && s->getDifficulty()->turns)
-        s->clearDifficulty();
-    }
   }
+  /* more play can add turns to choose from, less can take some away */
+  dropTurnDifficulties();
   if (searchDependsOnRotationModel())
     makeUnknown();
+}
+
+void problem_c::dropTurnDifficulties(void)
+{
+  auto guard = lockSolutions();
+  for (auto & s : solutions)
+    if (s->getDifficulty() && s->getDifficulty()->turns)
+      s->clearDifficulty();
+}
+
+void problem_c::setRotations(bool on)
+{
+  const rotationGeometry::model_t now = rotationModelOf(*this);
+  rotations = on;
+  if (!sameModel(now, rotationModelOf(*this)))
+    dropTurnDifficulties();
+}
+
+void problem_c::adoptRotationModel(const std::optional<rotationGeometry::model_t> & model)
+{
+  const rotationGeometry::model_t now = rotationModelOf(*this);
+  rotationModel = model;
+  if (!sameModel(now, rotationModelOf(*this)))
+    dropTurnDifficulties();
 }
 
 bool problem_c::validRotationModel(const rotationGeometry::model_t & model)

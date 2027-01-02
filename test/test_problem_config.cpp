@@ -1167,6 +1167,47 @@ TEST_CASE("solution: other play or bevel drops a difficulty rated with turns", "
   }
 }
 
+TEST_CASE("solution: a difficulty rated with turns goes whichever call changes the play or bevel in effect",
+          "[problem][difficulty][rotations]") {
+  SolvingFixture f = makeSolvingFixture(1, 1);
+  const gridType_c & gt = *f.puzzle->getGridType();
+  f.problem->addSolution(assemblyAtX(gt, { 0, 1 }));
+  f.problem->addSolution(assemblyAtX(gt, { 3, 0 }));
+  problem_c & pr = *f.problem;
+  const solutionDifficulty_t turned = { false, true, { { 3, 4.5, 2, 5, true } } };
+  const solutionDifficulty_t slid = { false, false, { { 3, 4.5, 2, 5, true } } };
+  pr.getSavedSolution(1)->setDifficulty(slid);
+  const auto rated = [&] { return pr.getSavedSolution(0)->getDifficulty().has_value(); };
+  REQUIRE(defaultRotationModel(true).play != defaultRotationModel(false).play);
+
+  SECTION("no model stored: turns off, the default of then stored, turns on") {
+    pr.setRotations(true);
+    pr.getSavedSolution(0)->setDifficulty(turned);
+    pr.setRotations(false);
+    pr.setRotationModel(defaultRotationModel(false));
+    pr.setRotations(true);
+    CHECK_FALSE(rated());
+  }
+  SECTION("a model stored: turns off and on change no pieces") {
+    pr.setRotations(true);
+    pr.setRotationModel({ 0.05, 0.04 });
+    pr.getSavedSolution(0)->setDifficulty(turned);
+    pr.setRotations(false);
+    pr.setRotations(true);
+    CHECK(rated());
+  }
+  SECTION("a model adopted") {
+    pr.setRotations(true);
+    pr.getSavedSolution(0)->setDifficulty(turned);
+    pr.adoptRotationModel(defaultRotationModel(true));       // stored, but the same
+    CHECK(rated());
+    pr.adoptRotationModel(rotationGeometry::model_t{ 0.05, 0.04 });
+    CHECK_FALSE(rated());
+  }
+  // slides are the same with any play
+  CHECK(pr.getSavedSolution(1)->getDifficulty() == slid);
+}
+
 TEST_CASE("solution: the measured play is saved with the solution", "[problem][rotations]") {
   SolvingFixture f = makeSolvingFixture(1, 1);
   const gridType_c & gt = *f.puzzle->getGridType();

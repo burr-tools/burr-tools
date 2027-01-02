@@ -714,7 +714,7 @@ puzzleHistory_c::modelLoss_t puzzleHistory_c::lostByRestore(const puzzle_c & puz
     const problem_c & pr = *puzzle.getProblem((unsigned int)(it - trial.was.begin()));
     const problemSnap_t & ps = snap.problems[p];
     /* no model before or after: only the default for turning or sliding
-     * pieces changes, and restore() leaves the solve record alone */
+     * pieces changes, and restore() leaves the disassemblies and the search alone */
     if (!ps.rotationModel && !pr.getRotationModel())
       continue;
     const rotationGeometry::model_t m = ps.rotationModel.value_or(defaultRotationModel(ps.rotations));
