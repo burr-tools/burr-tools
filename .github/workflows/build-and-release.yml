@@ -291,10 +291,10 @@ jobs:
   # GCC, x86-64) do not see. The rest -- qt-linux, qt-windows and
   # coverage-qt -- run for pushes, tags and manual runs,
   # and for a pull request only when it touches the Qt GUI or what it is
-  # built from besides the library (src/qtgui, src/uicore, test/qtgui, the
-  # build files). A Linux- or Windows-only break from anything else (the
-  # lavapipe renders, say, which macOS may skip without Metal) is thus
-  # caught on master itself.
+  # built from besides the library (src/qtgui, src/uicore, linux,
+  # test/qtgui, the build files). A Linux- or Windows-only break from
+  # anything else (the lavapipe renders, say, which macOS may skip without
+  # Metal) is thus caught on master itself.
   #
   # The jobs that only run test_burrtools -- tsan-parallel, coverage -- run
   # when a pull request touches what that binary is built from or loads
@@ -363,12 +363,14 @@ jobs:
             - 'scripts/package-qt.sh'
             - 'scripts/make-macos-app.sh'
             - 'licenses/**'
+            - 'linux/**'
             - 'scripts/package-release.sh'
             - 'scripts/create-macos-bundle.sh'
             - '.github/workflows/build-and-release.yml'
           qt:
             - 'src/qtgui/**'
             - 'src/uicore/**'
+            - 'linux/**'
             - 'test/qtgui/**'
             - 'meson.build'
             - 'meson.options'
