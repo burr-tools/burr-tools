@@ -786,6 +786,7 @@ TestCase {
         for (let i = 0; i < 3; i++)
             App.colours.addColour()
         App.puzzle.newProblem()
+        App.puzzle.setSectionOpen("rules", true)            // it is remembered, and closed at first
         App.layout.workspace = LayoutController.Puzzle
         watchInputs()
         item("puzzle.rules.grid").forceActiveFocus()
