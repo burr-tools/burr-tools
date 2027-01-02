@@ -986,8 +986,11 @@ void SolverController::refreshSolutions(bool force) {
     sig.cannot = c == m_cannot.end() ? 0 : c->second.size();
   }
   sig.threadHere = here;
+  sig.reading = m_doc->reading();
   // the search runs, or ran at the last read: what it found last counts too
   const bool searched = here || m_signature.threadHere;
+  // and so for a file being read
+  const bool filling = sig.reading || m_signature.reading;
   if (!force && sig == m_signature)
     return;
   m_signature = sig;
@@ -1046,7 +1049,7 @@ void SolverController::refreshSolutions(bool force) {
   emit solutionsChanged();
   // Manage and Analyse depend on the list too
   emit runChanged();
-  refreshSelection(searched);
+  refreshSelection(searched, filling);
   keepExplorer();
   // the 3D view's message follows the empty state
   if (messageChanged)
@@ -1133,10 +1136,12 @@ QString SolverController::emptyText(void) const {
   return QString();
 }
 
-void SolverController::refreshSelection(bool searched) {
+void SolverController::refreshSelection(bool searched, bool filling) {
   int row = -1;
-  if (!m_hasSelection)
+  if (!m_hasSelection) {
     m_followBest = true;
+    m_selectionChosen = false;
+  }
   if (!m_list.shown().empty()) {
     if (m_hasSelection)
       for (size_t r = 0; r < m_list.shown().size(); r++)
@@ -1146,9 +1151,13 @@ void SolverController::refreshSelection(bool searched) {
         }
     if (row < 0)
       row = m_hasSelection ? std::clamp(m_row, 0, int(m_list.shown().size()) - 1) : 0;
-    /* on to a better one the search found, but not from under someone who
-     * takes this one apart */
-    if (searched && m_followBest && !m_playing && m_position == 0 && !movementsOpen())
+    /* on to a better one the search found, or to the first row while the file
+     * is read, which is where one read at once starts by any sort; but not
+     * from under someone who takes this one apart */
+    const bool still = !m_playing && m_position == 0 && !movementsOpen();
+    if (filling && !m_selectionChosen && still)
+      row = 0;
+    else if (searched && m_followBest && still)
       if (const int best = btui::bestRow(m_list.all(), m_list.shown(), m_sort, row); best >= 0)
         row = best;
   }
@@ -1197,6 +1206,7 @@ void SolverController::selectRowNow(int row, bool deferScene) {
     return;
   row = std::clamp(row, 0, int(m_list.shown().size()) - 1);
   const btui::SolutionFacts & f = m_list.all()[size_t(m_list.shown()[size_t(row)])];
+  m_selectionChosen = true;        // the one selected already may be chosen, too
   if (m_hasSelection && f.key() == m_selected)
     return;
   m_selected = f.key();

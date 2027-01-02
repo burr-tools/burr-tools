@@ -57,6 +57,23 @@ namespace {
     f.write(text.data(), qint64(text.size()));
   }
 
+  /* PelikanBurr with its solution last, and in front of it enough with a
+   * shorter disassembly for several batches */
+  std::string withTheBestLast(void) {
+    std::string text = textOfFile(kSolvable);
+    const std::string begin = "<solution asmNum=\"9\">", close = "</solution>";
+    const size_t at = text.find(begin), end = text.find(close, at) + close.size();
+    const std::string best = text.substr(at, end - at);
+    std::string lesser = best;
+    const size_t second = lesser.find("<state>", lesser.find("</state>"));
+    lesser.erase(second, lesser.find("</state>", second) + 8 - second);
+    std::string all;
+    for (int n = 1; n <= 100; n++)
+      all += "<solution asmNum=\"" + std::to_string(n) + "\">" + lesser.substr(begin.size());
+    all += "<solution asmNum=\"200\">" + best.substr(begin.size());
+    return text.replace(at, end - at, all);
+  }
+
   struct Fixture {
     QTemporaryDir dir;
     std::unique_ptr<App> app;
@@ -351,6 +368,67 @@ void TestLoading::optionsChosenWhileItIsReadStay() {
   QVERIFY(f.finish());
   QVERIFY(!f.solver()->disassemble());
   QCOMPARE(f.solver()->limit(), 7);
+}
+
+void TestLoading::theSolverEndsOnTheSolutionOneReadAtOnceSelects_data() {
+  QTest::addColumn<int>("clicks");               // on the Number column
+  QTest::addColumn<bool>("away");                // another workspace is shown as the reading ends
+  QTest::newRow("by level") << 0 << false;
+  QTest::newRow("by level, away") << 0 << true;
+  QTest::newRow("by number, last first") << 2 << false;
+}
+
+void TestLoading::theSolverEndsOnTheSolutionOneReadAtOnceSelects() {
+  QFETCH(int, clicks);
+  QFETCH(bool, away);
+  Fixture f;
+  const QString file = f.dir.filePath(QStringLiteral("best.xmpuzzle"));
+  write(file, withTheBestLast());
+  f.app->layout()->setWorkspace(LayoutController::Solver);
+  QVERIFY(f.doc()->loadPath(kSolvable));         // solutions to sort
+  for (int i = 0; i < clicks; i++)
+    f.solver()->clickSort(int(btui::ListKey::Number));
+  f.hold();
+  QVERIFY(f.doc()->loadPath(file));
+  QVERIFY(f.step([&] { return f.doc()->reading() && f.solutions() > 0; }));
+  QVERIFY(f.solutions() < 101u);
+  QTRY_VERIFY(f.solver()->shownCount() > 0);
+  QCOMPARE(f.solver()->selectedRow(), 0);
+  QVERIFY(f.solver()->selectedNumber() != 201);
+  if (away)
+    f.app->layout()->setWorkspace(LayoutController::Puzzle);
+  QVERIFY(f.finish());
+  f.app->layout()->setWorkspace(LayoutController::Solver);
+  QCOMPARE(f.solver()->shownCount(), 101);
+  QCOMPARE(f.solver()->selectedRow(), 0);
+  QCOMPARE(f.solver()->selectedNumber(), 201);
+
+  // the same file read at once
+  f.doc()->setStageFromForTesting(1e12);
+  QVERIFY(f.doc()->loadPath(file));
+  QVERIFY(!f.doc()->readOnly());
+  QCOMPARE(f.solver()->selectedRow(), 0);
+  QCOMPARE(f.solver()->selectedNumber(), 201);
+}
+
+void TestLoading::aSolutionChosenWhileItIsReadStays() {
+  // the first row too, selected before it is chosen and the best of those read so far
+  for (const int row : { 0, 3 }) {
+    Fixture f;
+    const QString file = f.dir.filePath(QStringLiteral("best.xmpuzzle"));
+    write(file, withTheBestLast());
+    f.app->layout()->setWorkspace(LayoutController::Solver);
+    f.hold();
+    QVERIFY(f.doc()->loadPath(file));
+    QVERIFY(f.step([&] { return f.solutions() > 0; }));
+    QVERIFY(f.solutions() < 101u);
+    QTRY_VERIFY(f.solver()->shownCount() > row);
+    f.solver()->selectRow(row);
+    const int number = f.solver()->selectedNumber();
+    QVERIFY(f.finish());
+    QCOMPARE(f.solver()->selectedNumber(), number);
+    QCOMPARE(f.solver()->selectedRow(), row + 1);       // below the best
+  }
 }
 
 void TestLoading::anotherDocumentStopsTheReading() {

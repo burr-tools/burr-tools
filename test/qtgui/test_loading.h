@@ -17,6 +17,9 @@ private slots:
   void noEditGetsThroughWhileItIsRead();
   void theSolverTakesItsOptionsFromTheSolutionsOnceTheyAreIn();
   void optionsChosenWhileItIsReadStay();
+  void theSolverEndsOnTheSolutionOneReadAtOnceSelects_data();
+  void theSolverEndsOnTheSolutionOneReadAtOnceSelects();
+  void aSolutionChosenWhileItIsReadStays();
   void anotherDocumentStopsTheReading();
   void quittingWhileItIsReadAsksNothing();
   void aFileCutShortIsKeptButNotSavedOver();

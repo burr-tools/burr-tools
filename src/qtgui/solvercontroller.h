@@ -400,8 +400,9 @@ private:
   void poll(void);
   void refreshRun(void);
   void refreshSolutions(bool force);
-  /* searched: a search of this problem put solutions into the list */
-  void refreshSelection(bool searched);
+  /* searched: a search of this problem put solutions into the list;
+   * filling: a file being read may have */
+  void refreshSelection(bool searched, bool filling);
   /* the thread has ended; `results` when it may have changed the problem
    * (stopped or finished), so the file reads unsaved */
   void retireThread(bool results);
@@ -493,6 +494,7 @@ private:
     int state = -1;
     size_t cannot = 0;
     bool threadHere = false;
+    bool reading = false;
     bool operator==(const Signature &) const = default;
   };
   Signature m_signature;
@@ -544,6 +546,11 @@ private:
    * or for want of one: while this problem is searched it moves to each
    * better one found, as in legacy. */
   bool m_followBest = true;
+  /* The user chose the selected solution. Until then the selection stays on
+   * the first row while the list fills from a file; a chosen one stays
+   * selected, the best of those read so far too: unlike a search's, the order
+   * they come in says nothing. */
+  bool m_selectionChosen = false;
   QString m_view = QStringLiteral("list");
   QString m_explorer;
   void keepExplorer(void);
