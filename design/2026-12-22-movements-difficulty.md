@@ -183,8 +183,8 @@ then.
 **In the file**, inside `<solution>`:
 
 ```xml
-<difficulty apart="1" turns="0">
-  <stage moves="98" expected="3617.25" choices="13.08" positions="20000" complete="0"/>
+<difficulty apart="true" turns="false">
+  <stage moves="98" expected="3617.25" choices="13.08" positions="20000" complete="false"/>
   …
 </difficulty>
 ```
@@ -192,8 +192,9 @@ then.
 `expected` is the effort; "feels like" is not stored, so its scale can change.
 `turns` says whether the pieces could turn: a rating is shown only while that is
 still so. A new disassembly drops the rating, and so does other play or bevel
-when the pieces could turn. BurrTools 0.8 skips the element
-when it opens the file and leaves it out when it saves.
+when the pieces could turn. Only the version 3 format has it
+([2026-11-22-xml-format-v3.md](2026-11-22-xml-format-v3.md) §3.9), so a puzzle
+with a rating is saved as version 3, which BurrTools 0.8 does not open.
 
 ## Sources
 

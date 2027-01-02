@@ -1073,7 +1073,7 @@ TEST_CASE("undo: only a restore that changes a problem's pieces takes its search
   }
 }
 
-TEST_CASE("solution: how hard it is to take apart goes with its disassembly", "[problem][difficulty]") {
+TEST_CASE("solution: how hard it is to take apart is saved with it, and goes with its disassembly", "[problem][difficulty]") {
   SolvingFixture f = makeSolvingFixture(1, 1);
   const gridType_c & gt = *f.puzzle->getGridType();
   f.problem->addSolution(assemblyAtX(gt, { 0, 1 }));
@@ -1092,6 +1092,44 @@ TEST_CASE("solution: how hard it is to take apart goes with its disassembly", "[
   const uint64_t changes = solution_c::changeCount();
   s->setDifficulty(d);
   CHECK(solution_c::changeCount() == changes);      // no list is sorted by it
+
+  /* only v3 keeps it */
+  CHECK(f.puzzle->needsV3());
+  auto p = reloadEdited(*f.puzzle, [](std::string & text) {
+    CHECK(text.find("<puzzle version=\"3\">") != std::string::npos);
+  });
+  const problem_c * pr = p->getProblem(0);
+  REQUIRE(pr->getNumberOfSavedSolutions() == 2);
+  REQUIRE(pr->getSavedSolution(0)->getDifficulty());
+  CHECK(*pr->getSavedSolution(0)->getDifficulty() == d);
+  CHECK_FALSE(pr->getSavedSolution(1)->getDifficulty());
+
+  /* one made with turns, no stage complete, numbers no decimal says exactly */
+  const solutionDifficulty_t turned = { false, true, { { 0, 0, 0, 1, false }, { 3, 10.0 / 3, 0.1, 4294967295u, false } } };
+  p->getProblem(0)->setRotations(true);
+  p->getProblem(0)->setRotationModel({ 0.05, 0.04 });
+  p->getProblem(0)->getSavedSolution(1)->setDifficulty(turned);
+  auto q = reloadEdited(*p, [](std::string &) {});
+  REQUIRE(q->getProblem(0)->getSavedSolution(1)->getDifficulty());
+  CHECK(*q->getProblem(0)->getSavedSolution(1)->getDifficulty() == turned);
+
+  /* in a file, all its numbers, valid, and nothing else */
+  for (auto [from, to] : { std::pair{ " choices=\"13.08\"", "" },
+                           { "expected=\"3617.25\"", "expected=\"97\"" },
+                           { "expected=\"3617.25\"", "expected=\"nan\"" },
+                           { "choices=\"13.08\"", "choices=\"-1\"" },
+                           { "moves=\"98\"", "moves=\"-98\"" },
+                           { "apart=\"true\"", "apart=\"1\"" },
+                           { " turns=\"false\"", "" },
+                           { "<difficulty ", "<difficulty more=\"1\" " } }) {
+    INFO(from << " -> " << to);
+    CHECK_THROWS(reloadEdited(*f.puzzle, [&](std::string & text) { replaceOnce(text, from, to); }));
+  }
+  CHECK_THROWS(reloadEdited(*f.puzzle, [](std::string & text) {      // no stage
+    const size_t at = text.find("<stage "), end = text.find("</difficulty>");
+    REQUIRE(end != std::string::npos);
+    text.erase(at, end - at);
+  }));
 
   /* a new disassembly drops it: it was another way */
   s->setDisassembly(std::unique_ptr<separation_c>());

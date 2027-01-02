@@ -515,7 +515,8 @@ Solution =
     attribute solutionSeq { PositiveUint64 }?,
     Clearance?,
     Assembly,
-    ( Disassembly | DisassemblySummary )?
+    ( Disassembly | DisassemblySummary )?,
+    Difficulty?
   }
 
 # Optional physical play/bevel feasibility interval bounds for this solution.
@@ -543,6 +544,29 @@ ClearanceBevel =
     attribute upper { HalfUnitHalfOpenDouble },
     # Play at which bevel bounds were evaluated: 0 < atPlay < 1.
     attribute atPlay { UnitOpenDouble }
+  }
+
+# Optional: how hard the assembly is to take apart, as a program rated it. A
+# <stage> runs to the next piece or group out, in the order of the
+# disassembly.
+Difficulty =
+  element difficulty {
+    # "true": every stage ends with something out.
+    attribute apart { Bool },
+    # "true": the pieces could turn, not only slide.
+    attribute turns { Bool },
+    element stage {
+      # The shortest way: 0 where nothing moves.
+      attribute moves { NonNegativeInt },
+      # The moves of someone who has to find the way. Semantic invariant:
+      # expected >= moves.
+      attribute expected { NonNegativeFiniteDouble },
+      # To choose from at a step of the shortest way, on average.
+      attribute choices { NonNegativeFiniteDouble },
+      # Positions searched, and whether that was everything.
+      attribute positions { NonNegativeInt },
+      attribute complete { Bool }
+    }+
   }
 
 # All placed pieces and exactly where they are, in a solution (or pending resume item).
