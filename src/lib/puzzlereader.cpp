@@ -174,7 +174,6 @@ namespace {
     unsigned skipped = 0;          // those left out
     unsigned firstSkipped = 0;     // the number in the batch of the first, from 1
     std::string why;               // and what is wrong with it
-    bool turned = false;           // event_t::turned
   };
 
   // the solutions that start in a text that is no XML
@@ -287,18 +286,12 @@ namespace {
      * xmlParserException_c for what is wrong with the file */
     void run(std::istream & in, std::vector<char> && head);
 
-    /* set before the first event, and not changed after */
-    const std::optional<rotationGeometry::model_t> & puzzleModel(void) const { return model; }
-
     /* the FAILED event for a reading that ends now */
     event_t failure(const std::string & why) const {
       event_t e(kind_e::FAILED);
       e.error = why;
       e.nothing = eof && !damaged && !end && !rootSeen && puzzleText.empty();
       e.afterShell = shell != nullptr;
-      e.cutShort = given;
-      e.problem = problem;
-      e.puzzleModel = model;
       return e;
     }
 
@@ -408,7 +401,6 @@ namespace {
     bool v3Found = false;          // p is at a version 3 puzzle's tag
 
     puzzle_c * shell = nullptr;    // the SHELL event's, for problems and solutions to be made for
-    std::optional<rotationGeometry::model_t> model;
     bool solutionsSeen = false;
 
     // the current problem, or the next
@@ -746,7 +738,6 @@ namespace {
     } else
       giveProblem();
     e.problem = problem;
-    e.puzzleModel = model;
     send(std::move(e), bytes);
     given = false;
     problem++;
@@ -825,12 +816,8 @@ namespace {
     void send(event_t && e, size_t) override {
       if (e.kind == kind_e::SHELL)
         puzzle = std::move(e.shell);
-      else {
-        if (e.kind == kind_e::PROBLEM)
-          turned = false;
-        e.turned = turned;
+      else
         applyOrThrow(*puzzle, e);
-      }
     }
 
     void emitBatch(batch_t && b) override {
@@ -838,14 +825,12 @@ namespace {
       e.problem = b.problem;
       parsed_t parsed = parseBatch(b, true);
       e.solutions = std::move(parsed.solutions);
-      turned = turned || parsed.turned;
       applyOrThrow(*puzzle, e);
     }
 
   private:
 
     std::unique_ptr<puzzle_c> puzzle;
-    bool turned = false;           // the current problem's solutions so far
   };
 }
 
@@ -858,10 +843,6 @@ namespace puzzleReader {
       event_t f(kind_e::FAILED);
       f.error = x.what();
       f.afterShell = true;
-      f.cutShort = e.kind == kind_e::PROBLEM_END;
-      f.problem = e.problem;
-      f.puzzleModel = e.puzzleModel;
-      f.turned = e.turned;
       e = std::move(f);
     }
   }
@@ -925,20 +906,16 @@ struct puzzleReader_c::state_t : private cutter_c {
       std::lock_guard<std::mutex> g(m);
       for (; n < max && isReady(); n++) {
         slot_t & s = *queued.front();
-        if (s.event.kind == kind_e::PROBLEM) {
+        if (s.event.kind == kind_e::PROBLEM)
           before = 0;
-          turned = false;
-        } else if (s.event.kind == kind_e::SOLUTIONS) {
+        else if (s.event.kind == kind_e::SOLUTIONS) {
           s.event.skipped = s.parsed.skipped;
           if (s.parsed.skipped)
             s.event.skipWhy = "solution " + std::to_string(before + s.parsed.firstSkipped) + " of problem " +
                               std::to_string(s.event.problem + 1) + ": " + s.parsed.why;
           s.event.solutions = std::move(s.parsed.solutions);
           before += s.parsed.elements;
-          s.event.turned = s.parsed.turned;
-          turned = turned || s.parsed.turned;
-        } else
-          s.event.turned = turned;
+        }
         held -= s.bytes;
         out.push_back(std::move(s.event));
         queued.pop_front();
@@ -1123,8 +1100,7 @@ private:
   void failAt(slot_t & s, const std::string & why) {
     s.event.kind = kind_e::FAILED;
     s.event.error = why;
-    s.event.afterShell = s.event.cutShort = true;
-    s.event.puzzleModel = puzzleModel();
+    s.event.afterShell = true;
     s.parsed = parsed_t();
     while (queued.back().get() != &s) {
       queued.back()->dropped = true;
@@ -1151,8 +1127,7 @@ private:
   std::deque<std::shared_ptr<slot_t>> queued;
   std::deque<std::shared_ptr<slot_t>> toParse;
   size_t held = 0;                 // the queued events' bytes
-  unsigned before = 0;             // the current problem's solutions in the events taken,
-  bool turned = false;             // and whether one of them turns pieces
+  unsigned before = 0;             // the current problem's solutions in the events taken
   bool announced = false;          // options.ready was called, and not all is taken
   bool stopping = false;
   bool failed = false;             // a parser failed: nothing comes behind it

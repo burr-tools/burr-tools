@@ -29,9 +29,7 @@
  *   PROBLEM k   problem k's definition, everything in front of its
  *               <solutions> (its shapes, result, bitmap, assembler state)
  *   SOLUTIONS k a batch of problem k's solutions, in the file's order
- *   PROBLEM_END k  the rest of problem k (its stashed assemblies), and what
- *               loading derives from the solutions: whether the pieces may
- *               turn, and for which model (problem_c::adoptPuzzleRotationModel)
+ *   PROBLEM_END k  the rest of problem k (its stashed assemblies)
  *   PUZZLE_END  the rest of the puzzle (its comment)
  *   DONE        the file is read through
  *   FAILED      the file does not load, and why. After SHELL the document
@@ -70,11 +68,8 @@
 #include <functional>
 #include <iosfwd>
 #include <memory>
-#include <optional>
 #include <string>
 #include <vector>
-
-#include "rotationgeometry.h"
 
 class puzzle_c;
 class problem_c;
@@ -109,8 +104,7 @@ namespace puzzleReader {
   /* One step of the reading. Owns what it carries until apply() takes it. */
   struct event_t {
     kind_e kind = kind_e::DONE;
-    /* PROBLEM, SOLUTIONS, PROBLEM_END, a FAILED that is cutShort: the
-     * problem's index, in file order */
+    /* PROBLEM, SOLUTIONS, PROBLEM_END: the problem's index, in file order */
     unsigned problem = 0;
 
     /* SHELL: the puzzle, no problems in it yet, but for a version 3 one,
@@ -124,16 +118,9 @@ namespace puzzleReader {
      * first of them did not, with which solution of which problem it is */
     unsigned skipped = 0;
     std::string skipWhy;
-    /* SOLUTIONS: a solution in the batch turns pieces; PROBLEM_END, and
-     * FAILED for a problem cut short: one of the problem's does. Found by
-     * the parsers: looking through all of them takes long */
-    bool turned = false;
     /* PROBLEM_END, PUZZLE_END: the <problem> or <puzzle> with only the
      * children the events before do not have; null when there is none */
     std::unique_ptr<part_t> rest;
-    /* PROBLEM_END, and FAILED for a problem cut short: the play and bevel an
-     * older file stores for the whole puzzle, on its root element */
-    std::optional<rotationGeometry::model_t> puzzleModel;
     /* FAILED: what is wrong with the file */
     std::string error;
     /* FAILED: `error` is a message for users as it is
@@ -143,9 +130,6 @@ namespace puzzleReader {
     bool nothing = false;
     /* FAILED: SHELL was made before it, so a document holds what was read */
     bool afterShell = false;
-    /* FAILED: a PROBLEM without its PROBLEM_END is the last one; apply()
-     * finishes it as far as it goes */
-    bool cutShort = false;
 
     event_t(void);
     explicit event_t(kind_e k);

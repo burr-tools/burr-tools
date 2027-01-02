@@ -44,9 +44,9 @@ What differs from the text below, which is the contract as it was agreed:
   file has there is read, and refused, as there.
 * **`apply` does not throw.** What is wrong with such a rest turns the event
   into `FAILED`, applied: a front end has one place to look.
-* **Whether a problem's solutions turn pieces** is found by the parsers, a
-  batch at a time (`event_t::turned`). `PROBLEM_END` looking through all of
-  them held the owner's thread for 70 ms on `e-copy`.
+* **Nothing is derived from the solutions.** A version 2 file has no rotation
+  settings and no turns (7ba5c726a), and a version 3 problem states its own
+  settings, so a problem is complete as `PROBLEM` brings it.
 * **The callback is an option** (`options_t::ready`), not a setter: set
   later, it could miss the first events.
 * **No `stoppable` stream:** the reader looks for a stop after each 64 KiB
@@ -121,10 +121,7 @@ contract did not know of, and what follows:
 
 | On master now | What it means here |
 |---|---|
-| **Loading ends with a step that reads the solutions** (#247). A file that does not say whether a problem's pieces may turn gets it, and the play and bevel, from its solutions (`problem_c::adoptPuzzleRotationModel`, at the end of the puzzle's constructor). An older file's `rotationPlay` / `rotationBevel` stand on `<puzzle>` | A puzzle built before its solutions gets the wrong answer, silently, and a save writes it. `PROBLEM_END` derives it, when all of problem k's solutions are in; it carries the root's model, read with `SHELL`. The two-pass baseline had this wrong after the rebase: `puzzle_c::solutionsLoaded()` mends it |
-| **Turns are refused off the cube grid**, at the same place | Seen only at the end, the document would already hold solutions nothing can draw. The reader checks each batch as it parses it, and the problem's attributes at `PROBLEM`: `FAILED`, and that batch never becomes an event |
 | **The scanner refuses a document type**, and a `<gridType>` after solutions (#234's review) | No case is left that needs the file read again: the reader has no `reopen`, and standard input stages like a file |
-| **The undo history keeps each problem's rotation settings** | Its first snapshot is taken at `DONE`, as the contract says already, not at `SHELL` |
 | **Files up to 2 MiB of XML are parsed whole**, without the scanner | Stays: `puzzle_c::load` keeps that path, and drains a reader above it |
 | **zlib-ng** (#235) | Decompressing is no bottleneck (below). `zng_gzoffset` gives the progress |
 | **An element's text can be several nodes** (`xmlText`) | Nothing: a batch is parsed with the same constructors |
@@ -216,10 +213,10 @@ What a saved puzzle holds, in the order `puzzle_c::save` and
 `problem_c::save` write it:
 
 ```
-<puzzle version=... [rotationPlay= rotationBevel=]>  -- the model: older files
+<puzzle version="2">
   <gridType/> <colors/> <shapes/>                    -- the shell
   <problems>
-    <problem name=... state=... assemblies=... [rotations= rotationPlay= rotationBevel=] ...>
+    <problem name=... state=... assemblies=... ...>
       <shapes/> <result/> <bitmap/> [<assembler/>]   -- problem k's definition
       <solutions> <solution/>... </solutions>        -- its solutions
       [<stashedAssemblies/>]                         -- the rest of problem k
@@ -247,7 +244,7 @@ on a thread of its own, and hands out events in the file's order:
 | `SHELL` | the puzzle: grid type, colours, shapes, no problems; a version 3 puzzle complete | at `<problems>` (or the end, for a puzzle without, or of version 3) |
 | `PROBLEM k` | `problem_c`, everything in front of its `<solutions>` | at problem k's `<solutions>`, or its `</problem>` |
 | `SOLUTIONS k` | a batch of parsed solutions (about 512 KiB of XML), the ones that did not parse counted | as each batch is parsed, in order |
-| `PROBLEM_END k` | its stashed assemblies; `apply` runs the end-of-problem checks and derives the rotation settings from the solutions (`adoptPuzzleRotationModel`) | at `</problem>` |
+| `PROBLEM_END k` | its stashed assemblies; `apply` runs the end-of-problem checks | at `</problem>` |
 | `PUZZLE_END` | the comment, `commentPopup`; the end-of-puzzle checks run in `apply` | at `</puzzle>` |
 | `DONE` / `FAILED` | nothing / the whole load's error | last |
 
@@ -259,8 +256,6 @@ on a thread of its own, and hands out events in the file's order:
   solutions lock (`problem_c::appendLoadedSolutions`, on this branch), as a
   solve's do. `apply` may throw for the checks loading a whole problem or a
   whole puzzle makes at its end; the caller treats that as `FAILED`.
-  Rotation moves off the cube grid are the reader's to find, before the
-  solutions that hold them become an event.
 * `progress()`: compressed bytes read over the file's size on disk
   (`gzstream` reports its compressed offset; new), so no first pass is needed
   to know the length.
@@ -406,8 +401,6 @@ tags, several `<solutions>` in one problem) and the round-trip suite, at
 | a solution that does not parse | error | left out, counted (`skipped`), the rest read; a save writes the puzzle without it, as the message says |
 | anything in a version 3 file | error | `FAILED` before `SHELL` |
 | a document type declaration | error above 2 MiB of XML, ignored below | `FAILED` before `SHELL` |
-| turns off the cube grid | error | `FAILED`; the solutions before them stay (D1) |
-| a file cut short, or a check that fails, after `SHELL` | error | the problem cut short gets its rotation settings from the solutions read |
 | an end-of-problem or end-of-puzzle check fails | error | `apply` throws: `FAILED`, as the row above |
 
 ## How it is built
