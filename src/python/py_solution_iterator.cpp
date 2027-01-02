@@ -46,6 +46,13 @@ SolutionIterator::SolutionIterator(std::shared_ptr<puzzle_c> puz,
   config.rotation.mode = rotation_mode;
   settings = config.resolve();
 
+  // A solve that turns pieces stores the play and bevel it checks them for,
+  // as every front end does: before the worker, which reads them.
+  problem_c & problem = *puzzle->getProblem(problem_idx);
+  if (disassemble && settings.rotation.mode != ROTATION_OFF &&
+      problem.getPuzzle().getGridType()->getType() == gridType_c::GT_BRICKS)
+    storeSolveRotationModel(problem, settings.rotation);
+
   worker_thread = std::jthread([this](std::stop_token st) { worker_run(st); });
 }
 
