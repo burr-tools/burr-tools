@@ -2015,6 +2015,31 @@ namespace {
     p->save(std::filesystem::path(path.toStdString()));
     return path;
   }
+
+  /* a closed shell, its walls one cube thick, packed with unit cubes:
+   * nothing slides, so an analysis looks for turns, and finds none */
+  QString packedShell(const QTemporaryDir & dir, unsigned int sx, unsigned int sy, unsigned int sz) {
+    const QString path = dir.filePath(QStringLiteral("shell.xmpuzzle"));
+    puzzle_c p(std::make_unique<gridType_c>(gridType_c::GT_BRICKS));
+    const unsigned int result = p.addShape(sx, sy, sz);
+    const unsigned int shell = p.addShape(sx, sy, sz);
+    const unsigned int cube = p.addShape(1, 1, 1);
+    for (unsigned int x = 0; x < sx; x++)
+      for (unsigned int y = 0; y < sy; y++)
+        for (unsigned int z = 0; z < sz; z++) {
+          p.getShape(result)->set(x, y, z, voxel_c::VX_FILLED);
+          if (x == 0 || x + 1 == sx || y == 0 || y + 1 == sy || z == 0 || z + 1 == sz)
+            p.getShape(shell)->set(x, y, z, voxel_c::VX_FILLED);
+        }
+    p.getShape(cube)->set(0, 0, 0, voxel_c::VX_FILLED);
+    problem_c & pr = *p.getProblem(p.addProblem());
+    pr.setResultId(result);
+    pr.setShapeMaximum(shell, 1);
+    pr.setShapeMaximum(cube, (sx - 2) * (sy - 2) * (sz - 2));
+    pr.setRotations(true);
+    p.save(std::filesystem::path(path.toStdString()));
+    return path;
+  }
 }
 
 void TestSolver::anAnalysisWithTurnsStoresThePiecesItCheckedThemFor() {
@@ -2087,6 +2112,40 @@ void TestSolver::aContinueAfterPrepareStoresThePiecesItsTurnsAreFor() {
   QVERIFY(pr.getRotationModel());
   QCOMPARE(pr.getRotationModel()->play, turnModel.play);
   QCOMPARE(pr.getRotationModel()->chamfer, turnModel.chamfer);
+}
+
+void TestSolver::anAnalysisThatSkippedTurnsGivesNoFinalVerdict() {
+  /* 32 cubes in their shell: 33 pieces are more than turns can address, so
+   * none was looked for, and the assembly may come apart after all */
+  QTemporaryDir dir;
+  App app(dir.filePath(QStringLiteral("s.rc")), dir.filePath(QStringLiteral("l.rc")));
+  app.settings()->setWorkerThreads(1);
+  QVERIFY(app.document()->loadPath(packedShell(dir, 4, 6, 6)));
+  app.layout()->setWorkspace(LayoutController::Solver);
+  SolverController * s = app.solver();
+  s->selectProblem(0);
+  s->setDisassemble(false);
+  s->start();
+  QVERIFY(QTest::qWaitFor([&] { return !s->solving(); }, kSolveTimeout));
+  QCOMPARE(s->shownCount(), 1);
+  s->selectRow(0);
+
+  QSignalSpy flash(s, &SolverController::flashRequested);
+  for (const char * which : { "all", "missing" }) {       // not left out as known
+    s->analyse(QString::fromLatin1(which));
+    QVERIFY(QTest::qWaitFor([&] { return !s->analysing(); }, kSolveTimeout));
+    QCOMPARE(flash.last().at(0).toString(), QStringLiteral("1 assembly analysed. It did not come apart, but turns may be missing"));
+    QCOMPARE(s->selectedDa(), int(btui::DaState::NotChecked));
+    QCOMPARE(s->playerState(), int(SolverController::NotChecked));
+  }
+
+  // without turns none is skipped: the verdict is final
+  app.puzzle()->refresh();
+  app.puzzle()->setRotation(false);
+  s->selectRow(0);
+  s->analyse(QStringLiteral("all"));
+  QVERIFY(QTest::qWaitFor([&] { return !s->analysing(); }, kSolveTimeout));
+  QCOMPARE(s->selectedDa(), int(btui::DaState::Cannot));
 }
 
 void TestSolver::theMovesSayTheTurnsAndThePlay() {

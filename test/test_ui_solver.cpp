@@ -545,6 +545,38 @@ TEST_CASE("an analysis that finds nothing keeps a stored disassembly", "[ui][sol
   }
 }
 
+TEST_CASE("an analysis that skipped turns gives no final verdict", "[ui][solver]") {
+  /* a limit kept turns out of the search (rotationContext_c::getSkipped):
+   * none found says nothing then, and takes back what was said before */
+  auto p = puzzle_c::load("examples/PelikanBurr.xmpuzzle");
+  REQUIRE(p);
+  problem_c & prob = *p->getProblem(0);
+  prob.removeAllSolutions();
+  solve(prob, SolverOptions{});
+  auto g = prob.lockSolutions();
+  REQUIRE(prob.getNumberOfSavedSolutions() == 12);
+  const std::vector<SolutionKey> keys = solutionKeys(prob);
+  auto none = [&](unsigned i, bool skipped) {
+    return AnalysisResult{ i, prob.getSavedSolution(i)->getAssemblyNumber(), nullptr, 0, skipped };
+  };
+  std::vector<SolutionKey> cannot;
+  std::vector<AnalysisResult> results;
+  results.push_back(none(0, false));
+  results.push_back(none(1, true));
+  results.push_back(none(2, false));
+  const StoredAnalysis first = storeAnalysis(prob, results, cannot);
+  CHECK(first.assemblies.size() == 3);
+  CHECK(first.open == 1);
+  CHECK(first.kept == 0);
+  CHECK(cannot == std::vector<SolutionKey>{ keys[0], keys[2] });
+  CHECK(solutionFacts(prob, cannot)[1].da == DaState::NotChecked);
+
+  results.clear();
+  results.push_back(none(0, true));
+  CHECK(storeAnalysis(prob, results, cannot).open == 1);
+  CHECK(cannot == std::vector<SolutionKey>{ keys[2] });
+}
+
 namespace {
   /* the puzzle as a file without asmNum would bring it (older files): saved,
    * its solutions' numbers taken out, read again -- every one reads as 0 */

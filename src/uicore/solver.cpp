@@ -773,7 +773,7 @@ namespace btui {
       return out;
     // the key each result carries: no key list built for every batch, which
     // the poll stores ten times a second over the whole saved list
-    std::vector<SolutionKey> apart;   // analysed, and found to come apart or kept
+    std::vector<SolutionKey> apart;   // analysed, without the verdict that it cannot come apart
     for (auto & r : results) {
       // the solution it came from, unless that is gone
       if (r.index >= prob.getNumberOfSavedSolutions() || prob.getSavedSolution(r.index)->getAssemblyNumber() != r.assembly)
@@ -785,6 +785,9 @@ namespace btui {
         apart.push_back(key);
       } else if (s->getDisassemblyInfo()) {
         out.kept++;
+        apart.push_back(key);
+      } else if (r.turnsSkipped) {
+        out.open++;
         apart.push_back(key);
       } else
         cannot.push_back(key);
