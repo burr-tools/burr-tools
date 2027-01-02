@@ -30,6 +30,11 @@ As its standard input is taken, input there no longer stops it: killing it does,
 and loses the result. In the GUIs the puzzle has no file behind it, so it opens
 as Untitled and unsaved.
 
+*Export ▸ puzzlecad* writes the pieces of a puzzle on the brick or rhombic grid
+as an OpenSCAD file for [puzzlecad](https://github.com/aaron-siegel/puzzlecad).
+`burrTxt export puzzlecad puzzle.xmpuzzle` does the same from the command line;
+`burrTxt export --help` lists its options.
+
 ### BurrTools Legacy: the program up to version 0.8
 
 `burrtools` is a new program with a redesigned interface

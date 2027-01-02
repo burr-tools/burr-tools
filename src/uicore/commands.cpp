@@ -162,6 +162,7 @@ namespace btui {
       { Command::ExportImage,      "export.image",          "&Image…",                Menu::Export, false, none,         none,       "ImageExport", "", "", Menu::None },
       { Command::ExportVector,     "export.vector",         "&Vector image…",         Menu::Export, false, none,         none,       "ImageExportVector", "", "", Menu::None },
       { Command::ExportStl,        "export.stl",            "S&TL…",                  Menu::Export, false, none,         none,       "STLExport", "", "", Menu::None },
+      { Command::ExportPuzzleCad,  "export.puzzlecad",      "&puzzlecad…",            Menu::Export, false, none,         none,       "PuzzleCadExport", "", "", Menu::None },
 
       // macOS: the app's own help, first in Help with Cmd+? (legacy: "BurrTools User Guide", Cmd+?)
       { Command::HelpGuide,        "help.guide",            "&User guide",            Menu::Help,   false, none,         scGuideMac, "Help", "", "BurrTools Help", Menu::None },

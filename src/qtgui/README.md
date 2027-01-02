@@ -133,7 +133,7 @@ editor); it is not a stable interface yet.
 | `MovementsController` | the Movements explorer (C21, `App.solver.movements`): the selected solution's moves as a tree (`btui::MovementTree`, legacy's movement analysis without its window): Analyze a state, Analyze all (each state's search on a worker, as many states a call as fit in 8 ms), Prune; loops point back to the state they reach; the solution's path in the accent. A picked row leads the 3D scene (eased over the move); the player playing leads it back and the tree follows its step |
 | `RowsModel` | a list of rows handed over whole, keeping delegates through a change; what a controller works out from the puzzle |
 | `InspectorController` | the inspector: its sections' open state, the voxel type's Transform buttons, whether each operation may run and why not, running it (one undo step) through `btui::shapeops`, the 3D preview of a Transform button |
-| `StlExportController`, `ImageExportController`, `ToolsController` | the export dialogs and the puzzle tools |
+| `StlExportController`, `PuzzleCadExportController`, `ImageExportController`, `ToolsController` | the export dialogs and the puzzle tools |
 | `KeyboardCues`, `PopupWindowStyle` | Windows' access-key underlines; Windows 11 menu corners and borders |
 | `UpdateController` | Help ▸ Check for updates and the launch check (GitHub Releases, as legacy) |
 
