@@ -21,7 +21,7 @@ import BurrTools.Ui
 //   │Puz │ (Problems,  │ (ViewportCard)          │ (Selected    │
 //   │Sol │  Solver)    │                         │  piece, ...) │
 //   ├────┴─────────────┴─────────────────────────┴──────────────┤
-//   │ ⑩ the log, while it is open: its top edge dragged         │
+//   │ ⑪ the log, while it is open: its top edge dragged         │
 //   ├───────────────────────────────────────────────────────────┤
 //   │ ⑥ status                                    log's counters │
 //   └───────────────────────────────────────────────────────────┘
@@ -605,7 +605,7 @@ ApplicationWindow {
                         }
                     }
 
-                    Item { // ⑩
+                    Item { // ⑪
                         id: logSlot
                         objectName: "shell.log"
                         anchors { left: parent.left; right: parent.right; bottom: statusBar.top }
