@@ -66,8 +66,8 @@ can reach without knowing `App`.
   another workspace, another tool or mouse mode, the grid's cursor or the
   keyboard focus moved; the 3D view turned, zoomed or moved; a shape, layer,
   plane, colour, problem, piece or solution selected. What is then done to the
-  selection is logged, and so is a changed setting. The solver's player is the
-  window's too. The states of `makeWatches()` say which they are
+  selection is logged, and so is a changed setting. The solver's player, and
+  which pieces it hides, are the window's too. The states of `makeWatches()` say which they are
   (`Watch::window`). Nor does a click on such a control that does nothing. An
   input is shown and counted only once its effect is known, so none of these
   appears and goes again.

@@ -614,6 +614,20 @@ TestCase {
         compare(typing, 1, dump(12))
     }
 
+    // Pelikan Burr, its messages closed
+    function openBurr() {
+        App.document.openFile(Qt.resolvedUrl("../../../examples/PelikanBurr.xmpuzzle"))
+        for (let i = 0; i < 5; i++) {
+            wait(50)
+            const m = findChild(win, "shell.message")
+            if (m === null || !m.visible)
+                break
+            m.close()
+        }
+        win.requestActivate()
+        tryVerify(() => win.active, 3000)
+    }
+
     // the selected shape's name, being edited
     function renameField() {
         item("entities.shapes.list").forceActiveFocus()
@@ -704,6 +718,24 @@ TestCase {
         openLog()
         App.log.pickCategory(tc.kEntities, false)
         verifyNewest(/^Shape S2 added \|  \| Click on “.*New.*”$/)
+    }
+
+    function test_hidingAPieceLeavesNoLine() {
+        openBurr()
+        App.layout.workspace = LayoutController.Solver
+        openLog()
+        const surface = item("entities.viewport.surface")
+        wait(200)
+        const n = App.log.total
+        const quiet = (what) => { wait(120); compare(App.log.total, n, what + dump(3)) }
+        mouseClick(surface, surface.width / 2, surface.height / 2, Qt.LeftButton, Qt.ShiftModifier)
+        quiet("Shift+click on a piece")
+        mouseClick(surface, 3, surface.height / 2, Qt.LeftButton, Qt.ShiftModifier)
+        quiet("Shift+click beside them")
+        mouseClick(item("solver.pieces.chip." + App.solver.pieces.value(0, "pid")))
+        quiet("a piece's chip")
+        App.solver.showAllPieces()
+        App.layout.workspace = LayoutController.Entities
     }
 
     function test_theKeysInTheCommentEditSaySo() {

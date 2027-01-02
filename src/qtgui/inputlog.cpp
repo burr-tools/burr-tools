@@ -314,6 +314,15 @@ void InputLog::makeWatches(void) {
   // the tree's row follows the move
   raw(m_app->solver()->movements(), "selected", tr("Selected movement"), [this](const QVariant & v) { return m_app->solver()->playing() ? QString() : v.toString(); });
   ofTheWindow();
+  // solid, wireframe or hidden, each piece's: a look at the assembly
+  m_watches.push_back({ tr("Pieces shown"), [this] {
+    const RowsModel * p = m_app->solver()->pieces();
+    QString states;
+    for (int i = 0; i < p->count(); i++)
+      states += p->value(i, QStringLiteral("pieceState")).toString();
+    return states;
+  } });
+  ofTheWindow();
   onOff(m_app->solver(), "xray", tr("X-ray"));
 
   text(m_app->viewport(), "navMode", tr("Navigation mode"));
@@ -333,6 +342,7 @@ void InputLog::makeWatches(void) {
   onOff(m_app->settings(), "reverseScroll", tr("Reverse scroll"));
   text(m_app->settings(), "rotationMethod", tr("Rotation method"));
   text(m_app->settings(), "voxelStyle", tr("Voxel style"));
+  onOff(m_app->settings(), "edgesOnly", tr("Real edges only"));
   text(m_app->settings(), "shapeColours", tr("Shape colours"));
   text(m_app->settings(), "antialiasing", tr("Antialiasing"));
   onOff(m_app->settings(), "showMenuBar", tr("Menu bar"));
@@ -345,7 +355,6 @@ void InputLog::makeWatches(void) {
 QStringList InputLog::readStates(void) const {
   QStringList out;
   out.reserve(qsizetype(m_watches.size()));
-  onOff(m_app->settings(), "edgesOnly", tr("Real edges only"));
   for (const Watch & w : m_watches)
     out << w.value();
   return out;
@@ -484,6 +493,9 @@ QStringList InputLog::effects(bool * window) const {
     }
   // the 3D view turned, zoomed or moved: the window's too
   *window = *window || cameraMoved();
+  // text is no window's state, whatever glides or opens meanwhile
+  if (out.isEmpty() && !m_in.target.inLog && fieldEdited())
+    out << tr("text edited");
   // the log's own controls show what the log shows: no effect to log
   if (*window || !out.isEmpty() || m_in.target.inLog)
     return out;
@@ -493,9 +505,6 @@ QStringList InputLog::effects(bool * window) const {
     if (const QString s = stateOf(m_in.target); s != m_in.targetState && !(s.isEmpty() && m_in.targetState.isEmpty()))
       out << tr("%1: %2 → %3").arg(m_in.target.title(), m_in.targetState.isEmpty() ? tr("none") : m_in.targetState,
                                    s.isEmpty() ? tr("none") : s);
-  // text is no window's state, whatever glides or opens meanwhile
-  if (out.isEmpty() && !m_in.target.inLog && fieldEdited())
-    out << tr("text edited");
   if (out.isEmpty() && m_in.kind == Input::Typing)
     out << tr("text edited");
   if (out.isEmpty() && m_in.window) {
@@ -535,6 +544,7 @@ bool InputLog::forTheWindow(void) const {
     switch (m_in.key) {
       case Qt::Key_Space: case Qt::Key_Return: case Qt::Key_Enter: case Qt::Key_Left: case Qt::Key_Right:
       case Qt::Key_Up: case Qt::Key_Down: case Qt::Key_Home: case Qt::Key_End:
+      case Qt::Key_PageUp: case Qt::Key_PageDown:
         break;
       default:
         return false;
@@ -545,10 +555,10 @@ bool InputLog::forTheWindow(void) const {
   if (m_in.kind == Input::Key && (m_in.inField || m_in.taken) &&
       m_in.key != Qt::Key_Space && m_in.key != Qt::Key_Return && m_in.key != Qt::Key_Enter)
     return true;
-      case Qt::Key_PageUp: case Qt::Key_PageDown:
   const QString & id = m_in.target.id;
   // the 3D view while a click edits nothing there
-  if (id == QLatin1String("entities.viewport.surface") && !m_app->editor()->viewportAction(m_in.modifiers))
+  if (id == QLatin1String("entities.viewport.surface") &&
+      (m_app->layout()->workspace() != LayoutController::Entities || !m_app->editor()->viewportAction(m_in.modifiers)))
     return true;
   // what is selected already, a list at its end, a cell or row moved to
   static const QRegularExpression selects(QStringLiteral(
@@ -815,7 +825,8 @@ bool InputLog::eventFilter(QObject * watched, QEvent * event) {
       break;
     case QEvent::KeyPress:
       keyEvent(watched, static_cast<QKeyEvent *>(event), false);
-      // the item with the focus has it first, then its parents, up to the window's root, as long as none keeps it
+      // the item with the focus has it first, then its parents, up to the window's root, as long as none keeps it;
+      // a popup keeps every key, wanted or not
       if (auto * item = qobject_cast<QQuickItem *>(watched); item && (m_in.kind == Input::Key || m_in.kind == Input::Typing))
         m_in.taken = item->parentItem() && !item->inherits("QQuickPopupItem");
       break;
