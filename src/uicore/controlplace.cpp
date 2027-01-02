@@ -54,6 +54,7 @@ namespace btui {
       { "shell.newfile", "New puzzle" },
       { "shell.comment", "Edit comment" },
       { "shell.discard", "Unsaved changes" },
+      { "shell.drop", "Open a dropped puzzle" },
       { "shell.message", "Message" },
       { "shell.notice", "Notice" },
       { "shell.internalError", "Internal error" },
@@ -149,6 +150,7 @@ namespace btui {
       { "tools.import", "Import assemblies" },
       { "tools.convert", "Convert puzzle" },
       { "export.stl", "Export STL" },
+      { "export.puzzlecad", "Export puzzlecad" },
       { "export.image", "Export images" },
       { "export.vector", "Export vector image" },
       // the workspaces themselves, for a part of them not named here

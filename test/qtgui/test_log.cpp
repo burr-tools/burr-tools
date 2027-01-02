@@ -28,6 +28,7 @@
 #include "inputlog.h"
 #include "logcontroller.h"
 #include "logevent.h"
+#include "puzzlecadexportcontroller.h"
 #include "puzzlecontroller.h"
 #include "shapesmodel.h"
 #include "solvercontroller.h"
@@ -343,11 +344,25 @@ void TestLog::filesAreLogged() {
   QVERIFY2(!LogFixture::detail(e, "Message").isEmpty(), f.all());
 }
 
+void TestLog::aFileThatCannotBeDroppedIsLogged() {
+  LogFixture f;
+  f.app->document()->dropFiles({ QUrl::fromLocalFile(f.dir.filePath(QStringLiteral("gone.txt"))) });
+  QVERIFY2(f.text().startsWith(QStringLiteral("Not a BurrTools puzzle: “gone.txt” cannot be opened.")), f.all());
+  QCOMPARE(f.last().level, LogLevel::Warning);
+  QCOMPARE(f.last().category, LogCategory::Messages);
+}
+
 void TestLog::exportsAreLogged() {
   LogFixture f;
   emit f.app->stl()->exported(QStringLiteral("a.stl"));
   QCOMPARE(f.text(), QStringLiteral("STL exported"));
   QCOMPARE(LogFixture::detail(&f.last(), "File"), QStringLiteral("a.stl"));
+  emit f.app->puzzleCad()->exported(QStringLiteral("a.scad"));
+  QCOMPARE(f.text(), QStringLiteral("puzzlecad file exported"));
+  QCOMPARE(LogFixture::detail(&f.last(), "File"), QStringLiteral("a.scad"));
+  emit f.app->puzzleCad()->failed(QStringLiteral("no"));
+  QCOMPARE(f.text(), QStringLiteral("puzzlecad export failed: no"));
+  QCOMPARE(f.last().level, LogLevel::Error);
   emit f.app->images()->finished(3, QStringLiteral("a001.png"));
   QCOMPARE(f.text(), QStringLiteral("3 images exported"));
   QCOMPARE(f.last().level, LogLevel::Info);

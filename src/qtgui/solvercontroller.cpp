@@ -599,8 +599,10 @@ QList<LogLine> SolverController::settingsLines(const btui::SolverParameters & pa
   QList<LogLine> out;
   out << LogLine{ tr("Search for"), !disassembles ? tr("assemblies")
                                     : m_options.dropDisassemblies ? tr("assemblies that come apart, their disassemblies not kept")
-                                                                  : tr("assemblies and disassembly") }
-      << LogLine{ tr("Thorough rotation check"), onOff(m_options.thoroughRotation) }
+                                                                  : tr("assemblies and disassembly") };
+  if (par.flags & solveThread_c::PAR_JUST_COUNT)
+    out << LogLine{ tr("Kept"), tr("only the counts, as the search began") };
+  out << LogLine{ tr("Thorough rotation check"), onOff(m_options.thoroughRotation) }
       << LogLine{ tr("Sort found solutions by"), sortName(btui::effectiveSort(m_options)) }
       << LogLine{ tr("Keep every"), QString::number(par.drop) }
       << LogLine{ tr("Limit"), QString::number(par.limit) }
@@ -614,7 +616,7 @@ QList<LogLine> SolverController::settingsLines(const btui::SolverParameters & pa
   }
   const unsigned threads = settings.threads ? settings.threads : std::thread::hardware_concurrency();
   out << LogLine{ tr("Worker threads"), m_settings->workerThreads() > 0 ? QString::number(threads) : tr("%1 (automatic)").arg(threads) }
-      << LogLine{ tr("Engine"), !settings.bitParallel ? tr("dancing links")
+      << LogLine{ tr("Engine"), !settings.bitParallel ? tr("Dancing Cells")
                                 : settings.avx512() ? tr("bit-parallel, AVX-512")
                                 : settings.avx2() ? tr("bit-parallel, AVX2")
                                 : settings.neon() ? tr("bit-parallel, NEON") : tr("bit-parallel") }

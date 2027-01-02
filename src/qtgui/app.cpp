@@ -219,6 +219,9 @@ void App::connectLog(void) {
     // a puzzle's comment shown as it opens is no complaint
     m_log->message(title, text, title == tr("Comment") ? LogLevel::Info : LogLevel::Warning);
   });
+  connect(m_document, &DocumentController::dropFailed, m_log, [this](const QString & title, const QString & text) {
+    m_log->message(title, text, LogLevel::Warning);
+  });
   connect(m_solver, &SolverController::messageRequested, m_log, [this](const QString & title, const QString & text) {
     m_log->message(title, text, LogLevel::Warning);
   });
@@ -234,6 +237,12 @@ void App::connectLog(void) {
   });
   connect(m_stl, &StlExportController::failed, m_log, [](const QString & why) {
     logExportFailure(tr("STL export failed: %1"), why);
+  });
+  connect(m_puzzleCad, &PuzzleCadExportController::exported, m_log, [](const QString & file) {
+    logEvent(LogCategory::File, tr("puzzlecad file exported"), { { tr("File"), file } });
+  });
+  connect(m_puzzleCad, &PuzzleCadExportController::failed, m_log, [](const QString & why) {
+    logExportFailure(tr("puzzlecad export failed: %1"), why);
   });
   connect(m_images, &ImageExportController::finished, m_log, [](int pages, const QString & first) {
     logEvent(LogCategory::File, pages == 1 ? tr("Image exported") : tr("%1 images exported").arg(pages), { { tr("File"), first } });

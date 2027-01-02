@@ -42,6 +42,7 @@ private slots:
   void anAnalysisIsLogged();
   void removedSolutionsAreNoUndoStep();
   void filesAreLogged();
+  void aFileThatCannotBeDroppedIsLogged();
   void exportsAreLogged();
   void aFailedExportIsOneLine();
   void whatIsRefusedIsAWarning();

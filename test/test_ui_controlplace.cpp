@@ -35,6 +35,8 @@ TEST_CASE("a control's name is said as the window calls it", "[ui][controlplace]
   CHECK(controlPlace("solver.options.keepEvery.inc") == "Search options › Keep every › Increase");
   CHECK(controlPlace("puzzle.piece.count.dec") == "Selected piece › Count › Decrease");
   CHECK(controlPlace("shell.newfile.dialog") == "New puzzle");
+  CHECK(controlPlace("shell.drop.dialog") == "Open a dropped puzzle");
+  CHECK(controlPlace("export.puzzlecad.autoScale") == "Export puzzlecad › Auto scale");
   CHECK(controlPlace("rail-puzzle") == "Workspace bar › Puzzle");
 }
 
