@@ -125,6 +125,10 @@ private:
     Qt::KeyboardModifiers modifiers;
     quint64 timestamp = 0;
     bool overridden = false, pressed = false;
+    QPointer<QQuickItem> focusItem;
+    bool taken = false;                  ///< the item with the focus kept it: what it did is the item's to know
+    bool inField = false;                ///< ... which is a text field
+    size_t fieldHash = 0;                ///< of its text before, to see that it changed
     QPointF at;
     Qt::MouseButton button = Qt::NoButton;
     bool moved = false, held = false, twice = false;
@@ -159,6 +163,8 @@ private:
   /* what it was on or ran is only for the window: with no effect either
    * (the workspace already shown) it is not worth a line */
   bool forTheWindow(void) const;
+  /* its key edited the text field it was pressed in */
+  bool fieldEdited(void) const;
   /* the command its key is the shortcut of; empty when there is none */
   QString shortcutCommand(void) const;
   QString whyNothing(void) const;

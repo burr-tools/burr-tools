@@ -145,6 +145,8 @@ namespace {
     return character && (m == Qt::NoModifier || m == (Qt::ControlModifier | Qt::AltModifier));
   }
 
+  size_t textHash(const QObject * field) { return qHash(field->property("text").toString()); }
+
   // whether a command's shortcut (Qt's portable text) is the key pressed
   bool isShortcut(std::string_view shortcut, int key, Qt::KeyboardModifiers modifiers) {
     const QKeySequence seq(QString::fromUtf8(shortcut.data(), qsizetype(shortcut.size())), QKeySequence::PortableText);
@@ -479,12 +481,14 @@ QStringList InputLog::effects(bool * window) const {
     if (const QString s = stateOf(m_in.target); s != m_in.targetState && !(s.isEmpty() && m_in.targetState.isEmpty()))
       out << tr("%1: %2 → %3").arg(m_in.target.title(), m_in.targetState.isEmpty() ? tr("none") : m_in.targetState,
                                    s.isEmpty() ? tr("none") : s);
-  if (out.isEmpty() && m_in.kind == Input::Typing)
+  if (out.isEmpty() && (m_in.kind == Input::Typing || fieldEdited()))
     out << tr("text edited");
   if (out.isEmpty() && m_in.window) {
     const QQuickItem * f = m_in.window->activeFocusItem();
     *window = m_in.window->property("openPopups").toInt() != m_in.popups || openOf(m_in.target) != m_in.targetOpen ||
               (f && focusOf(m_in.window) != m_in.focus) ||
+              // a text field's cursor or selection, or its text copied
+              (m_in.inField && m_in.taken) ||
               // the arrows in the 2D grid
               (m_in.kind == Input::Key && m_app->status()->cursorText() != m_in.place);
   }
@@ -522,6 +526,9 @@ bool InputLog::forTheWindow(void) const {
     }
   else if (m_in.kind != Input::Pointer)
     return false;
+  // the cursor at a text field's end, where it stays
+  if (m_in.inField && m_in.key != Qt::Key_Return && m_in.key != Qt::Key_Enter)
+    return true;
   const QString & id = m_in.target.id;
   // the 3D view while a click edits nothing there
   if (id == QLatin1String("entities.viewport.surface") && !m_app->editor()->viewportAction(m_in.modifiers))
@@ -542,6 +549,10 @@ bool InputLog::forTheWindow(void) const {
     if (id.endsWith(QLatin1String(end)))
       return true;
   return false;
+}
+
+bool InputLog::fieldEdited(void) const {
+  return m_in.inField && m_in.focusItem && textHash(m_in.focusItem) != m_in.fieldHash;
 }
 
 QString InputLog::shortcutCommand(void) const {
@@ -571,6 +582,9 @@ QString InputLog::whyNothing(void) const {
     return unavailable(m_in.refused.constLast());
 
   if (m_in.kind == Input::Key) {
+    // the control's own key, whatever else it is the shortcut of
+    if (m_in.taken)
+      return {};
     // a shortcut that did not come through
     if (const QString key = shortcutCommand(); !key.isEmpty()) {
       if (m_app->commands()->blocked())
@@ -663,7 +677,7 @@ void InputLog::finish(void) {
     return;
   }
   // macOS's menu bar has the shortcuts, and a menu item that is off does not say it was wanted
-  if (did.isEmpty() && !window && m_in.keys.isEmpty())
+  if (did.isEmpty() && !window && !m_in.taken && m_in.keys.isEmpty())
     if (const QString key = shortcutCommand(); !key.isEmpty() && !m_app->commands()->blocked() && !m_app->commands()->isEnabled(key))
       commandTriggered(key, false);
   // of the window alone, or on nothing that can be pressed, and nothing refused: no line
@@ -757,7 +771,11 @@ void InputLog::keyEvent(QObject * watched, QKeyEvent * e, bool isOverride) {
   in.pressed = !isOverride;
   if (focus)
     in.target = describe(focus);
-  if (isTextField(focus) && isTyping(e)) {
+  in.focusItem = focus;
+  in.inField = isTextField(focus);
+  if (in.inField)
+    in.fieldHash = textHash(focus);
+  if (in.inField && isTyping(e)) {
     in.kind = Input::Typing;
     in.label = in.target.title().isEmpty() ? tr("Typing") : tr("Typing in %1").arg(in.target.title());
   } else {
@@ -779,6 +797,9 @@ bool InputLog::eventFilter(QObject * watched, QEvent * event) {
       break;
     case QEvent::KeyPress:
       keyEvent(watched, static_cast<QKeyEvent *>(event), false);
+      // the item with the focus has it first, then its parents, up to the window's root, as long as none keeps it
+      if (auto * item = qobject_cast<QQuickItem *>(watched); item && (m_in.kind == Input::Key || m_in.kind == Input::Typing))
+        m_in.taken = item == m_in.focusItem && item->parentItem();
       break;
     case QEvent::KeyRelease:
       // the next press of the key is another one

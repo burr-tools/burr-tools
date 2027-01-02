@@ -614,6 +614,64 @@ TestCase {
         compare(typing, 1, dump(12))
     }
 
+    // the selected shape's name, being edited
+    function renameField() {
+        item("entities.shapes.list").forceActiveFocus()
+        keyClick(Qt.Key_Return)
+        tryVerify(() => win.activeFocusItem !== null && /labelField$/.test(win.activeFocusItem.objectName), 2000)
+        return win.activeFocusItem
+    }
+
+    function test_theKeysThatEditATextFieldSaySo() {
+        const clip = createTemporaryQmlObject("import QtQuick; TextEdit { text: 'qxz' }", win.contentItem)
+        clip.selectAll()
+        clip.copy()
+        watchInputs()
+        const field = renameField()
+        wait(120)
+        keyClick(Qt.Key_A, Qt.ControlModifier)
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        compare(field.text, "qxz")
+        verifyNewest(/V \| text edited \| $/)
+        verify(newest().indexOf("qxz") < 0, newest())
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        verify(field.text !== "qxz")
+        verifyNewest(/Z \| text edited \| $/)
+        // what the field does with a key and keeps its text: no line
+        const n = App.log.total
+        for (const k of [Qt.Key_A, Qt.Key_C]) {
+            keyClick(k, Qt.ControlModifier)
+            wait(120)
+            compare(App.log.total, n, "key " + k + dump(3))
+        }
+        // one it does not take is still no shortcut
+        keyClick(Qt.Key_F9)
+        verifyNewest(/^F9 \| no effect: not a shortcut here \| $/)
+        keyClick(Qt.Key_Escape)
+    }
+
+    function test_theKeysInTheCommentEditSaySo() {
+        watchInputs()
+        App.commands.trigger("editcomment")
+        const d = findChild(win, "shell.comment.dialog")
+        tryCompare(d, "opened", true)
+        const text = findChild(d.contentItem, "shell.comment.text")
+        tryVerify(() => text.activeFocus, 2000)
+        keyClick(Qt.Key_X)
+        keyClick(Qt.Key_Return)
+        compare(text.text, "x\n")
+        verifyNewest(/ on .* \| text edited \| $/)
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        verify(text.text !== "x\n")
+        verifyNewest(/Z \| text edited \| $/)
+        const n = App.log.total
+        keyClick(Qt.Key_Up)
+        wait(120)
+        compare(App.log.total, n, dump(3))
+        d.reject()
+        tryCompare(d, "visible", false)
+    }
+
     function test_aFailedExportKeepsToItsRow() {
         const list = openLog()
         App.images.failed("Could not write the image to\nx001.png\n\nCheck that the path exists and is writable.")
