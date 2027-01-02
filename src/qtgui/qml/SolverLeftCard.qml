@@ -308,6 +308,20 @@ Card {
                                     }
                                 }
                             }
+                            // a large file being read does not say how many problems it holds
+                            Text {
+                                objectName: "solver.problem.list.more"
+                                visible: App.document.reading
+                                width: problemPopup.availableWidth
+                                leftPadding: 8
+                                topPadding: 4
+                                bottomPadding: 4
+                                text: qsTr("Reading the file… more may follow")
+                                color: Theme.muted
+                                font.pixelSize: Theme.fontSecondary
+                                elide: Text.ElideRight
+                                textFormat: Text.PlainText
+                            }
                         }
                     }
                 }

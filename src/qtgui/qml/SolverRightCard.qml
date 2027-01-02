@@ -31,6 +31,8 @@ import BurrTools.Ui
 //   │   [Analyze] [Analyze all] [Prune] ...    │   (the Slider view to its slider),
 //   │   the tree (MovementsPanel)              │   the tree takes the rest
 //   └──────────────────────────────────────────┘
+//    ⑨ above ②, while a large file is read:
+//      Reading the file…  [█████░░░░░]  37 %
 Card {
     id: root
     objectName: "solver.right"
@@ -186,6 +188,68 @@ Card {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+
+        // --- a large file being read, its solutions coming in: how far --------------------
+        RowLayout { // ⑨
+            objectName: "solver.loading"
+            visible: App.document.reading
+            Layout.fillWidth: true
+            Layout.leftMargin: root.pad
+            Layout.rightMargin: root.pad
+            Layout.topMargin: root.vpad
+            spacing: 10
+            // the words at their width, the bar the rest
+            Text {
+                objectName: "solver.loading.text"
+                text: qsTr("Reading the file…")
+                color: Theme.muted
+                font.pixelSize: Theme.fontSecondary
+                textFormat: Text.PlainText
+                Accessible.ignored: true
+            }
+            ProgressBar {
+                id: loadBar
+                objectName: "solver.loading.bar"
+                // standard input does not say how much there is
+                visible: App.document.loadProgress >= 0
+                Layout.fillWidth: true
+                Layout.minimumWidth: 60
+                Layout.preferredHeight: 8
+                from: 0
+                to: 1
+                value: Math.max(0, App.document.loadProgress)
+                Accessible.name: qsTr("Reading the file")
+                Accessible.description: App.document.loadProgressText
+                // as the search's bar (SolverLeftCard)
+                background: Rectangle {
+                    radius: 4
+                    color: Theme.panel2
+                    border.width: 1
+                    border.color: Theme.controlLine
+                }
+                contentItem: Item {
+                    Rectangle {
+                        objectName: "solver.loading.fill"
+                        width: loadBar.visualPosition * parent.width
+                        height: parent.height
+                        radius: 4
+                        color: Theme.accent
+                    }
+                }
+            }
+            Text {
+                objectName: "solver.loading.pct"
+                visible: loadBar.visible
+                Layout.preferredWidth: 40
+                horizontalAlignment: Text.AlignRight
+                text: App.document.loadProgressText
+                color: Theme.text
+                font.pixelSize: Theme.fontSecondary
+                font.weight: Font.DemiBold
+                textFormat: Text.PlainText
+                Accessible.ignored: true
+            }
+        }
 
         // --- Manage, Movements, Export -----------------------------------------------------
         RowLayout { // ②

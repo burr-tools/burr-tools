@@ -22,6 +22,7 @@
 
 #include "disassembly.h"
 #include "problem.h"
+#include "puzzlereader.h"
 #include "rotationtables.h"
 #include "solution.h"
 #include "voxel.h"
@@ -35,7 +36,6 @@
 #include "version.h"
 
 #include <pugixml.hpp>
-#include <cctype>
 #include <cstring>
 #include <fstream>
 #include <memory>
@@ -257,160 +257,6 @@ void puzzle_c::saveV2(xmlWriter_c & xml) const
 
 namespace {
 
-/* Find the index just past the XML markup construct starting at buf[lt] == '<'
- * (comment, CDATA, PI, declaration, or tag with quote-aware '>' scanning).
- * Returns std::string::npos if more bytes are needed from the stream. */
-size_t findMarkupEnd(const std::string & buf, size_t lt, bool eof)
-{
-  if (!eof && buf.size() - lt < 9)
-    return std::string::npos;
-  if (buf.compare(lt, 4, "<!--") == 0)
-  {
-    const size_t end = buf.find("-->", lt + 4);
-    return end == std::string::npos ? std::string::npos : end + 3;
-  }
-  if (buf.compare(lt, 9, "<![CDATA[") == 0)
-  {
-    const size_t end = buf.find("]]>", lt + 9);
-    return end == std::string::npos ? std::string::npos : end + 3;
-  }
-  // its end is not simply the next '>', and no puzzle file has one
-  if (buf.compare(lt, 2, "<!") == 0)
-    throw xmlParserException_c("a DOCTYPE is not supported");
-  if (buf.compare(lt, 2, "<?") == 0)
-  {
-    const size_t end = buf.find("?>", lt + 2);
-    return end == std::string::npos ? std::string::npos : end + 2;
-  }
-  char quote = 0;
-  for (size_t p = lt + 1; p < buf.size(); ++p)
-  {
-    const char c = buf[p];
-    if (quote)
-    {
-      if (c == quote)
-        quote = 0;
-    }
-    else if (c == '"' || c == '\'')
-    {
-      quote = c;
-    }
-    else if (c == '>')
-    {
-      return p + 1;
-    }
-  }
-  return std::string::npos;
-}
-
-/* Extract the element name from a complete markup slice `<...>`.
- * Returns empty for comments, CDATA, PIs, declarations, or malformed close tags. */
-std::string_view parseTagName(std::string_view tag, bool & isClose, bool & isSelfClose)
-{
-  isClose = false;
-  isSelfClose = false;
-  if (tag.size() < 3 || tag[1] == '!' || tag[1] == '?')
-    return {};
-  isClose = (tag[1] == '/');
-  isSelfClose = (!isClose && tag[tag.size() - 2] == '/');
-  const size_t start = isClose ? 2 : 1;
-  size_t p = start;
-  while (p < tag.size() - 1 && tag[p] != '/' && !std::isspace(static_cast<unsigned char>(tag[p])))
-    ++p;
-  if (isClose)
-  {
-    for (size_t q = p; q < tag.size() - 1; ++q)
-      if (!std::isspace(static_cast<unsigned char>(tag[q])))
-        return {};
-  }
-  return tag.substr(start, p - start);
-}
-
-/* Parse an open tag `<...>` as `<.../>` with pugixml so XML entities in
- * attribute values expand identically to whole-file loading. */
-std::string tagAttribute(std::string_view tag, const char * attrName)
-{
-  if (tag.size() < 3 || tag.front() != '<' || tag.back() != '>' ||
-      tag[1] == '/' || tag[1] == '!' || tag[1] == '?')
-    return {};
-  std::string buf(tag);
-  size_t j = buf.size() - 2;
-  while (j > 0 && std::isspace(static_cast<unsigned char>(buf[j])))
-    --j;
-  if (buf[j] != '/') {
-    buf.back() = '/';
-    buf.push_back('>');
-  }
-  pugi::xml_document doc;
-  if (!doc.load_buffer(buf.data(), buf.size(), pugi::parse_default, pugi::encoding_utf8))
-    return {};
-  auto el = doc.document_element();
-  if (!el)
-    return {};
-  auto a = el.attribute(attrName);
-  return a ? std::string(a.value()) : std::string();
-}
-
-/* Extract the piece count (sum of unsigned short max counts, matching
- * problem_c) from the current <problem>'s <shapes>...</shapes> block.
- * Returns false if no complete <shapes> block precedes <solutions> or if
- * attributes are invalid (letting problem_c report the error normally). */
-bool extractProblemPiecesFromShapes(const std::string & shapesXml, unsigned int * outPieces)
-{
-  if (shapesXml.empty())
-    return false;
-  std::string copy = shapesXml;
-  pugi::xml_document doc;
-  try
-  {
-    xmlLoadBufferInplace(copy.data(), copy.size(), doc, false);
-  }
-  catch (const xmlParserException_c &)
-  {
-    return false;
-  }
-
-  unsigned int pieces = 0;
-  for (pugi::xml_node sh = doc.document_element().first_child(); sh; sh = sh.next_sibling())
-  {
-    if (sh.type() != pugi::node_element || std::strcmp(sh.name(), "shape") != 0)
-      continue;
-    unsigned short min = 1, max = 1;
-    const char * cnt = sh.attribute("count").value();
-    if (cnt[0])
-    {
-      min = max = static_cast<unsigned short>(atoi(cnt));
-    }
-    else if (sh.attribute("min").value()[0] && sh.attribute("max").value()[0])
-    {
-      min = static_cast<unsigned short>(atoi(sh.attribute("min").value()));
-      max = static_cast<unsigned short>(atoi(sh.attribute("max").value()));
-      if (min > max)
-        return false;
-    }
-    (void)min;
-    pieces += max;
-  }
-  *outPieces = pieces;
-  return true;
-}
-
-void parseSolutionsChunk(std::string & chunk,
-                         pugi::xml_document & chunkDoc,
-                         unsigned int pieces,
-                         const gridType_c * gt,
-                         std::vector<std::unique_ptr<solution_c>> & out)
-{
-  if (chunk.empty())
-    return;
-  xmlLoadBufferInplace(chunk.data(), chunk.size(), chunkDoc, true);
-  for (pugi::xml_node s = chunkDoc.first_child(); s; s = s.next_sibling())
-  {
-    if (s.type() == pugi::node_element && std::strcmp(s.name(), "solution") == 0)
-      out.push_back(std::make_unique<solution_c>(s, pieces, gt));
-  }
-}
-
 /* a load error with the hint that a newer BurrTools wrote the file */
 class newerWriterException_c : public xmlParserException_c
 {
@@ -440,6 +286,11 @@ std::unique_ptr<puzzle_c> loadV3(std::string_view start, Loader && load)
 
 } // namespace
 
+std::unique_ptr<puzzle_c> puzzle_c::loadV3Rest(const std::string & start, std::istream & in, size_t batchBytes)
+{
+  return loadV3(start, [&] { return v3::loadStreaming(start, in, batchBytes); });
+}
+
 std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in)
 {
   return load(in, kDefaultChunkThreshold);
@@ -468,6 +319,11 @@ std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshol
 
   if (chunkThreshold == 0 || in.eof())
   {
+    if (gzDataDamaged(in))
+      throw xmlParserException_c("the compressed data is damaged");
+    if (initial.empty())
+      throw xmlParserException_c("there is no puzzle in it");
+
     const std::string_view sv(initial.data(), initial.size());
     if (v3::detect(sv) != v3::FileKind::Legacy)
     {
@@ -479,289 +335,9 @@ std::unique_ptr<puzzle_c> puzzle_c::load(std::istream & in, size_t chunkThreshol
     return std::make_unique<puzzle_c>(doc.document_element());
   }
 
-  // Streaming-chunked path for large files: keep non-<solutions> XML in
-  // `skeleton` and parse <solution> elements in ~1 MiB chunks using a single
-  // reused pugixml document. Preloaded batches are passed out-of-band keyed
-  // by (problemOrdinal, solutionsBlockOrdinal) with no in-band XML markers.
-  const size_t targetChunk = std::min(std::max(chunkThreshold, size_t(256)), size_t(1024 * 1024));
-
-  std::string pending(initial.data(), initial.size());
-  initial.clear();
-  initial.shrink_to_fit();
-
-  std::string skeleton;
-  std::string solChunk;
-  solChunk.reserve(targetChunk + 65536);
-
-  std::unique_ptr<gridType_c> preloadedGt;
-  bool seenGridType = false;
-  bool capturingGridType = false;
-  std::string gridTypeXml;
-  preloadedSolutions_t preloadedSolutions;
-  auto parseGridType = [&]() {
-    // the solutions read so far point into the grid they were read with
-    if (!preloadedSolutions.empty())
-      throw xmlParserException_c("the gridType must come before the solutions");
-    seenGridType = true;
-    try
-    {
-      pugi::xml_document gtDoc;
-      xmlLoadBufferInplace(gridTypeXml.data(), gridTypeXml.size(), gtDoc, false);
-      preloadedGt = std::make_unique<gridType_c>(gtDoc.document_element());
-    }
-    catch (const xmlParserException_c &)
-    {
-      preloadedGt.reset();
-    }
-    gridTypeXml.clear();
-  };
-
-  pugi::xml_document chunkDoc;
-
-  // Element depth outside comments/CDATA/PI: 0 = outside the root, 1 = child
-  // of the root. The puzzle's own elements (<gridType>, <problems>, ...) are
-  // at bodyDepth, children of <puzzle>; a <puzzle> there (in the version 3
-  // envelope) or as the root goes to the v3 reader.
-  size_t depth = 0;
-  const size_t bodyDepth = 1;
-  bool rootIsV2Puzzle = false;
-  bool inProblems = false;
-  bool inProblem = false;
-  size_t nextProblemIdx = 0;
-  size_t curProblemIdx = 0;
-  size_t curSolutionsBlockIdx = 0;
-  bool inProblemShapes = false;
-  std::string curProblemShapesXml;
-
-  bool inSolutions = false;
-  std::pair<size_t, size_t> curSolKey{0, 0};
-  unsigned int curPieces = 0;
-  bool needMore = false;
-  bool eof = false;
-
-  while (true)
-  {
-    if (!eof && (needMore || pending.size() < 65536))
-    {
-      in.read(ioBuf, sizeof(ioBuf));
-      const std::streamsize n = in.gcount();
-      if (n > 0)
-        pending.append(ioBuf, static_cast<size_t>(n));
-      if (in.bad())
-        throw xmlParserException_c("stream read error");
-      if (n == 0 || in.eof())
-        eof = true;
-    }
-
-    size_t i = 0;
-    size_t lastSolEnd = std::string::npos;
-    needMore = false;
-    bool switchedMode = false;
-
-    while (i < pending.size())
-    {
-      const size_t lt = pending.find('<', i);
-      const size_t textEnd = (lt == std::string::npos) ? pending.size() : lt;
-      if (!inSolutions && textEnd > i)
-      {
-        if (capturingGridType)
-          gridTypeXml.append(pending, i, textEnd - i);
-        if (inProblemShapes)
-          curProblemShapesXml.append(pending, i, textEnd - i);
-      }
-      if (lt == std::string::npos)
-      {
-        i = pending.size();
-        break;
-      }
-
-      const size_t end = findMarkupEnd(pending, lt, eof);
-      if (end == std::string::npos)
-      {
-        if (eof)
-        {
-          if (inSolutions)
-            throw xmlParserException_c("unterminated markup in <solutions>");
-          if (capturingGridType)
-            gridTypeXml.append(pending, lt, pending.size() - lt);
-          if (inProblemShapes)
-            curProblemShapesXml.append(pending, lt, pending.size() - lt);
-          i = pending.size();
-          break;
-        }
-        i = lt;
-        needMore = true;
-        break;
-      }
-
-      const std::string_view tag = std::string_view(pending).substr(lt, end - lt);
-      bool isClose = false, isSelfClose = false;
-      const std::string_view name = parseTagName(tag, isClose, isSelfClose);
-
-      if (inSolutions)
-      {
-        if (isClose && name == "solutions")
-        {
-          solChunk.append(pending, 0, lt);
-          parseSolutionsChunk(solChunk, chunkDoc, curPieces, preloadedGt.get(),
-                              preloadedSolutions[curSolKey]);
-          solChunk.clear();
-          pending.erase(0, end);
-          inSolutions = false;
-          switchedMode = true;
-          break;
-        }
-        if (isClose && name == "solution")
-        {
-          lastSolEnd = end;
-          i = end;
-          if (solChunk.size() + lastSolEnd >= targetChunk)
-            break;
-          continue;
-        }
-        i = end;
-        continue;
-      }
-
-      if (capturingGridType)
-        gridTypeXml.append(tag);
-      if (inProblemShapes)
-        curProblemShapesXml.append(tag);
-
-      if (name.empty())
-      {
-        i = end;
-        continue;
-      }
-
-      if (isClose)
-      {
-        if (capturingGridType && depth == bodyDepth + 1)
-        {
-          capturingGridType = false;
-          parseGridType();
-        }
-        if (inProblemShapes && depth == bodyDepth + 3)
-          inProblemShapes = false;
-        if (depth > 0)
-          depth--;
-        if (inProblem && depth == bodyDepth + 1)
-          inProblem = false;
-        if (inProblems && depth == bodyDepth)
-          inProblems = false;
-        i = end;
-        continue;
-      }
-
-      if (!capturingGridType && !inProblemShapes)
-      {
-        if (depth == 0)
-          rootIsV2Puzzle = (name == "puzzle" && tagAttribute(tag, "version") == "2");
-
-        if (name == "puzzle" &&
-            ((depth == 0 && v3::isV3Version(tagAttribute(tag, "version"))) || (depth == 1 && rootIsV2Puzzle)))
-        {
-          // v3 document (standalone or wrapped in v2 envelope): hand off to
-          // the streaming v3 loader without buffering the whole stream.
-          std::string prefix = std::move(skeleton);
-          prefix.append(pending);
-          pending.clear();
-          pending.shrink_to_fit();
-          solChunk.clear();
-          solChunk.shrink_to_fit();
-          return loadV3(prefix, [&] { return v3::loadStreaming(prefix, in, targetChunk); });
-        }
-        else if (depth == bodyDepth && !seenGridType && name == "gridType")
-        {
-          gridTypeXml.assign(tag);
-          if (isSelfClose)
-            parseGridType();
-          else
-            capturingGridType = true;
-        }
-        else if (depth == bodyDepth && name == "problems" && !isSelfClose)
-        {
-          inProblems = true;
-        }
-        else if (inProblems && depth == bodyDepth + 1 && name == "problem")
-        {
-          curProblemIdx = nextProblemIdx++;
-          curSolutionsBlockIdx = 0;
-          inProblemShapes = false;
-          curProblemShapesXml.clear();
-          if (!isSelfClose)
-            inProblem = true;
-        }
-        else if (inProblem && depth == bodyDepth + 2 && curProblemShapesXml.empty() && name == "shapes")
-        {
-          curProblemShapesXml.assign(tag);
-          if (!isSelfClose)
-            inProblemShapes = true;
-        }
-        else if (inProblem && depth == bodyDepth + 2 && name == "solutions")
-        {
-          const size_t blockIdx = curSolutionsBlockIdx++;
-          unsigned int pieces = 0;
-          if (!isSelfClose && extractProblemPiecesFromShapes(curProblemShapesXml, &pieces))
-          {
-            if (!preloadedGt)
-              preloadedGt = std::make_unique<gridType_c>(gridType_c::GT_BRICKS);
-            skeleton.append(pending, 0, lt);
-            skeleton += "<solutions/>";
-            curSolKey = std::make_pair(curProblemIdx, blockIdx);
-            preloadedSolutions[curSolKey];
-            curPieces = pieces;
-            pending.erase(0, end);
-            inSolutions = true;
-            switchedMode = true;
-            break;
-          }
-        }
-      }
-
-      if (!isSelfClose)
-        depth++;
-      i = end;
-    }
-
-    if (switchedMode)
-      continue;
-
-    if (inSolutions)
-    {
-      if (lastSolEnd != std::string::npos && solChunk.size() + lastSolEnd >= targetChunk)
-      {
-        solChunk.append(pending, 0, lastSolEnd);
-        pending.erase(0, lastSolEnd);
-        parseSolutionsChunk(solChunk, chunkDoc, curPieces, preloadedGt.get(),
-                            preloadedSolutions[curSolKey]);
-        solChunk.clear();
-        continue;
-      }
-      if (i > 0)
-      {
-        solChunk.append(pending, 0, i);
-        pending.erase(0, i);
-      }
-      if (eof && !needMore)
-        throw xmlParserException_c("unclosed <solutions> element");
-    }
-    else
-    {
-      if (i > 0)
-      {
-        skeleton.append(pending, 0, i);
-        pending.erase(0, i);
-      }
-      if (eof && !needMore)
-        break;
-    }
-  }
-
-  pugi::xml_document doc;
-  xmlLoadBufferInplace(skeleton.data(), skeleton.size(), doc, false);
-  return std::unique_ptr<puzzle_c>(
-      new puzzle_c(doc.document_element(), std::move(preloadedGt), &preloadedSolutions));
+  // a large file: its solutions a batch of about 1 MiB of XML at a time
+  const size_t batch = std::min(std::max(chunkThreshold, size_t(256)), size_t(1024 * 1024));
+  return puzzleReader::load(in, std::move(initial), batch);
 }
 
 void puzzle_c::save(std::ostream & out, puzzleSaveFormat_e format) const
@@ -872,15 +448,7 @@ void puzzle_c::save(const std::filesystem::path & filename, puzzleSaveFormat_e f
   }
 }
 
-puzzle_c::puzzle_c(const pugi::xml_node & node)
-  : puzzle_c(node, nullptr, nullptr)
-{
-}
-
-puzzle_c::puzzle_c(const pugi::xml_node & node,
-                   std::unique_ptr<gridType_c> preloadedGt,
-                   preloadedSolutions_t * preloadedSolutions)
-  : commentPopup(false)
+puzzle_c::puzzle_c(const pugi::xml_node & node) : commentPopup(false)
 {
   xmlRequireNode(node, "puzzle");
 
@@ -909,16 +477,24 @@ puzzle_c::puzzle_c(const pugi::xml_node & node,
                      ": only the version 3 envelope, <puzzle version=\"2\">, holds one");
   }
 
-  loadBody(node, preloadedGt, preloadedSolutions);
+  continueLoading(node);
+  assumeCubes();
 }
 
-void puzzle_c::loadBody(const pugi::xml_node & node,
-                        std::unique_ptr<gridType_c> & preloadedGt,
-                        preloadedSolutions_t * preloadedSolutions)
+void puzzle_c::assumeCubes(void)
 {
-  gt.reset();
-  size_t problemIdx = 0;
+  if (!gt)
+    gt = std::make_unique<gridType_c>(gridType_c::GT_BRICKS);
+}
 
+void puzzle_c::adoptLoadedProblem(std::unique_ptr<problem_c> problem)
+{
+  bt_assert(&problem->getPuzzle() == this);
+  problems.push_back(std::move(problem));
+}
+
+void puzzle_c::continueLoading(const pugi::xml_node & node)
+{
   for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling())
   {
     if (child.type() != pugi::node_element) continue;
@@ -929,17 +505,7 @@ void puzzle_c::loadBody(const pugi::xml_node & node,
       if (gt)
         xmlError(child, "only one gridtype can be defined, and it must be before the first shape");
 
-      auto parsed = std::make_unique<gridType_c>(child);
-      if (preloadedGt)
-      {
-        if (parsed->getType() != preloadedGt->getType())
-          xmlError(child, "gridType mismatch with preloaded solutions");
-        gt = std::move(preloadedGt);
-      }
-      else
-      {
-        gt = std::move(parsed);
-      }
+      gt = std::make_unique<gridType_c>(child);
     }
     else if (std::strcmp(nm, "colors") == 0)
     {
@@ -963,17 +529,7 @@ void puzzle_c::loadBody(const pugi::xml_node & node,
     else if (std::strcmp(nm, "shapes") == 0)
     {
       // if no gridtype has been defined, we assume cubes
-      if (!gt)
-      {
-        if (preloadedGt)
-        {
-          if (preloadedGt->getType() != gridType_c::GT_BRICKS)
-            xmlError(child, "gridType mismatch with preloaded solutions");
-          gt = std::move(preloadedGt);
-        }
-        else
-          gt = std::make_unique<gridType_c>(gridType_c::GT_BRICKS);
-      }
+      assumeCubes();
 
       for (pugi::xml_node sh = child.first_child(); sh; sh = sh.next_sibling())
       {
@@ -987,14 +543,15 @@ void puzzle_c::loadBody(const pugi::xml_node & node,
     }
     else if (std::strcmp(nm, "problems") == 0)
     {
+      assumeCubes();    // solutions point into the grid they are read with
+
       for (pugi::xml_node pr = child.first_child(); pr; pr = pr.next_sibling())
       {
         if (pr.type() != pugi::node_element) continue;
 
         if (std::strcmp(pr.name(), "problem") == 0)
         {
-          problems.push_back(std::unique_ptr<problem_c>(
-              new problem_c(*this, pr, problemIdx++, preloadedSolutions)));
+          problems.push_back(std::make_unique<problem_c>(*this, pr));
         }
       }
     }
@@ -1006,9 +563,6 @@ void puzzle_c::loadBody(const pugi::xml_node & node,
       comment = xmlText(child);
     }
   }
-
-  if (preloadedSolutions && !preloadedSolutions->empty())
-    xmlError(node, "unmatched preloaded solutions");
 }
 
 unsigned int puzzle_c::addShape(voxel_c * p) {

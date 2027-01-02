@@ -83,7 +83,8 @@ public:
   /* what the list's area shows instead of rows (C20 empty states) */
   enum EmptyState { NotEmpty, Searching, NoAssemblies, NoneDisassemblable, NeverRun, NoProblem,
                     NotFinished,   ///< prepared or stopped before the first assembly
-                    NoneKept };    ///< assemblies found, none kept (removed, or Keep every)
+                    NoneKept,      ///< assemblies found, none kept (removed, or Keep every)
+                    Reading };     ///< the file's solutions are still being read
   Q_ENUM(EmptyState)
   /* what the player shows (C20 alternate states) */
   enum PlayerState { Playable, NothingToPlay, NotChecked, LevelOnly, NoneStored, CannotDisassemble,
@@ -399,8 +400,9 @@ private:
   void poll(void);
   void refreshRun(void);
   void refreshSolutions(bool force);
-  /* searched: a search of this problem put solutions into the list */
-  void refreshSelection(bool searched);
+  /* searched: a search of this problem put solutions into the list;
+   * filling: a file being read may have */
+  void refreshSelection(bool searched, bool filling);
   /* the thread has ended; `results` when it may have changed the problem
    * (stopped or finished), so the file reads unsaved */
   void retireThread(bool results);
@@ -449,6 +451,11 @@ private:
   void setPosition(double pos);
   void tick(void);
   void awayFromChange(void);
+  /* more of this problem's solutions, or the problem itself, may come from
+   * the file being read: it gives one problem after the other */
+  bool stillReading(void) const;
+  /* all of a file read staged is in (or its reading stopped) */
+  void loadEnded(void);
   void documentChanged(void);
   void adoptPuzzleProblem(void);
   void updateBusy(void);
@@ -467,7 +474,11 @@ private:
   /* per problem, this session; keyed by the problem itself, which an edit
    * that adds, removes or moves problems keeps, and an undo or redo too */
   std::map<const problem_c *, btui::SolverOptions> m_optionsOf;
+  /* the problems whose options the user set: the others' come from the
+   * solutions the file holds, once those are in (loadEnded) */
+  std::set<const problem_c *> m_optionsChosen;
   bool m_optionsOpen = false;
+  bool m_wasLoading = false;                        ///< a file was being read at the last loadChanged
 
   std::unique_ptr<solveThread_c> m_thread;
   int m_threadProblem = -1;
@@ -483,6 +494,7 @@ private:
     int state = -1;
     size_t cannot = 0;
     bool threadHere = false;
+    bool reading = false;
     bool operator==(const Signature &) const = default;
   };
   Signature m_signature;
@@ -534,6 +546,11 @@ private:
    * or for want of one: while this problem is searched it moves to each
    * better one found, as in legacy. */
   bool m_followBest = true;
+  /* The user chose the selected solution. Until then the selection stays on
+   * the first row while the list fills from a file; a chosen one stays
+   * selected, the best of those read so far too: unlike a search's, the order
+   * they come in says nothing. */
+  bool m_selectionChosen = false;
   QString m_view = QStringLiteral("list");
   QString m_explorer;
   void keepExplorer(void);

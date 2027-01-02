@@ -60,6 +60,10 @@ gzstreambuf* gzstreambuf::open( const std::filesystem::path& name, int open_mode
 #endif
 }
 
+long long gzstreambuf::compressedOffset() const {
+    return opened ? static_cast<long long>( zng_gzoffset( file)) : -1;
+}
+
 template<typename F>
 gzstreambuf* gzstreambuf::openWith( int open_mode, F && openFile) {
     if ( is_open())
@@ -274,6 +278,12 @@ std::unique_ptr<std::istream> openGzFile(const char * name)
 std::unique_ptr<std::istream> openGzFile(const std::filesystem::path & path)
 {
   return openGzFileAs(path);
+}
+
+bool gzDataDamaged(const std::istream & in)
+{
+  const auto * gz = dynamic_cast<const igzstream *>(&in);
+  return gz && gz->readFailed();
 }
 
 std::unique_ptr<igzstream> openGzDescriptor(int fd)

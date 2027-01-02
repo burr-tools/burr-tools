@@ -122,6 +122,22 @@ namespace btcli {
     return openPuzzleInput(fd, error, damaged);
   }
 
+  /* The same without waiting for its first bytes, for a program that reads
+   * it on a thread and draws meanwhile: input without a puzzle shows only
+   * once it is read.
+   */
+  inline std::unique_ptr<std::istream> openStdinUnread(std::string & error) {
+    const int fd = stdinDescriptor();
+    if (isTerminal(fd)) {
+      error = "standard input is a terminal, pipe or redirect a puzzle into it";
+      return nullptr;
+    }
+    auto str = openGzDescriptor(fd);
+    if (!str)
+      error = "could not read standard input";
+    return str;
+  }
+
   inline std::unique_ptr<std::istream> openStdin(std::string & error, bool & damaged) {
     return openPuzzleInput(stdinDescriptor(), error, damaged);
   }

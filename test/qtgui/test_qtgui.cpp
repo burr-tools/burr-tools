@@ -33,6 +33,7 @@
 #include "test_builds.h"
 #include "test_saving.h"
 #include "test_solver.h"
+#include "test_loading.h"
 #include "test_viewport.h"
 
 #include "../../src/tools/httpget.h"
@@ -1660,6 +1661,23 @@ private slots:
     QVERIFY(d->fileName().isEmpty());                  // no file behind it, and not the next one
     QVERIFY(d->modified());                            // only here: closing has to ask
     QVERIFY(d->windowTitle().contains(QStringLiteral("Untitled")));
+  }
+
+  void aDashReadsAVersion3PuzzleToo() {
+    StdinFrom in("test/data/turning-disassembly.xmpuzzle");
+    Fixture f;
+    f.make();
+    DocumentController * d = f.app->document();
+    QSignalSpy msg(d, &DocumentController::messageRequested);
+    d->setStartupFiles({ QStringLiteral("-") });
+    d->loadStartupFiles();
+    QTRY_VERIFY(!d->readOnly());
+    QVERIFY(d->startupFileLoaded());
+    QVERIFY(d->fileName().isEmpty());
+    QVERIFY(d->modified());
+    QCOMPARE(d->session().puzzle().getNumberOfProblems(), 1u);
+    QCOMPARE(d->session().puzzle().getProblem(0)->getNumberOfSavedSolutions(), 1u);
+    QCOMPARE(msg.count(), 0);
   }
 
   void aDashWithNothingOnStandardInputSaysSoAndTheNextFileLoads() {
@@ -4406,6 +4424,7 @@ int main(int argc, char ** argv) {
   run(TestPuzzle());
   run(TestBuilds());
   run(TestSolver());
+  run(TestLoading());
   run(TestViewCubePaint());
   run(TestViewInput());
   run(TestRender());

@@ -219,6 +219,8 @@ private:
    */
   bool rotations = false;
   std::optional<rotationGeometry::model_t> rotationModel;
+  /* the file's shapes node was read (continueLoading): there is only one */
+  bool partsRead = false;
 
   /**
    * number of holes maximally allowed
@@ -234,12 +236,6 @@ private:
 
   friend class puzzle_c;
 
-  using preloadedSolutions_t = std::map<std::pair<size_t, size_t>, std::vector<std::unique_ptr<solution_c>>>;
-
-  /** internal constructor used by streaming-chunked puzzle_c::load() */
-  problem_c(puzzle_c & puz, const pugi::xml_node & node,
-            size_t problemIdx, preloadedSolutions_t * preloadedSolutions);
-
 public:
 
   /**
@@ -250,6 +246,15 @@ public:
    * constructor: load a problem from the given XML node for the given puzzle
    */
   problem_c(puzzle_c & puz, const pugi::xml_node & node);
+
+  /**
+   * Read the children of another problem node as if they came behind the
+   * ones this problem was loaded from: the constructor reads its children
+   * with it, and a problem whose solutions arrive separately
+   * (puzzlereader.h) what the file holds behind them. Throws
+   * xmlParserException_c for what the constructor would throw.
+   */
+  void continueLoading(const pugi::xml_node & node);
   /**
    * constructor: copy the given problem, except for label and solutions
    */
@@ -657,6 +662,12 @@ public:
   unsigned long getUsedTime(void) const { bt_assert(solveState.load() != SS_UNSOLVED); return usedTime.load(); }
   /** get number of solutions that were stored */
   unsigned int getNumberOfSavedSolutions(void) const { return solutions.size(); }
+
+  /** Solutions read from a file, put behind the ones there, in their order:
+   *  what loading the problem does, a batch at a time for a puzzle whose
+   *  solutions are read after the rest (puzzlereader.h). Takes the lock;
+   *  add is left empty. The counts and the solve state stay as they are. */
+  void appendLoadedSolutions(std::vector<std::unique_ptr<solution_c>> & add);
 
   /** A front end starts a solver run that disassembles, with this rotation
    *  mode (ROTATION_OFF without rotation moves). The first run of a fresh

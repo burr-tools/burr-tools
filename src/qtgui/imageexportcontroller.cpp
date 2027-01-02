@@ -92,6 +92,14 @@ ImageExportController::ImageExportController(SettingsController * settings, Docu
   // the shape and problem chosen may no longer exist
   connect(doc, &DocumentController::documentReplaced, this, &ImageExportController::documentChanged);
   connect(doc, &DocumentController::historyApplied, this, &ImageExportController::documentChanged);
+  // a large file being read: more can be exported as more of it is in
+  const auto more = [this] {
+    if (m_open)
+      emit contentChanged();
+  };
+  connect(doc, &DocumentController::problemsAppended, this, more);
+  connect(doc, &DocumentController::solutionsArrived, this, more);
+  connect(doc, &DocumentController::loadFinished, this, more);
 }
 
 ImageExportController::~ImageExportController() = default;

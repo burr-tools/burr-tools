@@ -25,15 +25,22 @@
 
 #include "../lib/gridtype.h"
 
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <future>
 #include <memory>
 #include <iosfwd>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 class puzzle_c;
 class voxel_c;
+class puzzleReader_c;
+namespace puzzleReader { struct event_t; }
 
 /* The open puzzle file: the puzzle itself, its file name, and its undo
  * history.
@@ -74,6 +81,7 @@ namespace btui {
         std::string error;              ///< why it failed, for the user; empty on success
         bool containsStartedSearch = false;  ///< a problem has an unfinished solve (legacy warns)
         bool showComment = false;       ///< the file asks for its comment to pop up on open
+        bool opening = false;           ///< beginLoad(): being read on a thread, continueLoad() goes on
       };
 
       /* Load a BurrTools file. On failure the current document is untouched. */
@@ -104,6 +112,78 @@ namespace btui {
       /* The same from standard input: the file name "-" on a command line. */
       LoadResult loadStdin(void);
 
+      /* Load a large file while it is shown (puzzlereader.h,
+       * design/2026-12-07-incremental-loading-contract.md). beginLoad()
+       * returns at once, LoadResult::opening set, and continueLoad() puts in
+       * what was read since the last call:
+       *
+       *   Opening   nothing yet: the document is still the one before
+       *   Reading   the document is the file's, as far as it is read: its
+       *             shapes first, then each problem, its solutions behind it
+       *   None      all of it is in, or the reading failed
+       *
+       * While it is not None the document is read only: edits, undo, redo,
+       * save() and convert() change nothing and return false. The undo
+       * history starts at the end. Everything runs on the caller's thread;
+       * `wake` is called on another one when continueLoad() has something
+       * to do, and must do no more than say so to the caller's thread.
+       *
+       * A version 3 puzzle is shown only when all of it is in. A file smaller
+       * than setStageFrom() says loads at once, as load(). */
+      enum class LoadPhase { None, Opening, Reading };
+      LoadResult beginLoad(const std::filesystem::path & file, std::function<void()> wake = {});
+      /* ... of a file as open() takes it: a PuzzleSolver3D file is imported */
+      LoadResult beginOpen(const std::filesystem::path & file, std::function<void()> wake = {});
+      /* The same from standard input, of any size: it has no loadProgress(),
+       * and stays unsaved and without a file name, as loadStdin()'s */
+      LoadResult beginLoadStdin(std::function<void()> wake = {});
+
+      /* what changed, for the views */
+      struct LoadStep {
+        bool shown = false;               ///< the document is the new one
+        unsigned int problemsBefore = 0;  ///< the problems from here on are new
+        std::vector<unsigned int> solutionsOf;  ///< the problems with more solutions
+        bool commentArrived = false;
+        bool more = false;                ///< there was more than the budget had time for: call again
+        bool done = false;                ///< the reading is over: the rest says how
+        std::string error;                ///< why the file could not be read, for the user
+        /** ... after it was shown: the document keeps what was read, see
+         *  DocumentSession::incomplete(). Otherwise it is the one before. */
+        bool incomplete = false;
+        unsigned int skipped = 0;         ///< solutions that did not read, left out; the rest are in
+        std::string skipError;            ///< what is wrong with the first of them, for the user
+        bool containsStartedSearch = false;   ///< as in LoadResult
+        bool showComment = false;             ///< as in LoadResult
+      };
+      /* Puts in what is ready, for about `budget`: one step more once it is
+       * over, a batch of solutions at most. */
+      LoadStep continueLoad(std::chrono::microseconds budget = std::chrono::milliseconds(8));
+
+      /* Stops the reading, without waiting for input that does not come.
+       * While Reading, the part read goes, and the document is a new, empty
+       * one. */
+      void cancelLoad(void);
+
+      LoadPhase loadPhase(void) const { return phase; }
+      bool readOnly(void) const { return phase != LoadPhase::None; }
+      /* how far into the file the reading is, 0 to 1 */
+      double loadProgress(void) const;
+
+      /* The file could not be read to its end and the document holds what
+       * came before, or it changed while it was read: save() is refused, as
+       * is saveAs() to that same file, where it would replace what may still
+       * be repaired. saveAs() to another file makes it an ordinary document. */
+      bool incomplete(void) const { return partOfFile; }
+
+      /* From which size on disk beginLoad() reads a file while it shows it,
+       * a gzip file and any other; 2 and 5 MiB by default. */
+      void setStageFrom(std::uintmax_t gzipBytes, std::uintmax_t plainBytes) {
+        stageGzip = gzipBytes;
+        stagePlain = plainBytes;
+      }
+      /* the threads that parse the solutions, from the next beginLoad() */
+      void setLoadThreads(unsigned int threads) { loadThreads = threads; }
+
       /* Import a PuzzleSolver3D file; it becomes the document, unsaved and
        * without a file name, so the first Save asks where. (Legacy kept the
        * .puz name, and its Save wrote xmpuzzle over the imported file.)
@@ -112,18 +192,20 @@ namespace btui {
 
       /* Convert the puzzle to another grid type (legacy cb_Convert): the
        * converted puzzle replaces this one, the undo history starts afresh and
-       * the document counts as unsaved. False when the conversion fails. */
+       * the document counts as unsaved. False when the conversion fails, and
+       * while readOnly(). */
       bool convert(gridType_c::gridType to);
 
-      /* Write to fileName(). False when there is no name yet or the write
-       * failed; the document stays modified in both cases. When copying over
-       * the file fails part way, *keptCopy (if given) receives the kept copy's
-       * path.
+      /* Write to fileName(). False when there is no name yet, the write
+       * failed, readOnly() or incomplete(); the document stays modified then. When
+       * copying over the file fails part way, *keptCopy (if given) receives
+       * the kept copy's path.
        */
       bool save(std::filesystem::path * keptCopy = nullptr);
 
       /* Write to file (with ".xmpuzzle" appended when missing) and adopt it as
-       * the document's name. On failure neither the name nor the modified
+       * the document's name. On failure, while readOnly(), and to the file an
+       * incomplete() document came from, neither the name nor the modified
        * state change; *keptCopy (if given) receives any kept copy's path.
        */
       bool saveAs(const std::filesystem::path & file, std::filesystem::path * keptCopy = nullptr);
@@ -168,9 +250,12 @@ namespace btui {
        * returns whether it changed anything; only then is the step recorded.
        * If f throws, the step is recorded all the same -- the change may be
        * half done, and undo must still reach the state before it -- and the
-       * exception goes on. Returns what f returned.
+       * exception goes on. Returns what f returned. While readOnly() f is
+       * not called, here and in the edits below.
        */
       template <class F> bool edit(puzzleHistory_c::actionKind_e kind, unsigned int selectedShape, F && f) {
+        if (readOnly())
+          return false;
         endStroke();
         const long held = solutionsHeld();
         bool changed;
@@ -199,6 +284,8 @@ namespace btui {
        */
       template <class F> bool editVoxels(puzzleHistory_c::actionKind_e kind, unsigned int selectedShape,
                                          const std::vector<unsigned int> & shapes, F && f) {
+        if (readOnly())
+          return false;
         const ShapeCopies before = copyShapes(shapes);
         bool changed;
         /* the solutions go after the step is recorded (it holds none), so
@@ -226,6 +313,8 @@ namespace btui {
        * keeps them; the same budget (keepsSolutionsOfProblems). */
       template <class F> bool editProblems(puzzleHistory_c::actionKind_e kind, unsigned int selectedShape,
                                            const std::vector<unsigned int> & problems, F && f) {
+        if (readOnly())
+          return false;
         puzzleHistory_c::discarded_t taken = takeSolutions(problems);
         bool changed;
         try {
@@ -244,6 +333,8 @@ namespace btui {
       /* Change the puzzle without an undo step, but as unsaved (solver
        * results; the comment goes through setComment()). */
       template <class F> void editWithoutUndo(F && f) {
+        if (readOnly())
+          return;
         f(*puz);
         markModified();
       }
@@ -328,12 +419,44 @@ namespace btui {
       long solutionsHeld(void) const;
       void noteSolutionsLost(long heldBefore);
 
+      /* what parsing a whole stream gives */
+      LoadResult loadWhole(std::istream & in, const std::filesystem::path & file);
+      LoadResult beginReading(std::unique_ptr<std::istream> in, const std::filesystem::path & file,
+                              std::uintmax_t bytes, std::function<void()> wake);
+      /* the event put into the document and what it changed into s; false
+       * for the last one */
+      bool applyRead(puzzleReader::event_t & e, LoadStep & s);
+      bool startedSearch(void) const;
+
+      /* the document p, in place of this one; a reading in progress stops */
       void adopt(std::unique_ptr<puzzle_c> p);
-      LoadResult read(std::istream & in, const std::filesystem::path & name);
+
+      /* the document p from here on; the one before is freed, a large one
+       * on a thread: a hundred thousand solutions take most of a second */
+      void replacePuzzle(std::unique_ptr<puzzle_c> p);
 
       std::unique_ptr<puzzle_c> puz;
+      std::vector<std::future<void>> freeing;   // waited for at the end
       std::unique_ptr<puzzleHistory_c> hist;
       std::filesystem::path fname;
+      LoadPhase phase = LoadPhase::None;
+      std::unique_ptr<puzzleReader_c> reader;   // reads *puz: declared after it, so it goes first
+      std::filesystem::path readerFile;         // its file, empty for standard input
+      /* that file's size and time when the reading began: another program,
+       * or window, may write it meanwhile */
+      struct FileStamp {
+        std::uintmax_t size = 0;
+        std::filesystem::file_time_type time;
+        bool operator==(const FileStamp &) const = default;
+      };
+      static std::optional<FileStamp> stampOf(const std::filesystem::path & file);
+      std::optional<FileStamp> readerStamp;
+      unsigned int readerSkipped = 0;
+      std::string readerSkipError;
+      bool partOfFile = false;
+      std::uintmax_t stageGzip = 2 * 1024 * 1024;
+      std::uintmax_t stagePlain = 5 * 1024 * 1024;
+      unsigned int loadThreads = 1;
       bool stroking = false;
       bool strokeDirty = false;      // the open stroke changed something (hist has it too)
       puzzleHistory_c::discarded_t strokeLost;   // what the open stroke discarded, for its step

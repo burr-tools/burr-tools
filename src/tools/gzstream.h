@@ -68,6 +68,9 @@ public:
     int is_open() { return opened; }
     // both end the input with EOF; this tells damaged data from its end
     bool readFailed() const { return failed; }
+    // how far into the file the input is, in the file's own (compressed)
+    // bytes; -1 when that is unknown: not open, or not a file one can seek in
+    long long compressedOffset() const;
     gzstreambuf* open( const char* name, int open_mode);
     // on Windows this opens any name, the one above only names in the ANSI
     // code page
@@ -114,6 +117,7 @@ public:
         : gzstreambase( name, open_mode), std::istream( &buf) {}
     // cppcheck-suppress duplInheritedMember
     gzstreambuf* rdbuf() { return gzstreambase::rdbuf(); }
+    bool readFailed() const { return buf.readFailed(); }
     // cppcheck-suppress duplInheritedMember
     void open( const char* name, int open_mode = std::ios::in) {
         gzstreambase::open( name, open_mode);
@@ -159,5 +163,9 @@ std::unique_ptr<std::istream> openGzFile(const std::filesystem::path & path);
 // if fd is not an open descriptor. Always a gzip stream, which can say
 // whether its data was damaged (rdbuf()->readFailed()).
 std::unique_ptr<igzstream> openGzDescriptor(int fd);
+
+// `in` is a gzip stream that ended because its data is damaged, not because
+// it is over: to be asked at its end, which looks the same otherwise.
+bool gzDataDamaged(const std::istream & in);
 
 #endif

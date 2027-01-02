@@ -414,6 +414,17 @@ TEST_CASE("the list without rows says why", "[ui][solver]") {
   CHECK(emptyList(f) == EmptyList::NoneKept);
   f.solveState = SS_SOLVING;              // stopped after some were found, none kept
   CHECK(emptyList(f) == EmptyList::NoneKept);
+
+  // a large file still being read: nothing is known of it yet, not even its problem
+  f.reading = true;
+  CHECK(emptyList(f) == EmptyList::Reading);
+  f.anySaved = true;                      // read so far, none of them shown
+  CHECK(emptyList(f) == EmptyList::Reading);
+  f.rowsShown = true;
+  CHECK(emptyList(f) == EmptyList::NotEmpty);
+  f = ListFacts();
+  f.reading = true;
+  CHECK(emptyList(f) == EmptyList::Reading);
 }
 
 TEST_CASE("no solution shown: why, and how many assemblies were found", "[ui][solver]") {

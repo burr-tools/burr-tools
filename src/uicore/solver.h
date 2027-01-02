@@ -137,7 +137,7 @@ namespace btui {
     int solveState = 0;            ///< problem_c's solveState_e (SS_UNSOLVED…)
     bool canContinue = false;      ///< problem_c::canStartSolving() while SS_SOLVING
     bool prepared = false;         ///< the last run of it was Prepare
-    bool busy = false;             ///< an analysis runs
+    bool busy = false;             ///< an analysis runs, or a file is being read
     bool analysing = false;        ///< an analysis runs, of this problem or another, not told to stop yet: Stop stops it
     bool otherRotationMoves = false;  ///< the results come from another rotation search than the one chosen (!problem_c::solvedWithRotationMode)
     /** the last search of this problem this session skipped turns past its
@@ -403,12 +403,14 @@ namespace btui {
   enum class EmptyList { NotEmpty, Searching, NoAssemblies, NoneDisassemblable, NeverRun,
                          NoProblem,
                          NotFinished,   ///< prepared, or stopped before the first assembly
-                         NoneKept };    ///< assemblies found, none kept (removed, or Keep every)
+                         NoneKept,      ///< assemblies found, none kept (removed, or Keep every)
+                         Reading };     ///< the file's solutions are still being read
   struct ListFacts {
     bool problem = false;          ///< a problem is selected
     bool rowsShown = false;        ///< the list shows a row
     bool anySaved = false;         ///< the problem has saved solutions, shown or not
     bool threadHere = false;       ///< a search of this problem runs
+    bool reading = false;          ///< more may come from the file: of this problem, or the problem itself
     int solveState = 0;            ///< problem_c's solveState_e
     unsigned long assemblies = 0;  ///< found, 0 when unknown
     unsigned long solutions = 0;   ///< found to come apart, 0 when unknown
