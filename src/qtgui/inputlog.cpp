@@ -300,6 +300,9 @@ void InputLog::makeWatches(void) {
   ofTheWindow();
   text(m_app->solver(), "speed", tr("Player speed"));
   ofTheWindow();
+  // the tree's row follows the move
+  raw(m_app->solver()->movements(), "selected", tr("Selected movement"), [this](const QVariant & v) { return m_app->solver()->playing() ? QString() : v.toString(); });
+  ofTheWindow();
   onOff(m_app->solver(), "xray", tr("X-ray"));
 
   text(m_app->viewport(), "navMode", tr("Navigation mode"));
@@ -533,10 +536,11 @@ bool InputLog::forTheWindow(void) const {
   // the 3D view while a click edits nothing there
   if (id == QLatin1String("entities.viewport.surface") && !m_app->editor()->viewportAction(m_in.modifiers))
     return true;
-  // what is selected already, or a list at its end
+  // what is selected already, a list at its end, a cell or row moved to
   static const QRegularExpression selects(QStringLiteral(
       "^(entities\\.shapes|puzzle\\.problems)(\\.rail)?\\.(list|row\\.\\d+(\\.(tap|chip|label))?)$"
-      "|^puzzle\\.used\\.(tiles|(tile|row)\\.\\d+)$|^solver\\.(problem\\.)?list(\\.(row\\.)?\\d+)?$"));
+      "|^puzzle\\.used\\.(tiles|(tile|row)\\.\\d+)$|^solver\\.(problem\\.)?list(\\.(row\\.)?\\d+)?$"
+      "|^puzzle\\.rules\\.grid$|^solver\\.movements\\.(tree|row\\.\\d+)$"));
   if (selects.match(id).hasMatch())
     return true;
   if (id.startsWith(QLatin1String("solver.player")) && id != QLatin1String("solver.player.analyse"))

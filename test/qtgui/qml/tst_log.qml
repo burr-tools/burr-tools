@@ -672,6 +672,59 @@ TestCase {
         tryCompare(d, "visible", false)
     }
 
+    function test_theKeysInTheColourRulesLeaveNoLine() {
+        for (let i = 0; i < 3; i++)
+            App.colours.addColour()
+        App.puzzle.newProblem()
+        App.layout.workspace = LayoutController.Puzzle
+        watchInputs()
+        item("puzzle.rules.grid").forceActiveFocus()
+        wait(120)
+        const n = App.log.total
+        for (const k of [Qt.Key_Right, Qt.Key_Down, Qt.Key_Left, Qt.Key_Up, Qt.Key_Up]) {
+            keyClick(k)
+            wait(120)
+            compare(App.log.total, n, "key " + k + dump(3))
+        }
+        // a rule is an edit
+        keyClick(Qt.Key_Space)
+        verifyNewest(/ \|  \| .* on “Colour rules/)
+        compare(App.log.total, n + 1)
+    }
+
+    function test_theKeysInTheMovementsTreeLeaveNoLine() {
+        App.document.openFile(Qt.resolvedUrl("../../../examples/PelikanBurr.xmpuzzle"))
+        for (let i = 0; i < 5; i++) {
+            wait(50)
+            const m = findChild(win, "shell.message")
+            if (m === null || !m.visible)
+                break
+            m.close()
+        }
+        win.requestActivate()
+        tryVerify(() => win.active, 3000)
+        App.layout.workspace = LayoutController.Solver
+        openLog()
+        App.solver.toggleExplorer("movements")
+        const mv = App.solver.movements
+        tryVerify(() => findChild(win.contentItem, "solver.movements.tree") !== null)
+        const tree = item("solver.movements.tree")
+        tryVerify(() => tree.activeFocus)
+        // what the search finds comes by itself, whatever was pressed
+        keyClick(Qt.Key_Right)
+        tryVerify(() => !mv.busy && mv.rows.count > 2)
+        wait(120)
+        verifyNewest(/^Movements: Found .* \|  \| $/)
+        const n = App.log.total
+        for (const k of [Qt.Key_Down, Qt.Key_Down, Qt.Key_Up, Qt.Key_End, Qt.Key_Down, Qt.Key_Home, Qt.Key_Up, Qt.Key_Left, Qt.Key_Return]) {
+            keyClick(k)
+            wait(120)
+            compare(App.log.total, n, "key " + k + dump(3))
+        }
+        App.solver.closeExplorer()
+        App.layout.workspace = LayoutController.Entities
+    }
+
     function test_aFailedExportKeepsToItsRow() {
         const list = openLog()
         App.images.failed("Could not write the image to\nx001.png\n\nCheck that the path exists and is writable.")
